@@ -55,6 +55,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 ### Frontend helpers and error messages ([`20`](20-frontend-shared-helpers.md))
 | Test | What it proves |
 |---|---|
+| [`src/lib/latest-only.test.js`](../../src/lib/latest-only.test.js) | Of several overlapping requests only the newest one counts. |
+| [`src/lib/unsaved-changes.test.js`](../../src/lib/unsaved-changes.test.js) | The app knows whether any open form holds unsaved typing. |
 | [`tests/error-support.test.js`](../../tests/error-support.test.js) | The Hebrew message a user reads after a failed API call. |
 | [`tests/error-display-paths.test.js`](../../tests/error-display-paths.test.js) | The duplicate check reports a failed check apart from "no duplicates". |
 | [`tests/server-user-messages.test.js`](../../tests/server-user-messages.test.js) | Server-built Hebrew 4xx copy is marked and shown as written. |

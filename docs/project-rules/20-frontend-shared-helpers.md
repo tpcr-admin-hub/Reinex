@@ -96,3 +96,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Treat account names as derived values. Use `formatUserAccountName` or the `displayName` returned by `useAccount()` / `fetchMyAccount()`; do not assume `profiles.full_name` exists on the frontend data model.
 - [`../../src/lib/selectors.js`](../../src/lib/selectors.js) is deprecated; do not reuse or extend it.
 - `createDataClient` is deprecated/removed in the single-DB model; do not reintroduce tenant client creation on the frontend.
+
+## Overlapping requests and unsaved typing
+- **Only the newest answer counts.** A load that can run again before the first one ends (search, month, filter, another record) uses `useLatestRequest` ([`../../src/hooks/useLatestRequest.js`](../../src/hooks/useLatestRequest.js)): `const isCurrent = latest.begin()` before the load, `if (!isCurrent()) return` after each await. **Why:** a late answer would show one record or month under the title of another.
+- **Closing a form with unsaved typing asks first.** Dialogs with a form use `useDiscardGuard` ([`../../src/hooks/useDiscardGuard.jsx`](../../src/hooks/useDiscardGuard.jsx)): X, Esc, a click outside and "ביטול" all call `requestClose`. It also registers the form in [`../../src/lib/unsaved-changes.js`](../../src/lib/unsaved-changes.js), which the menu links and the browser leave prompt read. **Why:** one stray tap must not delete a written report.
