@@ -162,6 +162,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/org-purge/purge-manifest.test.js`](../../api/org-purge/purge-manifest.test.js) | Every table with an org id is in the purge manifest, and the purge deletes a row that references another before the row it references. |
 | [`api/org-purge/execute-phases.test.js`](../../api/org-purge/execute-phases.test.js) | The purge phases, the tombstone and the org's files. |
 | [`tests/integration/org-purge.test.js`](../../tests/integration/org-purge.test.js) | A purge removes one org and leaves the other. |
+| [`tests/integration/storage-endpoints.test.js`](../../tests/integration/storage-endpoints.test.js) | The storage connection test runs for an org admin only, and starting the storage grace period is audited with the acting user. |
 | [`backup-lifecycle`](../../tests/automatic-tester/scripts/backup-lifecycle.json) (scenario) | The backup run and its service-key guard. |
 | [`import-workspace`](../../tests/automatic-tester/scripts/import-workspace.json) (scenario) | An import workspace from upload to review. |
 

@@ -28,6 +28,7 @@ export const INTEGRATION_FILES = [
   'tests/integration/history-log.test.js',
   'tests/integration/leave-save.test.js',
   'tests/integration/org-features.test.js',
+  'tests/integration/storage-endpoints.test.js',
   'tests/integration/org-purge.test.js',
   'tests/integration/rls-isolation.test.js',
 ];

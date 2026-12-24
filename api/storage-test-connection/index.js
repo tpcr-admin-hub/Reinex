@@ -1,6 +1,15 @@
 /* eslint-env node */
-import { respondWithTracking } from '../_shared/error-events.js';
-import { respond, isAdminRole } from '../_shared/org-bff.js';
+import { respondTrackedError } from '../_shared/error-events.js';
+import { resolveBearerAuthorization } from '../_shared/http.js';
+import {
+  ensureMembership,
+  isAdminRole,
+  parseRequestBody,
+  readEnv,
+  resolveOrgId,
+  respond,
+} from '../_shared/org-bff.js';
+import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { validateStorageProfile } from '../cross-platform/storage-config/index.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 
@@ -16,26 +25,54 @@ export default async function handler(context, req) {
     return respond(context, 405, { error: 'method_not_allowed' });
   }
 
-  let body;
+  const env = readEnv(context);
+  const adminConfig = readSupabaseAdminConfig(env);
+  if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
+  }
+
+  const authorization = resolveBearerAuthorization(req);
+  if (!authorization?.token) {
+    return respond(context, 401, { message: 'missing_bearer' });
+  }
+
+  const supabase = createSupabaseAdminClient(adminConfig);
+  let userId;
   try {
-    body = await req.json();
+    const { data, error } = await supabase.auth.getUser(authorization.token);
+    if (error || !data?.user?.id) {
+      return respond(context, 401, { message: 'invalid_or_expired_token' });
+    }
+    userId = data.user.id;
   } catch {
-    return respond(context, 400, { error: 'invalid_json' });
+    return respond(context, 401, { message: 'invalid_or_expired_token' });
+  }
+
+  const body = parseRequestBody(req);
+  const orgId = resolveOrgId(req, body);
+  if (!orgId) {
+    return respond(context, 400, { message: 'invalid_org_id' });
+  }
+
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (membershipError) {
+    return respondTrackedError(context, req, supabase, {
+      status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId,
+    });
+  }
+  if (!role) {
+    return respond(context, 403, { message: 'not_a_member' });
+  }
+  if (!isAdminRole(role)) {
+    return respond(context, 403, { message: 'admin_or_owner_required' });
   }
 
   const { storage_profile: storageProfile } = body;
-
   if (!storageProfile) {
     return respond(context, 400, { error: 'storage_profile_required' });
   }
-
-  // Validate admin role for test connection
-  const adminCheck = await isAdminRole(req);
-  if (!adminCheck.authorized) {
-    return respondWithTracking(context, req, null, adminCheck.status, { error: adminCheck.error });
-  }
-
-  const { orgId } = adminCheck;
 
   // Validate storage profile structure
   const validation = validateStorageProfile(storageProfile);
@@ -49,14 +86,6 @@ export default async function handler(context, req) {
   const { mode } = storageProfile;
 
   try {
-    // Get environment variables for managed mode
-    const env = {
-      SYSTEM_R2_ENDPOINT: process.env.SYSTEM_R2_ENDPOINT,
-      SYSTEM_R2_ACCESS_KEY: process.env.SYSTEM_R2_ACCESS_KEY,
-      SYSTEM_R2_SECRET_KEY: process.env.SYSTEM_R2_SECRET_KEY,
-      SYSTEM_R2_BUCKET_NAME: process.env.SYSTEM_R2_BUCKET_NAME,
-    };
-
     // Get configuration based on mode
     let config;
     if (mode === 'managed') {

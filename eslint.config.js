@@ -125,14 +125,12 @@ export default defineConfig([
         ignore: [
           '@aws-sdk/',
           '@azure/',
-          '@sparticuz/chromium',
           'archiver',
           'parse-multipart-data',
-          'puppeteer-core',
         ],
       }],
       'import/named': 'off', // Azure/AWS SDKs cause false positives
-      'import/namespace': 'off', // @sparticuz/chromium binary package
+      'import/namespace': 'off',
       'import/default': 'off',
       'no-restricted-imports': [
         'error',

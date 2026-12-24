@@ -1,8 +1,5 @@
 import React from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import { Refine } from '@refinedev/core';
-import routerProvider from '@refinedev/react-router';
-import dataProvider from '@refinedev/simple-rest';
 import { adminAuthProvider } from './authProvider.js';
 import MfaPage from './MfaPage.jsx';
 import SystemHealthView from './SystemHealthView.jsx';
@@ -30,8 +27,6 @@ import AdminShell from './ui/AdminShell.jsx';
 import DashboardView from './ui/DashboardView.jsx';
 import ComingSoon from './ui/ComingSoon.jsx';
 import { ADMIN_NAV, flattenNav } from './ui/navConfig.js';
-
-const adminDataProvider = dataProvider('/api/system-admin-health');
 
 function AccessDenied() {
   return (
@@ -243,66 +238,44 @@ const COMING_SOON_PATHS = [
 ];
 
 export default function AdminApp() {
-  // Refine resource list — derived from ADMIN_NAV so the two never drift.
-  const resources = React.useMemo(() => {
-    return ADMIN_NAV.flatMap((group) =>
-      group.items.map((item) => ({
-        name: item.to.replace('/system-admin/', ''),
-        list: item.to,
-        meta: { label: item.label, parent: group.group },
-      })),
-    );
-  }, []);
-
   return (
-    <Refine
-      authProvider={adminAuthProvider}
-      dataProvider={adminDataProvider}
-      routerProvider={routerProvider}
-      resources={resources}
-      options={{
-        syncWithLocation: true,
-        warnWhenUnsavedChanges: false,
-      }}
-    >
-      <Routes>
-        <Route element={<AdminGate />}>
-          <Route index element={<Navigate to="/system-admin/dashboard" replace />} />
-          <Route element={<AdminShell />}>
-            <Route path="dashboard" element={LIVE_ELEMENTS['dashboard']} />
-            <Route path="system-health" element={LIVE_ELEMENTS['system-health']} />
-            <Route path="supabase-connection" element={LIVE_ELEMENTS['supabase-connection']} />
-            <Route path="mfa" element={LIVE_ELEMENTS['mfa']} />
-            <Route path="global-settings" element={LIVE_ELEMENTS['global-settings']} />
-            <Route path="product-analytics" element={LIVE_ELEMENTS['product-analytics']} />
-            <Route path="users" element={LIVE_ELEMENTS['users']} />
-            <Route path="impersonation-queue" element={LIVE_ELEMENTS['impersonation-queue']} />
-            <Route path="organizations" element={LIVE_ELEMENTS['organizations']} />
-            <Route path="audit-log" element={LIVE_ELEMENTS['audit-log']} />
-            <Route path="feature-flags" element={LIVE_ELEMENTS['feature-flags']} />
-            <Route path="future-ideas" element={LIVE_ELEMENTS['future-ideas']} />
-            <Route path="announcements" element={LIVE_ELEMENTS['announcements']} />
-            <Route path="incidents" element={LIVE_ELEMENTS['incidents']} />
-            <Route path="knowledge-base" element={LIVE_ELEMENTS['knowledge-base']} />
-            <Route path="compliance" element={LIVE_ELEMENTS['compliance']} />
-            <Route path="integration-health" element={LIVE_ELEMENTS['integration-health']} />
-            <Route path="data-quality" element={LIVE_ELEMENTS['data-quality']} />
-            <Route path="onboarding-pipeline" element={LIVE_ELEMENTS['onboarding-pipeline']} />
-            <Route path="email-log" element={LIVE_ELEMENTS['email-log']} />
-            <Route path="error-events" element={LIVE_ELEMENTS['error-events']} />
-            <Route path="org-purge" element={LIVE_ELEMENTS['org-purge']} />
-            <Route path="backups" element={LIVE_ELEMENTS['backups']} />
+    <Routes>
+      <Route element={<AdminGate />}>
+        <Route index element={<Navigate to="/system-admin/dashboard" replace />} />
+        <Route element={<AdminShell />}>
+          <Route path="dashboard" element={LIVE_ELEMENTS['dashboard']} />
+          <Route path="system-health" element={LIVE_ELEMENTS['system-health']} />
+          <Route path="supabase-connection" element={LIVE_ELEMENTS['supabase-connection']} />
+          <Route path="mfa" element={LIVE_ELEMENTS['mfa']} />
+          <Route path="global-settings" element={LIVE_ELEMENTS['global-settings']} />
+          <Route path="product-analytics" element={LIVE_ELEMENTS['product-analytics']} />
+          <Route path="users" element={LIVE_ELEMENTS['users']} />
+          <Route path="impersonation-queue" element={LIVE_ELEMENTS['impersonation-queue']} />
+          <Route path="organizations" element={LIVE_ELEMENTS['organizations']} />
+          <Route path="audit-log" element={LIVE_ELEMENTS['audit-log']} />
+          <Route path="feature-flags" element={LIVE_ELEMENTS['feature-flags']} />
+          <Route path="future-ideas" element={LIVE_ELEMENTS['future-ideas']} />
+          <Route path="announcements" element={LIVE_ELEMENTS['announcements']} />
+          <Route path="incidents" element={LIVE_ELEMENTS['incidents']} />
+          <Route path="knowledge-base" element={LIVE_ELEMENTS['knowledge-base']} />
+          <Route path="compliance" element={LIVE_ELEMENTS['compliance']} />
+          <Route path="integration-health" element={LIVE_ELEMENTS['integration-health']} />
+          <Route path="data-quality" element={LIVE_ELEMENTS['data-quality']} />
+          <Route path="onboarding-pipeline" element={LIVE_ELEMENTS['onboarding-pipeline']} />
+          <Route path="email-log" element={LIVE_ELEMENTS['email-log']} />
+          <Route path="error-events" element={LIVE_ELEMENTS['error-events']} />
+          <Route path="org-purge" element={LIVE_ELEMENTS['org-purge']} />
+          <Route path="backups" element={LIVE_ELEMENTS['backups']} />
 
-            {/* Coming-soon placeholders — designed, queued for wiring. */}
-            {COMING_SOON_PATHS.map((p) => (
-              <Route key={p} path={p} element={<ComingSoonRoute path={p} />} />
-            ))}
+          {/* Coming-soon placeholders — designed, queued for wiring. */}
+          {COMING_SOON_PATHS.map((p) => (
+            <Route key={p} path={p} element={<ComingSoonRoute path={p} />} />
+          ))}
 
-            <Route path="forbidden" element={<AccessDenied />} />
-          </Route>
+          <Route path="forbidden" element={<AccessDenied />} />
         </Route>
-        <Route path="*" element={<Navigate to="/system-admin" replace />} />
-      </Routes>
-    </Refine>
+      </Route>
+      <Route path="*" element={<Navigate to="/system-admin" replace />} />
+    </Routes>
   );
 }

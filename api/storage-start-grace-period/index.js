@@ -18,7 +18,7 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
-import { AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 
 export default async function (context, req) {
   context.log('storage-start-grace-period: function started');
@@ -163,16 +163,16 @@ export default async function (context, req) {
 
   // Log audit event
   try {
-    await supabase.rpc('log_audit_event', {
-      p_org_id: orgId,
-      p_user_id: userId,
-      p_user_email: authResult.data.user.email,
-      p_user_role: role,
-      p_action_type: AUDIT_ACTIONS.STORAGE_GRACE_STARTED,
-      p_action_category: AUDIT_CATEGORIES.STORAGE,
-      p_resource_type: 'storage_profile',
-      p_resource_id: orgId,
-      p_details: {
+    await logAuditEvent(supabase, {
+      orgId,
+      userId,
+      userEmail: authResult.data.user.email,
+      userRole: role,
+      actionType: AUDIT_ACTIONS.STORAGE_GRACE_STARTED,
+      actionCategory: AUDIT_CATEGORIES.STORAGE,
+      resourceType: 'storage_profile',
+      resourceId: orgId,
+      details: {
         grace_period_days: gracePeriodDays,
         grace_ends_at: graceEndsAt.toISOString(),
         storage_mode: orgSettings.storage_profile.mode,
