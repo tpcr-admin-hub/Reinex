@@ -26,7 +26,7 @@ The console is layered on top of the completed single-DB multi-tenant refactor a
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| Framework | [Refine](https://refine.dev/) + React Router v6 | Already in the codebase; provides authProvider, resource routing, and data hooks |
+| Framework | React Router v6, with `AdminGate` calling the auth provider | The console uses no framework hooks (Refine was removed on 2026-12-25) |
 | Auth guard | AAL2 (MFA/TOTP) + `profiles.is_system_admin = true` | Two independent checks — token strength + explicit DB flag. Flag only settable via direct DB access, not via any API. |
 | API auth | Bearer token from Supabase session, validated server-side via `supabase.auth.getUser()` | Service-role client validates and then checks profile flag |
 | Audit logging | Every system-admin action writes to `audit_log` table | Failures are non-fatal (swallowed) so they never break the primary action |
@@ -44,11 +44,11 @@ The console is layered on top of the completed single-DB multi-tenant refactor a
 
 | File | Purpose |
 |---|---|
-| `src/admin/AdminApp.jsx` | Top-level React app. Mounts Refine, defines all routes under `AdminGate`, maps `LIVE_ELEMENTS` to path segments, renders `ComingSoon` for unbuilt paths |
+| `src/admin/AdminApp.jsx` | Top-level React app. Defines all routes under `AdminGate`, maps `LIVE_ELEMENTS` to path segments, renders `ComingSoon` for unbuilt paths |
 | `src/admin/ui/AdminShell.jsx` | Collapsible sidebar shell (full-screen layout). Renders `ImpersonationBanner` when session is active |
 | `src/admin/ui/DashboardView.jsx` | Landing dashboard — metric tiles linking out to every live module |
 | `src/admin/ui/navConfig.js` | Single source of truth for navigation: groups, labels, icons, routes, `live`/`coming-soon` status, descriptions |
-| `src/admin/authProvider.js` | Refine auth provider — calls `ensureSystemAdmin` path, redirects to `/login` on failure |
+| `src/admin/authProvider.js` | Auth provider — calls `ensureSystemAdmin` path, redirects to `/login` on failure |
 
 ### Frontend — Reusable UI Components
 
