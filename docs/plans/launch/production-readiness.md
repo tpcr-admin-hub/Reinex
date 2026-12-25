@@ -2,8 +2,8 @@
 
 ## Resume here
 - **Stage:** 2, going live. The code is on `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`), local only.
-- **Next:** build the approved privacy rules ("Approved, to build"), and show the week view mockup for approval. For going live: the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then the branch is pushed as a draft pull request into the stage 7 branch.
-- **Blocked on:** the owner's approval of the week view mockup; imported lessons (#61) wait for the owner on 2026-12-27/28.
+- **Next:** the owner reviews the decisions in [`autonomous-work-log.md`](autonomous-work-log.md). For going live: the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then the branch is pushed as a draft pull request into the stage 7 branch.
+- **Blocked on:** imported lessons (#61) wait for the owner on 2026-12-27/28.
 
 ## Goal
 The first farm works in Reinex every day: up to 500 students and 30 employees, with the calendar, attendance, students, billing, HMO, payroll and session reports. Order of importance: security, reliability, synchronisation, ease of use, looks.
@@ -36,16 +36,18 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 
 ## Decisions taken with the owner (2026-12-25)
 - Roles: [`../../product/roles-and-permissions.md`](../../product/roles-and-permissions.md).
-- Week view with four or more instructors: a minimum column width with sideways scroll, after a mockup is approved.
+- Week view with four or more instructors: the design stays, and sideways scrolling has to be reliable.
 - Privacy: option B (active, sealed archive, deletion at the end of the period) with the periods of the table in [`../../product/privacy-retention-options.md`](../../product/privacy-retention-options.md); when a farm leaves, option D.
 - Imported lessons (#61): postponed to 2026-12-27/28.
 
-## Approved, to build
-- [ ] A retention schedule that seals and later deletes by the approved periods, and respects a legal hold.
-- [ ] Sealing covers forms, documents, change history and the email log, and can be recovered.
+## Approved by the owner
+- [x] Clients are deleted automatically when the approved period ends, except under a legal hold. Sealing an inactive client stays a system admin's action.
+- [x] Sealing covers forms, documents, change history and the email log, and can be recovered.
 - [x] A farm that leaves: an export is delivered before deletion, and the farm signs that keeping the data is now its responsibility and releases Reinex from liability for a leak. The backup is kept 45 days.
 - [x] A request to recover sealed details, by the farm's owner, with a request document.
-- [ ] The week view, after the mockup is approved.
+- [x] The calendar scrolls sideways reliably, with no change of design (it replaces the week view mockup).
+- [x] Every main screen fits a phone.
+- [x] A birth date is required for a new student and can be entered for every client.
 
 ## Decisions taken without the owner, to confirm
 - The price typed for a one-time customer's lesson is stored on that lesson and moves with it.
