@@ -30,9 +30,9 @@ Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assig
 - Billable participant statuses are resolved from finance policy and resolved statuses; a non-billable status is not counted. A lesson that has ended and was not marked counts as attended and is flagged `unmarked`.
 - The service price is the version in force on the lesson's date (`service_price_history`); if there is none, the result is blocked: `missing_service_default_customer_charge_amount`.
 - If participant has no `client_profile_id`, the result is blocked: `missing_client_profile_id`.
-- One-time customer path (`!student_id`) charges the client the service price (or the client's personal price in force).
+- One-time customer path (`!student_id`) charges the client the price agreed for the lesson when one was typed, else the client's personal price in force, else the service price. The agreed price belongs to that lesson only.
 - A student without matching active coverage is charged the service price (or the personal price).
-- Student coverage is resolved by `assignHmoCoverage` over every lesson of the authorization's student and service inside its dates.
+- Student coverage is resolved by `assignHmoCoverage` over every lesson of the authorization's student and service inside its dates. An authorization that was completed or expired still covers the lessons inside its dates; a cancelled one covers none; a new booking needs an active one.
 - `covered`:
 	- live covered pricing comes from the explicit authorization snapshot:
 		- `covered_customer_charge_amount`
@@ -42,7 +42,7 @@ Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assig
 	- `student_private_rate` (default): if coverage is still active, charge the student the service list price and do not create an HMO receivable or consume HMO entitlement
 	- `copay_only`: the student pays only the authorization's copay; nothing is claimed from the fund and no authorization slot is used (replaced `hmo_coverage` in stage 7, migration 0011)
 - `post_coverage`:
-	- applies only when a matching active in-range authorization has no remaining entitlement
+	- applies only when the authorization that covers the lesson's date has no remaining entitlement
 	- `post_coverage_policy = service_default` charges the service list price on `student`
 	- `post_coverage_policy = explicit_customer_charge` charges `post_coverage_customer_charge_amount` on `student`
 	- `post_coverage_policy = manual_block` blocks billing with `authorization_exhausted_manual_block`
@@ -55,7 +55,7 @@ Source: `api/_shared/billing-calculation.js` (`resolveParticipantCharge`, `assig
 ### 2) Ledger rules (current behavior)
 Source: `api/_shared/BillingLedgerService.js`
 
-- The ledger is append-only and holds money that moved: `manual_payment` and `manual_adjustment` (credit or debit) on a client, `hmo_invoice_payment` on a fund (with `metadata.service_month`), and `reversal` rows. A payment may carry an idempotency key; the same key saves one row.
+- The ledger is append-only and holds money that moved: `manual_payment` and `manual_adjustment` (credit or debit) on a client, `hmo_invoice_payment` on a fund (with `metadata.service_month`), and `reversal` rows. A payment may carry an idempotency key; the same key saves one row. A row is reversed once.
 - Nothing writes a `lesson_charge` row; the rows written before stage 7 were deleted by migration 0020. Only a money event can be reversed.
 - A wallet is the client's money events against the client's live charges (`computeClientWallets`).
 
@@ -85,6 +85,8 @@ Source: `api/calendar-attendance/index.js`
 Source: `api/hmo-authorizations/index.js`
 
 - Creating, updating or cancelling an authorization writes only the authorization: the charges of its lessons follow live.
+- An authorization with lessons submitted to the fund cannot be cancelled: it is completed, or the submissions are voided first. Completing or expiring an authorization needs an end date that is not after today, so later lessons do not go on at the copay.
+- A student has one active authorization per service on every date; the database refuses an overlapping one.
 - An authorization's lesson counts (consumed, reserved, available) come from the live charges (`summarizeAuthorizationUsage`): a covered lesson is consumed; a scheduled lesson that has not ended, inside the dates of exactly one matching active authorization, is reserved in date order up to the remaining slots.
 
 ### 5) Frontend preview consumption rules (current behavior)
@@ -112,7 +114,7 @@ Source: `api/_shared/hmo-pipeline.js`, `api/billing` (`view=hmo_month`, `mark_hm
 
 ## Explicit Non-Goals
 - No full generic `tracks/authorizations` migration outside the HMO domain.
-- No automatic resolution of overlapping active authorizations.
+- No automatic resolution of overlapping active authorizations: the second one is refused.
 - No fallback copay derivation from service price minus insurer amount.
 
 ## Verification Command Set

@@ -23,7 +23,7 @@ The Smart Nuke tool permanently and completely removes a single `organization_id
 - It does **not** delete platform-control records (`profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events`) that are not owned by the org.
 - It does **not** hard-delete the `organizations` row. The root record is **tombstoned** — all sensitive columns are wiped to NULL/empty defaults and the name is rewritten to `'PURGED: <original name>'`. The UUID is preserved to maintain referential integrity for system-level logs (see Section 3 Phase 14).
 - It does **not** hard-delete `audit_log` rows. Those are retention-governed and retain their `org_id` FK pointing to the tombstone row, providing a permanent archive link.
-- It does **not** run as a single transaction. Volumes may be large. It uses an advisory lock + phased deletion with row counts surfaced per phase.
+- It does **not** run as a single transaction. Volumes may be large. It deletes in phases and batches, with row counts surfaced per table, and goes on over several requests when one is not enough.
 
 ---
 
@@ -275,6 +275,7 @@ The validator runs **before** the purge plan is returned to the caller (inside t
 | C5 | **External artifact check:** `public."Documents"` must exist and have a `path` column of type `text`. If the table or column is missing, the storage handler cannot run. | Block prepare; return `{ check: 'C5_STORAGE_HANDLER_BROKEN' }` |
 | C6 | **Preflight row count:** Count total tenant rows across all manifest tenant tables for the target org. Return counts per table in the plan. | Never block — informational only. Counts included in `prepare` response. |
 | C7 | **Backup guard:** Verify that a completed managed backup of the org exists, was created within the last 30 days, and the referenced encrypted object still exists in managed storage (check `organizations.backup_history` plus `backups/<org_id>/YYYY-MM-DD.enc`). If no recent backup exists, block with `{ check: 'C7_NO_RECENT_BACKUP', last_backup_at: null }`. If history exists but the storage object is missing/unverified, block with `C7_BACKUP_FILE_MISSING` or `C7_BACKUP_STORAGE_UNVERIFIED`. | Block prepare unless `force_skip_backup_check: true` is passed in the request (requires explicit acknowledgement). |
+| C8 | **Legal hold:** No client of the org is under a legal hold (`client_profiles.legal_hold_at`). | Block prepare **and execute**, `force_skip_backup_check` included; return `{ check: 'C8_LEGAL_HOLD', clients_on_hold: n }`, or `C8_LEGAL_HOLD_UNVERIFIED` when the read fails. Release the hold in Organizations → Privacy. **Why:** records needed for a dispute or a legal demand must outlive a purge. |
 
 ### 5.2 SQL catalog queries for each check
 
@@ -424,7 +425,7 @@ WHERE id = $1;
 Admin UI                           /api/org-purge/prepare          /api/org-purge/execute
    │                                        │                               │
    │──── POST /prepare { org_id } ─────────▶│                               │
-   │                                        │── run C1..C7 drift checks ───▶│
+   │                                        │── run C1..C8 drift checks ───▶│
    │                                        │── count rows per table         │
    │                                        │── generate plan_id (UUID)      │
    │                                        │── generate challenge token     │
@@ -437,29 +438,21 @@ Admin UI                           /api/org-purge/prepare          /api/org-purg
    │──── POST /execute { plan_id, challenge, org_name_confirm } ────────────▶│
    │                                                                          │── verify challenge not expired (15 min TTL)
    │                                                                          │── verify org_name_confirm matches org.name
-   │                                                                          │── acquire pg_advisory_lock(org_id_as_bigint)
+   │                                                                          │── claim the plan (delete its active_routing row)
    │                                                                          │── delete the org's managed-storage files; on failure 502, no row deleted
    │                                                                          │── run phases 1–13 sequentially (hard deletes)
    │                                                                          │── phase 14: delete active_routing, invitations, memberships
    │                                                                          │── phase 14.4: tombstone UPDATE on organizations row
    │                                                                          │── write audit_log entry (org_id = tombstone UUID)
-   │                                                                          │── release advisory lock
    │◀──── 200 { deleted_counts, tombstoned_org, storage, duration_ms } ────────│
 ```
 
-### Advisory lock strategy
+### Batches, continuation and concurrency
 
-The advisory lock key is derived from the org UUID:
-
-```js
-// Derive a stable int64 from the org UUID for pg_advisory_lock
-const lockKey = BigInt('0x' + orgId.replace(/-/g, '').slice(0, 16));
-await client.rpc('pg_advisory_lock', { key: lockKey });
-// ... run phases ...
-await client.rpc('pg_advisory_unlock', { key: lockKey });
-```
-
-This prevents two concurrent execute calls for the same org.
+- Rows are deleted 1,000 at a time through `purge_org_rows`. **Why:** one statement over a farm's lessons reaches the statement timeout.
+- A request stops starting batches after 25 seconds. It then puts the plan back (same id and challenge, 15 more minutes, `routing_info.deleted_counts`) and answers `{ "status": "in_progress" }`; the console sends the same request again until `"status": "done"`.
+- The first table that fails stops the run with 500 `ORG_PURGE_INCOMPLETE`. The tombstone is written only when every table is empty, so an org with rows left keeps its name and can be prepared again.
+- Claiming the plan is one `DELETE`: only the request that removed the row runs. Two different plans of one org may overlap; every step is safe to repeat. A database session lock is not used. **Why:** each API call may use another connection.
 
 ---
 
@@ -627,12 +620,18 @@ This prevents two concurrent execute calls for the same org.
 
 No row was deleted (files already removed stay removed). The details (prefix, count, error) are in the support event under `error_id`. The plan is consumed: fix storage, then run prepare again.
 
-#### Response 409 — advisory lock held (concurrent execute)
+#### Response 500 — rows left
+
+```jsonc
+{ "error": "ORG_PURGE_INCOMPLETE", "hint": "...", "deleted_counts": { }, "error_id": "..." }
+```
+
+#### Response 409 — another request is running this plan
 
 ```jsonc
 {
   "error": "ORG_PURGE_IN_PROGRESS",
-  "hint": "Another purge for this org is currently running. Wait and retry."
+  "hint": "Another request is running this plan. Wait and retry."
 }
 ```
 
@@ -653,7 +652,7 @@ The org's files live in managed storage (R2), under two prefixes:
 
 Not deleted:
 - documents in the org's own storage (BYOS, `storage_provider = 'byos'`): they belong to the customer, as in `api/storage-cleanup-expired`; the count is `storage.byos_files_kept`;
-- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7). They stay 30 days after the purge, so a purge made by mistake can be restored, and then the nightly backup run (`api/backup`) deletes them; a purged org (`organizations.purged_at` set) gets no new backups (owner decision 2026-12-17). The rule is `isBackupFileExpired` in [`api/_shared/backup-history.js`](../../api/_shared/backup-history.js).
+- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7). They stay 30 days after the purge, so a purge made by mistake can be restored, and then the nightly backup run (`api/backup`) deletes them; a purged org (`organizations.purged_at` set) gets no new backups (owner decision 2026-12-17). The rule is `selectExpiredPurgedOrgBackups` in [`api/_shared/backup-history.js`](../../api/_shared/backup-history.js).
 
 ---
 
@@ -666,7 +665,7 @@ Not deleted:
 | Service-role only | `createSingleClient(env)` with `SUPABASE_SERVICE_ROLE_KEY`. Never use the anon key. RLS is bypassed. |
 | Challenge TTL | HMAC challenge expires in **15 minutes**. After expiry, the operator must call prepare again. |
 | Org name confirmation | Execute requires the operator to type the exact org name. This is the final human gate before irreversible deletion. |
-| Advisory lock | Prevents two concurrent executes for the same org. Returns 409 if lock cannot be acquired. |
+| Plan claim | One plan never runs twice at the same time: the request that did not remove the plan row gets 409. |
 | Audit log entry | Write a `system_admin.org_purge_executed` event to `audit_log` with `retention_category = 'critical'` and `org_id = <tombstone UUID>` (the org row still exists as a stub — the FK is valid). Include `before_state` with `original_org_name`, total row counts, storage counts, and tombstone column snapshot. |
 | No route named `admin/*` | The Azure Functions host reserves the `admin` route prefix. The route must be `/api/org-purge/*`, not `/api/admin-org-purge/*`. |
 | No `resolveTenantClient()` | Deprecated. Always use `createSingleClient(env)`. |
@@ -738,8 +737,8 @@ The `plan_id` and `row_counts` from prepare are stored **in memory / process-loc
 
 | File | Purpose |
 |------|---------|
-| `api/org-purge/prepare/index.js` | Azure Function `org-purge/prepare`: drift checks C1–C7, row counts, challenge token. |
-| `api/org-purge/execute/index.js` | Azure Function `org-purge/execute`: challenge check, advisory lock, phases, storage, audit. |
+| `api/org-purge/prepare/index.js` | Azure Function `org-purge/prepare`: drift checks C1–C8, row counts, challenge token. |
+| `api/org-purge/execute/index.js` | Azure Function `org-purge/execute`: challenge check, plan claim, phases, storage, audit. |
 | `api/org-purge/purge-manifest.js` | Exports `PURGE_MANIFEST` array (ordered phase/table records) and `PLATFORM_TABLES` set. |
 | `api/org-purge/drift-check.js` | Exports `runDriftChecks(client, orgId, options)` → `{ passed, errors, warnings }`. |
 | `api/org-purge/execute-phases.js` | Exports `executePhases(client, orgId, manifest)` → `{ deletedCounts, errors }`. |
@@ -756,7 +755,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 
 - **A new org-scoped table** in `database/setup-sql.js` goes into `PURGE_MANIFEST` (its phase follows its foreign keys, Section 3) or into `PLATFORM_TABLES` with the reason, in the same change. Bump the manifest version and add a row to Section 14. Otherwise drift check C1 blocks every purge.
 - **After any manifest or schema change,** run `node --test api/org-purge/purge-manifest.test.js`. It is in no npm script, so nothing runs it for you.
-- **The drift checks (Section 5) run on every `prepare`.** Only C7 can be bypassed, and only through the explicit `force_skip_backup_check` request field; do not add other bypasses. The C7 backup guard reads `organizations.backup_history` through `api/_shared/backup-history.js` and checks the encrypted object in managed storage.
+- **The drift checks (Section 5) run on every `prepare` and again on every `execute`** (there without the backup guard), so a legal hold placed after `prepare`, or between two batches, stops the next request. Only C7 can be bypassed, and only through the explicit `force_skip_backup_check` request field; do not add other bypasses. The C7 backup guard reads `organizations.backup_history` through `api/_shared/backup-history.js` and checks the encrypted object in managed storage.
 - **`ORG_PURGE_CHALLENGE_SECRET`** must be set (Section 11); it is in `api/local.settings.example.json`.
 - **Routes stay under `org-purge/*`** (never `admin*`, Section 9).
 

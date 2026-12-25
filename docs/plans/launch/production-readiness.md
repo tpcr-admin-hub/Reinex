@@ -2,7 +2,7 @@
 
 ## Resume here
 - **Stage:** 1, fixes by area, on the branch `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`).
-- **Next:** finish the open packages below, then run the full validation.
+- **Next:** the open reviews below, then the full validation.
 - **Blocked on:** the owner's decisions listed under "Open questions".
 
 ## Goal
@@ -11,16 +11,19 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 ## Packages
 - [x] Server PDF export and unused packages removed; storage connection test and grace period audit fixed (`b3e840c`).
 - [x] Shared guards for overlapping requests and unsaved typing (`ed355e4`).
-- [ ] Backup and restore, proven by a full round trip.
-- [ ] Calendar generation and weekly templates.
-- [ ] Creating lessons and marking attendance, with the instructor question on a waiver (#60).
-- [ ] Billing, HMO and payroll, with a one-year load measurement.
-- [ ] Students and clients in one transaction (#63), lists at full size, return from a suspension.
-- [ ] Privacy: sealing that can be recovered, legal hold, retention options.
-- [ ] App shell: crash screens, smaller first load, sessions, keyboard and phone use.
-- [ ] Calendar screens. Student and session report screens. Finance, staff and form screens.
-- [ ] Operations: migration runner, tests before a deploy, readiness check, runbooks.
-- [ ] Security review follow-up.
+- [x] Backup and restore, proven by a full round trip.
+- [x] Calendar generation and weekly templates.
+- [x] Creating lessons and marking attendance, with the instructor question on a waiver (#60).
+- [x] Billing, HMO and payroll, with a one-year load measurement.
+- [x] Students and clients in one transaction (#63), lists at full size, return from a suspension.
+- [x] Privacy: sealing that can be recovered, legal hold, retention options.
+- [x] App shell: crash screens, smaller first load, sessions, keyboard and phone use.
+- [x] Calendar screens. Student and session report screens. Finance, staff and form screens.
+- [x] Operations: migration runner, tests before a deploy, readiness check, runbooks.
+- [x] Security review by a reviewer who wrote none of the code, and its follow-up.
+- [ ] Correctness review of money and calendar, and its follow-up: the price typed for one lesson belongs to that lesson (migration 0034).
+- [ ] Audit log holds no personal values, in every writer.
+- [ ] Design review of the main screens at desktop and phone width.
 - [ ] Final check: unit, integration, tester scenarios, a phone-width pass, a clean upgrade from an old schema.
 
 ## Decisions taken with the owner (2026-12-24)
@@ -30,9 +33,21 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - Imported lessons (#61): options first, in [`../../research/imported-lessons-cutover.md`](../../research/imported-lessons-cutover.md). Nothing is built before the choice.
 - Export to PDF will be done in the browser (#94); the server path is removed.
 
+## Decisions taken without the owner, to confirm
+- The price typed for a one-time customer's lesson is stored on that lesson and moves with it.
+- A signed-out or disabled account: five wrong form codes pause for 15 minutes, twenty lock the link; disabling an employee closes the account, except for an admin or owner.
+- Office may delete student documents. Only admin, owner and office set the price of a lesson.
+- A restore over existing data asks twice and keeps a copy first.
+- A template has one lesson a week; a completed or expired authorization has an end date that is not in the future.
+- A support session is logged under the user it opened, and its own row says who opened it.
+
 ## Open questions
+- May an instructor waive a charge and answer the presence question for their own lesson (today: yes)?
+- May an instructor add any student of the farm to their own lesson (today: yes)?
+- Should office see every employee, or only their own card (today: own card)?
 - Imported lessons and the switch date: see the research document above.
-- Retention periods and answers to deletion requests: see the privacy options document once it is added.
+- Retention periods and answers to deletion requests: see [`../../product/privacy-retention-options.md`](../../product/privacy-retention-options.md).
 
 ## Progress log
 - 2026-12-25: branch opened; five read-only reviews done (screens, usability, money and reliability, operations, privacy law); implementation split into packages with separate files.
+- 2026-12-25 morning: the packages are done and every tester scenario that runs locally passed; the final reviews and the full validation follow.

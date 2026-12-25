@@ -61,12 +61,11 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 
 ```
 Top Bar
-├── Org switcher (dropdown — switches active org)
-├── Notification bell
-├── User avatar menu
-│   ├── [החשבון שלי] → /account
-│   └── [יציאה] → logout → /login
-└── [?] Help / guided tour trigger
+├── [לוגו הארגון] → /select-org
+├── Accessibility button
+├── [הגדרות אישיות] → /account
+├── [עדכונים] → what is new
+└── [התנתקות] → signs out of this device → /login
 ```
 
 ---
@@ -75,17 +74,20 @@ Top Bar
 
 ```
 Sidebar
-├── לוח שנה (Calendar) → /calendar
+├── יומן (Calendar) → /calendar
 ├── תלמידים (Students) → /students-list
-├── רשימת המתנה (Waiting List) → /waiting-list
-├── לקוחות חד פעמיים (One-Time Customers) → /one-time-customers
-├── עובדים (Employees) → /employees
-├── שירותים (Services) → /services
-├── כספים (Financials) → /financials
-├── טפסים (Forms) → /forms
-├── הגדרות (Settings) → /Settings
-└── [admin/owner only] System Admin → /system-admin
+├── [office, admin] לקוחות חד-פעמיים (One-Time Customers) → /one-time-customers
+├── [office, admin] רשימת המתנה (Waiting List) → /waiting-list
+├── עובדים (Employees; an instructor sees their own card) → /employees
+├── [admin] שירותים (Services) → /services
+├── [office, admin] כספים (Financials) → /financials
+├── [admin] טפסים (Forms) → /forms
+├── [session reports on] דיווחים ממתינים (Pending reports) → /pending-reports
+├── [admin, desktop only] ייבוא נתונים (Import) → /import-workspaces
+└── הגדרות (Settings) → /Settings
 ```
+
+On a phone the same items are at the bottom: "יומן", "תלמידים", and "תפריט" for the rest. "admin" includes the owner. A link asks "לצאת בלי לשמור?" when a form on the page has unsaved typing. The system-admin console is opened by its address, `/system-admin`.
 
 ---
 
@@ -130,9 +132,11 @@ Template Manager `/calendar/templates`
 │   ├── Service, time, capacity, instructor
 │   ├── Participants list (multi-student): a suspended student muted with the return date;
 │   │   inactive students hidden behind "הצג N תלמידים לא פעילים"
+│   ├── A change that touches lessons already generated (end, move, a student leaves or joins, also
+│   │   from the waiting list) asks: keep the lessons, or change them too
 │   └── Waiting list candidates toggle (capacity / clear-space)
-├── [+ הוסף תבנית] → Add Template Dialog
-├── [הסתר/הצג ממתינים] toggle (visible when candidates exist)
+├── [+ תבנית חדשה] → Add Template Dialog
+├── [הסתרת/הצגת ממתינים] toggle (visible when candidates exist)
 ├── Display options panel (show/hide columns, density)
 └── Drag palette (drag service chip onto grid to create template)
 ```
@@ -150,25 +154,26 @@ Students List
 ├── [+ הוסף תלמיד] → Add Student Dialog
 │   └── Name, contact, guardians, service assignment
 ├── [תחזוקת נתונים] (Data Maintenance menu) [admin only]
-│   └── Bulk data operations (merge duplicates, fix data issues)
+│   └── Export students to CSV, import updates or new students from CSV
 └── Student row (click) → Student Detail Page `/students/:id`
 
 Student Detail `/students/:id/:tab?`
 ├── Header status badge: פעיל / פעיל · השהיה מ-… / מושהה, חוזר ב-… / לא פעיל
 ├── ⋮ → השהיה → Suspend Dialog: from date (today by default), optional return date; scheduled
 │   lessons in the range that were not documented are removed; the student stays in templates
-├── ⋮ → ביטול השהיה: active from today (also cancels a suspension scheduled ahead)
+├── ⋮ → ביטול השהיה: active from today (also cancels a suspension scheduled ahead); a dialog then
+│   lists lessons that overlap, are full or are missing, with links to the calendar
 ├── Tab: סקירה (Overview)
 │   ├── Personal info, contact, guardians
 │   └── Quick-edit fields
 ├── Tab: לוח שנה (Schedule)
 │   └── Student's lesson schedule (calendar view)
-├── Tab: היסטוריה (History)
-│   └── Past lesson attendance log
+├── Tab: היסטוריה (History) [admin, owner]
+│   └── Log of changes to the student's details
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
-├── Tab: כספים (Financial)
-│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית" (admins), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
+├── Tab: כספים (Financial) [admin, owner, office]
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית" (admins), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```
@@ -190,7 +195,7 @@ Waiting List  (3-column workspace)
 │   └── All open waiting-list entries (sorted by wait time)
 ├── [+ רשומה חדשה] → New Entry Dialog
 │   └── Select student, service, preferences
-└── [שלח טופס] → Send intake form to prospective student
+└── [שליחת טופס] → Send intake form to prospective student
 ```
 
 ---
@@ -199,7 +204,7 @@ Waiting List  (3-column workspace)
 
 ```
 One-Time Customers
-├── "צור לקוח" → the new-client dialog (the same dialog opens from the calendar's add-lesson dialog and edits a customer): first name, last name, and a phone or an email (one of them is required, also by the API)
+├── "הוספת לקוח/ה" → the new-client dialog (the same dialog opens from the calendar's add-lesson dialog and edits a customer): first name, last name, and a phone or an email (one of them is required, also by the API)
 ├── Card grid (one card per customer)
 └── Customer card (click) → Customer Detail `/one-time-customers/:id`
     ├── Tab: סקירה (Overview)
@@ -282,7 +287,7 @@ Financials (no page title: the tabs, and beside them the page's month [הקוד�
 ```
 Forms
 ├── Forms table (name, status, submissions count)
-├── [+ צור טופס] → Create Form
+├── [+ יצירת טופס חדש] → Create Form
 │   └── Form builder → save → published URL
 ├── [בלוקים משותפים] → Shared Blocks `/forms/shared-blocks`
 │   └── Reusable question blocks shared across forms
@@ -298,7 +303,6 @@ Forms
 
 ```
 Settings  (card-based hub)
-├── [מידע Debug] — debug info panel
 ├── [סיור מודרך] — restart guided tour
 └── Setting modules (11 cards):
     ├── פרופיל הארגון (Org Profile)

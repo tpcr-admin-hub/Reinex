@@ -52,11 +52,24 @@ If you only add to `LIVE_ELEMENTS` but forget the `<Route>`, navigation will hit
 
 ## Org features — Organizations → Features
 
-The organization drawer has two tabs: **Overview** (details, members, activity, import cleanup) and **Features**, where the system admin turns an org's features on and off and sets their values (`organizations.permissions`).
+The organization drawer has three tabs: **Overview** (details, members, activity, import cleanup), **Privacy** (next section) and **Features**, where the system admin turns an org's features on and off and sets their values (`organizations.permissions`).
 
 - **The catalog.** [`../../api/_shared/org-features.js`](../../api/_shared/org-features.js) `ORG_FEATURES` lists every `permission_registry` key with its label, a one-line explanation of what it does in the code today, its kind (`boolean`, `number`, `storage_access`) and its status: `available`, `not_available` (setting it has no effect yet; the tab tags it "Not available yet") or `global` (the code reads only the registry default; the tab shows it read-only as "Same for all orgs"). **Why:** the admin must know what a switch really does before turning it on for a customer.
 - **Adding or changing a feature.** A new registry key needs its seed row in `database/setup-sql.js` (and a migration for existing databases) and a catalog entry. When a feature is built or removed, change its status and explanation in the same change. `api/_shared/org-features.test.js` fails when a key and the catalog differ, when an `available` key is read by no code, or when an explanation is longer than one line.
 - **Writing.** `system-admin-org-features` (GET `?org_id`, POST `{ org_id, key, value }`) accepts only catalog keys and values of their kind. Every console write of an org permission goes through `setOrgPermission`, the Backups gate included: it updates only while `updated_at` is unchanged and retries on the new row, so two changes never overwrite each other, and it writes one `audit_log` row (`permission.enabled`, `permission.disabled` or `permission.updated`, with the previous value). **Why:** the audit row is the record of who turned on what for a customer.
+
+## Sealing, recovery and legal hold — Organizations → Privacy
+
+A client's sensitive details can be sealed: encrypted into `pii_encrypted_data`, with the readable columns emptied. The name, lessons and money stay. It is a restricted archive, not a deletion. **Why:** the details must stay recoverable under a legal demand (owner direction, 2026-12-25); the open choices are in [`../product/privacy-retention-options.md`](../product/privacy-retention-options.md).
+
+- **One module.** [`../../api/_shared/pii-sealing.js`](../../api/_shared/pii-sealing.js) holds the sealed columns, the format and the reading. A new sensitive column of `students`, `client_profiles` or `guardians` goes into `SEALED_FIELDS` and into the function `seal_client_pii`, together.
+- **All or nothing.** `seal_client_pii` writes every row of the client in one transaction, compares each with what was read (`seal_conflict`) and refuses a client on hold. A client with readable details left can be sealed again.
+- **Who is refused:** an active client, a client with an open balance, a client on hold, and everyone when `STUDENT_PII_ENCRYPTION_KEY` is missing or malformed. A guardian of another client that is not sealed stays readable.
+- **Keys.** The stored value names its key. A replaced key moves to `STUDENT_PII_ENCRYPTION_KEY_OLD` and is never removed ([lost or replaced key](../runbooks/lost-key.md)).
+- **Recovery** (`system-admin-client-privacy`, action `recover`) needs a written legal basis and returns the original values, and changes no row. A missing key answers `pii_key_missing`, a value that does not open `pii_data_unreadable`; never a partial answer.
+- **Legal hold** (`client_profiles.legal_hold_at`; actions `place_hold`, `release_hold`) blocks sealing the client and purging the whole org ([`org-purge.md`](org-purge.md), check C8).
+- **Audit first.** A hold or a recovery whose audit row cannot be written does not happen. The reason names a case, never a person: an identity number, a phone or an email in it is refused. **Why:** the row is kept for 7 years and cannot be edited.
+- **A restore** brings back the rows as they were on the day of the backup, holds and sealing included: check both after restoring an org.
 
 ## `admin_data` Table — Generic Module Storage
 
@@ -64,8 +77,6 @@ Modules that need shared persistent state (Incidents, Knowledge Base, Future Ide
 
 - `module` + `record_id` = unique key
 - `data` JSONB stores the full record
-- **No GRANT to app_user** — service_role only. Hard permission-denied boundary.
-- Listed in `TABLES_WITHOUT_APP_USER_GRANT` in `scripts/validate-setup-sql.js`
 
 ### `useAdminStore(module, options?)`
 
@@ -82,19 +93,22 @@ const { items, loading, error, upsert, remove } = useAdminStore('incidents');
 
 Every outbound Brevo email is logged via `sendAndLogBrevoEmail` in `api/_shared/email-log.js`. It is a drop-in replacement for `sendBrevoEmail` that wraps the call and appends to `email_log`.
 
-- **No GRANT to app_user** — service_role only
-- Listed in `TABLES_WITHOUT_APP_USER_GRANT`
 - Call sites: `_shared/invitation-email.js`, `_shared/password-reset-email.js`, `api/form-submissions/index.js`, `api/waiting-list-intake/index.js`
 
 ## `error_events` Table
 
 Operational support/debug events are stored in `error_events` via `respondTrackedError` / `trackErrorEvent` in `api/_shared/error-events.js`.
 
-- **No GRANT to app_user** — service_role only
-- Listed in `TABLES_WITHOUT_APP_USER_GRANT`
 - Retained for 90 days through `expires_at`; cleanup runs opportunistically from the helper.
 - System admins inspect raw internal error detail in `/system-admin/error-events`.
 - Frontend users receive only stable public codes plus `error_id`; raw DB/provider/stack detail must never be returned in normal API responses.
+
+## Support sessions (impersonation)
+
+- `api/system-admin-impersonation-start` records the session and signs in as the target user on the server; `bind_impersonation_session` ties that sign-in (`impersonation_sessions.auth_session_id`) to the record and stops its renewal at `expires_at`.
+- End a session only through `end_impersonation_session` (exit, revoke) or `expire_impersonation_sessions` (the start and list endpoints call it, and `ensureMembership` at most once a minute per process). **Why:** they delete the sign-in with it, so the target's token is refused on the next request. Changing `status` alone leaves the token working.
+- The browser restores the admin's session first and then calls the exit endpoint; if the admin's session cannot be restored, the tab is signed out.
+- What the admin does in the session is logged under the target user; the session row says who, when and why.
 
 ## Org Purge
 
@@ -113,11 +127,6 @@ The destructive org purge flow lives under `/system-admin/org-purge` and uses `a
 - **Public endpoint:** `api/announcement/index.js` — no auth, reads `admin_data` via service_role, returns `{ active, text }`. Fails silently (returns `{ active: false }`) on any error.
 - **Product side:** `src/components/AnnouncementBanner.jsx` — renders a compact amber chip. Mounted in the **center of the AppShell header** (flex-1 area between org name chip and accessibility button). Renders nothing when `active` is false — no layout shift.
 
-## `validate-setup-sql.js` — Exclusion Sets
+## Adding a platform table
 
-When adding a new service-role-only table, register it in both sets:
-```js
-const TABLES_WITH_CUSTOM_RLS = new Set([..., 'your_table'])
-const TABLES_WITHOUT_APP_USER_GRANT = new Set([..., 'your_table'])
-```
-Otherwise `npm run lint:sql` will fail with SQL005 (missing GRANT) and SQL006 (missing RLS policy loop entry).
+A table that belongs to the platform and not to one org is listed in `PLATFORM_TABLES` in `scripts/validate-setup-sql.js`; every other table must have `org_id` (SQL010). Access is the same as for every table: the API's service role only ([`00`](00-core-rules.md) "Schema").

@@ -40,6 +40,7 @@ A multi-tenant management system for therapeutic riding farms and clinics: sched
 | Settings, documents, storage, backup, audit | [`90-settings-documents-storage.md`](docs/project-rules/90-settings-documents-storage.md) | `api/_shared/backup-history.test.js` |
 | System-admin console, `admin_data`, `email_log`, banner | [`95-system-admin-console.md`](docs/project-rules/95-system-admin-console.md) | `api/_shared/email-log.test.js` |
 | Adding, moving or deleting a test or scenario | [`tests-catalog.md`](docs/project-rules/tests-catalog.md) | `tests/tests-catalog.test.js` |
+| Migrations, deploys, workflows, an outage | [`database/migrations/README.md`](database/migrations/README.md), [`docs/runbooks/`](docs/runbooks/README.md) | `scripts/migrate.test.js`, `tests/workflows.test.js` |
 | Committing work | [`commits.md`](docs/project-rules/commits.md) | — |
 | Continuing a plan | the plan's "Resume here" block; overall status in [`docs/plans/index.csv`](docs/plans/index.csv) | `npm run lint:plans` |
 
@@ -52,7 +53,9 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 |---|---|
 | `database/setup-sql.js` | `npm run lint:sql` |
 | `database/setup-sql.js` plus a migration | `npm run lint:sql && npm run lint:upsert-conflicts` |
+| `database/migrations/**` or `database/setup-sql.js` | `npm run test:migrations` (needs the local Supabase database) |
 | `api/**/*.js`, any `.upsert({ onConflict })` added or changed | `npm run lint:upsert-conflicts` (contract: [`00`](docs/project-rules/00-core-rules.md) "Upsert contract") |
+| `api/**/*.js` or `database/setup-sql.js`, a query or a column added, changed or removed | `npm run lint:query-columns` (every table and column a query names exists in the snapshot) |
 | `scripts/validate-upsert-conflicts.js` | `npm run lint:upsert-conflicts` |
 | `scripts/validate-setup-sql.js` | `npm run lint:sql` |
 | `api/**/*.js`, general | `npm run lint:api` and `npm run lint:error-tracking:strict` |
@@ -60,5 +63,5 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 | Finance, billing or payroll logic | `npm run test:finance-calendar`, plus the tests of the changed module |
 | Any `api/`, `src/`, `scripts/` or `database/` change | `npm run test:unit`; with a local Supabase stack, `npm run test:integration` when database behaviour changed (the "Tests" workflow runs both on every pull request) |
 | A plan or `docs/plans/index.csv` | `npm run lint:plans` |
-| `AGENTS.md`, `docs/project-rules/**`, `docs/product/**` or `docs/research/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
+| `AGENTS.md`, `docs/project-rules/**`, `docs/product/**`, `docs/research/**` or `docs/runbooks/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
 | Before a deploy, or a full check | `npm run build` (its steps are the `build` script in `package.json`; it runs no tests and not `lint:upsert-conflicts`) |
