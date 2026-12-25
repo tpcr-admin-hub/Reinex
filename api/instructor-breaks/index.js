@@ -4,6 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   UUID_PATTERN,
   ensureMembership,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -11,6 +12,8 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 
@@ -73,7 +76,17 @@ export default async function instructorBreaksHandler(context, req) {
       .lt('datetime_start', `${endDate}T23:59:59.999Z`)
       .order('datetime_start', { ascending: true });
 
-    if (instructorId && UUID_PATTERN.test(instructorId)) {
+    if (!isAdminOrOffice(membership)) {
+      // An instructor reads only their own breaks, whatever was asked for.
+      const { instructorId: ownId, error: ownIdError } = await resolveActorInstructorId(client, orgId, user.id);
+      if (ownIdError) {
+        return respondTrackedError(context, req, client, {
+          status: 500, message: 'failed_to_list_instructor_breaks', orgId, userId: user.id, error: ownIdError,
+        });
+      }
+      if (!ownId) return respond(context, 200, []);
+      query = query.eq('instructor_employee_id', ownId);
+    } else if (instructorId && UUID_PATTERN.test(instructorId)) {
       query = query.eq('instructor_employee_id', instructorId);
     }
 
@@ -115,6 +128,16 @@ export default async function instructorBreaksHandler(context, req) {
     }
     if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
+    }
+
+    try {
+      if (!await rowExistsInOrg(client, 'Employees', orgId, instructorEmployeeId)) {
+        return respond(context, 404, { message: 'instructor_not_found' });
+      }
+    } catch (lookupError) {
+      return respondTrackedError(context, req, client, {
+        status: 500, message: 'failed_to_create_instructor_break', orgId, userId: user.id, error: lookupError,
+      });
     }
 
     const { data, error } = await withOrgScope(client, 'instructor_breaks', orgId)

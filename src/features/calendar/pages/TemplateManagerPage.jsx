@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout';
 import { Button } from '@/components/ui/button';
 import { Plus, ArrowRight, Coffee, Loader2, SlidersHorizontal, Sparkles, UsersRound } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import ErrorSupportCode from '@/components/ui/ErrorSupportCode.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
@@ -23,13 +23,19 @@ import TemplateMissingFormsDialog from '../components/TemplateManager/TemplateMi
 import { AddBreakTemplateDialog } from '../components/TemplateManager/AddBreakTemplateDialog';
 import { EditBreakTemplateDialog } from '../components/TemplateManager/EditBreakTemplateDialog';
 import CalendarServicePalette from '../components/CalendarServicePalette.jsx';
-import { useTemplates, useTemplateMutations } from '../hooks/useTemplates';
+import { FutureLessonsChoice } from '../components/TemplateManager/FutureLessonsChoice.jsx';
+import { readFutureLessonsChoice, useTemplates, useTemplateMutations } from '../hooks/useTemplates';
+import { describeNotJoinedLessons } from '../utils/futureLessons.js';
 import { useInstructorBreakTemplates } from '../hooks/useInstructorBreakTemplates';
 import { useCalendarInstructors } from '../hooks/useCalendar';
 import EditServiceCapabilitiesDialog from '@/components/settings/employee-management/EditServiceCapabilitiesDialog.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { toast } from '@/lib/toast.jsx';
+import { hasUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 
 const EMPTY_WAITING_MATCHES = {
@@ -105,7 +111,14 @@ function preferenceLabel(value) {
   }
 }
 
+/** Templates belong to the office; an instructor who follows a link lands on the calendar. */
 export default function TemplateManagerPage() {
+  const { activeOrg } = useOrg();
+  if (activeOrg && !isAdminOrOffice(activeOrg.membership?.role)) return <Navigate to="/calendar" replace />;
+  return <TemplateManager />;
+}
+
+function TemplateManager() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { activeOrgId } = useOrg();
@@ -124,7 +137,8 @@ export default function TemplateManagerPage() {
     clear_space: EMPTY_WAITING_MATCHES,
   });
   const [waitingMatchesLoading, setWaitingMatchesLoading] = useState(false);
-  const [waitingMatchesError, setWaitingMatchesError] = useState('');
+  const [waitingMatchesError, setWaitingMatchesError] = useState(null);
+  const [waitingMatchesAttempt, setWaitingMatchesAttempt] = useState(0);
   const [selectedMatchContext, setSelectedMatchContext] = useState(null);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [addDefaults, setAddDefaults] = useState({
@@ -157,17 +171,21 @@ export default function TemplateManagerPage() {
   const consumedSeedRef = useRef('');
   const consumedTemplateEditSeedRef = useRef('');
 
-  const { templates, isLoading: templatesLoading, error: templatesError, refetch: refetchTemplates } = useTemplates({ showInactive });
-  const { breakTemplates, refetch: refetchBreakTemplates } = useInstructorBreakTemplates({ showInactive });
-  const { instructors, isLoading: instructorsLoading, error: instructorsError } = useCalendarInstructors();
+  const { templates, isLoading: templatesLoading, error: templatesError, loadError: templatesLoadError, refetch: refetchTemplates } = useTemplates({ showInactive });
+  const { breakTemplates, error: breakTemplatesError, loadError: breakTemplatesLoadError, isLoading: breakTemplatesLoading, refetch: refetchBreakTemplates } = useInstructorBreakTemplates({ showInactive });
+  const { instructors, isLoading: instructorsLoading, error: instructorsError, loadError: instructorsLoadError, refetch: refetchInstructors } = useCalendarInstructors();
   const { matchWaitingEntryToTemplate, isSubmitting: isAssigning } = useTemplateMutations();
   const [capacityAssignError, setCapacityAssignError] = useState('');
+  // { affected, kept, applyLabel, candidate } while the server waits for the choice.
+  const [capacityAssignChoice, setCapacityAssignChoice] = useState(null);
   const [missingFormsMap, setMissingFormsMap] = useState({});
+  const [missingFormsError, setMissingFormsError] = useState(null);
   const [missingFormsRefetch, setMissingFormsRefetch] = useState(0);
   const [missingFormsDialogTemplate, setMissingFormsDialogTemplate] = useState(null);
   const [missingFormsDialogEntries, setMissingFormsDialogEntries] = useState([]);
 
-  const isLoading = templatesLoading || instructorsLoading;
+  // A reload after a change keeps the grid on screen; only the first load replaces it.
+  const isLoading = (templatesLoading && templates.length === 0) || (instructorsLoading && instructors.length === 0);
   const errorMsg = templatesError || instructorsError;
   const combinedWaitingSummary = useMemo(
     () => buildCombinedWaitingSummary(waitingMatches),
@@ -195,7 +213,7 @@ export default function TemplateManagerPage() {
     let cancelled = false;
     async function fetchWaitingMatches() {
       setWaitingMatchesLoading(true);
-      setWaitingMatchesError('');
+      setWaitingMatchesError(null);
       try {
         const [capacityPayload, clearSpacePayload] = await Promise.all([
           authenticatedFetch('waiting-list-matches', {
@@ -223,7 +241,7 @@ export default function TemplateManagerPage() {
         }
       } catch (error) {
         if (!cancelled) {
-          setWaitingMatchesError(error?.message || 'טעינת התאמות רשימת ההמתנה נכשלה.');
+          setWaitingMatchesError(error);
           setWaitingMatches({
             capacity: EMPTY_WAITING_MATCHES,
             clear_space: EMPTY_WAITING_MATCHES,
@@ -240,7 +258,8 @@ export default function TemplateManagerPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeOrgId, session, isLoading, errorMsg]);
+  // The matches depend on the templates, so a change of a template loads them again.
+  }, [activeOrgId, session, isLoading, errorMsg, templates, waitingMatchesAttempt]);
 
   // Fetch required-form compliance for all templates in a single bulk call
   useEffect(() => {
@@ -252,6 +271,7 @@ export default function TemplateManagerPage() {
     let cancelled = false;
 
     async function fetchRequiredFormsCompliance() {
+      setMissingFormsError(null);
       try {
         const params = new URLSearchParams();
         params.set('org_id', activeOrgId);
@@ -259,14 +279,17 @@ export default function TemplateManagerPage() {
         if (!cancelled) {
           setMissingFormsMap(data && typeof data === 'object' && !Array.isArray(data) ? data : {});
         }
-      } catch {
-        if (!cancelled) setMissingFormsMap({});
+      } catch (error) {
+        if (!cancelled) {
+          setMissingFormsMap({});
+          setMissingFormsError(error);
+        }
       }
     }
 
     void fetchRequiredFormsCompliance();
     return () => { cancelled = true; };
-  }, [activeOrgId, session, isLoading, missingFormsRefetch]);
+  }, [activeOrgId, session, isLoading, templates, missingFormsRefetch]);
 
   const waitingListSeed = useMemo(() => {
     const waitingListEntryId = searchParams.get('waiting_list_entry_id') || '';
@@ -374,6 +397,12 @@ export default function TemplateManagerPage() {
     setSelectedTemplate(matchedTemplate);
   }, [templateEditSeed, templates]);
 
+  // The open dialog follows a reload of the list, unless something was already typed in it.
+  useEffect(() => {
+    if (hasUnsavedChanges()) return;
+    setSelectedTemplate((current) => (current && templates.find((template) => template.id === current.id)) || current);
+  }, [templates]);
+
   const currentAvailabilityInstructor = useMemo(
     () => instructors.find((instructor) => instructor.id === availabilityContext.instructorId) || null,
     [instructors, availabilityContext.instructorId],
@@ -451,6 +480,7 @@ export default function TemplateManagerPage() {
 
   async function handleAvailabilitySaved() {
     refetchTemplates();
+    refetchInstructors();
     setShowCapabilitiesDialog(false);
 
     if (!['edit', 'calendar'].includes(availabilityContext.source) && availabilityContext.instructorId && availabilityContext.serviceId) {
@@ -515,18 +545,28 @@ export default function TemplateManagerPage() {
     });
   }
 
-  async function handleCapacityAssign(candidate) {
+  function closeWaitingMatches() {
+    setSelectedMatchContext(null);
+    setCapacityAssignError('');
+    setCapacityAssignChoice(null);
+  }
+
+  async function handleCapacityAssign(candidate, futureLessons) {
     setCapacityAssignError('');
     const templateId = candidate.source_template_id;
     const waitingListEntryId = candidate.waiting_list_entry_id || candidate.entry_id || '';
 
-    const { error } = await matchWaitingEntryToTemplate(templateId, waitingListEntryId);
+    const { data, error, cause } = await matchWaitingEntryToTemplate(templateId, waitingListEntryId, { futureLessons });
+    const choice = readFutureLessonsChoice(cause);
+    setCapacityAssignChoice(choice ? { ...choice, applyLabel: 'הוספה גם לשיעורים', candidate } : null);
+    if (choice) return;
     if (error) {
-      setCapacityAssignError('אירעה שגיאה בשיבוץ התלמיד/ה. נסו שנית.');
+      setCapacityAssignError(resolveUserErrorMessage(cause, 'השיבוץ נכשל.'));
       return;
     }
-    setSelectedMatchContext(null);
-    setCapacityAssignError('');
+    const notJoined = describeNotJoinedLessons(data?.future_lessons);
+    if (notJoined) toast.warning(notJoined);
+    closeWaitingMatches();
     refetchTemplates();
   }
 
@@ -594,13 +634,20 @@ export default function TemplateManagerPage() {
     setShowCapabilitiesDialog(true);
   }
 
+  // Parts of the grid that failed to load: what is missing is said, and the rest stays usable.
+  const partialFailures = [
+    breakTemplatesError ? { key: 'breaks', message: breakTemplatesError, error: breakTemplatesLoadError, retrying: breakTemplatesLoading, onRetry: refetchBreakTemplates } : null,
+    missingFormsError ? { key: 'forms', message: 'בדיקת טפסי החובה נכשלה.', error: missingFormsError, onRetry: () => setMissingFormsRefetch((count) => count + 1) } : null,
+    waitingMatchesError ? { key: 'waiting', message: 'טעינת הממתינים לשיבוץ נכשלה.', error: waitingMatchesError, retrying: waitingMatchesLoading, onRetry: () => setWaitingMatchesAttempt((count) => count + 1) } : null,
+  ].filter(Boolean);
+
   return (
     <PageLayout
       title="ניהול תבניות"
       headerClassName="pb-2 sm:pb-3"
       contentClassName="space-y-3"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             onClick={() => {
               setAddDefaults({
@@ -634,26 +681,33 @@ export default function TemplateManagerPage() {
           </Button>
           <Button variant="outline" onClick={() => navigate('/calendar')} className="gap-1">
             <ArrowRight className="h-4 w-4" />
-            חזרה ללוח
+            חזרה ליומן
           </Button>
         </div>
       }
     >
       {/* Loading */}
       {isLoading && (
-        <div className="flex items-center justify-center h-64">
-          <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
+        <div role="status" aria-label="טוענים תבניות" className="flex items-center justify-center h-64">
+          <Loader2 className="w-8 h-8 animate-spin text-slate-500" />
         </div>
       )}
 
       {/* Error */}
       {errorMsg && !isLoading && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-destructive">
-          <p className="text-base font-semibold">אירעה שגיאה בטעינת הנתונים.</p>
-          <p className="mt-1 text-sm">נסו לרענן את הדף. אם הבעיה חוזרת, פנו לתמיכה.</p>
-          <ErrorSupportCode error={errorMsg} />
-        </div>
+        <LoadFailedNotice
+          message={errorMsg}
+          error={templatesLoadError || instructorsLoadError}
+          onRetry={() => {
+            refetchTemplates();
+            refetchInstructors();
+          }}
+        />
       )}
+
+      {!isLoading && !errorMsg ? partialFailures.map(({ key, ...failure }) => (
+        <LoadFailedNotice key={key} {...failure} className="rounded-lg border border-amber-300 bg-amber-50 py-2 sm:flex-row sm:justify-center" />
+      )) : null}
 
       {!isLoading && !errorMsg && (waitingListSeed || fixAvailabilitySeed) ? (
         <Alert className="mb-4 border-primary/30 bg-primary/5">
@@ -663,7 +717,7 @@ export default function TemplateManagerPage() {
               ? 'מצב תיקון זמינות פעיל.'
               : 'מצב שיבוץ מרשימת ההמתנה פעיל.'}
             {(fixAvailabilitySeed?.studentName || waitingListSeed?.studentName)
-              ? ` ${fixAvailabilitySeed?.studentName || waitingListSeed?.studentName} נמצא/ת בהקשר הפעולה הנוכחי.`
+              ? ` ${fixAvailabilitySeed?.studentName || waitingListSeed?.studentName} בטיפול כרגע.`
               : ''}
             {(fixAvailabilitySeed?.serviceName || waitingListSeed?.serviceName)
               ? ` השירות המבוקש: ${fixAvailabilitySeed?.serviceName || waitingListSeed?.serviceName}.`
@@ -675,13 +729,14 @@ export default function TemplateManagerPage() {
       {!isLoading && !errorMsg ? (
         <div className="rounded-lg border border-border bg-background px-3 py-2">
           <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-between">
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto">
               <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
                 <Button
                   type="button"
                   size="sm"
                   variant={templateViewMode === 'day' ? 'default' : 'ghost'}
-                  className="h-8 rounded-md px-3 text-xs"
+                  className="h-10 rounded-md px-3 text-xs lg:h-8"
+                  aria-pressed={templateViewMode === 'day'}
                   onClick={() => handleTemplateViewModeChange('day')}
                 >
                   יום
@@ -690,21 +745,24 @@ export default function TemplateManagerPage() {
                   type="button"
                   size="sm"
                   variant={templateViewMode === 'week' ? 'default' : 'ghost'}
-                  className="h-8 rounded-md px-3 text-xs"
+                  className="h-10 rounded-md px-3 text-xs lg:h-8"
+                  aria-pressed={templateViewMode === 'week'}
                   onClick={() => handleTemplateViewModeChange('week')}
                 >
                   שבוע
                 </Button>
               </div>
               {templateViewMode === 'day' ? (
-                <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+                <div className="flex w-full items-center justify-center gap-0.5 rounded-lg bg-muted p-1 sm:w-auto sm:gap-1">
                   {DAY_OPTIONS.map((day) => (
                     <Button
                       key={day.value}
                       type="button"
                       size="sm"
                       variant={selectedDay === day.value ? 'default' : 'ghost'}
-                      className="h-8 rounded-md px-2.5 text-xs"
+                      className="h-10 min-w-0 flex-1 rounded-md px-0 text-sm sm:min-w-10 sm:flex-none sm:px-2.5 sm:text-xs lg:h-8"
+                      aria-pressed={selectedDay === day.value}
+                      aria-label={day.fullLabel}
                       onClick={() => handleSelectedDayChange(day.value)}
                     >
                       {day.labelShort}
@@ -714,7 +772,8 @@ export default function TemplateManagerPage() {
               ) : null}
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <div className="min-w-[13rem]">
+              {/* Dragging a service onto the grid needs a wide screen. */}
+              <div className="hidden min-w-[13rem] lg:block">
                 <CalendarServicePalette />
               </div>
               <Button
@@ -722,15 +781,15 @@ export default function TemplateManagerPage() {
                 variant={showWaitingMatches ? 'default' : 'outline'}
                 className="h-12 min-w-[10.5rem] flex-col gap-0 rounded-lg px-3 leading-tight"
                 onClick={handleWaitingMatchesVisibilityChange}
-                title={waitingMatchesError || undefined}
+                aria-pressed={showWaitingMatches}
               >
                 <span className="flex items-center gap-1 text-sm font-semibold">
                   <UsersRound className="h-4 w-4" />
-                  {showWaitingMatches ? 'הסתר ממתינים' : 'הצג ממתינים'} ({combinedWaitingSummary.matchableEntries})
+                  {showWaitingMatches ? 'הסתרת ממתינים' : 'הצגת ממתינים'} ({combinedWaitingSummary.matchableEntries})
                   {waitingMatchesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 </span>
                 <span className={showWaitingMatches ? 'text-xs text-primary-foreground/80' : 'text-xs text-muted-foreground'}>
-                  {waitingMatchesError ? 'שגיאה בטעינת ממתינים' : formatMaxWaitDays(combinedWaitingSummary.oldestWaitDays)}
+                  {waitingMatchesError ? 'הטעינה נכשלה' : formatMaxWaitDays(combinedWaitingSummary.oldestWaitDays)}
                 </span>
               </Button>
               {combinedWaitingSummary.priorityEntries > 0 ? (
@@ -750,13 +809,13 @@ export default function TemplateManagerPage() {
                     checked={showInactive}
                     onCheckedChange={(checked) => setShowInactive(Boolean(checked))}
                   >
-                    הצג לא פעילים
+                    תבניות לא פעילות
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
                     checked={showUnavailable}
                     onCheckedChange={(checked) => setShowUnavailable(Boolean(checked))}
                   >
-                    הצג מדריכים ללא זמינות
+                    מדריכים ללא זמינות
                   </DropdownMenuCheckboxItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -791,7 +850,7 @@ export default function TemplateManagerPage() {
       )}
 
       {/* Empty state */}
-      {!isLoading && !errorMsg && templates.length === 0 && instructors.length > 0 && (
+      {!isLoading && !errorMsg && !templatesLoading && templates.length === 0 && instructors.length > 0 && (
         <div className="text-center text-gray-500 py-8">
           <p className="text-lg mb-2">אין תבניות עדיין</p>
           <p className="text-sm">לחצו על &quot;תבנית חדשה&quot; או על תא ריק בטבלה כדי להתחיל</p>
@@ -881,7 +940,7 @@ export default function TemplateManagerPage() {
 
       <Dialog
         open={Boolean(selectedMatchContext)}
-        onOpenChange={(open) => { if (!open) { setSelectedMatchContext(null); setCapacityAssignError(''); } }}
+        onOpenChange={(open) => { if (!open) closeWaitingMatches(); }}
       >
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
@@ -890,8 +949,8 @@ export default function TemplateManagerPage() {
             </DialogTitle>
             <DialogDescription>
               {selectedMatchContext?.mode === 'capacity'
-                ? 'לחצו "שבץ" כדי להוסיף את הממתין/ת ישירות לקבוצה הקיימת.'
-                : 'בחרו מתעניין/ת לשיבוץ. השמירה תעבור דרך יצירת תבנית ותמיר לקוח/ה לתלמיד/ה בצד השרת.'}
+                ? 'השיבוץ מוסיף ישירות לקבוצה הקיימת.'
+                : 'השיבוץ פותח תבנית חדשה עם הפרטים. בשמירה ייפתח כרטיס תלמיד/ה, אם עדיין אין.'}
             </DialogDescription>
           </DialogHeader>
           {capacityAssignError && (
@@ -899,6 +958,14 @@ export default function TemplateManagerPage() {
               {capacityAssignError}
             </div>
           )}
+          {capacityAssignChoice ? (
+            <FutureLessonsChoice
+              choice={capacityAssignChoice}
+              disabled={isAssigning}
+              onChoose={(value) => handleCapacityAssign(capacityAssignChoice.candidate, value)}
+              onCancel={() => setCapacityAssignChoice(null)}
+            />
+          ) : null}
           <div className="max-h-[60vh] space-y-3 overflow-y-auto py-2">
             {(selectedMatchContext?.candidates || []).map((candidate) => (
               <div key={`${candidate.waiting_list_entry_id}-${candidate.instructor_id}-${candidate.day_of_week}-${candidate.time_of_day}`} className="rounded-xl border border-border p-4">
@@ -924,7 +991,7 @@ export default function TemplateManagerPage() {
                     disabled={isAssigning}
                     onClick={() => handleAssignWaitingCandidate(candidate)}
                   >
-                    {isAssigning ? <Loader2 className="h-4 w-4 animate-spin" /> : 'שבץ'}
+                    {isAssigning ? <Loader2 className="h-4 w-4 animate-spin" /> : 'שיבוץ'}
                   </Button>
                 </div>
                 <div className="mt-3 rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">

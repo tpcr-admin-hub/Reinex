@@ -1,11 +1,12 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useId, useMemo, useRef, useCallback } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../../../components/ui/dialog';
 import { Button } from '../../../components/ui/button';
 import { Label } from '../../../components/ui/label';
 import { Input } from '../../../components/ui/input';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../../components/ui/select';
 import { formatTimeDisplay } from '../utils/timeGrid';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { DetailHint } from './DetailHint.jsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu';
 import { useOrg } from '@/org/OrgContext';
 import { useServices } from '@/hooks/useOrgData';
@@ -36,7 +37,6 @@ import { useSessionModal } from '@/features/sessions/context/SessionModalContext
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
 import {
-  toLocalDateString,
   toUtcIsoString,
   buildSchedulingOverrideMetadata,
   isCancellationStatus,
@@ -51,10 +51,14 @@ import {
   hasAttendanceMarkChanged,
   resolveExcuseRequestField,
   absenceNeedsPayChoice,
-  absencePayDecisionToSend,
+  absenceCompensationChoice,
+  INSTRUCTOR_PRESENCE_REQUIRED,
+  readStoredAttendanceMark,
   resolveEditClockChangeNotice,
 } from '../utils/lessonDialogModel.js';
+import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { localDateKey } from '@/lib/local-time.js';
 import {
   useAbsenceRequirements,
@@ -214,6 +218,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const [useSchedulingOverride, setUseSchedulingOverride] = useState(false);
   const [selectedOverrideReasonCode, setSelectedOverrideReasonCode] = useState('');
   const [customOverrideReason, setCustomOverrideReason] = useState('');
+  // The lesson the edit form was filled from, and its version then.
+  const [editOpened, setEditOpened] = useState(null);
 
   useEffect(() => {
     setEditPreview(null);
@@ -242,18 +248,21 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       return;
     }
 
-    const dateTime = new Date(instanceValue.datetime_start);
+    const baseline = buildLessonEditBaseline(instanceValue);
+    if (!baseline) {
+      return;
+    }
+    setEditOpened({ instance: instanceValue, version: instanceValue.version });
     setFormData({
-      instructor_employee_id: instanceValue.instructor_employee_id || '',
-      service_id: instanceValue.service_id || '',
-      date: toLocalDateString(dateTime),
-      time: dateTime.toTimeString().slice(0, 5),
+      instructor_employee_id: baseline.instructor_employee_id,
+      service_id: baseline.service_id,
+      date: baseline.date,
+      time: baseline.time,
       duration_minutes: instanceValue.duration_minutes || 60,
     });
-    const overrideState = resolveSchedulingOverrideFormState(instanceValue?.metadata?.scheduling_override);
-    setUseSchedulingOverride(overrideState.enabled);
-    setSelectedOverrideReasonCode(overrideState.selectedReasonCode);
-    setCustomOverrideReason(overrideState.customReason);
+    setUseSchedulingOverride(baseline.useSchedulingOverride);
+    setSelectedOverrideReasonCode(baseline.selectedOverrideReasonCode);
+    setCustomOverrideReason(baseline.customOverrideReason);
     setEditPreview(null);
     setEditPreviewError('');
     setEditMissingRate(null);
@@ -261,10 +270,23 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setPendingEditBody(null);
   }, [displayInstance]);
 
-  // Initialize form data when instance changes
+  const editBaseline = useMemo(() => buildLessonEditBaseline(editOpened?.instance), [editOpened]);
+  const isEditDirty = isEditMode && isLessonEditDirty(
+    { ...formData, useSchedulingOverride, selectedOverrideReasonCode, customOverrideReason },
+    editBaseline,
+  );
+
+  const editFormKey = useId();
   useEffect(() => {
-    resetEditState(displayInstance);
-  }, [displayInstance, resetEditState]);
+    setUnsavedChanges(editFormKey, open && isEditDirty);
+    return () => setUnsavedChanges(editFormKey, false);
+  }, [editFormKey, isEditDirty, open]);
+
+  // The form follows the lesson until something was typed; from then on a reload of the lesson does
+  // not touch it (see resolveLessonEditVersion for the save).
+  useEffect(() => {
+    if (!isEditDirty) resetEditState(displayInstance);
+  }, [displayInstance, isEditDirty, resetEditState]);
 
   // Reset transient dialog state when a different lesson (or correction) is shown, and on every reopen:
   // the component stays mounted between opens, so edit mode / errors would otherwise leak across lessons.
@@ -412,7 +434,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           instance_id: latestValue.id,
           participant_id: payload.participantId,
           participant_status: payload.requestedStatus,
-          instance_version: latestValue.version,
           participant_version: latestParticipant?.version,
         };
         if (typeof payload.notes === 'string') {
@@ -445,7 +466,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       buildConflictState: ({ latestValue }) => ({
         title: 'השיעור השתנה מאז שפתחתם אותו.',
         actionLabel: 'שמירת שינויים בשיעור',
-        diffLines: buildConflictLines(instance, latestValue),
+        diffLines: buildConflictLines(editOpened?.instance || instance, latestValue),
       }),
       retry: async ({ latestValue, payload }) => {
         const datetime_start = toUtcIsoString(payload.formData.date, payload.formData.time);
@@ -558,7 +579,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       duration_minutes: formData.duration_minutes,
       instructor_employee_id: formData.instructor_employee_id,
       service_id: formData.service_id,
-      expected_version: getCurrentInstanceVersion(),
+      expected_version: resolveLessonEditVersion({
+        openedInstance: editOpened?.instance,
+        openedVersion: editOpened?.version,
+        currentInstance: displayInstance,
+        currentVersion: getCurrentInstanceVersion(),
+      }),
       metadata: buildSchedulingOverrideMetadata(displayInstance?.metadata, {
         enabled: useSchedulingOverride,
         selectedReasonCode: selectedOverrideReasonCode,
@@ -675,7 +701,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         instance_id: instance.id,
         participant_id: participantId,
         participant_status: status,
-        instance_version: getCurrentInstanceVersion(),
         participant_version: getCurrentParticipantVersion(participantId),
       };
       if (typeof notes === 'string') {
@@ -741,7 +766,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     const participant = displayParticipants.find((entry) => entry.id === participantId);
     const existingStatus = participant?.participant_status;
     const existingNotes = typeof participant?.metadata?.notes === 'string' ? participant.metadata.notes : '';
-    const existingCompensationDecision = participant?.metadata?.workflow?.instructor_compensation?.decision;
+    const existingCompensationDecision = readStoredAttendanceMark(participant).instructorCompensationDecision;
     const requestedStatus = typeof options?.status === 'string' ? options.status : '';
     const nextStatus = ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(requestedStatus)
       ? requestedStatus
@@ -792,13 +817,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       return;
     }
     if (!absenceRequirements) {
-      setAbsenceFormError('לא ניתן להמשיך לפני טעינת דרישות הסטטוס מהשרת.');
+      setAbsenceFormError('לא ניתן להמשיך לפני שהפרטים של הסטטוס נטענים.');
       return;
     }
-    // A waived absence pays the instructor nothing (payroll PD4, PD20), so it needs no pay choice.
     const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
     if (absenceNeedsPayChoice(absenceRequirements, applyGraceWaiver) && !absenceForm.instructorCompensationDecision) {
-      setAbsenceFormError('יש לבחור אם לשלם שכר על המפגש.');
+      setAbsenceFormError(applyGraceWaiver ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם שכר על המפגש.');
       return;
     }
     const currentParticipant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
@@ -809,7 +833,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     // Every absence is previewed by the server (the one-line confirm strip) before it is saved.
     await openAttendancePreview(currentParticipant, absenceForm.status, {
       notes: absenceForm.notes,
-      instructorCompensationDecision: absencePayDecisionToSend(absenceForm, applyGraceWaiver),
+      instructorCompensationDecision: absenceCompensationChoice(absenceForm),
       isExcused: applyGraceWaiver,
     });
   }
@@ -1216,7 +1240,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   // says (the server's answer), marked "לפי הגדרות השכר". Left as is, nothing is stored and the
   // policy decides; a person's click is stored as their choice (see absenceCompensationChoice).
   useEffect(() => {
-    if (!absenceForm || absenceForm.instructorCompensationDecision) return;
+    // With a waiver the pay follows the person's answer, not the policy (payroll PD20).
+    if (!absenceForm || absenceForm.waiveFee || absenceForm.instructorCompensationDecision) return;
     if (!absenceRequirements?.requires_instructor_compensation_decision) return;
     const policyValue = absenceRequirements.instructor_earnings_applies;
     if (typeof policyValue !== 'boolean') return;
@@ -1225,34 +1250,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       : prev));
   }, [absenceForm, absenceRequirements]);
 
-  const editBaseline = useMemo(() => {
-    if (!displayInstance?.datetime_start) return null;
-    const dateTime = new Date(displayInstance.datetime_start);
-    const overrideState = resolveSchedulingOverrideFormState(displayInstance?.metadata?.scheduling_override);
-    return {
-      instructor_employee_id: displayInstance.instructor_employee_id || '',
-      service_id: displayInstance.service_id || '',
-      date: toLocalDateString(dateTime),
-      time: dateTime.toTimeString().slice(0, 5),
-      useSchedulingOverride: overrideState.enabled,
-      selectedOverrideReasonCode: overrideState.selectedReasonCode,
-      customOverrideReason: overrideState.customReason,
-    };
-  }, [displayInstance]);
   // Spring forward: a new time may not exist (blocked); autumn: it may happen twice (notice).
   const editClockChangeNotice = useMemo(
     () => resolveEditClockChangeNotice(formData, editBaseline),
     [editBaseline, formData],
   );
-  const isEditDirty = Boolean(isEditMode && editBaseline && (
-    formData.instructor_employee_id !== editBaseline.instructor_employee_id
-    || formData.service_id !== editBaseline.service_id
-    || formData.date !== editBaseline.date
-    || formData.time !== editBaseline.time
-    || useSchedulingOverride !== editBaseline.useSchedulingOverride
-    || selectedOverrideReasonCode !== editBaseline.selectedOverrideReasonCode
-    || customOverrideReason !== editBaseline.customOverrideReason
-  ));
 
   function cancelStatusStrip() {
     latestPreviewRequestIdRef.current += 1;
@@ -1393,19 +1395,17 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   } else if (displayInstance.status === 'completed') {
     footNote = { tone: 'ok', Icon: Check, text: 'השיעור הושלם.' };
   }
-  const FOOT_TONES = { warn: 'text-amber-700', ok: 'text-emerald-700', muted: 'text-slate-500' };
+  const FOOT_TONES = { warn: 'text-amber-700', ok: 'text-emerald-700', muted: 'text-slate-600' };
+  const footNoteClass = 'inline-flex items-center gap-1.5 text-[13px] font-medium ' + (FOOT_TONES[footNote?.tone] || '');
   const footNoteContent = footNote ? (
-    <span className={'inline-flex items-center gap-1.5 text-[13px] font-medium ' + FOOT_TONES[footNote.tone]} tabIndex={footNote.tooltip ? 0 : undefined}>
+    <>
       {footNote.Icon ? <footNote.Icon className="h-3.5 w-3.5 shrink-0" /> : null}
       {footNote.text}
-    </span>
+    </>
   ) : null;
-  const footNoteNode = footNote?.tooltip ? (
-    <Tooltip>
-      <TooltipTrigger asChild>{footNoteContent}</TooltipTrigger>
-      <TooltipContent className="max-w-sm whitespace-pre-line text-start text-xs leading-relaxed">{footNote.tooltip}</TooltipContent>
-    </Tooltip>
-  ) : footNoteContent;
+  const footNoteNode = footNote?.tooltip
+    ? <DetailHint label={footNote.tooltip} className={footNoteClass + ' min-h-8 rounded-md'}>{footNoteContent}</DetailHint>
+    : (footNote ? <span className={footNoteClass}>{footNoteContent}</span> : null);
 
   // Edit mode: before → after summary next to the save button.
   const findServiceName = (serviceId) => (services || []).find((service) => String(service.id) === String(serviceId))?.service_name || '—';
@@ -1494,7 +1494,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       <AlertDescription className="space-y-3">
         <div className="font-medium">{conflictState.title}</div>
         <div className="text-sm">הפעולה שביקשתם: {conflictState.actionLabel}.</div>
-        <div className="text-sm">המצב הנוכחי בשרת:</div>
+        <div className="text-sm">המצב השמור:</div>
         <ul className="list-disc space-y-1 pe-5 text-sm">
           {(conflictState.diffLines || []).map((line, index) => (
             <li key={line + '-' + index}>{line}</li>
@@ -1513,7 +1513,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             })}
             disabled={isResolvingConflict}
           >
-            {isResolvingConflict ? (<><Loader2 className="me-2 h-4 w-4 animate-spin" />מחיל...</>) : 'החל בכל זאת'}
+            {isResolvingConflict ? (<><Loader2 className="me-2 h-4 w-4 animate-spin" />שומרים...</>) : 'שמירה בכל זאת'}
           </Button>
         </div>
       </AlertDescription>
@@ -1788,7 +1788,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       ) : null}
 
       <p className="px-1 text-xs text-slate-500">
-        סטטוס השיעור לא נערך כאן: השלמה דרך "סמן כהושלם", וביטול דרך תפריט הפעולות.
+        סטטוס השיעור לא נערך כאן: השלמה דרך "סימון כהושלם", וביטול דרך תפריט הפעולות.
       </p>
     </div>
   );
@@ -1827,7 +1827,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                 <div className="text-xs font-bold text-red-700">השמירה חסומה — יש לתקן את מה שמסומן למעלה.</div>
               ) : (
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                  <Check className="h-3.5 w-3.5" /> נבדק מול השרת — אפשר לשמור
+                  <Check className="h-3.5 w-3.5" /> נבדק, אפשר לשמור
                 </div>
               )}
             </>
@@ -1865,9 +1865,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   );
 
   const viewFooter = (
-    <div className="flex items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-2.5">
       {footNoteNode}
-      <div className="ms-auto flex items-center gap-2">
+      <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
         {canQuickReport ? (
           <Button
             type="button"
@@ -1875,7 +1875,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             disabled={isSaving || hasUnsetParticipants}
             className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
           >
-            <Check className="h-4 w-4" /> סמן כהושלם
+            <Check className="h-4 w-4" /> סימון כהושלם
           </Button>
         ) : null}
         {canEdit ? (
@@ -2005,14 +2005,14 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             <DialogHeader>
               <DialogTitle>ביטול השיעור</DialogTitle>
               <DialogDescription>
-                המשתתפים שעדיין מתוכננים יסומנו "ביטול ע״י המכון". ההשפעה מחושבת מול מצב השרת הנוכחי.
+                המשתתפים שעדיין מתוכננים יסומנו "ביטול ע״י המכון". ההשפעה מחושבת לפי הנתונים העדכניים.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
               {cancelPreviewLoading ? (
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
                   <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
-                  טוענים את ההשפעה מהשרת...
+                  בודקים את ההשפעה...
                 </div>
               ) : null}
               {cancelPreviewError ? (
@@ -2041,7 +2041,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                         <>
                           <span className="font-medium text-slate-900">{cancelPreviewScheduledCount} משתתפים</span> יסומנו "ביטול ע״י המכון"
                           {cancelPreviewResolvedCount > 0 ? (
-                            <span className="text-slate-400"> · {cancelPreviewResolvedCount} שכבר הוכרעו לא ישתנו</span>
+                            <span className="text-slate-500"> · {cancelPreviewResolvedCount} שכבר הוכרעו לא ישתנו</span>
                           ) : null}
                         </>
                       ) : (

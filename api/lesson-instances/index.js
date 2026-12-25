@@ -1,16 +1,13 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
   fetchLessonMutationState,
   normalizeEntityVersion,
   normalizeUuid,
-  parseExpectedVersion,
   resolveActorInstructorId,
-  respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
 import {
   ensureMembership,
@@ -23,21 +20,24 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { localDateRangeUtc } from '../_shared/local-time.js';
+import { localDateKey, localDateRangeUtc } from '../_shared/local-time.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import {
   ACTIVE_LESSON_INSTANCE_STATUSES,
-  cancelLessonInstanceWithParticipants,
-  cancelSelectedScheduledParticipantsAndReconcileInstance,
-  completeLessonInstanceWithParticipants,
-  normalizeLessonInstanceStatus,
 } from '../_shared/lesson-instance-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
-import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 import { buildLessonHistoryEvents, collectLessonHistoryReferenceIds } from '../_shared/lesson-history.js';
 import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
+import { clientStatusOnDate, loadClientStatusRowsForProfile } from '../_shared/client-status.js';
+import {
+  createLessonWithParticipants,
+  lessonCreateRefusal,
+  readLessonCreateOptions,
+  resolveLessonParticipants,
+} from '../_shared/lesson-create.js';
 
 function respondLessonInstanceError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -138,12 +138,6 @@ function normalizeLessonInstanceRecord(instance) {
   };
 }
 
-function normalizeCancelledParticipantAuditRows(value) {
-  return Array.isArray(value)
-    ? value.filter((row) => row && typeof row === 'object' && row.participant_id)
-    : [];
-}
-
 async function enrichLessonInstanceRecordsForResponse(client, orgId, records = []) {
   const normalizedRecords = (Array.isArray(records) ? records : [records])
     .filter(Boolean)
@@ -161,34 +155,14 @@ async function enrichLessonInstanceRecordsForResponse(client, orgId, records = [
   ));
 }
 
-async function loadCreatedInstanceResponse(client, orgId, instanceId, fallbackInstance = null) {
-  const loadEnriched = async () => {
-    const { data, error } = await withOrgScope(client, 'lesson_instances', orgId)
-      .select(buildInstanceSelect())
-      .eq('id', instanceId)
-      .single();
-
-    if (error) {
-      throw error;
-    }
-
-    const [enriched] = await enrichLessonInstanceRecordsForResponse(client, orgId, data);
-    return enriched || data;
-  };
-
-  try {
-    return await loadEnriched();
-  } catch (firstError) {
-    try {
-      return await loadEnriched();
-    } catch (secondError) {
-      if (fallbackInstance) {
-        const [enrichedFallback] = await enrichLessonInstanceRecordsForResponse(client, orgId, fallbackInstance);
-        return enrichedFallback || fallbackInstance;
-      }
-      throw secondError || firstError;
-    }
-  }
+async function loadInstanceForResponse(client, orgId, instanceId) {
+  const { data, error } = await withOrgScope(client, 'lesson_instances', orgId)
+    .select(buildInstanceSelect())
+    .eq('id', instanceId)
+    .single();
+  if (error) throw error;
+  const [enriched] = await enrichLessonInstanceRecordsForResponse(client, orgId, data);
+  return enriched || data;
 }
 
 const LESSON_HISTORY_ROW_LIMIT = 500;
@@ -315,7 +289,6 @@ export default async function lessonInstances(context, req) {
   const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId }, {
     global: { headers: { 'Cache-Control': 'no-store' } },
   });
-  const client = supabase;
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 
@@ -528,7 +501,7 @@ export default async function lessonInstances(context, req) {
     const clockChangeRefusal = checkRequestedLessonStart(body);
     if (clockChangeRefusal) return respond(context, 422, clockChangeRefusal);
 
-    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+    if (!Number.isInteger(durationMinutes) || durationMinutes <= 0) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
@@ -540,15 +513,24 @@ export default async function lessonInstances(context, req) {
       return respond(context, 400, { message: 'invalid_service_id' });
     }
 
-    const normalizedStudentIds = Array.from(
-      new Set(studentIds.map((value) => normalizeUuid(value)).filter(Boolean)),
-    );
-    const normalizedClientProfileIds = Array.from(
-      new Set(clientProfileIds.map((value) => normalizeUuid(value)).filter(Boolean)),
-    );
+    const createOptions = readLessonCreateOptions(body);
+    if (createOptions.refusal) return respond(context, 400, createOptions.refusal);
 
-    if (normalizedStudentIds.length === 0 && normalizedClientProfileIds.length === 0) {
-      return respond(context, 400, { message: 'missing_participants' });
+    let participants;
+    try {
+      const [instructorExists, serviceExists, resolved] = await Promise.all([
+        rowExistsInOrg(supabase, 'Employees', orgId, instructorEmployeeId),
+        rowExistsInOrg(supabase, 'Services', orgId, serviceId),
+        resolveLessonParticipants(supabase, orgId, { studentIds, clientProfileIds }),
+      ]);
+      if (!instructorExists) return respond(context, 400, { message: 'invalid_instructor_employee_id' });
+      if (!serviceExists) return respond(context, 400, { message: 'invalid_service_id' });
+      if (resolved.refusal) return respond(context, 400, resolved.refusal);
+      participants = resolved.participants;
+    } catch (validationError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_validate_participants', validationError, {
+        action: 'validate_lesson_references',
+      });
     }
 
     // A person choosing an instructor, service and date must choose one that pays.
@@ -567,975 +549,211 @@ export default async function lessonInstances(context, req) {
     }
     if (rateCheck) return respond(context, 422, rateCheck.body);
 
-    const { data: instanceRow, error: instanceError } = await withOrgScope(supabase, 'lesson_instances', orgId)
-      .insert({
-        datetime_start: datetimeStart,
-        duration_minutes: durationMinutes,
-        instructor_employee_id: instructorEmployeeId,
-        service_id: serviceId,
-        status: 'scheduled',
-        documentation_status: 'undocumented',
-        created_source: 'one_time',
-        created_by: userId,
-        updated_by: userId,
-        updated_at: new Date().toISOString(),
-      })
-      .select(`
-        id,
-        template_id,
-        applied_override_id,
-        datetime_start,
-        duration_minutes,
-        instructor_employee_id,
-        service_id,
-        status,
-        documentation_status,
-        created_source,
-        created_at,
-        updated_at,
-        version,
-        created_by,
-        updated_by,
-        metadata
-      `)
-      .single();
-
-    if (instanceError || !instanceRow?.id) {
-      context.log?.error?.('lesson-instances failed to create instance', { message: instanceError?.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_create_lesson_instance', instanceError || new Error('lesson instance insert returned no id'), {
+    let saved;
+    try {
+      saved = await createLessonWithParticipants(supabase, orgId, {
+        lesson: {
+          datetime_start: datetimeStart,
+          duration_minutes: durationMinutes,
+          instructor_employee_id: instructorEmployeeId,
+          service_id: serviceId,
+        },
+        participants,
+        idempotencyKey: createOptions.idempotencyKey,
+        acknowledgedInstanceIds: createOptions.acknowledgedInstanceIds,
+        userId,
+      });
+    } catch (createError) {
+      context.log?.error?.('lesson-instances failed to create instance', { message: createError?.message });
+      return respondLessonInstanceError(context, 500, 'failed_to_create_lesson_instance', createError, {
         action: 'create_lesson_instance',
         instructor_employee_id: instructorEmployeeId,
         service_id: serviceId,
       });
     }
+    if (saved.refusal) return respond(context, 409, saved.refusal);
 
-    const participantsPayload = [
-      ...normalizedStudentIds.map((studentId) => ({
-        lesson_instance_id: instanceRow.id,
-        client_profile_id: null,
-        student_id: studentId,
-        participant_status: 'scheduled',
-      })),
-      ...normalizedClientProfileIds.map((clientProfileId) => ({
-        lesson_instance_id: instanceRow.id,
-        client_profile_id: clientProfileId,
-        student_id: null,
-        participant_status: 'scheduled',
-      })),
-    ];
-
-    if (normalizedClientProfileIds.length > 0) {
-      const { data: linkedStudents } = await withOrgScope(supabase, 'students', orgId)
-        .select('id, client_profile_id')
-        .in('client_profile_id', normalizedClientProfileIds);
-      const linkedStudentByClientProfile = new Map((linkedStudents || []).map((row) => [row.client_profile_id, row.id]));
-      participantsPayload.forEach((participant) => {
-        if (!participant.student_id && participant.client_profile_id) {
-          participant.student_id = linkedStudentByClientProfile.get(participant.client_profile_id) || null;
-        }
-      });
-    }
-
-    if (normalizedStudentIds.length > 0) {
-      const { data: studentProfiles } = await withOrgScope(supabase, 'students', orgId)
-        .select('id, client_profile_id')
-        .in('id', normalizedStudentIds);
-      const profileByStudentId = new Map((studentProfiles || []).map((row) => [row.id, row.client_profile_id]));
-      participantsPayload.forEach((participant) => {
-        if (participant.student_id && !participant.client_profile_id) {
-          participant.client_profile_id = profileByStudentId.get(participant.student_id) || null;
-        }
-      });
-    }
-
-    if (participantsPayload.some((participant) => !participant.client_profile_id)) {
-      return respond(context, 400, { message: 'invalid_participants_missing_client_profile' });
-    }
-
-    const { data: insertedParticipants, error: participantsError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-      .insert(participantsPayload)
-      .select(`
-        id,
-        client_profile_id,
-        student_id,
-        participant_status,
-        version,
-        reminder_sent,
-        reminder_seen,
-        documented_at,
-        attendance_confirmed_at,
-        metadata
-      `);
-
-    if (participantsError) {
-      const { error: cleanupError } = await withOrgScope(supabase, 'lesson_instances', orgId)
-        .delete()
-        .eq('id', instanceRow.id);
-      context.log?.error?.('lesson-instances failed to create participants', { message: participantsError.message });
-      if (cleanupError) {
-        context.log?.error?.('lesson-instances failed to clean up instance after participant create failure', {
-          message: cleanupError.message,
-          lessonInstanceId: instanceRow.id,
+    if (saved.created) {
+      try {
+        await logTenantAuditEvent(supabase, {
+          orgId,
+          actorUserId: userId,
+          eventType: 'calendar.lesson_instance.created',
+          retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+          resourceType: 'lesson_instance',
+          resourceId: saved.lesson.id,
+          details: {
+            origin: 'api/lesson-instances',
+            action: 'create',
+          },
         });
+      } catch (auditError) {
+        context.log?.warn?.('lesson-instances failed to write tenant audit (create)', { message: auditError?.message, lessonInstanceId: saved.lesson.id });
       }
-      return respondLessonInstanceError(context, 500, 'failed_to_create_lesson_participants', participantsError, {
-        action: 'create_lesson_participants',
-        lesson_instance_id: instanceRow.id,
-        participant_count: participantsPayload.length,
-        cleanup_failed: Boolean(cleanupError),
-      });
     }
 
+    const createdStatus = saved.created ? 201 : 200;
     try {
-      await logTenantAuditEvent(supabase, {
-        actorUserId: userId,
-        eventType: 'calendar.lesson_instance.created',
-        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-        resourceType: 'lesson_instance',
-        resourceId: instanceRow.id,
-        afterState: {
-          id: instanceRow.id,
-          datetime_start: datetimeStart,
-          duration_minutes: durationMinutes,
-          instructor_employee_id: instructorEmployeeId,
-          service_id: serviceId,
-          status: 'scheduled',
-          documentation_status: 'undocumented',
-          created_source: 'one_time',
-        },
-        details: {
-          origin: 'api/lesson-instances',
-          action: 'create',
-        },
-      });
-    } catch (auditError) {
-      context.log?.warn?.('lesson-instances failed to write tenant audit (create)', { message: auditError?.message, lessonInstanceId: instanceRow.id });
-    }
-
-    let fallbackInstance = null;
-    try {
-      const [
-        { data: participantRows },
-        { data: serviceRow },
-        { data: instructorRow },
-      ] = await Promise.all([
-        withOrgScope(supabase, 'lesson_participants', orgId)
-          .select(`
-            id,
-            client_profile_id,
-            student_id,
-            participant_status,
-            version,
-            reminder_sent,
-            reminder_seen,
-            documented_at,
-            attendance_confirmed_at,
-            metadata,
-            student:students(id, client_profile_id),
-            client_profile:client_profiles(id, first_name, middle_name, last_name)
-          `)
-          .eq('lesson_instance_id', instanceRow.id),
-        withOrgScope(supabase, 'Services', orgId)
-          .select('id, name, color, duration_minutes')
-          .eq('id', serviceId)
-          .maybeSingle(),
-        withOrgScope(supabase, 'Employees', orgId)
-          .select('id, first_name, middle_name, last_name, name')
-          .eq('id', instructorEmployeeId)
-          .maybeSingle(),
-      ]);
-
-      fallbackInstance = normalizeLessonInstanceRecord({
-        ...instanceRow,
-        instructor: instructorRow || null,
-        service: serviceRow || null,
-        participants: Array.isArray(participantRows) ? participantRows : [],
-      });
-    } catch (fallbackError) {
-      context.log?.warn?.('lesson-instances failed to build created instance fallback', {
-        message: fallbackError?.message,
-        lessonInstanceId: instanceRow.id,
-      });
-      fallbackInstance = normalizeLessonInstanceRecord({
-        ...instanceRow,
-        instructor: null,
-        service: null,
-        participants: Array.isArray(insertedParticipants) ? insertedParticipants : [],
-      });
-    }
-
-    try {
-      const responseData = await loadCreatedInstanceResponse(supabase, orgId, instanceRow.id, fallbackInstance);
-      return respond(context, 201, responseData);
+      return respond(context, createdStatus, await loadInstanceForResponse(supabase, orgId, saved.lesson.id));
     } catch (loadError) {
+      // The lesson is saved: an error here would make the caller create it again.
       context.log?.error?.('lesson-instances failed to load created instance after successful write', {
         message: loadError?.message,
-        lessonInstanceId: instanceRow.id,
+        lessonInstanceId: saved.lesson.id,
       });
-      return respond(context, 201, fallbackInstance);
+      return respond(context, createdStatus, normalizeLessonInstanceRecord(saved.lesson));
     }
   }
 
-  if (method === 'PUT') {
-    const lessonInstanceId = getLessonInstanceId(context, req, body);
-    if (!lessonInstanceId) {
-      return respond(context, 400, { message: 'missing_lesson_instance_id' });
-    }
-
-    const nextStatus = normalizeLessonInstanceStatus(body?.status);
-    const nextDocumentationStatus = normalizeString(body?.documentation_status || body?.documentationStatus);
-    const expectedVersion = parseExpectedVersion(body?.version, body?.expected_version, body?.expectedVersion);
-
-    if (!nextStatus && !nextDocumentationStatus) {
-      return respond(context, 400, { message: 'no_updates_provided' });
-    }
-
-    const allowedStatus = ACTIVE_LESSON_INSTANCE_STATUSES;
-    const allowedDocumentation = new Set(['undocumented', 'documented']);
-
-    const { error: stateError, result: mutationState } = await fetchLessonMutationState(supabase, orgId, {
-      instanceId: lessonInstanceId,
-    });
-
-    if (stateError) {
-      context.log?.error?.('lesson-instances failed to load mutation state', { message: stateError.message, lessonInstanceId });
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', stateError, {
-        action: 'load_mutation_state',
-        lesson_instance_id: lessonInstanceId,
-      });
-    }
-
-    if (!mutationState.instance) {
-      return respond(context, 404, { message: 'lesson_instance_not_found' });
-    }
-
-
-    if (expectedVersion !== null && mutationState.instance.version !== expectedVersion) {
-      return respondWithVersionConflict(context, {
-        resourceType: 'lesson_instance',
-        resourceId: lessonInstanceId,
-        expectedVersion,
-        currentVersion: mutationState.instance.version,
-      });
-    }
-
-    const updates = { updated_at: new Date().toISOString(), updated_by: userId };
-    let updatedRows = null;
-    let auditBeforeState = mutationState.instance;
-    let cancelledParticipantIds = [];
-    let cancelledParticipantAuditRows = [];
-    let completedParticipantAuditRows = [];
-    let postUpdateData = null;
-
-    if (nextDocumentationStatus) {
-      if (!allowedDocumentation.has(nextDocumentationStatus)) {
-        return respond(context, 400, { message: 'invalid_documentation_status' });
-      }
-      updates.documentation_status = nextDocumentationStatus;
-    }
-
-    // Non-admin users can only update their own lesson instances
-    if (!isAdmin) {
-      if (!actorInstructorId || mutationState.instance.instructor_employee_id !== actorInstructorId) {
-        return respond(context, 403, { message: 'forbidden' });
-      }
-    }
-
-    if (nextStatus) {
-      if (!allowedStatus.has(nextStatus)) {
-        return respond(context, 400, { message: 'invalid_status' });
-      }
-      if (nextStatus === 'cancelled') {
-        // E2 (session-reports LOCKED policy): block cancelling a lesson while any of
-        // its participants has a non-legacy report on file. See
-        // docs/plans/session-reports/session-reports.md.
-        const { data: guardParticipantRows, error: guardParticipantRowsError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-          .select('id')
-          .eq('lesson_instance_id', lessonInstanceId);
-
-        if (guardParticipantRowsError) {
-          context.log?.error?.('lesson-instances failed to load participants for session-report guard', {
-            message: guardParticipantRowsError.message,
-            lessonInstanceId,
-          });
-          return respondLessonInstanceError(context, 500, 'failed_to_cancel_instance', guardParticipantRowsError, {
-            action: 'load_participants_for_session_report_guard',
-            lesson_instance_id: lessonInstanceId,
-          });
-        }
-
-        let guardBlockingReportIds;
-        try {
-          guardBlockingReportIds = await findBlockingReportParticipantIds(
-            supabase,
-            orgId,
-            (guardParticipantRows || []).map((row) => row.id),
-          );
-        } catch (guardError) {
-          context.log?.error?.('lesson-instances failed to check session-report guard', { message: guardError?.message, lessonInstanceId });
-          return respondLessonInstanceError(context, 500, 'failed_to_cancel_instance', guardError, {
-            action: 'check_session_report_guard',
-            lesson_instance_id: lessonInstanceId,
-          });
-        }
-        if (guardBlockingReportIds.length) {
-          return respond(context, 409, {
-            message: 'report_has_documentation',
-            documented_participant_ids: guardBlockingReportIds,
-          });
-        }
-
-        try {
-          const cancellationResult = await cancelLessonInstanceWithParticipants(supabase, {
-            orgId,
-            instanceId: lessonInstanceId,
-            userId,
-            expectedVersion,
-            documentationStatus: nextDocumentationStatus || null,
-          });
-
-          if (cancellationResult.outcome === 'attended_conflict') {
-            return respond(context, 409, {
-              message: 'instance_cancelled_has_attended_participants',
-              attended_participants: cancellationResult.attendedParticipants,
-            });
-          }
-
-          if (cancellationResult.outcome === 'version_conflict') {
-            return respondWithVersionConflict(context, {
-              resourceType: 'lesson_instance',
-              resourceId: lessonInstanceId,
-              expectedVersion,
-              currentVersion: cancellationResult.instanceVersion,
-            });
-          }
-
-          if (cancellationResult.outcome === 'not_found') {
-            return respond(context, 404, { message: 'lesson_instance_not_found' });
-          }
-
-          if (cancellationResult.outcome !== 'cancelled') {
-            context.log?.error?.('lesson-instances received unexpected cancellation outcome', {
-              outcome: cancellationResult.outcome,
-              lessonInstanceId,
-            });
-            return respondLessonInstanceError(context, 500, 'failed_to_cancel_instance', new Error(`unexpected cancellation outcome: ${cancellationResult.outcome}`), {
-              action: 'cancel_lesson_instance',
-              lesson_instance_id: lessonInstanceId,
-              outcome: cancellationResult.outcome,
-            });
-          }
-
-          cancelledParticipantIds = cancellationResult.cancelledParticipantIds;
-          cancelledParticipantAuditRows = normalizeCancelledParticipantAuditRows(cancellationResult.cancelledParticipantAuditRows);
-          updates.status = 'cancelled';
-          updates.documentation_status = nextDocumentationStatus || mutationState.instance.documentation_status;
-          updates.metadata = cancellationResult.instanceMetadata;
-          auditBeforeState = cancellationResult.instanceBeforeState
-            ? normalizeLessonInstanceRecord(cancellationResult.instanceBeforeState)
-            : mutationState.instance;
-          updatedRows = {
-            id: lessonInstanceId,
-            version: cancellationResult.instanceVersion ?? mutationState.instance.version,
-          };
-          postUpdateData = cancellationResult.instanceAfterState
-            ? normalizeLessonInstanceRecord(cancellationResult.instanceAfterState)
-            : {
-                ...mutationState.instance,
-                ...updates,
-                version: updatedRows.version,
-              };
-        } catch (cancelError) {
-          context.log?.error?.('lesson-instances failed to cancel instance atomically', {
-            message: cancelError?.message,
-            lessonInstanceId,
-          });
-          return respondLessonInstanceError(context, 500, 'failed_to_cancel_instance', cancelError, {
-            action: 'cancel_lesson_instance',
-            lesson_instance_id: lessonInstanceId,
-          });
-        }
-      }
-      if (nextStatus === 'completed') {
-        try {
-          const completionResult = await completeLessonInstanceWithParticipants(supabase, {
-            orgId,
-            instanceId: lessonInstanceId,
-            userId,
-            expectedVersion,
-            documentationStatus: nextDocumentationStatus || null,
-          });
-
-          if (completionResult.outcome === 'version_conflict') {
-            return respondWithVersionConflict(context, {
-              resourceType: 'lesson_instance',
-              resourceId: lessonInstanceId,
-              expectedVersion,
-              currentVersion: completionResult.instanceVersion,
-            });
-          }
-
-          if (completionResult.outcome === 'not_found') {
-            return respond(context, 404, { message: 'lesson_instance_not_found' });
-          }
-
-          if (completionResult.outcome !== 'completed') {
-            context.log?.error?.('lesson-instances received unexpected completion outcome', {
-              outcome: completionResult.outcome,
-              lessonInstanceId,
-            });
-            return respondLessonInstanceError(context, 500, 'failed_to_complete_instance', new Error(`unexpected completion outcome: ${completionResult.outcome}`), {
-              action: 'complete_lesson_instance',
-              lesson_instance_id: lessonInstanceId,
-              outcome: completionResult.outcome,
-            });
-          }
-
-          completedParticipantAuditRows = normalizeCancelledParticipantAuditRows(completionResult.promotedParticipantAuditRows);
-          updates.status = 'completed';
-          updates.documentation_status = nextDocumentationStatus || mutationState.instance.documentation_status;
-          updates.metadata = completionResult.instanceMetadata;
-          auditBeforeState = completionResult.instanceBeforeState
-            ? normalizeLessonInstanceRecord(completionResult.instanceBeforeState)
-            : mutationState.instance;
-          updatedRows = {
-            id: lessonInstanceId,
-            version: completionResult.instanceVersion ?? mutationState.instance.version,
-          };
-          postUpdateData = completionResult.instanceAfterState
-            ? normalizeLessonInstanceRecord(completionResult.instanceAfterState)
-            : {
-                ...mutationState.instance,
-                ...updates,
-                version: updatedRows.version,
-              };
-        } catch (completionError) {
-          context.log?.error?.('lesson-instances failed to complete instance atomically', {
-            message: completionError?.message,
-            lessonInstanceId,
-          });
-          return respondLessonInstanceError(context, 500, 'failed_to_complete_instance', completionError, {
-            action: 'complete_lesson_instance',
-            lesson_instance_id: lessonInstanceId,
-          });
-        }
-      }
-      if (nextStatus && nextStatus !== 'cancelled' && nextStatus !== 'completed') {
-        updates.status = nextStatus;
-      }
-    }
-
-    if (nextStatus !== 'cancelled' && nextStatus !== 'completed') {
-      let updateBuilder = withOrgScope(supabase, 'lesson_instances', orgId)
-        .update(updates)
-        .eq('id', lessonInstanceId);
-
-      if (expectedVersion !== null) {
-        const shouldFilterByVersion = !(
-          mutationState.instance?.legacy_null_version
-          && expectedVersion === 1
-        );
-        if (shouldFilterByVersion) {
-          updateBuilder = updateBuilder.eq('version', expectedVersion);
-        }
-      }
-
-      const { data: updatedInstanceRows, error: updateError } = await updateBuilder
-        .select('id, version')
-        .maybeSingle();
-
-      if (updateError) {
-        context.log?.error?.('lesson-instances failed to update instance', { message: updateError.message });
-        return respondLessonInstanceError(context, 500, 'failed_to_update_lesson_instance', updateError, {
-          action: 'update_lesson_instance',
-          lesson_instance_id: lessonInstanceId,
-          updated_fields: Object.keys(updates),
-        });
-      }
-
-      if (!updatedInstanceRows) {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(supabase, orgId, {
-          instanceId: lessonInstanceId,
-        });
-        if (refreshedError) {
-          context.log?.error?.('lesson-instances failed to refresh instance after conflict', { message: refreshedError.message, lessonInstanceId });
-          return respondLessonInstanceError(context, 500, 'failed_to_update_lesson_instance', refreshedError, {
-            action: 'refresh_lesson_instance_after_conflict',
-            lesson_instance_id: lessonInstanceId,
-          });
-        }
-        return respondWithVersionConflict(context, {
-          resourceType: 'lesson_instance',
-          resourceId: lessonInstanceId,
-          expectedVersion,
-          currentVersion: refreshedState.instance?.version ?? null,
-        });
-      }
-
-      updatedRows = updatedInstanceRows;
-      postUpdateData = {
-        ...mutationState.instance,
-        ...updates,
-        version: updatedRows.version,
-      };
-    }
-
-    const { data, error } = await withOrgScope(supabase, 'lesson_instances', orgId)
-      .select(buildInstanceSelect())
-      .eq('id', lessonInstanceId)
-      .single();
-
-    if (error) {
-      context.log?.error?.('lesson-instances failed to load updated instance', { message: error.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', error, {
-        action: 'load_updated_lesson_instance',
-        lesson_instance_id: lessonInstanceId,
-      });
-    }
-
-    try {
-      await logTenantAuditEvent(supabase, {
-        actorUserId: userId,
-        eventType: 'calendar.lesson_instance.updated',
-        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-        resourceType: 'lesson_instance',
-        resourceId: lessonInstanceId,
-        beforeState: auditBeforeState,
-        afterState: postUpdateData || data,
-        details: {
-          origin: 'api/lesson-instances',
-          updated_fields: Object.keys(updates),
-        },
-      });
-    } catch (auditError) {
-      context.log?.warn?.('lesson-instances failed to write tenant audit (update)', { message: auditError?.message, lessonInstanceId });
-    }
-
-    if (nextStatus === 'cancelled' && cancelledParticipantIds.length > 0) {
-      try {
-        for (const row of cancelledParticipantAuditRows) {
-          await logTenantAuditEvent(supabase, {
-            actorUserId: userId,
-            eventType: 'calendar.lesson_participant.cancelled_by_instance',
-            retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-            resourceType: 'lesson_participant',
-            resourceId: row.participant_id,
-            beforeState: row.before_state || null,
-            afterState: row.after_state || null,
-            details: {
-              origin: 'api/lesson-instances',
-              lesson_instance_id: lessonInstanceId,
-              cancellation_source: 'instance_cancelled',
-            },
-          });
-        }
-      } catch (participantAuditError) {
-        context.log?.warn?.('lesson-instances failed to write participant cancellation audit events', {
-          message: participantAuditError?.message,
-          lessonInstanceId,
-        });
-      }
-    }
-
-    if (nextStatus === 'completed' && completedParticipantAuditRows.length > 0) {
-      try {
-        for (const row of completedParticipantAuditRows) {
-          await logTenantAuditEvent(supabase, {
-            actorUserId: userId,
-            eventType: 'calendar.lesson_participant.attended_by_instance_completion',
-            retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-            resourceType: 'lesson_participant',
-            resourceId: row.participant_id,
-            beforeState: row.before_state || null,
-            afterState: row.after_state || null,
-            details: {
-              origin: 'api/lesson-instances',
-              lesson_instance_id: lessonInstanceId,
-              completion_source: 'instance_completed',
-            },
-          });
-        }
-      } catch (participantAuditError) {
-        context.log?.warn?.('lesson-instances failed to write participant completion audit events', {
-          message: participantAuditError?.message,
-          lessonInstanceId,
-        });
-      }
-    }
-
-    try {
-      const [enriched] = await enrichLessonInstanceRecordsForResponse(supabase, orgId, data);
-      return respond(context, 200, enriched || data);
-    } catch (enrichError) {
-      context.log?.error?.('lesson-instances failed to enrich updated instance', {
-        message: enrichError?.message,
-        lessonInstanceId,
-      });
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', enrichError, {
-        action: 'enrich_updated_lesson_instance',
-        lesson_instance_id: lessonInstanceId,
-      });
-    }
-  }
-
-  // PATCH: Bulk operations (admin only)
+  // PATCH: add a student to a scheduled lesson (admin and office)
   if (method === 'PATCH') {
     if (!isAdmin) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
     const action = normalizeString(body?.action);
-    if (!['bulk-cancel', 'add-participant'].includes(action)) {
+    if (action !== 'add-participant') {
       return respond(context, 400, { message: 'invalid_action' });
     }
 
-    // add-participant: Add a student to an existing scheduled instance
-    if (action === 'add-participant') {
-      const instanceId = normalizeUuid(body?.instance_id || body?.instanceId);
-      const studentId = normalizeUuid(body?.student_id || body?.studentId);
-      const clientProfileId = normalizeUuid(body?.client_profile_id || body?.clientProfileId);
+    const instanceId = normalizeUuid(body?.instance_id || body?.instanceId);
+    const studentId = normalizeUuid(body?.student_id || body?.studentId);
+    const clientProfileId = normalizeUuid(body?.client_profile_id || body?.clientProfileId);
 
-      if (!instanceId) return respond(context, 400, { message: 'missing_instance_id' });
-      if (!studentId && !clientProfileId) return respond(context, 400, { message: 'missing_client_profile_or_student_id' });
+    if (!instanceId) return respond(context, 400, { message: 'missing_instance_id' });
+    if (!studentId && !clientProfileId) return respond(context, 400, { message: 'missing_client_profile_or_student_id' });
 
-      const { error: addStateError, result: addMutationState } = await fetchLessonMutationState(supabase, orgId, { instanceId });
-      if (addStateError) {
-        context.log?.error?.('lesson-instances add-participant failed to load state', { message: addStateError.message });
-        return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addStateError, {
-          action: 'load_add_participant_state',
-          lesson_instance_id: instanceId,
+    const { error: addStateError, result: addMutationState } = await fetchLessonMutationState(supabase, orgId, { instanceId });
+    if (addStateError) {
+      context.log?.error?.('lesson-instances add-participant failed to load state', { message: addStateError.message });
+      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addStateError, {
+        action: 'load_add_participant_state',
+        lesson_instance_id: instanceId,
+      });
+    }
+    if (!addMutationState.instance) return respond(context, 404, { message: 'lesson_instance_not_found' });
+    if (addMutationState.instance.status !== 'scheduled') {
+      return respond(context, 422, { message: 'instance_not_scheduled' });
+    }
+
+
+    // The student and the client are of this org, and are the same person when both are sent.
+    let resolvedStudentId;
+    let resolvedClientProfileId;
+    try {
+      const resolved = await resolveLessonParticipants(supabase, orgId, {
+        studentIds: [studentId],
+        clientProfileIds: [clientProfileId],
+      });
+      if (resolved.refusal) return respond(context, 400, resolved.refusal);
+      if (resolved.participants.length !== 1) {
+        return respond(context, 400, { message: 'student_client_profile_mismatch' });
+      }
+      [{ student_id: resolvedStudentId, client_profile_id: resolvedClientProfileId }] = resolved.participants;
+
+      const statusRows = await loadClientStatusRowsForProfile(supabase, orgId, resolvedClientProfileId);
+      if (clientStatusOnDate(statusRows, localDateKey(addMutationState.instance.datetime_start)) === 'inactive') {
+        return respond(context, 409, lessonCreateRefusal({ outcome: 'suspended', clients: [] }));
+      }
+    } catch (resolveError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_validate_participants', resolveError, {
+        action: 'validate_added_participant',
+        lesson_instance_id: instanceId,
+      });
+    }
+
+    // Capacity check: cancelled/absent participants do not count toward max_students
+    const [{ data: activeParticipants, error: countError }, { data: capability, error: capabilityError }] = await Promise.all([
+      withOrgScope(supabase, 'lesson_participants', orgId)
+        .select('id')
+        .eq('lesson_instance_id', instanceId)
+        .in('participant_status', ['scheduled', 'attended']),
+      withOrgScope(supabase, 'instructor_service_capabilities', orgId)
+        .select('max_students')
+        .eq('employee_id', addMutationState.instance.instructor_employee_id)
+        .eq('service_id', addMutationState.instance.service_id)
+        .maybeSingle(),
+    ]);
+
+    const capacityError = countError || capabilityError;
+    if (capacityError) {
+      context.log?.error?.('lesson-instances add-participant capacity check failed', { message: capacityError.message });
+      return respondLessonInstanceError(context, 500, 'failed_to_check_capacity', capacityError, {
+        action: 'check_add_participant_capacity',
+        lesson_instance_id: instanceId,
+      });
+    }
+
+    if (capability?.max_students) {
+      const activeCount = (activeParticipants ?? []).length;
+      if (activeCount >= capability.max_students) {
+        return respond(context, 422, {
+          message: 'capacity_exceeded',
+          current_count: activeCount,
+          max_capacity: capability.max_students,
         });
       }
-      if (!addMutationState.instance) return respond(context, 404, { message: 'lesson_instance_not_found' });
-      if (addMutationState.instance.status !== 'scheduled') {
-        return respond(context, 422, { message: 'instance_not_scheduled' });
-      }
+    }
 
+    const { data: newParticipant, error: insertError } = await withOrgScope(supabase, 'lesson_participants', orgId)
+      .insert({
+        lesson_instance_id: instanceId,
+        client_profile_id: resolvedClientProfileId,
+        student_id: resolvedStudentId || null,
+        participant_status: 'scheduled',
+      })
+      .select('id')
+      .single();
 
-      let resolvedStudentId = studentId;
-      let resolvedClientProfileId = clientProfileId;
-      if (resolvedStudentId && !resolvedClientProfileId) {
-        const { data: studentRow } = await withOrgScope(supabase, 'students', orgId)
-          .select('id, client_profile_id')
-          .eq('id', resolvedStudentId)
-          .maybeSingle();
-        resolvedClientProfileId = studentRow?.client_profile_id || '';
-      }
-      if (resolvedClientProfileId && !resolvedStudentId) {
-        const { data: studentRow } = await withOrgScope(supabase, 'students', orgId)
-          .select('id, client_profile_id')
-          .eq('client_profile_id', resolvedClientProfileId)
-          .maybeSingle();
-        resolvedStudentId = studentRow?.id || '';
-      }
+    if (insertError) {
+      if (insertError.code === '23505') return respond(context, 409, { message: 'participant_already_exists' });
+      context.log?.error?.('lesson-instances add-participant failed', { message: insertError.message });
+      return respondLessonInstanceError(context, 500, 'failed_to_add_participant', insertError, {
+        action: 'add_participant',
+        lesson_instance_id: instanceId,
+        student_id: resolvedStudentId || null,
+        client_profile_id: resolvedClientProfileId,
+      });
+    }
 
-      if (!resolvedClientProfileId) {
-        return respond(context, 400, { message: 'missing_client_profile_link' });
-      }
-
-      // Capacity check: cancelled/absent participants do not count toward max_students
-      const [{ data: activeParticipants, error: countError }, { data: capability }] = await Promise.all([
-        withOrgScope(supabase, 'lesson_participants', orgId)
-          .select('id')
-          .eq('lesson_instance_id', instanceId)
-          .in('participant_status', ['scheduled', 'attended']),
-        withOrgScope(supabase, 'instructor_service_capabilities', orgId)
-          .select('max_students')
-          .eq('employee_id', addMutationState.instance.instructor_employee_id)
-          .eq('service_id', addMutationState.instance.service_id)
-          .maybeSingle(),
-      ]);
-
-      if (countError) {
-        context.log?.error?.('lesson-instances add-participant capacity check failed', { message: countError.message });
-        return respondLessonInstanceError(context, 500, 'failed_to_check_capacity', countError, {
-          action: 'check_add_participant_capacity',
-          lesson_instance_id: instanceId,
-        });
-      }
-
-      if (capability?.max_students) {
-        const activeCount = (activeParticipants ?? []).length;
-        if (activeCount >= capability.max_students) {
-          return respond(context, 422, {
-            message: 'capacity_exceeded',
-            current_count: activeCount,
-            max_capacity: capability.max_students,
-          });
-        }
-      }
-
-      const { data: newParticipant, error: insertError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-        .insert({
+    try {
+      await logTenantAuditEvent(supabase, {
+        orgId,
+        actorUserId: userId,
+        eventType: 'calendar.lesson_participant.added',
+        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+        resourceType: 'lesson_participant',
+        resourceId: newParticipant.id,
+        details: {
+          origin: 'api/lesson-instances',
+          action: 'add-participant',
           lesson_instance_id: instanceId,
           client_profile_id: resolvedClientProfileId,
           student_id: resolvedStudentId || null,
           participant_status: 'scheduled',
-        })
-        .select('id')
-        .single();
-
-      if (insertError) {
-        if (insertError.code === '23505') return respond(context, 409, { message: 'participant_already_exists' });
-        context.log?.error?.('lesson-instances add-participant failed', { message: insertError.message });
-        return respondLessonInstanceError(context, 500, 'failed_to_add_participant', insertError, {
-          action: 'add_participant',
-          lesson_instance_id: instanceId,
-          student_id: resolvedStudentId || null,
-          client_profile_id: resolvedClientProfileId,
-        });
-      }
-
-      try {
-        await logTenantAuditEvent(supabase, {
-          actorUserId: userId,
-          eventType: 'calendar.lesson_participant.added',
-          retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-          resourceType: 'lesson_participant',
-          resourceId: newParticipant.id,
-          afterState: {
-            lesson_instance_id: instanceId,
-            client_profile_id: resolvedClientProfileId,
-            student_id: resolvedStudentId || null,
-            participant_status: 'scheduled',
-          },
-          details: { origin: 'api/lesson-instances', action: 'add-participant' },
-        });
-      } catch (auditError) {
-        context.log?.warn?.('lesson-instances failed to write audit (add-participant)', { message: auditError?.message });
-      }
-
-      const { data: addedRefreshed, error: addedRefreshError } = await withOrgScope(supabase, 'lesson_instances', orgId)
-        .select(buildInstanceSelect()).eq('id', instanceId).single();
-      if (addedRefreshError) {
-        return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addedRefreshError, {
-          action: 'refresh_after_add_participant',
-          lesson_instance_id: instanceId,
-        });
-      }
-      try {
-        const [addedEnriched] = await enrichLessonInstanceRecordsForResponse(supabase, orgId, addedRefreshed);
-        return respond(context, 200, addedEnriched || addedRefreshed);
-      } catch (enrichError) {
-        return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', enrichError, {
-          action: 'enrich_after_add_participant',
-          lesson_instance_id: instanceId,
-        });
-      }
+        },
+      });
+    } catch (auditError) {
+      context.log?.warn?.('lesson-instances failed to write audit (add-participant)', { message: auditError?.message });
     }
 
-    // bulk-cancel: Cancel all future lesson instances for a student from a given date
-    const studentId = normalizeUuid(body?.student_id || body?.studentId);
-    const clientProfileId = normalizeUuid(body?.client_profile_id || body?.clientProfileId);
-    const fromDate = normalizeString(body?.from_date || body?.fromDate);
-
-    if (!studentId && !clientProfileId) {
-      return respond(context, 400, { message: 'missing_client_profile_or_student_id' });
-    }
-    if (!fromDate || !isIsoDate(fromDate)) {
-      return respond(context, 400, { message: 'invalid_from_date' });
-    }
-
-    const fromBounds = localDateRangeUtc(fromDate, fromDate);
-    if (!fromBounds?.startIso) {
-      return respond(context, 400, { message: 'invalid_from_date' });
-    }
-
-    // Find all future lesson_instances where this student is a participant and status is 'scheduled'
-    let futureParticipantsQuery = withOrgScope(client, 'lesson_participants', orgId)
-      .select('id, lesson_instance_id, lesson_instance:lesson_instances(id, datetime_start, status)')
-      .gte('lesson_instance.datetime_start', fromBounds.startIso)
-      .eq('lesson_instance.status', 'scheduled');
-
-    futureParticipantsQuery = studentId
-      ? futureParticipantsQuery.eq('student_id', studentId)
-      : futureParticipantsQuery.eq('client_profile_id', clientProfileId);
-
-    const { data: futureInstances, error: fetchErr } = await futureParticipantsQuery;
-
-    if (fetchErr) {
-      context.log?.error?.('lesson-instances bulk-cancel failed to find instances', { message: fetchErr.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_find_instances', fetchErr, {
-        action: 'find_bulk_cancel_instances',
-        student_id: studentId || null,
-        client_profile_id: clientProfileId || null,
-        from_date: fromDate,
+    const { data: addedRefreshed, error: addedRefreshError } = await withOrgScope(supabase, 'lesson_instances', orgId)
+      .select(buildInstanceSelect()).eq('id', instanceId).single();
+    if (addedRefreshError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addedRefreshError, {
+        action: 'refresh_after_add_participant',
+        lesson_instance_id: instanceId,
       });
     }
-
-    // Filter out rows where the join didn't match (Supabase returns nulls)
-    const matchedParticipants = (futureInstances || []).filter(
-      (p) => p.lesson_instance && p.lesson_instance.id
-    );
-
-    if (matchedParticipants.length === 0) {
-      return respond(context, 200, { cancelled_count: 0, message: 'no_instances_to_cancel' });
-    }
-
-    const participantsByInstanceId = new Map();
-    for (const participant of matchedParticipants) {
-      if (!participantsByInstanceId.has(participant.lesson_instance_id)) {
-        participantsByInstanceId.set(participant.lesson_instance_id, []);
-      }
-      participantsByInstanceId.get(participant.lesson_instance_id).push(participant.id);
-    }
-
-    // E1 (session-reports LOCKED policy): block bulk-cancelling any participant that
-    // already has a non-legacy report on file. See
-    // docs/plans/session-reports/session-reports.md.
-    let bulkCancelBlockingReportIds;
     try {
-      bulkCancelBlockingReportIds = await findBlockingReportParticipantIds(
-        client,
-        orgId,
-        matchedParticipants.map((p) => p.id),
-      );
-    } catch (guardError) {
-      context.log?.error?.('lesson-instances bulk-cancel failed to check session-report guard', { message: guardError?.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_cancel_participants', guardError, {
-        action: 'check_session_report_guard_bulk_cancel',
-        student_id: studentId || null,
-        client_profile_id: clientProfileId || null,
+      const [addedEnriched] = await enrichLessonInstanceRecordsForResponse(supabase, orgId, addedRefreshed);
+      return respond(context, 200, addedEnriched || addedRefreshed);
+    } catch (enrichError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', enrichError, {
+        action: 'enrich_after_add_participant',
+        lesson_instance_id: instanceId,
       });
     }
-    if (bulkCancelBlockingReportIds.length) {
-      return respond(context, 409, {
-        message: 'report_has_documentation',
-        documented_participant_ids: bulkCancelBlockingReportIds,
-      });
-    }
-
-    const uniqueInstanceIds = [...participantsByInstanceId.keys()];
-    const skippedInstances = [];
-    const syncedInstanceIds = [];
-    let cancelledParticipantCount = 0;
-
-    for (const instId of uniqueInstanceIds) {
-      const targetedParticipantIds = participantsByInstanceId.get(instId) || [];
-
-      let cancellationResult;
-      try {
-        cancellationResult = await cancelSelectedScheduledParticipantsAndReconcileInstance(client, {
-          orgId,
-          instanceId: instId,
-          participantIds: targetedParticipantIds,
-          userId,
-        });
-      } catch (instanceCancelError) {
-        context.log?.error?.('lesson-instances bulk-cancel failed to cancel scheduled participants atomically', {
-          message: instanceCancelError?.message,
-          instanceId: instId,
-        });
-        return respondLessonInstanceError(context, 500, 'failed_to_cancel_participants', instanceCancelError, {
-          action: 'bulk_cancel_participants',
-          lesson_instance_id: instId,
-          participant_count: targetedParticipantIds.length,
-        });
-      }
-
-      if (cancellationResult.outcome === 'updated') {
-        cancelledParticipantCount += cancellationResult.cancelledParticipantIds.length;
-        syncedInstanceIds.push(instId);
-
-        try {
-          await logTenantAuditEvent(client, {
-            actorUserId: userId,
-            eventType: 'calendar.lesson_instance.updated',
-            retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-            resourceType: 'lesson_instance',
-            resourceId: instId,
-            beforeState: cancellationResult.instanceBeforeState
-              ? normalizeLessonInstanceRecord(cancellationResult.instanceBeforeState)
-              : null,
-            afterState: cancellationResult.instanceAfterState
-              ? normalizeLessonInstanceRecord(cancellationResult.instanceAfterState)
-              : null,
-            details: {
-              origin: 'api/lesson-instances',
-              action: 'bulk-cancel',
-              updated_fields: ['status', 'metadata'],
-            },
-          });
-        } catch (instanceAuditError) {
-          context.log?.warn?.('lesson-instances bulk-cancel failed to write instance audit event', {
-            message: instanceAuditError?.message,
-            instanceId: instId,
-          });
-        }
-
-        try {
-          for (const row of normalizeCancelledParticipantAuditRows(cancellationResult.cancelledParticipantAuditRows)) {
-            await logTenantAuditEvent(client, {
-              actorUserId: userId,
-              eventType: 'calendar.lesson_participant.cancelled_student_bulk',
-              retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-              resourceType: 'lesson_participant',
-              resourceId: row.participant_id,
-              beforeState: row.before_state || null,
-              afterState: row.after_state || null,
-              details: {
-                origin: 'api/lesson-instances',
-                lesson_instance_id: instId,
-                cancellation_source: 'student_bulk_cancel',
-              },
-            });
-          }
-        } catch (participantAuditError) {
-          context.log?.warn?.('lesson-instances bulk-cancel failed to write participant audit events', {
-            message: participantAuditError?.message,
-            instanceId: instId,
-          });
-        }
-
-        continue;
-      }
-
-      if (['participant_status_conflict', 'no_target_participants', 'not_found'].includes(cancellationResult.outcome)) {
-        skippedInstances.push({
-          instance_id: instId,
-          reason: cancellationResult.outcome,
-          blocking_participants: cancellationResult.blockingParticipants || [],
-        });
-        continue;
-      }
-
-      context.log?.error?.('lesson-instances bulk-cancel received unexpected outcome', {
-        outcome: cancellationResult.outcome,
-        instanceId: instId,
-      });
-      return respondLessonInstanceError(context, 500, 'failed_to_cancel_participants', new Error(`unexpected bulk-cancel outcome: ${cancellationResult.outcome}`), {
-        action: 'bulk_cancel_participants',
-        lesson_instance_id: instId,
-        outcome: cancellationResult.outcome,
-      });
-    }
-
-    // Audit log
-    await logAuditEvent(supabase, {
-      orgId,
-      userId,
-      userEmail: authResult.data.user.email || '',
-      userRole: role,
-      actionType: AUDIT_ACTIONS.STUDENT_LESSONS_BULK_CANCELLED,
-      actionCategory: AUDIT_CATEGORIES.CALENDAR,
-      resourceType: 'student',
-      resourceId: studentId,
-      details: {
-        from_date: fromDate,
-        cancelled_count: cancelledParticipantCount,
-        instance_ids: syncedInstanceIds,
-        skipped_instances: skippedInstances.map((item) => ({
-          instance_id: item.instance_id,
-          reason: item.reason,
-        })),
-      },
-    });
-
-    return respond(context, 200, {
-      cancelled_count: cancelledParticipantCount,
-      instance_count: syncedInstanceIds.length,
-      skipped_instances: skippedInstances,
-    });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' });

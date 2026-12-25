@@ -9,15 +9,8 @@ import { DAY_OPTIONS } from '@/lib/day-of-week.js';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
-
-const BREAK_TYPE_OPTIONS = [
-  { value: 'break', label: 'הפסקה' },
-  { value: 'meeting', label: 'פגישה' },
-  { value: 'unavailable', label: 'לא זמין' },
-  { value: 'personal', label: 'אישי' },
-];
-
-const DEFAULT_DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { BREAK_DURATION_OPTIONS, BREAK_TYPE_OPTIONS, customDurationText } from '../../utils/breakOptions.js';
 
 function getPersonName(person) {
   if (!person) return '—';
@@ -39,6 +32,8 @@ export function AddBreakTemplateDialog({
   const [dayOfWeek, setDayOfWeek] = useState('sunday');
   const [timeOfDay, setTimeOfDay] = useState('09:00');
   const [durationMinutes, setDurationMinutes] = useState('30');
+  // The free field keeps its own text, so typing 150 is not cleared at 15.
+  const [customMinutes, setCustomMinutes] = useState('');
   const [breakType, setBreakType] = useState('break');
   const [note, setNote] = useState('');
   const [validFrom, setValidFrom] = useState('');
@@ -51,6 +46,7 @@ export function AddBreakTemplateDialog({
       setDayOfWeek(defaultDayOfWeek || 'sunday');
       setTimeOfDay(defaultTimeOfDay || '09:00');
       setDurationMinutes(String(defaultDurationMinutes || 30));
+      setCustomMinutes(customDurationText(defaultDurationMinutes));
       setBreakType('break');
       setNote('');
       setValidFrom('');
@@ -100,22 +96,28 @@ export function AddBreakTemplateDialog({
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה בשמירת תבנית ההפסקה.');
+      toast.apiError(err, { fallback: 'הוספת תבנית ההפסקה נכשלה.' });
     } finally {
       setIsSubmitting(false);
     }
   }, [activeOrgId, instructorId, dayOfWeek, timeOfDay, durationMinutes, breakType, note, validFrom, validUntil, onSuccess, onClose]);
 
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && Boolean(note.trim() || validFrom || validUntil || instructorId !== (defaultInstructorId || '')),
+    busy: isSubmitting,
+    onClose,
+  });
+
   const activeInstructors = (instructors || []).filter((i) => i.is_active !== false);
-  const isCustomDuration = !DEFAULT_DURATION_OPTIONS.includes(Number(durationMinutes));
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose?.(); }}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
-          <DialogTitle>הוסף תבנית הפסקה</DialogTitle>
+          <DialogTitle>הוספת תבנית הפסקה</DialogTitle>
           <DialogDescription>
-            תבנית הפסקה חוזרת — תיצור הפסקה אוטומטית בכל פעם שמייצרים לוח שבועי.
+            ההפסקה תיווצר ביומן בכל יצירה מתבניות.
           </DialogDescription>
         </DialogHeader>
 
@@ -125,7 +127,7 @@ export function AddBreakTemplateDialog({
             <Label htmlFor="brt-instructor">מדריך/ה *</Label>
             <Select value={instructorId} onValueChange={setInstructorId}>
               <SelectTrigger id="brt-instructor">
-                <SelectValue placeholder="בחר מדריך/ה" />
+                <SelectValue placeholder="בחירת מדריך/ה" />
               </SelectTrigger>
               <SelectContent>
                 {activeInstructors.map((instructor) => (
@@ -142,7 +144,7 @@ export function AddBreakTemplateDialog({
             <Label htmlFor="brt-day">יום בשבוע *</Label>
             <Select value={dayOfWeek} onValueChange={setDayOfWeek}>
               <SelectTrigger id="brt-day">
-                <SelectValue placeholder="בחר יום" />
+                <SelectValue placeholder="בחירת יום" />
               </SelectTrigger>
               <SelectContent>
                 {DAY_OPTIONS.map((day) => (
@@ -170,14 +172,15 @@ export function AddBreakTemplateDialog({
           <div className="space-y-1.5">
             <Label>משך (דקות) *</Label>
             <div className="flex flex-wrap items-center gap-2">
-              {DEFAULT_DURATION_OPTIONS.map((mins) => (
+              {BREAK_DURATION_OPTIONS.map((mins) => (
                 <Button
                   key={mins}
                   type="button"
                   size="sm"
-                  variant={String(durationMinutes) === String(mins) ? 'default' : 'outline'}
+                  variant={!customMinutes && String(durationMinutes) === String(mins) ? 'default' : 'outline'}
+                  aria-pressed={!customMinutes && String(durationMinutes) === String(mins)}
                   className="h-8 min-w-[3.2rem]"
-                  onClick={() => setDurationMinutes(String(mins))}
+                  onClick={() => { setCustomMinutes(''); setDurationMinutes(String(mins)); }}
                 >
                   {mins}
                 </Button>
@@ -188,8 +191,9 @@ export function AddBreakTemplateDialog({
                 max={720}
                 placeholder="אחר"
                 className="h-8 w-20"
-                value={isCustomDuration ? durationMinutes : ''}
-                onChange={(e) => setDurationMinutes(e.target.value)}
+                aria-label="משך אחר בדקות"
+                value={customMinutes}
+                onChange={(e) => { setCustomMinutes(e.target.value); setDurationMinutes(e.target.value); }}
               />
             </div>
           </div>
@@ -247,15 +251,17 @@ export function AddBreakTemplateDialog({
           </div>
 
           <DialogFooter className="gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSubmitting}>
               ביטול
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'שומר...' : 'הוסף תבנית'}
+              {isSubmitting ? 'שמירה...' : 'הוספת תבנית'}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

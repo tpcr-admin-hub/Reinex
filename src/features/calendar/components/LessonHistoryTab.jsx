@@ -128,7 +128,7 @@ export function LessonHistoryTab({ orgId, instanceId, version, exceptionReason, 
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           <span>{state.error}</span>
           <Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 bg-white text-xs" onClick={() => void load()}>
-            <RotateCcw className="h-3.5 w-3.5" /> נסו שוב
+            <RotateCcw className="h-3.5 w-3.5" /> ניסיון חוזר
           </Button>
         </div>
       ) : null}
@@ -182,15 +182,15 @@ export function LessonHistoryTab({ orgId, instanceId, version, exceptionReason, 
         <summary className="cursor-pointer font-bold">פרטים טכניים</summary>
         <dl className="mt-2.5 grid grid-cols-3 gap-4">
           <div>
-            <dt className="text-xs font-bold text-slate-400">מקור</dt>
+            <dt className="text-xs font-bold text-slate-500">מקור</dt>
             <dd className="mt-0.5 font-bold text-slate-700">{SOURCE_LABELS[String(createdSource || '').toLowerCase()] || 'לא ידוע'}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-slate-400">מזהה</dt>
+            <dt className="text-xs font-bold text-slate-500">מזהה</dt>
             <dd className="mt-0.5 font-bold text-slate-700"><bdi dir="ltr">…{String(lessonId || '').slice(-8)}</bdi></dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-slate-400">גרסה</dt>
+            <dt className="text-xs font-bold text-slate-500">גרסה</dt>
             <dd className="mt-0.5 font-bold text-slate-700 tabular-nums">{version ?? '—'}</dd>
           </div>
         </dl>

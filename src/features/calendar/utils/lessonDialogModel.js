@@ -162,6 +162,11 @@ export function resolveMutationError(error, fallback = '') {
   if (extractSupportCode(supportMessage)) {
     return supportMessage;
   }
+  // A text the server wrote for the user explains the refusal better than its status.
+  const serverMessage = serverPublicMessage(error?.data, error?.status);
+  if (serverMessage) {
+    return serverMessage;
+  }
   if (supportMessage === 'capacity_exceeded') {
     const maxCapacity = Number(error?.data?.max_capacity) || 0;
     return maxCapacity > 0
@@ -169,7 +174,7 @@ export function resolveMutationError(error, fallback = '') {
       : 'השיעור מלא — אין מקום פנוי למשתתף/ת נוסף/ת.';
   }
   if (supportMessage === 'cancel_instance_requires_dedicated_action') {
-    return 'ביטול שיעור נעשה דרך "בטל שיעור" ולא דרך העריכה.';
+    return 'ביטול שיעור נעשה דרך "ביטול השיעור" ולא דרך העריכה.';
   }
   if (supportMessage === 'missing_instructor_service_capability') {
     return 'למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.';
@@ -235,34 +240,48 @@ export function absenceCompensationChoice(form) {
 
 /**
  * Whether the absence form asks for the instructor's pay: when the server says the status needs a
- * decision, and the fee is not waived. A waived absence pays nothing (payroll PD4, PD20).
+ * decision, and always when the fee is waived, where the answer alone decides the pay (payroll PD20).
  *
  * @param {{ requires_instructor_compensation_decision?: boolean } | null} requirements
  * @param {boolean} waived
  */
 export function absenceNeedsPayChoice(requirements, waived) {
-  return Boolean(requirements?.requires_instructor_compensation_decision) && !waived;
+  return waived === true || Boolean(requirements?.requires_instructor_compensation_decision);
 }
 
 /**
- * The pay decision an absence save sends: none for a waived absence, otherwise the form's choice.
+ * The question a waiver ("ביטול גבייה") comes with, and its answers as the stored pay decision. The
+ * same in the lesson dialog and in "לא לחייב על השיעור" of the client's wallet.
  */
-export function absencePayDecisionToSend(form, waived) {
-  return waived ? null : absenceCompensationChoice(form);
+export const INSTRUCTOR_PRESENCE_ANSWERS = [
+  { value: 'compensated', label: 'כן', hint: 'המפגש נכנס לשכר' },
+  { value: 'not_compensated', label: 'לא', hint: 'ללא שכר על המפגש' },
+];
+
+export const INSTRUCTOR_PRESENCE_QUESTION = 'האם המדריך כבר נכח?';
+
+export const INSTRUCTOR_PRESENCE_REQUIRED = 'יש לענות אם המדריך כבר נכח.';
+
+/** The form after the waiver is ticked or cleared: the pay choice of the other state does not carry over. */
+export function withAbsenceWaiver(form, waived) {
+  return { ...form, waiveFee: waived === true, instructorCompensationDecision: '', compensationFromPolicy: false };
 }
 
 /**
  * The attendance mark stored on a participant row, in the shape the save sends: status, notes, the
- * instructor pay decision and whether the fee was waived.
+ * instructor pay decision and whether the fee was waived. A waived absence with no stored answer pays
+ * nothing, so it reads as "not_compensated".
  */
 export function readStoredAttendanceMark(participant) {
   const metadata = participant?.metadata && typeof participant.metadata === 'object' ? participant.metadata : {};
   const workflow = metadata.workflow && typeof metadata.workflow === 'object' ? metadata.workflow : {};
+  const decision = String(workflow.instructor_compensation?.decision || '').trim().toLowerCase();
+  const isExcused = Boolean(participant?.charge_waived_at);
   return {
     status: String(participant?.participant_status || '').trim().toLowerCase() || 'scheduled',
     notes: typeof metadata.notes === 'string' ? metadata.notes : '',
-    instructorCompensationDecision: String(workflow.instructor_compensation?.decision || '').trim().toLowerCase(),
-    isExcused: Boolean(participant?.charge_waived_at),
+    instructorCompensationDecision: isExcused && decision !== 'compensated' ? 'not_compensated' : decision,
+    isExcused,
   };
 }
 
@@ -392,7 +411,7 @@ export function buildConflictLines(baseInstance, latestInstance, participantId) 
   }
 
   if (lines.length === 0) {
-    lines.push('קיימת גרסה חדשה יותר של השיעור בשרת, גם אם לא זוהה שינוי גלוי בשדות המוצגים כאן.');
+    lines.push('השיעור עודכן בינתיים בפרט שאינו מוצג כאן.');
   }
 
   return lines;

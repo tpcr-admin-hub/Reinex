@@ -7,16 +7,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
+import { BreakDurationField } from './BreakDurationField.jsx';
 import { toLocalDateString } from '../utils/localDate.js';
-
-const BREAK_TYPE_OPTIONS = [
-  { value: 'break', label: 'הפסקה' },
-  { value: 'meeting', label: 'פגישה' },
-  { value: 'unavailable', label: 'לא זמין' },
-  { value: 'personal', label: 'אישי' },
-];
-
-const DURATION_PRESETS = [15, 30, 45, 60, 90, 120];
 
 function parseDatetimeStart(datetimeStart) {
   const dt = new Date(datetimeStart);
@@ -77,7 +71,7 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה בעדכון ההפסקה.');
+      toast.apiError(err, { fallback: 'עדכון ההפסקה נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -97,17 +91,31 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה במחיקת ההפסקה.');
+      toast.apiError(err, { fallback: 'מחיקת ההפסקה נכשלה.' });
     } finally {
       setIsDeleting(false);
       setConfirmDelete(false);
     }
   }, [breakItem, confirmDelete, onSuccess, onClose]);
 
+  const saved = parseDatetimeStart(breakItem?.datetime_start);
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && Boolean(breakItem) && (
+      date !== saved.date
+      || startTime !== saved.startTime
+      || durationMinutes !== String(breakItem.duration_minutes)
+      || breakType !== (breakItem.break_type || 'break')
+      || note !== (breakItem.note || '')
+    ),
+    busy: isSaving || isDeleting,
+    onClose,
+  });
+
   if (!breakItem) return null;
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose?.(); }}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
           <DialogTitle>עריכת הפסקה</DialogTitle>
@@ -142,42 +150,7 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
                 required
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-break-duration">משך (דקות) *</Label>
-              <Select value={String(durationMinutes)} onValueChange={setDurationMinutes}>
-                <SelectTrigger id="edit-break-duration">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DURATION_PRESETS.map((d) => (
-                    <SelectItem key={d} value={String(d)}>{d} דקות</SelectItem>
-                  ))}
-                  <SelectItem value="custom">אחר</SelectItem>
-                </SelectContent>
-              </Select>
-              {!DURATION_PRESETS.map(String).includes(String(durationMinutes)) && durationMinutes !== 'custom' ? (
-                <Input
-                  type="number"
-                  min="1"
-                  max="720"
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  placeholder="הזן דקות"
-                  className="mt-1"
-                />
-              ) : null}
-              {durationMinutes === 'custom' ? (
-                <Input
-                  type="number"
-                  min="1"
-                  max="720"
-                  value=""
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  placeholder="הזן דקות"
-                  className="mt-1"
-                />
-              ) : null}
-            </div>
+            <BreakDurationField id="edit-break-duration" value={durationMinutes} onChange={setDurationMinutes} />
           </div>
 
           {/* Break type */}
@@ -215,21 +188,23 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
               onClick={handleDelete}
               disabled={isDeleting || isSaving}
             >
-              {isDeleting ? 'מוחק...' : confirmDelete ? 'אישור מחיקה' : 'מחק'}
+              {isDeleting ? 'מחיקה...' : confirmDelete ? 'אישור מחיקה' : 'מחיקה'}
             </Button>
 
             {/* Save + Cancel */}
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={onClose} disabled={isSaving || isDeleting}>
+              <Button type="button" variant="outline" onClick={requestClose} disabled={isSaving || isDeleting}>
                 ביטול
               </Button>
               <Button type="submit" disabled={isSaving || isDeleting}>
-                {isSaving ? 'שומר...' : 'שמור'}
+                {isSaving ? 'שמירה...' : 'שמירה'}
               </Button>
             </div>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

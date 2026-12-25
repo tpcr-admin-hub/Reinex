@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge.jsx';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Plus, LayoutTemplate, Wand2, ChevronDown, Coffee } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -10,6 +12,7 @@ import { DateNavigator } from '../components/CalendarHeader/DateNavigator.jsx';
 import { LessonInstanceDialog } from '../components/LessonInstanceDialog';
 import { AddLessonDialog } from '../components/AddLessonDialog';
 import { ManualGenerationDialog } from '../components/ManualGenerationDialog';
+import { useCalendarAutoRefresh } from '../hooks/useCalendarAutoRefresh.js';
 import { useCalendarInstances, useCalendarInstructors, useInstructorBreaks } from '../hooks/useCalendar';
 import AddBreakDialog from '../components/AddBreakDialog';
 import EditBreakDialog from '../components/EditBreakDialog';
@@ -19,6 +22,7 @@ import InstructorWhatsAppDialog from '../components/InstructorWhatsAppDialog.jsx
 import EditServiceCapabilitiesDialog from '@/components/settings/employee-management/EditServiceCapabilitiesDialog.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
+import { isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { buildCalendarWorkspaceSummary } from '../utils/calendarWorkspace.js';
 import {
   buildInstructorDayMessage,
@@ -61,7 +65,12 @@ export default function CalendarPage() {
   });
 
   const navigate = useNavigate();
-  const { activeOrgId } = useOrg();
+  const { activeOrgId, activeOrg } = useOrg();
+  // What the API allows: the office runs the schedule, only admins write breaks, and an instructor
+  // sees and marks their own lessons.
+  const role = activeOrg?.membership?.role;
+  const canManageSchedule = isAdminOrOffice(role);
+  const canManageBreaks = isAdminRole(role);
   const { session } = useAuth();
   const [selectedInstance, setSelectedInstance] = useState(null);
   const [showInstanceDialog, setShowInstanceDialog] = useState(false);
@@ -166,20 +175,33 @@ export default function CalendarPage() {
   const {
     instructors,
     isLoading: instructorsLoading,
-    error: instructorsError,
+    loadError: instructorsError,
     refetch: refetchInstructors,
   } = useCalendarInstructors();
-  const { instances, isLoading: instancesLoading, error: instancesError, refetch: refetchInstances } = useCalendarInstances(dateForQuery, viewMode);
-  const { breaks, refetch: refetchBreaks } = useInstructorBreaks(dateForQuery, viewMode);
+  const { instances, isLoading: instancesLoading, loadError: instancesError, refetch: refetchInstances } = useCalendarInstances(dateForQuery, viewMode);
+  const { breaks, isLoading: breaksLoading, loadError: breaksError, refetch: refetchBreaks } = useInstructorBreaks(dateForQuery, viewMode);
   const isCalendarLoading = instructorsLoading || instancesLoading;
+  const calendarError = instancesError || instructorsError;
+
+  const reloadCalendar = useCallback((options) => {
+    void refetchInstructors(options);
+    void refetchInstances(options);
+    void refetchBreaks(options);
+  }, [refetchBreaks, refetchInstances, refetchInstructors]);
+
+  useCalendarAutoRefresh({
+    isLoading: isCalendarLoading || breaksLoading,
+    loadedAt: instances,
+    onRefresh: () => reloadCalendar({ silent: true }),
+  });
 
   const workspaceSummary = useMemo(
-    () => buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors }),
-    [currentDate, instructors, instances, viewMode],
+    () => buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors, canManage: canManageSchedule }),
+    [canManageSchedule, currentDate, instructors, instances, viewMode],
   );
 
   useEffect(() => {
-    if (!selectedInstance?.id || !Array.isArray(instances) || instancesLoading) {
+    if (!selectedInstance?.id || instancesLoading || instancesError) {
       return;
     }
 
@@ -191,7 +213,7 @@ export default function CalendarPage() {
 
     setSelectedInstance(null);
     setShowInstanceDialog(false);
-  }, [instances, instancesLoading, selectedInstance?.id]);
+  }, [instances, instancesError, instancesLoading, selectedInstance?.id]);
 
   useEffect(() => {
     setPendingSlotSelection(null);
@@ -200,15 +222,11 @@ export default function CalendarPage() {
     setShowInstanceDialog(false);
   }, [currentDate, viewMode]);
 
-  // The day's lessons start empty and not loading; wait for a load to start and finish.
-  const linkedDayLoadStartedRef = useRef(false);
-  if (instancesLoading) linkedDayLoadStartedRef.current = true;
-
   useEffect(() => {
     if (!searchParams.has('date') && !searchParams.has('lesson')) return;
     const lessonId = pendingLinkedLessonRef.current;
     if (lessonId) {
-      if (!linkedDayLoadStartedRef.current || instancesLoading || !Array.isArray(instances)) return;
+      if (!activeOrgId || instancesLoading || instancesError) return;
       pendingLinkedLessonRef.current = '';
       const linkedInstance = instances.find((instance) => instance.id === lessonId);
       if (linkedInstance) {
@@ -219,7 +237,7 @@ export default function CalendarPage() {
       }
     }
     setSearchParams({}, { replace: true });
-  }, [instances, instancesLoading, searchParams, setSearchParams]);
+  }, [activeOrgId, instances, instancesError, instancesLoading, searchParams, setSearchParams]);
 
   const handleInstanceClick = (instance) => {
     setPendingSlotSelection(null);
@@ -293,7 +311,7 @@ export default function CalendarPage() {
 
   const handleExternalServiceDrop = useCallback(({ serviceId, start, end, resourceId }) => {
     if (!serviceId || !(start instanceof Date) || Number.isNaN(start.getTime()) || !(end instanceof Date) || Number.isNaN(end.getTime()) || !resourceId) {
-      toast.error('לא ניתן לפתוח יצירה מהגרירה הזאת.');
+      toast.error('אי אפשר ליצור שיעור מהשירות שנגרר.');
       return;
     }
 
@@ -339,7 +357,7 @@ export default function CalendarPage() {
       : getInstructorDayBreaks(breaks, sourceInstructor.id, currentDate);
 
     if (!lessons.length && !instructorBreaks.length) {
-      toast.error(mode === 'week' ? 'אין שיעורים מתוכננים או שהושלמו למדריך זה השבוע.' : 'אין שיעורים מתוכננים או שהושלמו למדריך זה ביום זה.');
+      toast.error(mode === 'week' ? 'אין שיעורים מתוכננים או שהושלמו למדריך/ה השבוע.' : 'אין שיעורים מתוכננים או שהושלמו למדריך/ה ביום הזה.');
       return;
     }
 
@@ -351,8 +369,8 @@ export default function CalendarPage() {
       mode,
       title: mode === 'week' ? `שליחת סיכום שבועי ל-${sourceInstructor.full_name}` : `שליחת סיכום יומי ל-${sourceInstructor.full_name}`,
       description: sourceInstructor.phone
-        ? 'ההודעה מוכנה לשליחה. ניתן לערוך לפני פתיחה ב-WhatsApp.'
-        : 'למדריך אין מספר טלפון שמור. יש להזין מספר טלפון כדי להמשיך.',
+        ? 'ההודעה מוכנה לשליחה. ניתן לערוך לפני הפתיחה בוואטסאפ.'
+        : 'למדריך/ה אין מספר טלפון שמור. יש להזין מספר טלפון כדי להמשיך.',
       phone: sourceInstructor.phone || '',
       message,
     });
@@ -400,33 +418,34 @@ export default function CalendarPage() {
   }, [handleFixAvailabilityIssue, handleOpenBlankCreateLesson, navigate, workspaceSummary.availabilityIssues, workspaceSummary.emptyState]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex flex-col lg:h-full lg:overflow-hidden">
       {/* Compact top bar: page title + action buttons + date navigator + view toggle */}
       <div className="flex-shrink-0 border-b border-slate-100 bg-background px-4 py-3">
         <div className="mx-auto" style={{ maxWidth: "min(1680px, calc(100vw - 1.5rem))" }}>
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between 2xl:flex-nowrap">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="shrink-0 text-lg font-semibold text-neutral-900">לוח זמנים</h1>
-              {/* Split button: primary = new lesson, dropdown = new break */}
+              <h1 className="shrink-0 text-lg font-semibold text-neutral-900">יומן</h1>
+              {/* Split button: primary = new lesson, dropdown = new break (admins) */}
               <div className="flex">
-                <Button onClick={handleOpenBlankCreateLesson} className="gap-2 rounded-e-none border-e-0">
+                <Button onClick={handleOpenBlankCreateLesson} className={canManageBreaks ? 'gap-2 rounded-e-none border-e-0' : 'gap-2'}>
                   <Plus className="h-4 w-4" />
                   שיעור חדש
                 </Button>
-                <DropdownMenu>
+                {canManageBreaks ? <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button className="rounded-s-none px-2" data-testid="calendar-add-break-trigger">
+                    <Button className="rounded-s-none px-2" data-testid="calendar-add-break-trigger" aria-label="פעולות יצירה נוספות">
                       <ChevronDown className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onClick={() => setShowAddBreakDialog(true)}>
                       <Coffee className="me-2 h-4 w-4" />
-                      הוסף הפסקה
+                      הוספת הפסקה
                     </DropdownMenuItem>
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu> : null}
               </div>
+              {canManageSchedule ? <>
               <Button variant="outline" onClick={() => setShowGenerationDialog(true)} className="gap-2">
                 <Wand2 className="h-4 w-4" />
                 יצירה מתבניות
@@ -435,10 +454,13 @@ export default function CalendarPage() {
                 <LayoutTemplate className="h-4 w-4" />
                 תבניות
               </Button>
-              <CalendarServicePalette triggerClassName="gap-2" />
+              </> : null}
+              {/* Dragging a service onto the grid needs a wide screen */}
+              <CalendarServicePalette triggerClassName="hidden gap-2 lg:inline-flex" />
             </div>
 
-            <div className="flex justify-center lg:flex-1">
+            {/* Below 2xl the date takes a row of its own: beside the buttons it wraps over several lines. */}
+            <div className="flex justify-center lg:order-last lg:basis-full 2xl:order-none 2xl:flex-1 2xl:basis-auto">
               <DateNavigator currentDate={currentDate} onDateChange={setCurrentDate} onNavigate={handleCalendarNavigate} viewMode={viewMode} />
             </div>
 
@@ -446,6 +468,7 @@ export default function CalendarPage() {
               <Button
                 variant={viewMode === 'day' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={viewMode === 'day'}
                 onClick={handleSwitchToDay}
               >
                 יום
@@ -453,26 +476,48 @@ export default function CalendarPage() {
               <Button
                 variant={viewMode === 'week' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={viewMode === 'week'}
                 onClick={() => setViewMode('week')}
               >
                 שבוע
               </Button>
-              <Badge variant="outline" className="rounded-full border-slate-200 bg-slate-50 text-slate-700">
-                דורש תשומת לב: {workspaceSummary.attentionCount}
-              </Badge>
+              {workspaceSummary.attentionCount > 0 ? (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" size="sm" className="rounded-full border-slate-200 bg-slate-50 text-xs text-slate-700">
+                      דורש תשומת לב: {workspaceSummary.attentionCount}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1rem))] p-3">
+                    <ul className="space-y-2 text-sm">
+                      {workspaceSummary.attentionQueues.map((queue) => (
+                        <li key={queue.id} className="flex items-start justify-between gap-3">
+                          <span>
+                            <span className="block font-medium text-slate-900">{queue.label}</span>
+                            <span className="block text-xs text-slate-600">{queue.description}</span>
+                          </span>
+                          <span className="font-semibold tabular-nums">{queue.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </PopoverContent>
+                </Popover>
+              ) : null}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Error banner (rare) */}
-      {(instructorsError || instancesError) ? (
-        <div className="mx-4 mt-3 flex-shrink-0 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
-          שגיאה בטעינת הנתונים: {instructorsError || instancesError}
-        </div>
+      {breaksError && !calendarError ? (
+        <LoadFailedNotice
+          className="mx-4 mt-3 flex-shrink-0 flex-row flex-wrap justify-center rounded-lg border border-amber-200 bg-amber-50 py-2"
+          message="טעינת ההפסקות נכשלה, ולכן הן לא מוצגות ביומן."
+          error={breaksError}
+          onRetry={() => refetchBreaks()}
+        />
       ) : null}
 
-      {savedGenerationReview?.issues?.length > 0 ? (
+      {canManageSchedule && savedGenerationReview?.issues?.length > 0 ? (
         <div className="mx-4 mt-3 flex-shrink-0">
           <Alert className="border-amber-300 bg-amber-50 text-amber-950">
             <AlertTitle className="flex items-center gap-2">
@@ -481,13 +526,13 @@ export default function CalendarPage() {
             </AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-2">
               <span>
-                הרשימה נשמרה כדי שתוכלו לצאת לתקן תלמידים או תבניות ולחזור בדיוק לאותה סקירה.
+                הרשימה נשמרה: אפשר לתקן תלמידים או תבניות ולחזור אליה.
               </span>
               <Button size="sm" variant="outline" onClick={() => setShowGenerationDialog(true)}>
-                פתח סקירה
+                לסקירה
               </Button>
               <Button size="sm" variant="ghost" onClick={handleDismissGenerationReview}>
-                נקה רשימה
+                ניקוי הרשימה
               </Button>
             </AlertDescription>
           </Alert>
@@ -495,12 +540,20 @@ export default function CalendarPage() {
       ) : null}
 
       {/* Calendar workspace — fills remaining viewport height */}
-      {!instructorsError && !instancesError ? (
-        <div className="min-h-0 flex-1 overflow-hidden px-4 pb-4 pt-3">
+      {calendarError ? (
+        <LoadFailedNotice
+          className="flex-1 justify-center"
+          message="טעינת היומן נכשלה."
+          error={calendarError}
+          retrying={isCalendarLoading}
+          onRetry={() => reloadCalendar()}
+        />
+      ) : (
+        <div className="min-h-0 flex-1 px-2 pb-4 pt-3 sm:px-4 lg:overflow-hidden">
           <div className="mx-auto h-full" style={{ maxWidth: "min(1680px, calc(100vw - 1.5rem))" }}>
             <div className="h-full">
               {/* Calendar card — full width now the operations dock is gone */}
-              <div className="flex h-full min-h-0 flex-col rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex h-full min-h-0 flex-col rounded-3xl border border-slate-200 bg-white p-2 shadow-sm sm:p-4">
                 <ReinexFullCalendar
                   currentDate={currentDate}
                   viewMode={viewMode}
@@ -520,12 +573,14 @@ export default function CalendarPage() {
                   onEmptyStateAction={handleCalendarEmptyStateAction}
                   onBreakUpdated={refetchBreaks}
                   onBreakClick={setSelectedBreak}
+                  canMoveLessons={canManageSchedule}
+                  canManageBreaks={canManageBreaks}
                 />
               </div>
             </div>
           </div>
         </div>
-      ) : null}
+      )}
 
       <LessonInstanceDialog
         instance={selectedInstance}
@@ -582,8 +637,8 @@ export default function CalendarPage() {
         onSaved={handleAvailabilityFixSaved}
         focusServiceId={availabilityFixIssue?.focusServiceId || ''}
         introMessage={availabilityFixIssue?.blocksVisibility
-          ? 'למדריך/ה אין חלונות זמינות מוגדרים לשירות זה, ולכן הוא/היא לא מופיעים כרגע בלוח.'
-          : 'לשירות זה חסרה זמינות מוגדרת. אפשר לעדכן כאן ולהמשיך לעבוד בלוח.'}
+          ? 'למדריך/ה אין חלונות זמינות מוגדרים לשירות זה, ולכן הוא/היא לא מופיעים כרגע ביומן.'
+          : 'לשירות זה חסרה זמינות מוגדרת. אפשר לעדכן כאן ולהמשיך ביומן.'}
       />
 
       <AddBreakDialog

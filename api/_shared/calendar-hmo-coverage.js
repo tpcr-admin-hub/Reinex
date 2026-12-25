@@ -1,20 +1,24 @@
 /* eslint-env node */
 import { normalizeString } from './org-bff.js';
 import { computeLiveCharges, loadBillingFacts, summarizeAuthorizationUsage } from './billing-facts.js';
-import { isAuthorizationDateCovered, loadHmoAuthorizations } from './hmo.js';
+import { isBookableAuthorization, isCoveringAuthorization, resolveCoveringAuthorization } from './billing-calculation.js';
+import { loadHmoAuthorizations } from './hmo.js';
 import { localDateKey } from './local-time.js';
+import { hasLessonEnded } from './pay-calculation.js';
 
 /**
  * Which HMO authorization covers a lesson of a student in a service on a date, and how many of its
  * lessons remain. Pure. `usedById` is a Map of authorization id to the lessons counted as used: the
  * live engine's consumed lessons (summarizeAuthorizationUsage), plus whatever the caller adds (the
- * calendar generation adds the reserved lessons and the lessons it is about to create).
+ * calendar generation adds the reserved lessons and the lessons it is about to create). A new or future
+ * lesson needs an active authorization; with `ended` (the lesson took place) one that was completed or
+ * expired since also covers it, as in the charge.
  * Returns `{ status, reason, authorization_id, authorization, remaining_authorized_lessons }`:
  * `standard_uncovered` (no_authorization_found, no_active_authorization,
  * no_active_authorization_for_date), `blocked` (authorization_conflict), `post_coverage`
  * (authorization_exhausted) or `covered` (authorization_applies).
  */
-export function decideAuthorizationCoverage({ authorizations = [], usedById = new Map(), studentId = '', serviceId = '', lessonDate = '' } = {}) {
+export function decideAuthorizationCoverage({ authorizations = [], usedById = new Map(), studentId = '', serviceId = '', lessonDate = '', ended = false } = {}) {
   const student = normalizeString(studentId);
   const service = normalizeString(serviceId);
   const uncovered = (reason) => ({
@@ -24,14 +28,13 @@ export function decideAuthorizationCoverage({ authorizations = [], usedById = ne
     normalizeString(row?.student_id) === student && normalizeString(row?.service_id) === service
   ));
   if (matching.length === 0) return uncovered('no_authorization_found');
-  const active = matching.filter((row) => normalizeString(row?.status).toLowerCase() === 'active');
-  if (active.length === 0) return uncovered('no_active_authorization');
-  const inRange = active.filter((row) => isAuthorizationDateCovered(row, lessonDate));
-  if (inRange.length === 0) return uncovered('no_active_authorization_for_date');
-  if (inRange.length > 1) {
+  const usable = matching.filter(ended ? isCoveringAuthorization : isBookableAuthorization);
+  if (usable.length === 0) return uncovered('no_active_authorization');
+  const { authorization, conflict } = resolveCoveringAuthorization(usable, localDateKey(lessonDate));
+  if (conflict) {
     return { status: 'blocked', reason: 'authorization_conflict', authorization_id: null, authorization: null, remaining_authorized_lessons: null };
   }
-  const [authorization] = inRange;
+  if (!authorization) return uncovered('no_active_authorization_for_date');
   const total = Math.max(0, Math.round(Number(authorization.authorized_lessons) || 0));
   const used = Math.max(0, Number(usedById instanceof Map ? usedById.get(authorization.id) || 0 : 0));
   const remaining = Math.max(0, total - used);
@@ -60,7 +63,7 @@ export async function buildParticipantCoverageById(client, orgId, instances = []
     for (const participant of Array.isArray(instance?.participants) ? instance.participants : []) {
       const participantId = normalizeString(participant?.id);
       const studentId = normalizeString(participant?.student_id);
-      if (participantId && studentId) requests.push({ participantId, studentId, serviceId, lessonDate });
+      if (participantId && studentId) requests.push({ participantId, studentId, serviceId, lessonDate, ended: hasLessonEnded(instance, now) });
     }
   }
   if (requests.length === 0) return coverageByParticipantId;
@@ -117,21 +120,19 @@ export async function enrichLessonInstancesWithHmoCoverage(client, orgId, instan
 /**
  * The lessons each authorization has already committed, for the calendar generation: the live
  * engine's consumed lessons plus its reserved ones (scheduled lessons that have not ended, inside
- * the authorization's dates). Reads the billing facts of each client with an active authorization
- * among `authorizations` (all of their lessons: a slot counts whenever it was taken).
- * `clientProfileIdByStudentId` maps each student to their client profile.
+ * the authorization's dates). One read of the org's billing facts from the earliest start among the
+ * active `authorizations`: a slot is taken only by a lesson inside the authorization's dates, and one
+ * read for each client fails when there are hundreds.
  */
-export async function loadAuthorizationCommittedLessons(client, orgId, authorizations = [], clientProfileIdByStudentId = new Map(), { now = new Date() } = {}) {
-  const active = (authorizations || []).filter((row) => normalizeString(row?.status).toLowerCase() === 'active');
-  const clientProfileIds = Array.from(new Set(active
-    .map((row) => normalizeString(clientProfileIdByStudentId.get(row.student_id)))
-    .filter(Boolean)));
+export async function loadAuthorizationCommittedLessons(client, orgId, authorizations = [], { now = new Date() } = {}) {
+  const active = (authorizations || []).filter(isBookableAuthorization);
   const committed = new Map();
-  for (const facts of await Promise.all(clientProfileIds.map((clientProfileId) => loadBillingFacts(client, orgId, { clientProfileId })))) {
-    for (const [id, counts] of summarizeAuthorizationUsage(facts, { authorizations: active, now })) {
-      const lessons = counts.consumed_lessons + counts.reserved_lessons;
-      if (lessons > 0) committed.set(id, lessons);
-    }
+  if (active.length === 0) return committed;
+  const from = active.map((row) => row.valid_from).sort()[0];
+  const facts = await loadBillingFacts(client, orgId, { from });
+  for (const [id, counts] of summarizeAuthorizationUsage(facts, { authorizations: active, now })) {
+    const lessons = counts.consumed_lessons + counts.reserved_lessons;
+    if (lessons > 0) committed.set(id, lessons);
   }
   return committed;
 }

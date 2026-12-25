@@ -1,4 +1,5 @@
 import { addDays, localDateKey, localTime } from '../../../lib/local-time.js';
+import { breakTypeLabel } from './breakOptions.js';
 import { getWeekStartDate, parseLocalDateString, toLocalDateString } from './localDate.js';
 import { getParticipantDisplayNames } from './participantDisplay.js';
 
@@ -60,17 +61,10 @@ function buildLessonParticipantLine(instance) {
   return `${timeRange} - ${getStudentNames(instance)}`;
 }
 
-const BREAK_TYPE_LABELS = {
-  break: 'הפסקה',
-  meeting: 'פגישה',
-  unavailable: 'לא זמין',
-  personal: 'אישי',
-};
-
 function buildBreakLine(breakItem) {
   const endDate = addMinutes(breakItem?.datetime_start, breakItem?.duration_minutes);
   const timeRange = `${formatTimeLabel(breakItem?.datetime_start)}-${formatTimeLabel(endDate)}`;
-  const label = BREAK_TYPE_LABELS[breakItem?.break_type] || 'הפסקה';
+  const label = breakTypeLabel(breakItem?.break_type);
   const note = breakItem?.note ? ` (${breakItem.note})` : '';
   return `${timeRange} - ${label}${note}`;
 }

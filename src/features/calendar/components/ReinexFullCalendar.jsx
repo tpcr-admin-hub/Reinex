@@ -7,8 +7,11 @@ import heLocale from '@fullcalendar/core/locales/he';
 import { Loader2 } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { cn } from '@/lib/utils.js';
 import { Button } from '@/components/ui/button.jsx';
 import { Label } from '@/components/ui/label.jsx';
+import { breakTypeLabel } from '../utils/breakOptions.js';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
@@ -34,19 +37,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatTimeDisplay, getInstanceStatusIcon } from '../utils/timeGrid';
 import { mapInstancesToEvents, mapInstructorsToResources } from '../utils/fullcalendar-adapter.js';
 import {
-  buildSchedulingOverrideReasonDetails,
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
 } from '../utils/schedulingOverride.js';
 import { getParticipantDisplayName } from '../utils/participantDisplay.js';
-import { readMissingLessonRate } from '../utils/lessonDialogModel.js';
+import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
+import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
 import { ClockChangeNotice } from './ClockChangeNotice.jsx';
 import {
   buildClockChangeBands,
   describeLessonStartClockChange,
-  lessonLocalStartFields,
   wallTimeAfterDelta,
 } from '@/lib/clock-change.js';
 import { localDateKey, localTime } from '@/lib/local-time.js';
@@ -135,35 +137,12 @@ function getPreviewImpactClass(severity) {
   return 'border-slate-200 bg-slate-50 text-slate-800';
 }
 
-function buildSchedulingOverrideMetadata(baseMetadata, {
-  enabled,
-  selectedReasonCode,
-  customReason,
-}) {
-  const nextMetadata = baseMetadata && typeof baseMetadata === 'object' && !Array.isArray(baseMetadata)
-    ? { ...baseMetadata }
-    : {};
+const LESSON_CHANGED_MESSAGE = 'השיעור השתנה בינתיים ולכן לא הועבר. היומן התעדכן, אפשר לנסות שוב.';
 
-  if (!enabled) {
-    delete nextMetadata.scheduling_override;
-    return nextMetadata;
-  }
-
-  const { reasonCode, reason } = buildSchedulingOverrideReasonDetails(selectedReasonCode, customReason);
-  const existingOverride = nextMetadata.scheduling_override && typeof nextMetadata.scheduling_override === 'object'
-    ? nextMetadata.scheduling_override
-    : {};
-
-  nextMetadata.scheduling_override = {
-    type: 'one_time_exception',
-    reason,
-    reason_code: reasonCode,
-    created_by_ui: true,
-    created_at: existingOverride.created_at || new Date().toISOString(),
-  };
-
-  return nextMetadata;
-}
+// Below this width the columns keep a readable width and the calendar scrolls sideways.
+const TIME_AXIS_WIDTH_REM = 3.5;
+const DAY_COLUMN_WIDTH_REM = 9.25;
+const WEEK_COLUMN_WIDTH_REM = 6;
 
 function resolveCalendarAvailabilityState({ instructorMap, instructorId, serviceId, startDate, durationMinutes }) {
   const targetInstructor = instructorMap.get(String(instructorId || ''));
@@ -268,7 +247,8 @@ function buildAvailabilityPresentationContext({ currentDate, viewMode, instructo
     };
   }
 
-  const minMinutes = Math.max(0, Math.floor(Math.min(...boundMinutes) / 15) * 15 - 30);
+  // From a full hour, so the hour labels read 08:00, 09:00 and not 07:30, 08:30.
+  const minMinutes = Math.max(0, Math.floor((Math.min(...boundMinutes) - 30) / 60) * 60);
   const maxMinutes = Math.min(24 * 60, Math.ceil(Math.max(...boundMinutes) / 15) * 15 + 30);
 
   return {
@@ -488,8 +468,7 @@ function EventContent({ arg }) {
 
   if (isBreak) {
     const b = arg.event.extendedProps?.break;
-    const BREAK_TYPE_LABELS = { break: 'הפסקה', meeting: 'פגישה', unavailable: 'לא זמין', personal: 'אישי' };
-    const label = BREAK_TYPE_LABELS[b?.break_type] || 'הפסקה';
+    const label = breakTypeLabel(b?.break_type);
     const narrow = contentWidth != null && contentWidth < 80;
     return (
       <div
@@ -694,6 +673,8 @@ export default function ReinexFullCalendar({
   onBreakUpdated,
   emptyState = null,
   onEmptyStateAction,
+  canMoveLessons = false,
+  canManageBreaks = false,
 }) {
   const calendarRef = useRef(null);
   const pendingCalendarSyncRef = useRef(null);
@@ -721,16 +702,16 @@ export default function ReinexFullCalendar({
         end,
         resourceId: String(b.instructor_employee_id),
         display: 'block',
-        editable: true,
-        startEditable: true,
-        durationEditable: true,
+        editable: canManageBreaks,
+        startEditable: canManageBreaks,
+        durationEditable: canManageBreaks,
         resourceEditable: false,
         overlap: false,
         classNames: ['reinex-calendar-break'],
         extendedProps: { isBreak: true, break: b },
       };
     }),
-    [breaks],
+    [breaks, canManageBreaks],
   );
 
   const clockChangeBandEvents = useMemo(
@@ -768,8 +749,13 @@ export default function ReinexFullCalendar({
   const schedulerLicenseKey = useMemo(() => resolveSchedulerLicenseKey(runtimeConfig), [runtimeConfig]);
   const fullCalendarView = resolveCalendarView(viewMode);
   const initialCalendarViewRef = useRef(fullCalendarView);
+  const isNarrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const narrowGridWidth = viewMode === 'week'
+    ? TIME_AXIS_WIDTH_REM + mappedResources.length * 7 * WEEK_COLUMN_WIDTH_REM
+    : TIME_AXIS_WIDTH_REM + mappedResources.length * DAY_COLUMN_WIDTH_REM;
   const pendingDropConfirmDisabled = useMemo(() => {
     if (!pendingDropInfo) return false;
+    if (updatingEventId) return true;
     if (pendingDropInfo.previewLoading) return true;
     if (pendingDropInfo.previewError) return true;
     if (pendingDropInfo.preview?.can_apply === false) return true;
@@ -780,7 +766,15 @@ export default function ReinexFullCalendar({
       return true;
     }
     return false;
-  }, [pendingDropInfo]);
+  }, [pendingDropInfo, updatingEventId]);
+
+  // Someone changed the lesson since this calendar loaded it: nothing was saved, show the current one.
+  const handleMoveConflict = useCallback((dropInfo) => {
+    dropInfo?.revert?.();
+    setPendingDropInfo(null);
+    toast.error(LESSON_CHANGED_MESSAGE);
+    onEventRescheduled?.();
+  }, [onEventRescheduled]);
 
   useEffect(() => {
     if (!pendingDropInfo) {
@@ -813,16 +807,13 @@ export default function ReinexFullCalendar({
       return undefined;
     }
 
-    const metadata = buildSchedulingOverrideMetadata(instance.metadata, {
-      enabled: pendingDropInfo.useSchedulingOverride,
-      selectedReasonCode: pendingDropInfo.selectedReasonCode,
-      customReason: pendingDropInfo.customReason,
-    });
     const requestKey = JSON.stringify({
       id: instance.id,
       start: nextStart.toISOString(),
       instructor: nextResourceId,
-      metadata,
+      override: pendingDropInfo.useSchedulingOverride,
+      reasonCode: pendingDropInfo.selectedReasonCode,
+      reason: pendingDropInfo.customReason,
     });
 
     if (pendingDropInfo.previewRequestKey === requestKey && (pendingDropInfo.preview || pendingDropInfo.previewLoading || pendingDropInfo.previewError)) {
@@ -841,18 +832,18 @@ export default function ReinexFullCalendar({
           method: 'PUT',
           body: {
             action: 'preview-update-instance',
-            org_id: activeOrgId,
-            id: instance.id,
-            datetime_start: nextStart.toISOString(),
-            ...(pendingDropInfo.localStart
-              ? lessonLocalStartFields(pendingDropInfo.localStart.dateKey, pendingDropInfo.localStart.clock)
-              : {}),
-            instructor_employee_id: nextResourceId,
-            duration_minutes: instance.duration_minutes,
-            service_id: instance.service_id,
-            status: instance.status,
-            metadata,
-            expected_version: instance.version,
+            ...buildLessonMoveBody({
+              orgId: activeOrgId,
+              instance,
+              start: nextStart,
+              localStart: pendingDropInfo.localStart,
+              instructorId: nextResourceId,
+              override: {
+                enabled: pendingDropInfo.useSchedulingOverride,
+                selectedReasonCode: pendingDropInfo.selectedReasonCode,
+                customReason: pendingDropInfo.customReason,
+              },
+            }),
           },
         });
 
@@ -862,12 +853,16 @@ export default function ReinexFullCalendar({
             : current
         ));
       } catch (error) {
+        if (isVersionConflict(error)) {
+          handleMoveConflict(dropInfo);
+          return;
+        }
         setPendingDropInfo((current) => (
           current?.rawInfo === dropInfo && current?.previewRequestKey === requestKey
             ? {
               ...current,
               preview: null,
-              previewError: error?.message || 'לא ניתן היה לבנות תצוגה מקדימה להעברה.',
+              previewError: resolveMutationError(error, 'בדיקת ההעברה נכשלה.'),
               previewMissingRate: readMissingLessonRate(error),
               previewLoading: false,
               previewRequestKey: requestKey,
@@ -880,6 +875,7 @@ export default function ReinexFullCalendar({
     void fetchPreview();
   }, [
     activeOrgId,
+    handleMoveConflict,
     pendingDropInfo,
   ]);
 
@@ -982,6 +978,26 @@ export default function ReinexFullCalendar({
     api?.updateSize?.();
   }, [hasVisibleResources, currentDate, viewMode]);
 
+  // The narrow calendar scrolls in its own box, so it opens on the first lesson and not on empty hours.
+  const narrowGridRef = useRef(null);
+  const scrolledRangeRef = useRef('');
+  const rangeKey = `${viewMode}:${currentDate}`;
+  useEffect(() => {
+    if (!isNarrow || isLoading || scrolledRangeRef.current === rangeKey) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const grid = narrowGridRef.current;
+      const events = [...(grid?.querySelectorAll('.fc-timegrid-event') || [])];
+      scrolledRangeRef.current = rangeKey;
+      if (!events.length) return;
+      const first = events.map((event) => event.getBoundingClientRect()).sort((a, b) => a.top - b.top)[0];
+      const box = grid.getBoundingClientRect();
+      const headerHeight = grid.querySelector('.fc-scrollgrid-section-header')?.offsetHeight || 0;
+      grid.scrollTop += first.top - box.top - headerHeight - 12;
+      if (first.left < box.left) grid.scrollLeft += first.left - box.left - 12;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isLoading, isNarrow, mappedEvents, rangeKey]);
+
   const handleDatesSet = useCallback((info) => {
     const nextViewMode = info.view.type === 'resourceTimeGridWeek' ? 'week' : 'day';
     const activeDate = resolveVisibleCalendarDate(info, nextViewMode);
@@ -1008,14 +1024,14 @@ export default function ReinexFullCalendar({
 
   const handleEventClick = useCallback((info) => {
     if (info.event.extendedProps?.isBreak) {
-      onBreakClick?.(info.event.extendedProps.break);
+      if (canManageBreaks) onBreakClick?.(info.event.extendedProps.break);
       return;
     }
     const instance = info.event.extendedProps?.instance;
     if (instance) {
       onEventClick?.(instance);
     }
-  }, [onBreakClick, onEventClick]);
+  }, [canManageBreaks, onBreakClick, onEventClick]);
 
   const handleDateSelect = useCallback((selectInfo) => {
     const startDate = selectInfo.start instanceof Date ? selectInfo.start : null;
@@ -1043,13 +1059,12 @@ export default function ReinexFullCalendar({
     return durationMinutes > 0;
   }, []);
 
-  const handleBreakDrop = useCallback(async (info) => {
+  // A break was dragged (new start) or resized (new duration): only what changed is sent.
+  const saveBreakChange = useCallback(async (info, changes) => {
     const b = info.event.extendedProps?.break;
-    const nextStart = info.event.start;
-
-    if (!activeOrgId || !b?.id || !nextStart) {
+    if (!activeOrgId || !b?.id) {
       info.revert();
-      toast.error('לא ניתן להעביר את ההפסקה כרגע.');
+      toast.error('לא ניתן לעדכן את ההפסקה כרגע.');
       return;
     }
 
@@ -1060,23 +1075,32 @@ export default function ReinexFullCalendar({
         body: {
           id: b.id,
           org_id: activeOrgId,
-          datetime_start: nextStart.toISOString(),
-          duration_minutes: b.duration_minutes,
+          ...changes,
         },
       });
-      onBreakUpdated?.();
-    } catch {
+    } catch (error) {
       info.revert();
-      toast.error('שגיאה בעדכון ההפסקה.');
+      toast.apiError(error, { fallback: 'עדכון ההפסקה נכשל.' });
     } finally {
       setUpdatingEventId(null);
+      // Also after a failure: the break may have been changed or deleted by someone else.
+      onBreakUpdated?.();
     }
   }, [activeOrgId, onBreakUpdated]);
+
+  const handleEventResize = useCallback((info) => {
+    const { start, end } = info.event;
+    if (!info.event.extendedProps?.isBreak || !start || !end) {
+      info.revert();
+      return;
+    }
+    void saveBreakChange(info, { duration_minutes: Math.round((end.getTime() - start.getTime()) / 60000) });
+  }, [saveBreakChange]);
 
   const handleEventDrop = useCallback((info) => {
     // Route break drags to dedicated handler
     if (info.event.extendedProps?.isBreak) {
-      void handleBreakDrop(info);
+      void saveBreakChange(info, { datetime_start: info.event.start.toISOString() });
       return;
     }
 
@@ -1127,7 +1151,7 @@ export default function ReinexFullCalendar({
       selectedReasonCode: overrideState.selectedReasonCode || '',
       customReason: overrideState.customReason || '',
     });
-  }, [activeOrgId, handleBreakDrop, instructorMap]);
+  }, [activeOrgId, instructorMap, saveBreakChange]);
 
   const clearPendingDrop = useCallback(() => {
     setPendingDropInfo(null);
@@ -1163,12 +1187,12 @@ export default function ReinexFullCalendar({
     }
 
     if (pendingDropInfo.previewLoading) {
-      toast.error('התצוגה המקדימה עדיין נטענת.');
+      toast.error('בדיקת ההעברה עדיין לא הסתיימה.');
       return;
     }
 
     if (pendingDropInfo.previewError || pendingDropInfo.preview?.can_apply === false) {
-      toast.error(pendingDropInfo.previewError || 'התצוגה המקדימה חסמה את ההעברה.');
+      toast.error(pendingDropInfo.previewError || 'אי אפשר להעביר את השיעור למועד הזה.');
       return;
     }
 
@@ -1197,22 +1221,18 @@ export default function ReinexFullCalendar({
 
       await authenticatedFetch('calendar/instances', {
         method: 'PUT',
-        body: {
-          org_id: activeOrgId,
-          id: instance.id,
-          datetime_start: nextStart.toISOString(),
-          ...(pendingDropInfo.localStart
-            ? lessonLocalStartFields(pendingDropInfo.localStart.dateKey, pendingDropInfo.localStart.clock)
-            : {}),
-          instructor_employee_id: nextResourceId,
-          duration_minutes: instance.duration_minutes,
-          status: instance.status,
-          metadata: buildSchedulingOverrideMetadata(instance.metadata, {
+        body: buildLessonMoveBody({
+          orgId: activeOrgId,
+          instance,
+          start: nextStart,
+          localStart: pendingDropInfo.localStart,
+          instructorId: nextResourceId,
+          override: {
             enabled: pendingDropInfo.useSchedulingOverride,
             selectedReasonCode: pendingDropInfo.selectedReasonCode,
             customReason: pendingDropInfo.customReason,
-          }),
-        },
+          },
+        }),
       });
 
       toast.success(
@@ -1223,13 +1243,17 @@ export default function ReinexFullCalendar({
       clearPendingDrop();
       onEventRescheduled?.();
     } catch (error) {
+      if (isVersionConflict(error)) {
+        handleMoveConflict(dropInfo);
+        return;
+      }
       dropInfo.revert();
-      toast.error(error?.message || 'העברת השיעור נכשלה.');
+      toast.apiError(error, { fallback: 'העברת השיעור נכשלה.', message: resolveMutationError(error, 'העברת השיעור נכשלה.') });
       clearPendingDrop();
     } finally {
       setUpdatingEventId(null);
     }
-  }, [activeOrgId, clearPendingDrop, onEventRescheduled, pendingDropInfo]);
+  }, [activeOrgId, clearPendingDrop, handleMoveConflict, onEventRescheduled, pendingDropInfo]);
 
   const cancelPendingDrop = useCallback(() => {
     pendingDropInfo?.rawInfo?.revert?.();
@@ -1266,14 +1290,20 @@ export default function ReinexFullCalendar({
       return <span>{arg.resource?.title || 'מדריך'}</span>;
     }
 
+    // A week on a wide screen gives each instructor a very narrow column: first name and an icon.
+    const isCompact = viewMode === 'week' && !isNarrow;
+
     return (
-      <div className="reinex-resource-label">
-        <span className="reinex-resource-label__name">{instructor.full_name}</span>
+      <div className={cn('reinex-resource-label', isCompact && 'reinex-resource-label--compact')} title={isCompact ? instructor.full_name : undefined}>
+        <span className="reinex-resource-label__name">
+          {isCompact ? (instructor.first_name || String(instructor.full_name || '').split(' ')[0]) : instructor.full_name}
+        </span>
         <Button
           type="button"
           size="sm"
           variant="outline"
           className="reinex-resource-label__button"
+          aria-label={`סיכום בוואטסאפ ל${instructor.full_name || 'מדריך/ה'}`}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -1281,11 +1311,11 @@ export default function ReinexFullCalendar({
           }}
         >
           <WhatsAppIcon className="h-3.5 w-3.5" />
-          וואטסאפ
+          {isCompact ? null : 'וואטסאפ'}
         </Button>
       </div>
     );
-  }, [onOpenInstructorWhatsApp]);
+  }, [isNarrow, onOpenInstructorWhatsApp, viewMode]);
 
   const formatPendingDropPreviewValue = useCallback((field, value) => {
     if (field === 'instructor_employee_id') {
@@ -1311,8 +1341,9 @@ export default function ReinexFullCalendar({
   return (
     <div className="reinex-fullcalendar-shell">
       {(isLoading || updatingEventId) ? (
-        <div className="reinex-fullcalendar-loading">
-          <Loader2 className="h-8 w-8 animate-spin text-gray-500" />
+        <div className="reinex-fullcalendar-loading" role="status">
+          <Loader2 className="h-8 w-8 animate-spin text-slate-600" aria-hidden="true" />
+          <span className="sr-only">{updatingEventId ? 'שומרים...' : 'טוענים את היומן...'}</span>
         </div>
       ) : null}
 
@@ -1320,11 +1351,11 @@ export default function ReinexFullCalendar({
         <div className="reinex-fullcalendar-empty">
           <div className="reinex-fullcalendar-empty__content">
             <div className="reinex-fullcalendar-empty__title">
-              {emptyState?.title || 'אין מדריכים זמינים או שיעורים קיימים בטווח שנבחר'}
+              {emptyState?.title || 'אין שיעורים בטווח הזה'}
             </div>
-            <div className="reinex-fullcalendar-empty__description">
-              {emptyState?.description || 'בדקו שהוגדרו מדריכים, שירותים וחלונות זמינות לטווח הנוכחי.'}
-            </div>
+            {emptyState?.description ? (
+              <div className="reinex-fullcalendar-empty__description">{emptyState.description}</div>
+            ) : null}
             {(emptyState?.primaryAction || emptyState?.secondaryAction) ? (
               <div className="reinex-fullcalendar-empty__actions">
                 {emptyState?.primaryAction ? (
@@ -1352,7 +1383,11 @@ export default function ReinexFullCalendar({
         </div>
       ) : null}
 
-      <div className={`reinex-fullcalendar ${hasVisibleResources ? '' : 'reinex-fullcalendar--collapsed'}`.trim()}>
+      <div
+        ref={narrowGridRef}
+        className={`reinex-fullcalendar ${isNarrow ? 'reinex-fullcalendar--narrow' : ''} ${hasVisibleResources ? '' : 'reinex-fullcalendar--collapsed'}`}
+        style={isNarrow ? { '--reinex-calendar-min-width': `${narrowGridWidth}rem` } : undefined}
+      >
         <FullCalendar
           ref={calendarRef}
           plugins={[resourceTimeGridPlugin, timeGridPlugin, interactionPlugin]}
@@ -1368,10 +1403,8 @@ export default function ReinexFullCalendar({
           resources={mappedResources}
           resourceLabelContent={handleResourceLabelContent}
           events={mappedEvents}
-          editable
-          eventStartEditable
+          editable={canMoveLessons}
           eventDurationEditable={false}
-          eventResourceEditable
           eventOverlap={(stillEvent) => !stillEvent.extendedProps?.isBreak}
           droppable
           dropAccept=".calendar-service-drag-item"
@@ -1387,10 +1420,11 @@ export default function ReinexFullCalendar({
           nowIndicator
           slotMinTime={availabilityPresentation.slotMinTime}
           slotMaxTime={availabilityPresentation.slotMaxTime}
-          height="100%"
+          height={isNarrow ? 'auto' : '100%'}
           resourceOrder="title"
           eventClick={handleEventClick}
           eventDrop={handleEventDrop}
+          eventResize={handleEventResize}
           datesSet={handleDatesSet}
           eventContent={renderEventContent}
           views={{
@@ -1414,7 +1448,7 @@ export default function ReinexFullCalendar({
         />
       </div>
 
-      <AlertDialog open={!!pendingDropInfo} onOpenChange={(open) => { if (!open) cancelPendingDrop(); }}>
+      <AlertDialog open={!!pendingDropInfo} onOpenChange={(open) => { if (!open && !updatingEventId) cancelPendingDrop(); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -1458,6 +1492,7 @@ export default function ReinexFullCalendar({
                 {pendingDropInfo.selectedReasonCode === 'custom' ? (
                   <Textarea
                     id="pending-drop-override-custom-reason"
+                    aria-label="פירוט סיבת החריגה"
                     rows={3}
                     value={pendingDropInfo.customReason || ''}
                     onChange={(event) => setPendingDropInfo((current) => (
@@ -1474,7 +1509,7 @@ export default function ReinexFullCalendar({
           {pendingDropInfo?.availabilityState?.status === 'within_availability' && pendingDropInfo?.rawInfo?.event?.extendedProps?.instance?.metadata?.scheduling_override?.reason ? (
             <div className="space-y-3">
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
-                השיעור מסומן כרגע כחריגה חד-פעמית. אם תאשרו את ההעברה הזאת, סימון החריגה יוסר כי המועד החדש כבר נמצא בתוך חלונות הזמינות.
+                השיעור מסומן כרגע כחריגה חד-פעמית. אישור ההעברה יסיר את סימון החריגה, כי המועד החדש בתוך חלונות הזמינות.
               </div>
             </div>
           ) : null}
@@ -1482,7 +1517,7 @@ export default function ReinexFullCalendar({
             {pendingDropInfo?.previewLoading ? (
               <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                בונה תצוגה מקדימה מהשרת...
+                בודקים את ההשפעה...
               </div>
             ) : null}
 
@@ -1503,8 +1538,8 @@ export default function ReinexFullCalendar({
               <div className="rounded-2xl border border-slate-200 bg-white p-3">
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-slate-900">תצוגה מקדימה</div>
-                    <div className="text-xs text-slate-500">הנתונים נבדקו מול מצב השרת הנוכחי.</div>
+                    <div className="text-sm font-semibold text-slate-900">מה ישתנה</div>
+                    <div className="text-xs text-slate-500">ההשפעה מחושבת לפי הנתונים העדכניים.</div>
                   </div>
                   <span className={`rounded-full px-2 py-1 text-xs font-medium ${pendingDropInfo.preview.can_apply ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
                     {pendingDropInfo.preview.can_apply ? 'ניתן לשמור' : 'חסום'}
@@ -1543,8 +1578,15 @@ export default function ReinexFullCalendar({
             ) : null}
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={cancelPendingDrop}>ביטול</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmPendingDrop} disabled={pendingDropConfirmDisabled}>אישור</AlertDialogAction>
+            <AlertDialogCancel disabled={!!updatingEventId}>ביטול</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={pendingDropConfirmDisabled}
+              onClick={(event) => {
+                // Stays open until the save answers; closing here would put the lesson back first.
+                event.preventDefault();
+                void confirmPendingDrop();
+              }}
+            >אישור</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

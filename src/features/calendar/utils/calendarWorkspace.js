@@ -122,7 +122,11 @@ export function getVisibleCalendarInstructors({ instructors, instances, currentD
   });
 }
 
-export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors }) {
+/**
+ * `canManage`: admin, owner or office. An instructor sees their own lessons only: no staff to set up,
+ * no availability to fix and no generation, so an empty range is simply empty.
+ */
+export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors, canManage = false }) {
   const now = new Date();
   const viewDates = buildCalendarViewDates(currentDate, viewMode);
   const dayTokens = viewDates.map((entry) => entry.dayToken).filter(Boolean);
@@ -164,7 +168,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
         return capabilities.some((capability) => !hasConfiguredAvailability(capability?.availability_windows))
           && capabilities.some((capability) => dayTokens.some((dayToken) => getAvailabilityWindowsForDay(capability?.availability_windows, dayToken).length === 0));
       });
-  const availabilityIssues = scopedAvailabilityInstructors
+  const availabilityIssues = !canManage ? [] : scopedAvailabilityInstructors
     .map((instructor) => {
       const capabilities = Array.isArray(instructor?.service_capabilities) ? instructor.service_capabilities : [];
       const missingAvailabilityCapabilities = capabilities.filter((capability) => !hasConfiguredAvailability(capability?.availability_windows));
@@ -234,14 +238,18 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       return null;
     }
 
+    if (!canManage) {
+      return { kind: 'empty_schedule', title: 'אין שיעורים בטווח הזה', description: '' };
+    }
+
     const blockingAvailabilityIssue = availabilityIssues.find((issue) => issue.blocksVisibility) || availabilityIssues[0] || null;
     if (allInstructors.length === 0) {
       return {
         kind: 'no_instructors',
-        title: 'אין מדריכים להצגה בלוח',
+        title: 'אין מדריכים להצגה ביומן',
         description: 'כדי להתחיל לשבץ שיעורים, צריך ליצור מדריכים פעילים ולהגדיר להם שירותים וזמינות.',
         primaryAction: 'employees',
-        primaryLabel: 'פתח צוות',
+        primaryLabel: 'לעמוד העובדים',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חדש',
       };
@@ -250,12 +258,12 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     if (activeCapabilities.length === 0) {
       return {
         kind: 'missing_capabilities',
-        title: 'המדריכים קיימים, אבל חסרות יכולות שירות',
-        description: 'הלוח מציג מדריכים לפי שירותים וזמינות. הגדירו לכל מדריך אילו שירותים הוא יכול להעביר.',
+        title: 'לא הוגדרו שירותים למדריכים',
+        description: 'היומן מציג מדריכים לפי שירותים וזמינות. יש להגדיר לכל מדריך/ה אילו שירותים בטיפולם.',
         primaryAction: 'employees',
-        primaryLabel: 'הגדר יכולות שירות',
+        primaryLabel: 'הגדרת שירותים למדריכים',
         secondaryAction: 'services',
-        secondaryLabel: 'פתח שירותים',
+        secondaryLabel: 'לעמוד השירותים',
       };
     }
 
@@ -265,7 +273,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
         title: 'אין זמינות מוגדרת לטווח שנבחר',
         description: 'קיימים מדריכים ושירותים, אבל אין חלונות זמינות שמתאימים ליום או לשבוע הזה.',
         primaryAction: 'fix_availability',
-        primaryLabel: 'תקן זמינות',
+        primaryLabel: 'עדכון זמינות',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חריג',
         availabilityIssue: blockingAvailabilityIssue,
@@ -276,9 +284,9 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       return {
         kind: 'no_availability_in_range',
         title: 'אין חלונות זמינות בטווח שנבחר',
-        description: 'הוגדרו יכולות שירות, אבל אין זמינות שמתאימה ליום או לשבוע הזה. בדקו את חלונות הזמינות של המדריכים.',
+        description: 'הוגדרו שירותים, אבל אין זמינות שמתאימה ליום או לשבוע הזה. בדקו את חלונות הזמינות של המדריכים.',
         primaryAction: 'employees',
-        primaryLabel: 'פתח זמינות מדריכים',
+        primaryLabel: 'זמינות מדריכים',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חריג',
       };

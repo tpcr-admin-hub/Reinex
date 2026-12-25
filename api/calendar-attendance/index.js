@@ -24,8 +24,9 @@ import {
 import { coerceAgorot, toShekel } from '../_shared/currency.js';
 import { loadCountedLessons, resolveCountedLesson } from '../_shared/pay-calculation.js';
 import { LESSON_PAY_BASES, loadRateHistoryRows } from '../_shared/rate-history.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
+import { withUserMessage } from '../_shared/user-message.js';
 import { loadBillingFacts, loadLessonBillingWarnings, projectParticipantCharge } from '../_shared/billing-facts.js';
 import { mergeParticipantWorkflowMetadata } from '../_shared/calendar-workflow.js';
 import {
@@ -35,7 +36,7 @@ import {
 import { normalizeLessonInstanceStatus } from '../_shared/lesson-instance-status.js';
 import { localDateKey, todayKey } from '../_shared/local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
-import { buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
+import { auditImpacts, buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -100,14 +101,18 @@ function getBillingPreviewBlockMessage(billingReason) {
 /**
  * The workflow metadata a status save writes: only the instructor-pay choice a person made for an
  * absence (pay reads it). Billing and the HMO claim are computed live since stage 7 S6, so no
- * decision about them is stored.
+ * decision about them is stored. Null leaves the stored choice as it is.
  */
 function buildParticipantWorkflowPatch(
   participantStatus,
   requestedInstructorCompensationDecision,
   userId,
   decidedAt,
+  { keepsWaiver = false } = {},
 ) {
+  const answered = resolveExplicitInstructorCompensationDecision(participantStatus, requestedInstructorCompensationDecision) !== 'unknown';
+  // A re-save of a waived absence without the answer (for example of its note) keeps the stored one.
+  if (keepsWaiver && !answered) return null;
   return {
     instructor_compensation: {
       decision: participantStatus === 'scheduled'
@@ -173,17 +178,19 @@ function projectParticipantsForStatusChange(
     const currentMetadata = row?.metadata && typeof row.metadata === 'object'
       ? row.metadata
       : {};
+    const waivedAt = resolveWaiverAfterSave(row?.charge_waived_at || null, resolvedTargetStatus, excuseField);
     const workflowPatch = buildParticipantWorkflowPatch(
       resolvedTargetStatus,
       requestedInstructorCompensationDecision,
       null,
       null,
+      { keepsWaiver: Boolean(row?.charge_waived_at && waivedAt) },
     );
     return {
       ...row,
       participant_status: resolvedTargetStatus,
-      metadata: mergeParticipantWorkflowMetadata(currentMetadata, workflowPatch),
-      charge_waived_at: resolveWaiverAfterSave(row?.charge_waived_at || null, resolvedTargetStatus, excuseField),
+      metadata: workflowPatch ? mergeParticipantWorkflowMetadata(currentMetadata, workflowPatch) : currentMetadata,
+      charge_waived_at: waivedAt,
     };
   });
 }
@@ -381,14 +388,9 @@ async function handleUpdateReminder(context, body, dbContext, userId, canManageA
       retentionCategory: TENANT_AUDIT_RETENTION.DIAGNOSTIC,
       resourceType: 'lesson_participant',
       resourceId: body.participant_id,
-      beforeState: mutationState.participant,
-      afterState: {
-        ...mutationState.participant,
-        ...update,
-        version: updatedRow.version,
-      },
       details: {
         origin: 'api/calendar-attendance',
+        updated_fields: Object.keys(update),
         lesson_instance_id: body.instance_id,
       },
     });
@@ -787,12 +789,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
     ? body.participant_status.trim().toLowerCase()
     : '';
   const hasParticipantStatus = Boolean(requestedParticipantStatus);
-  const expectedInstanceVersion = parseExpectedVersion(
-    body.instance_version,
-    body.instanceVersion,
-    body.lesson_instance_version,
-    body.lessonInstanceVersion,
-  );
   const expectedParticipantVersion = parseExpectedVersion(
     body.participant_version,
     body.participantVersion,
@@ -827,15 +823,8 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
   }
 
 
-  if (expectedInstanceVersion !== null && instance.version !== expectedInstanceVersion) {
-    return respondWithVersionConflict(context, {
-      resourceType: 'lesson_instance',
-      resourceId: body.instance_id,
-      expectedVersion: expectedInstanceVersion,
-      currentVersion: instance.version,
-    });
-  }
-
+  // Only the participant's version is checked: marking another participant raises the lesson's version
+  // and does not touch this one.
   if (expectedParticipantVersion !== null && participant.version !== expectedParticipantVersion) {
     return respondWithVersionConflict(context, {
       resourceType: 'lesson_participant',
@@ -912,179 +901,139 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
     }
   }
 
-  const participantUpdate = {};
-  let transitionAuditPreview = null;
-  let requestedInstructorCompensationDecision = 'unknown';
   // The waiver ("ביטול גבייה") is one fact on the participant (charge_waived_*, migration 0012).
   // true sets it, false clears it, and a request without the field leaves it as it is.
   const excuseField = readExcuseField(body);
-  const requestedGraceExcuse = excuseField === true;
-  const graceReason = typeof body?.reason === 'string'
-    ? body.reason.trim()
-    : (typeof body?.grace_reason === 'string' ? body.grace_reason.trim() : '');
+  const allowedParticipantStatuses = new Set(['scheduled', 'attended', 'no_show', 'cancelled_student', 'cancelled_clinic']);
+  const participantStatus = hasAttendedFlag
+    ? (body.attended ? 'attended' : 'no_show')
+    : requestedParticipantStatus;
 
-  if (hasAttendedFlag || hasParticipantStatus) {
-    const allowedParticipantStatuses = new Set(['scheduled', 'attended', 'no_show', 'cancelled_student', 'cancelled_clinic']);
-    const participantStatus = hasAttendedFlag
-      ? (body.attended ? 'attended' : 'no_show')
-      : requestedParticipantStatus;
+  if (!allowedParticipantStatuses.has(participantStatus)) {
+    return respond(context, 400, { message: 'invalid_participant_status' });
+  }
 
-    if (!allowedParticipantStatuses.has(participantStatus)) {
-      return respond(context, 400, { message: 'invalid_participant_status' });
+  if (excuseField === true && !WAIVABLE_PARTICIPANT_STATUSES.has(participantStatus)) {
+    return respond(context, 400, {
+      message: 'invalid_grace_excuse_status',
+      code: 'invalid_grace_excuse_status',
+    });
+  }
+
+  // E1 (session-reports LOCKED policy): block late no_show/cancelled_* transitions
+  // while a non-legacy report exists for this participant. See
+  // docs/plans/session-reports/session-reports.md.
+  if (
+    ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(participantStatus)
+    && participant.participant_status !== participantStatus
+  ) {
+    let blockingReportIds;
+    try {
+      blockingReportIds = await findBlockingReportParticipantIds(client, orgId, [body.participant_id]);
+    } catch (guardError) {
+      context.log?.error?.('calendar/attendance failed to check session-report guard', { message: guardError?.message });
+      return respondTracked(context, 500, { message: 'failed_to_check_session_reports' }, undefined, { error: guardError });
     }
-
-    if (requestedGraceExcuse && !['no_show', 'cancelled_student', 'cancelled_clinic'].includes(participantStatus)) {
-      return respond(context, 400, {
-        message: 'invalid_grace_excuse_status',
-        code: 'invalid_grace_excuse_status',
+    if (blockingReportIds.length) {
+      return respond(context, 409, {
+        message: 'report_has_documentation',
+        documented_participant_ids: blockingReportIds,
       });
     }
+  }
 
-    // E1 (session-reports LOCKED policy): block late no_show/cancelled_* transitions
-    // while a non-legacy report exists for this participant. See
-    // docs/plans/session-reports/session-reports.md.
-    if (
-      ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(participantStatus)
-      && participant.participant_status !== participantStatus
-    ) {
-      let blockingReportIds;
-      try {
-        blockingReportIds = await findBlockingReportParticipantIds(client, orgId, [body.participant_id]);
-      } catch (guardError) {
-        context.log?.error?.('calendar/attendance failed to check session-report guard', { message: guardError?.message });
-        return respondTracked(context, 500, { message: 'failed_to_check_session_reports' }, undefined, { error: guardError });
-      }
-      if (blockingReportIds.length) {
-        return respond(context, 409, {
-          message: 'report_has_documentation',
-          documented_participant_ids: blockingReportIds,
-        });
-      }
-    }
+  const requestedInstructorCompensationDecision = normalizeWorkflowDecision(
+    body.instructor_compensation_decision ?? body.instructorCompensationDecision,
+    'unknown',
+  );
+  const waiverAfterSave = resolveWaiverAfterSave(participant.charge_waived_at || null, participantStatus, excuseField);
 
-    participantUpdate.participant_status = participantStatus;
-    participantUpdate.updated_by = userId;
-    requestedInstructorCompensationDecision = normalizeWorkflowDecision(
-      body.instructor_compensation_decision ?? body.instructorCompensationDecision,
-      'unknown',
-    );
-
-    if (participantStatus === 'scheduled') {
-      try {
-        transitionAuditPreview = await buildRestorePreview(client, orgId, body);
-      } catch (previewError) {
-        context.log?.warn?.('calendar/attendance failed to capture restore preview for audit', {
-          message: previewError?.message,
-          instanceId: body.instance_id,
-          participantId: body.participant_id,
-        });
-      }
-
-      // Restoring a participant reopens the attendance/reminder workflow.
-      participantUpdate.reminder_sent = false;
-      participantUpdate.reminder_seen = false;
-      participantUpdate.attendance_confirmed_at = null;
-      participantUpdate.attendance_confirmed_by = null;
-    } else {
-      participantUpdate.attendance_confirmed_at = new Date().toISOString();
-      participantUpdate.attendance_confirmed_by = userId;
-    }
-
-    if (!transitionAuditPreview && participant.participant_status !== participantStatus) {
-      try {
-        transitionAuditPreview = await buildParticipantStatusPreview(client, orgId, body, {
+  let transitionAuditPreview = null;
+  if (participantStatus === 'scheduled' || participant.participant_status !== participantStatus) {
+    try {
+      transitionAuditPreview = participantStatus === 'scheduled'
+        ? await buildRestorePreview(client, orgId, body)
+        : await buildParticipantStatusPreview(client, orgId, body, {
           targetStatus: participantStatus,
           requestedInstructorCompensationDecision,
         });
-      } catch (previewError) {
-        context.log?.warn?.('calendar/attendance failed to capture status transition preview for audit', {
-          message: previewError?.message,
-          instanceId: body.instance_id,
-          participantId: body.participant_id,
-          targetStatus: participantStatus,
-        });
-      }
-    }
-
-    // Persist optional notes into metadata.notes
-    const currentParticipantMetadata = participant?.metadata && typeof participant.metadata === 'object'
-      ? participant.metadata
-      : {};
-    const notes = typeof body.notes === 'string' ? body.notes.trim() : null;
-    if (notes !== null) {
-      participantUpdate.metadata = {
-        ...currentParticipantMetadata,
-        notes: notes || null,
-      };
-    }
-
-    const workflowPatch = buildParticipantWorkflowPatch(
-      participantStatus,
-      requestedInstructorCompensationDecision,
-      userId,
-      new Date().toISOString(),
-    );
-    const metadataBase = participantUpdate.metadata && typeof participantUpdate.metadata === 'object'
-      ? participantUpdate.metadata
-      : currentParticipantMetadata;
-    participantUpdate.metadata = mergeParticipantWorkflowMetadata(metadataBase, workflowPatch);
-
-    // A waiver already in place stays as it is (who waived it, when and why); a re-save of the
-    // absence (for example to edit its notes) sends the excuse again and must not rewrite it.
-    if (requestedGraceExcuse && !participant?.charge_waived_at) {
-      participantUpdate.charge_waived_at = new Date().toISOString();
-      participantUpdate.charge_waiver_reason = graceReason || null;
-      participantUpdate.charge_waived_by = userId || null;
-    } else if (!requestedGraceExcuse && !resolveWaiverAfterSave(participant?.charge_waived_at || null, participantStatus, excuseField)
-      && participant?.charge_waived_at) {
-      participantUpdate.charge_waived_at = null;
-      participantUpdate.charge_waiver_reason = null;
-      participantUpdate.charge_waived_by = null;
+    } catch (previewError) {
+      context.log?.warn?.('calendar/attendance failed to capture status transition preview for audit', {
+        message: previewError?.message,
+        instanceId: body.instance_id,
+        participantId: body.participant_id,
+        targetStatus: participantStatus,
+      });
     }
   }
 
-  let participantUpdateQuery = withOrgScope(client, 'lesson_participants', orgId)
-    .update(participantUpdate)
-    .eq('id', body.participant_id)
-    .eq('lesson_instance_id', body.instance_id);
+  const evaluatedAt = new Date().toISOString();
+  const workflowPatch = buildParticipantWorkflowPatch(
+    participantStatus,
+    requestedInstructorCompensationDecision,
+    userId,
+    evaluatedAt,
+    { keepsWaiver: Boolean(participant.charge_waived_at && waiverAfterSave) },
+  );
+  let waiver = 'keep';
+  if (!waiverAfterSave) waiver = 'clear';
+  else if (excuseField === true) waiver = 'set';
 
-  if (expectedParticipantVersion !== null) {
-    const shouldFilterByVersion = !(
-      participant?.legacy_null_version
-      && expectedParticipantVersion === 1
-    );
-    if (shouldFilterByVersion) {
-      participantUpdateQuery = participantUpdateQuery.eq('version', expectedParticipantVersion);
-    }
-  }
-
-  const { data: updatedParticipant, error: updateError } = await participantUpdateQuery
-    .select('id, version')
-    .maybeSingle();
-
-  if (updateError) {
-    context.log?.error?.('calendar/attendance failed to update participant', { 
-      message: updateError.message,
+  let marked;
+  try {
+    const policies = await loadFinancePolicies(client, orgId, { asOf: localDateKey(instance.datetime_start) || todayKey() });
+    const { data, error } = await client.rpc('mark_lesson_attendance', {
+      p_org_id: orgId,
+      p_instance_id: body.instance_id,
+      p_participant_id: body.participant_id,
+      p_participant_status: participantStatus,
+      p_expected_version: expectedParticipantVersion,
+      p_waiver: waiver,
+      p_waiver_reason: typeof (body.reason ?? body.grace_reason) === 'string' ? (body.reason ?? body.grace_reason).trim() : '',
+      p_compensation: workflowPatch?.instructor_compensation || null,
+      p_notes: typeof body.notes === 'string' ? body.notes.trim() : null,
+      p_snapshot: {
+        evaluated_at: evaluatedAt,
+        participant_status: participantStatus,
+        billing_consumption_policy: policies.billingConsumptionPolicy,
+        instructor_earnings_policy: policies.instructorEarningsPolicy,
+        instructor_compensation_decision:
+          requestedInstructorCompensationDecision === 'unknown' ? null : requestedInstructorCompensationDecision,
+      },
+      p_actor_user_id: userId,
     });
-    return respondTracked(context, 500, { message: 'failed_to_update_attendance' }, undefined, { error: updateError });
+    if (error) throw error;
+    marked = data;
+  } catch (markError) {
+    context.log?.error?.('calendar/attendance failed to update participant', { message: markError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_update_attendance' }, undefined, { error: markError });
   }
 
-  if (!updatedParticipant) {
-    const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
-      instanceId: body.instance_id,
-      participantId: body.participant_id,
-    });
-    if (refreshedError) {
-      context.log?.error?.('calendar/attendance failed to refresh participant after conflict', { message: refreshedError.message });
-      return respondTracked(context, 500, { message: 'failed_to_update_attendance' }, undefined, { error: refreshedError });
-    }
+  if (marked?.outcome === 'waiver_decision_required') {
+    return respond(context, 422, withUserMessage({
+      message: 'ביטול גבייה מחייב לציין אם המדריך כבר נכח, כדי לדעת אם המפגש נכנס לשכר.',
+      code: 'waiver_decision_required',
+    }));
+  }
+  if (marked?.outcome === 'submitted_to_fund') {
+    return respond(context, 409, withUserMessage({
+      message: 'השיעור כבר הוגש לקופה, ולכן אי אפשר להחזיר אותו למצב מתוכנן. יש לבטל קודם את סימון ההגשה במסך הקופות.',
+      code: 'lesson_submitted_to_fund',
+    }));
+  }
+  if (marked?.outcome === 'version_conflict') {
     return respondWithVersionConflict(context, {
       resourceType: 'lesson_participant',
       resourceId: body.participant_id,
       expectedVersion: expectedParticipantVersion,
-      currentVersion: refreshedState.participant?.version ?? null,
+      currentVersion: marked.current_version,
     });
   }
+  if (marked?.outcome !== 'updated') {
+    return respond(context, 404, { message: 'instance_not_found' });
+  }
+  const participantBefore = marked.participant_before;
+  const participantAfter = marked.participant_after;
 
   try {
     await logTenantAuditEvent(client, {
@@ -1094,96 +1043,16 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'lesson_participant',
       resourceId: body.participant_id,
-      beforeState: participant,
-      afterState: {
-        ...participant,
-        ...participantUpdate,
-        version: updatedParticipant.version,
-      },
       details: {
         origin: 'api/calendar-attendance',
         lesson_instance_id: body.instance_id,
+        previous_status: participantBefore.participant_status,
+        next_status: participantAfter.participant_status,
+        updated_fields: changedFieldNames(participantBefore, participantAfter),
       },
     });
   } catch (auditError) {
     context.log?.warn?.('calendar/attendance failed to write tenant audit (attendance)', { message: auditError?.message, participantId: body.participant_id });
-  }
-
-  // The lesson's own status is written before the snapshot below: every update of lesson_instances
-  // raises its version (trigger), so the version check here must run first.
-  if (Object.prototype.hasOwnProperty.call(participantUpdate, 'participant_status')) {
-    // Check if all participants have attendance statuses so instance can be marked completed.
-    const { data: allParticipants, error: fetchError } = await withOrgScope(client, 'lesson_participants', orgId)
-      .select('participant_status')
-      .eq('lesson_instance_id', body.instance_id);
-
-    if (fetchError) {
-      context.log?.error?.('calendar/attendance failed to fetch participants', { message: fetchError.message });
-    } else if (allParticipants) {
-      const nextInstanceStatus = deriveAggregateInstanceStatus(allParticipants, instance.status);
-    if (nextInstanceStatus !== normalizeLessonInstanceStatus(instance.status)) {
-        let instanceUpdateQuery = withOrgScope(client, 'lesson_instances', orgId)
-          .update({
-            status: nextInstanceStatus,
-            updated_at: new Date().toISOString(),
-            updated_by: userId,
-          })
-          .eq('id', body.instance_id);
-
-        if (expectedInstanceVersion !== null) {
-          const shouldFilterByVersion = !(
-            instance?.legacy_null_version
-            && expectedInstanceVersion === 1
-          );
-          if (shouldFilterByVersion) {
-            instanceUpdateQuery = instanceUpdateQuery.eq('version', expectedInstanceVersion);
-          }
-        }
-        await instanceUpdateQuery;
-      }
-    }
-  }
-
-  if (participantUpdate.participant_status) {
-    try {
-      const policies = await loadFinancePolicies(client, orgId, {
-        asOf: localDateKey(mutationState.instance?.datetime_start) || todayKey(),
-      });
-      const currentMetadata = mutationState.instance?.metadata && typeof mutationState.instance.metadata === 'object'
-        ? mutationState.instance.metadata
-        : {};
-      const existingSnapshots = currentMetadata.attendance_resolution_snapshots && typeof currentMetadata.attendance_resolution_snapshots === 'object'
-        ? currentMetadata.attendance_resolution_snapshots
-        : {};
-
-      await withOrgScope(client, 'lesson_instances', orgId)
-        .update({
-          metadata: {
-            ...currentMetadata,
-            attendance_resolution_snapshots: {
-              ...existingSnapshots,
-              [body.participant_id]: {
-                evaluated_at: new Date().toISOString(),
-                participant_status: participantUpdate.participant_status,
-                billing_consumption_policy: policies.billingConsumptionPolicy,
-                instructor_earnings_policy: policies.instructorEarningsPolicy,
-                instructor_compensation_decision:
-                  requestedInstructorCompensationDecision === 'unknown'
-                    ? null
-                    : requestedInstructorCompensationDecision,
-              },
-            },
-          },
-        })
-        .eq('id', body.instance_id);
-    } catch (snapshotError) {
-      context.log?.warn?.('calendar/attendance failed to persist attendance decision snapshot', {
-        message: snapshotError?.message,
-        instanceId: body.instance_id,
-        participantId: body.participant_id,
-      });
-    }
-
   }
 
   // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
@@ -1199,14 +1068,14 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
 
   const normalizedParticipantAuditStudentId = normalizeNullableId(participant?.student_id);
 
-  if (participantUpdate.participant_status === 'scheduled' && normalizedParticipantAuditStudentId) {
+  if (participantStatus === 'scheduled' && normalizedParticipantAuditStudentId) {
     const auditDetails = {
       action_label_he: 'שוחזרה נוכחות תלמיד לשיעור מתוכנן',
       lesson_instance_id: body.instance_id,
       participant_id: body.participant_id,
-      previous_status: participant.participant_status,
+      previous_status: participantBefore.participant_status,
       next_status: 'scheduled',
-      impacts: transitionAuditPreview?.impacts || [],
+      impacts: auditImpacts(transitionAuditPreview),
       projected: transitionAuditPreview?.projected || null,
       changes: await buildAttendanceTransitionAuditChanges(transitionAuditPreview),
       requested_instructor_compensation_decision:
@@ -1244,11 +1113,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'lesson_participant',
         resourceId: body.participant_id,
-        beforeState: participant,
-        afterState: {
-          ...participant,
-          ...participantUpdate,
-        },
         details: {
           origin: 'api/calendar-attendance',
           ...auditDetails,
@@ -1263,18 +1127,17 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
   }
 
   if (
-    participantUpdate.participant_status
-    && participantUpdate.participant_status !== 'scheduled'
+    participantStatus !== 'scheduled'
     && normalizedParticipantAuditStudentId
-    && participant.participant_status !== participantUpdate.participant_status
+    && participantBefore.participant_status !== participantStatus
   ) {
     const auditDetails = {
       action_label_he: 'עודכן סטטוס נוכחות תלמיד',
       lesson_instance_id: body.instance_id,
       participant_id: body.participant_id,
-      previous_status: participant.participant_status,
-      next_status: participantUpdate.participant_status,
-      impacts: transitionAuditPreview?.impacts || [],
+      previous_status: participantBefore.participant_status,
+      next_status: participantStatus,
+      impacts: auditImpacts(transitionAuditPreview),
       projected: transitionAuditPreview?.projected || null,
       changes: await buildAttendanceTransitionAuditChanges(transitionAuditPreview),
       requested_instructor_compensation_decision:
@@ -1312,11 +1175,6 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'lesson_participant',
         resourceId: body.participant_id,
-        beforeState: participant,
-        afterState: {
-          ...participant,
-          ...participantUpdate,
-        },
         details: {
           origin: 'api/calendar-attendance',
           ...auditDetails,

@@ -15,8 +15,8 @@ import {
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { dayTokenForDate, normalizeDayToken } from '../_shared/day-of-week.js';
 import { breakTemplateMatchesDate, normalizeBreakTemplateTime } from '../_shared/break-template-schedule.js';
-import { extractScheduleSlotFromIso } from '../_shared/instructor-availability.js';
-import { enumerateDateKeys, localDateKey, localDateRangeUtc, localDateTimeToUtc, localTime } from '../_shared/local-time.js';
+import { addDays, enumerateDateKeys, localDateKey, localDateRangeUtc, localDateTimeToUtc, localTime, weekdayOfDateKey } from '../_shared/local-time.js';
+import { chunkArray, selectInChunks } from '../_shared/query-chunks.js';
 import {
   describeLessonStartClockChange,
   GENERATION_SKIPPED_BY_CLOCK_CHANGE_TYPE,
@@ -31,6 +31,16 @@ import { createActorClient } from '../_shared/history-actor.js';
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_GENERATION_DAYS = 31;
+const PAGE_SIZE = 1000;
+// One request to create_generated_lessons has to end well inside the database's statement limit (8s).
+const LESSONS_PER_REQUEST = 100;
+
+const APPLY_ERROR_MESSAGES = {
+  instance_insert_failed: 'השיעור לא נוצר בגלל תקלה. אפשר לנסות שוב.',
+  participant_insert_failed: 'שיבוץ המשתתפים נכשל, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
+  plan_changed: 'התבנית או היומן השתנו בזמן היצירה, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
+  break_insert_failed: 'ההפסקות הקבועות לא נוצרו בגלל תקלה. אפשר להריץ את היצירה שוב.',
+};
 
 function isIsoDate(value) {
   if (!value) return false;
@@ -75,6 +85,32 @@ function extractTimePart(dateTimeValue) {
   return time ? `${time}:00` : '';
 }
 
+/** Every row of a query, a page at a time. The query needs an order that ends in a unique column. */
+async function readAllPages(buildQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await buildQuery().range(rows.length, rows.length + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
+/** The Sunday that starts the week of a date. */
+function weekStartOf(dateKey) {
+  return addDays(dateKey, -weekdayOfDateKey(dateKey));
+}
+
+/**
+ * A weekly template has one lesson (or one break) a week. The week is that of the date the template
+ * put it on (template_occurrence_date), which stays when the lesson moves; a row with no such date
+ * counts in the week of its own date.
+ */
+function templateWeekKey(templateId, row) {
+  const date = normalizeString(row?.template_occurrence_date) || localDateKey(row?.datetime_start);
+  return templateId && date ? `${templateId}|${weekStartOf(date)}` : '';
+}
+
 function overlaps(startA, endA, startB, endB) {
   return startA < endB && endA > startB;
 }
@@ -103,6 +139,8 @@ function templateRangeContainsDate(template, dateString) {
 }
 
 function buildInstanceInterval(instanceRow) {
+  // Someone who cancelled is free at that time, as in create_lesson_with_participants.
+  const present = (instanceRow.participants || []).filter((row) => ['scheduled', 'attended'].includes(row.participant_status));
   const start = new Date(instanceRow.datetime_start);
   const durationMinutes = Number(instanceRow.duration_minutes || 0);
   const end = new Date(start.getTime() + durationMinutes * 60000);
@@ -115,10 +153,8 @@ function buildInstanceInterval(instanceRow) {
     status: instanceRow.status || null,
     startMs: start.getTime(),
     endMs: end.getTime(),
-    studentIds: Array.isArray(instanceRow.participants)
-      ? instanceRow.participants.map((p) => p.student_id).filter(Boolean)
-      : [],
-    participantCount: Array.isArray(instanceRow.participants) ? instanceRow.participants.length : 0,
+    studentIds: present.map((row) => row.student_id).filter(Boolean),
+    participantCount: present.length,
   };
 }
 
@@ -134,8 +170,8 @@ function candidateInterval(candidate) {
     status: 'scheduled',
     startMs: start.getTime(),
     endMs: end.getTime(),
-    studentIds: [candidate.student_id],
-    participantCount: 1,
+    studentIds: candidate.template_participants.map((participant) => participant.student_id),
+    participantCount: candidate.template_participants.length,
   };
 }
 
@@ -219,16 +255,6 @@ function buildRetryItem(templateId, targetDate) {
     template_id: templateId || null,
     target_date: targetDate || null,
   };
-}
-
-function buildTemplateSlotKey(templateId, targetDate, timeOfDay) {
-  const normalizedTemplateId = normalizeString(templateId);
-  const normalizedTargetDate = normalizeString(targetDate);
-  const normalizedTime = normalizeTimeHms(timeOfDay);
-  if (!normalizedTemplateId || !normalizedTargetDate || !normalizedTime) {
-    return '';
-  }
-  return `${normalizedTemplateId}|${normalizedTargetDate}|${normalizedTime}`;
 }
 
 function buildRepairTargets(entry) {
@@ -403,9 +429,9 @@ function buildDiffResponse({
   templatesConsidered,
   candidateSlots,
   proposals,
+  plannedBreaks,
   conflicts,
   warnings,
-  warningsNotice,
   skippedExisting,
   skippedOverrides,
   skippedInactiveStudents = [],
@@ -422,6 +448,7 @@ function buildDiffResponse({
       templates_considered: templatesConsidered,
       candidate_slots: candidateSlots,
       to_insert_instances: proposals.length,
+      to_insert_breaks: plannedBreaks.length,
       skipped_existing: skippedExisting.length,
       skipped_overrides: skippedOverrides.length,
       skipped_inactive_students: skippedInactiveStudents.length,
@@ -429,12 +456,13 @@ function buildDiffResponse({
       hmo_coverage_warnings: Array.isArray(warnings) ? warnings.length : 0,
       applied_instances: applied ? applied.createdInstances.length : 0,
       applied_participants: applied ? applied.createdParticipants.length : 0,
+      applied_breaks: applied ? applied.createdBreaks : 0,
       apply_errors: applied ? applied.errors.length : 0,
     },
     to_insert_instances: proposals,
     conflicts,
     warnings: warnings || [],
-    warnings_notice: warningsNotice || null,
+    warnings_notice: null,
     skipped_existing: skippedExisting,
     skipped_overrides: skippedOverrides,
     skipped_inactive_students: skippedInactiveStudents,
@@ -459,6 +487,54 @@ function buildDiffResponse({
         }))
       : [],
   };
+}
+
+/** One lesson as create_generated_lessons takes it. */
+function buildLessonPayload(proposal, generationRunId) {
+  return {
+    template_id: proposal.template_id,
+    template_updated_at: proposal.template_updated_at,
+    occurrence_date: proposal.target_date,
+    datetime_start: proposal.datetime_start,
+    duration_minutes: proposal.duration_minutes,
+    instructor_employee_id: proposal.instructor_employee_id,
+    service_id: proposal.service_id,
+    override_id: proposal.override_id,
+    metadata: {
+      generation_run_id: generationRunId,
+      generation_mode: 'manual',
+      generated_from_template: true,
+      ...(proposal.override_id ? { applied_override_id: proposal.override_id } : {}),
+    },
+    participants: proposal.template_participants.map(({ student_id, client_profile_id }) => ({ student_id, client_profile_id })),
+  };
+}
+
+/** The breaks the break templates still need: one a week each, and none at a time the instructor has one. */
+function planBreaks({ templates, existing, dates }) {
+  const takenWeeks = new Set(existing.map((row) => templateWeekKey(row.break_template_id, row)).filter(Boolean));
+  const takenTimes = new Set(existing.map((row) => `${row.instructor_employee_id}|${new Date(row.datetime_start).getTime()}`));
+  const planned = [];
+  for (const template of templates) {
+    for (const date of dates) {
+      if (!breakTemplateMatchesDate(template, date)) continue;
+      const start = localDateTimeToUtc(date, normalizeBreakTemplateTime(template.time_of_day));
+      if (!start) continue;
+      const time = `${template.instructor_employee_id}|${new Date(start).getTime()}`;
+      if (takenWeeks.has(`${template.id}|${weekStartOf(date)}`) || takenTimes.has(time)) continue;
+      takenTimes.add(time);
+      planned.push({
+        instructor_employee_id: template.instructor_employee_id,
+        datetime_start: start,
+        duration_minutes: template.duration_minutes,
+        break_type: template.break_type || 'break',
+        note: template.note || null,
+        break_template_id: template.id,
+        template_occurrence_date: date,
+      });
+    }
+  }
+  return planned;
 }
 
 export default async function calendarGenerate(context, req) {
@@ -558,51 +634,33 @@ export default async function calendarGenerate(context, req) {
 
   const generationRunId = generateRunId();
   const retryLookup = buildRetryLookup(retryItems);
-  const retryTemplateIds = retryItems.map((item) => item.template_id);
 
-  let templatesQuery = withOrgScope(supabase, 'lesson_templates', orgId)
-    .select('id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day, duration_minutes, valid_from, valid_until, is_active')
+  const { data: templates, error: templatesError } = await readAllPages(() => withOrgScope(supabase, 'lesson_templates', orgId)
+    .select('id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day, duration_minutes, valid_from, valid_until, is_active, updated_at')
     .eq('is_active', true)
     .lte('valid_from', endDate)
     .or(`valid_until.is.null,valid_until.gte.${startDate}`)
     .order('day_of_week', { ascending: true })
-    .order('time_of_day', { ascending: true });
-
-  if (retryTemplateIds.length > 0) {
-    templatesQuery = templatesQuery.in('id', retryTemplateIds);
-  }
-
-  const { data: templates, error: templatesError } = await templatesQuery;
+    .order('time_of_day', { ascending: true })
+    .order('id', { ascending: true }));
 
   if (templatesError) {
     context.log?.error?.('calendar/generate failed to load templates', { message: templatesError.message });
     return respondTracked(context, 500, { message: 'failed_to_load_templates' }, undefined, { error: templatesError });
   }
 
-  const templateRows = Array.isArray(templates) ? templates : [];
-  if (templateRows.length === 0) {
-    return respond(context, 200, buildDiffResponse({
-      generationRunId,
-      startDate,
-      endDate,
-      templatesConsidered: 0,
-      candidateSlots: 0,
-      proposals: [],
-      conflicts: [],
-      warnings: [],
-      warningsNotice: null,
-      skippedExisting: [],
-      skippedOverrides: [],
-      skippedInactiveStudents: [],
-      applied: dryRun ? null : { createdInstances: [], createdParticipants: [], errors: [] },
-    }));
-  }
+  const templateRows = retryItems.length > 0 ? templates.filter((row) => retryLookup.has(row.id)) : templates;
 
   // Load lesson_template_participants for all templates (new SSOT for multi-student).
   // Fall back to template.student_id for old records not yet migrated.
-  const { data: templateParticipantRows, error: templateParticipantsError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-    .select('template_id, student_id')
-    .in('template_id', templateRows.map((r) => r.id));
+  const { data: templateParticipantRows, error: templateParticipantsError } = await selectInChunks(
+    () => withOrgScope(supabase, 'lesson_template_participants', orgId)
+      .select('template_id, student_id')
+      .order('id', { ascending: true }),
+    'template_id',
+    templateRows.map((r) => r.id),
+    { pageSize: PAGE_SIZE },
+  );
 
   if (templateParticipantsError) {
     context.log?.error?.('calendar/generate failed to load template participants', { message: templateParticipantsError.message });
@@ -628,11 +686,11 @@ export default async function calendarGenerate(context, req) {
   const templateStudentIds = Array.from(new Set(
     [...participantsByTemplateId.values()].flat().filter(Boolean),
   ));
-  const { data: templateStudentRows, error: templateStudentsError } = templateStudentIds.length > 0
-    ? await withOrgScope(supabase, 'students', orgId)
-      .select('id, client_profile_id')
-      .in('id', templateStudentIds)
-    : { data: [], error: null };
+  const { data: templateStudentRows, error: templateStudentsError } = await selectInChunks(
+    () => withOrgScope(supabase, 'students', orgId).select('id, client_profile_id'),
+    'id',
+    templateStudentIds,
+  );
 
   if (templateStudentsError) {
     context.log?.error?.('calendar/generate failed to load template students', { message: templateStudentsError.message });
@@ -640,11 +698,11 @@ export default async function calendarGenerate(context, req) {
   }
 
   const templateClientProfileIds = Array.from(new Set((templateStudentRows || []).map((row) => normalizeString(row?.client_profile_id)).filter(Boolean)));
-  const { data: templateClientProfiles, error: templateClientProfilesError } = templateClientProfileIds.length > 0
-    ? await withOrgScope(supabase, 'client_profiles', orgId)
-      .select('id, first_name, middle_name, last_name')
-      .in('id', templateClientProfileIds)
-    : { data: [], error: null };
+  const { data: templateClientProfiles, error: templateClientProfilesError } = await selectInChunks(
+    () => withOrgScope(supabase, 'client_profiles', orgId).select('id, first_name, middle_name, last_name'),
+    'id',
+    templateClientProfileIds,
+  );
 
   if (templateClientProfilesError) {
     context.log?.error?.('calendar/generate failed to load template client profiles', { message: templateClientProfilesError.message });
@@ -674,11 +732,11 @@ export default async function calendarGenerate(context, req) {
     ]),
   );
   const serviceIds = Array.from(new Set(templateRows.map((row) => normalizeString(row?.service_id)).filter(Boolean)));
-  const { data: serviceRows, error: servicesError } = serviceIds.length > 0
-    ? await withOrgScope(supabase, 'Services', orgId)
-      .select('id, name')
-      .in('id', serviceIds)
-    : { data: [], error: null };
+  const { data: serviceRows, error: servicesError } = await selectInChunks(
+    () => withOrgScope(supabase, 'Services', orgId).select('id, name'),
+    'id',
+    serviceIds,
+  );
 
   if (servicesError) {
     context.log?.error?.('calendar/generate failed to load services', { message: servicesError.message });
@@ -688,26 +746,51 @@ export default async function calendarGenerate(context, req) {
   const serviceNameById = new Map(
     (serviceRows || []).map((row) => [row.id, buildServiceName(row)]),
   );
-  let hmoWarningsNotice = templateStudentIds.length > 0 ? null : null;
 
   const templateIds = templateRows.map((row) => row.id);
-  const instanceRangeBounds = localDateRangeUtc(startDate, endDate);
+  // Whole weeks: a lesson that moved to another day of its week is still the template's lesson.
+  const firstWeekDay = weekStartOf(startDate);
+  const lastWeekDay = addDays(weekStartOf(endDate), 6);
+  const instanceRangeBounds = localDateRangeUtc(firstWeekDay, lastWeekDay);
   if (!instanceRangeBounds?.startIso || !instanceRangeBounds?.endExclusiveIso) {
     return respond(context, 400, { message: 'invalid_generation_date_range' });
   }
 
-  const [{ data: overridesRows, error: overridesError }, { data: existingRows, error: existingError }, { data: capabilitiesRows, error: capabilitiesError }] = await Promise.all([
-    withOrgScope(supabase, 'lesson_template_overrides', orgId)
-      .select('id, template_id, target_date, override_type, new_instructor_employee_id, new_service_id, new_time_of_day, new_duration_minutes, note')
-      .in('template_id', templateIds)
-      .gte('target_date', startDate)
-      .lte('target_date', endDate),
-    withOrgScope(supabase, 'lesson_instances', orgId)
-      .select('id, template_id, datetime_start, duration_minutes, instructor_employee_id, service_id, status, participants:lesson_participants(student_id)')
-      .gte('datetime_start', instanceRangeBounds.startIso)
-      .lt('datetime_start', instanceRangeBounds.endExclusiveIso),
-    withOrgScope(supabase, 'instructor_service_capabilities', orgId)
-      .select('employee_id, service_id, max_students'),
+  // By the lesson's own time, or by the date its template put it on (it may have moved out of the range).
+  const inWeeks = `and(datetime_start.gte.${instanceRangeBounds.startIso},datetime_start.lt.${instanceRangeBounds.endExclusiveIso}),`
+    + `and(template_occurrence_date.gte.${firstWeekDay},template_occurrence_date.lte.${lastWeekDay})`;
+  const [
+    { data: overridesRows, error: overridesError },
+    { data: existingRows, error: existingError },
+    { data: capabilitiesRows, error: capabilitiesError },
+    { data: breakTemplateRows, error: breakTemplatesError },
+    { data: existingBreakRows, error: existingBreaksError },
+  ] = await Promise.all([
+    selectInChunks(
+      () => withOrgScope(supabase, 'lesson_template_overrides', orgId)
+        .select('id, template_id, target_date, override_type, new_instructor_employee_id, new_service_id, new_time_of_day, new_duration_minutes, note')
+        .gte('target_date', startDate)
+        .lte('target_date', endDate)
+        .order('id', { ascending: true }),
+      'template_id',
+      templateIds,
+      { pageSize: PAGE_SIZE },
+    ),
+    readAllPages(() => withOrgScope(supabase, 'lesson_instances', orgId)
+      .select('id, template_id, template_occurrence_date, datetime_start, duration_minutes, instructor_employee_id, service_id, status, participants:lesson_participants(student_id, participant_status)')
+      .or(inWeeks)
+      .order('id', { ascending: true })),
+    readAllPages(() => withOrgScope(supabase, 'instructor_service_capabilities', orgId)
+      .select('employee_id, service_id, max_students')
+      .order('id', { ascending: true })),
+    readAllPages(() => withOrgScope(supabase, 'instructor_break_templates', orgId)
+      .select('id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until')
+      .eq('is_active', true)
+      .order('id', { ascending: true })),
+    readAllPages(() => withOrgScope(supabase, 'instructor_breaks', orgId)
+      .select('id, instructor_employee_id, datetime_start, break_template_id, template_occurrence_date')
+      .or(inWeeks)
+      .order('id', { ascending: true })),
   ]);
 
   if (overridesError) {
@@ -725,15 +808,23 @@ export default async function calendarGenerate(context, req) {
     return respondTracked(context, 500, { message: 'failed_to_load_capabilities' }, undefined, { error: capabilitiesError });
   }
 
+  if (breakTemplatesError || existingBreaksError) {
+    const breaksError = breakTemplatesError || existingBreaksError;
+    context.log?.error?.('calendar/generate failed to load breaks', { message: breaksError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_breaks' }, undefined, { error: breaksError });
+  }
+
   const overrideServiceIds = Array.from(new Set(
     (overridesRows || [])
       .map((row) => normalizeString(row?.new_service_id))
       .filter((serviceId) => serviceId && !serviceNameById.has(serviceId)),
   ));
   if (overrideServiceIds.length > 0) {
-    const { data: overrideServiceRows, error: overrideServicesError } = await withOrgScope(supabase, 'Services', orgId)
-      .select('id, name')
-      .in('id', overrideServiceIds);
+    const { data: overrideServiceRows, error: overrideServicesError } = await selectInChunks(
+      () => withOrgScope(supabase, 'Services', orgId).select('id, name'),
+      'id',
+      overrideServiceIds,
+    );
     if (overrideServicesError) {
       context.log?.error?.('calendar/generate failed to load override services', { message: overrideServicesError.message });
       return respondTracked(context, 500, { message: 'failed_to_load_services' }, undefined, { error: overrideServicesError });
@@ -751,16 +842,7 @@ export default async function calendarGenerate(context, req) {
 
   const planningIntervals = [...existingIntervals];
 
-  const existingTemplateSlotKeys = new Set(
-    (Array.isArray(existingRows) ? existingRows : [])
-      .map((row) => {
-        const templateId = normalizeString(row?.template_id);
-        const targetDate = localDateKey(row?.datetime_start);
-        const slot = extractScheduleSlotFromIso(row?.datetime_start);
-        return buildTemplateSlotKey(templateId, targetDate, slot?.startTime || '');
-      })
-      .filter(Boolean),
-  );
+  const existingTemplateWeeks = new Set(existingRows.map((row) => templateWeekKey(row.template_id, row)).filter(Boolean));
 
   const capabilityMap = new Map();
   for (const row of capabilitiesRows || []) {
@@ -777,8 +859,15 @@ export default async function calendarGenerate(context, req) {
   let hmoAuthorizations = [];
   let hmoCommittedLessons = new Map();
   try {
-    hmoAuthorizations = await loadHmoAuthorizations(supabase, { orgId, studentIds: templateStudentIds });
-    hmoCommittedLessons = await loadAuthorizationCommittedLessons(supabase, orgId, hmoAuthorizations, clientProfileIdByStudentId);
+    // With no ids it would read the whole org.
+    hmoAuthorizations = templateStudentIds.length > 0
+      ? await loadHmoAuthorizations(supabase, { orgId, studentIds: templateStudentIds })
+      : [];
+    hmoCommittedLessons = await loadAuthorizationCommittedLessons(
+      supabase,
+      orgId,
+      hmoAuthorizations.filter((row) => row.valid_from <= endDate && (!row.expires_at || row.expires_at >= startDate)),
+    );
   } catch (hmoError) {
     context.log?.error?.('calendar/generate failed to load HMO usage', { message: hmoError?.message });
     return respondTracked(context, 500, { message: 'failed_to_load_hmo_coverage' }, undefined, { error: hmoError });
@@ -897,8 +986,7 @@ export default async function calendarGenerate(context, req) {
         continue;
       }
 
-      const slotKey = buildTemplateSlotKey(template.id, date, finalTime);
-      if (existingTemplateSlotKeys.has(slotKey)) {
+      if (existingTemplateWeeks.has(`${template.id}|${weekStartOf(date)}`)) {
         skippedExisting.push({
           template_id: template.id,
           student_id: primaryStudentId,
@@ -950,6 +1038,7 @@ export default async function calendarGenerate(context, req) {
 
       const candidate = {
         template_id: template.id,
+        template_updated_at: template.updated_at,
         // Legacy single-student display fields (first participant)
         student_id: primaryStudentId,
         student_name: primaryStudentName,
@@ -1036,171 +1125,106 @@ export default async function calendarGenerate(context, req) {
     }
   }
 
+  const plannedBreaks = planBreaks({ templates: breakTemplateRows, existing: existingBreakRows, dates });
+
   const applied = {
     createdInstances: [],
     createdParticipants: [],
+    createdBreaks: 0,
     errors: [],
   };
 
-  if (!dryRun && proposals.length > 0) {
-    for (const proposal of proposals) {
-      const instanceMetadata = {
-        generation_run_id: generationRunId,
-        generation_mode: 'manual',
-        generated_from_template: true,
-      };
+  if (!dryRun) {
+    const reportFailure = (type, proposal, participant = proposal) => applied.errors.push({
+      type,
+      template_id: proposal.template_id,
+      student_id: participant.student_id,
+      student_name: participant.student_name || '',
+      client_profile_id: participant.client_profile_id || null,
+      service_name: proposal.service_name || '',
+      datetime_start: proposal.datetime_start,
+      target_date: proposal.target_date,
+      time_of_day: proposal.time_of_day,
+      message: APPLY_ERROR_MESSAGES[type],
+      retry_item: proposal.retry_item,
+    });
 
-      if (proposal.override_id) {
-        instanceMetadata.applied_override_id = proposal.override_id;
-      }
-
-      const { data: insertedInstance, error: insertInstanceError } = await withOrgScope(supabase, 'lesson_instances', orgId)
-        .insert({
-          template_id: proposal.template_id,
-          datetime_start: proposal.datetime_start,
-          duration_minutes: proposal.duration_minutes,
-          instructor_employee_id: proposal.instructor_employee_id,
-          service_id: proposal.service_id,
-          status: 'scheduled',
-          documentation_status: 'undocumented',
-          created_source: 'weekly_generation',
-          created_by: userId,
-          metadata: instanceMetadata,
-          applied_override_id: proposal.override_id || null,
-          updated_at: new Date().toISOString(),
-        })
-        .select('id')
-        .single();
-
-        if (insertInstanceError || !insertedInstance?.id) {
-        applied.errors.push({
-          type: 'instance_insert_failed',
-          template_id: proposal.template_id,
-          student_id: proposal.student_id,
-          student_name: proposal.student_name || '',
-          client_profile_id: proposal.client_profile_id || null,
-          service_name: proposal.service_name || '',
-          datetime_start: proposal.datetime_start,
-          target_date: proposal.target_date,
-          time_of_day: proposal.time_of_day,
-          message: insertInstanceError?.message || 'failed_to_insert_instance',
-          retry_item: proposal.retry_item,
-        });
+    for (const batch of chunkArray(proposals, LESSONS_PER_REQUEST)) {
+      const { data: outcomes, error: batchError } = await supabase.rpc('create_generated_lessons', {
+        p_org_id: orgId,
+        p_lessons: batch.map((proposal) => buildLessonPayload(proposal, generationRunId)),
+        p_actor_user_id: userId,
+      });
+      if (batchError || outcomes?.length !== batch.length) {
+        context.log?.error?.('calendar/generate failed to create a batch of lessons', { message: batchError?.message, lessons: batch.length });
+        batch.forEach((proposal) => reportFailure('instance_insert_failed', proposal));
         continue;
       }
 
-      // Insert one lesson_participant per template participant.
-      const participantsToInsert = Array.isArray(proposal.template_participants) && proposal.template_participants.length > 0
-        ? proposal.template_participants
-        : (proposal.student_id ? [{ student_id: proposal.student_id, client_profile_id: proposal.client_profile_id }] : []);
-
-      let instanceHadError = false;
-      for (const participant of participantsToInsert) {
-        const participantClientProfileId = participant.client_profile_id || null;
-        if (!participantClientProfileId) {
-          applied.errors.push({
-            type: 'participant_insert_failed',
+      batch.forEach((proposal, index) => {
+        const outcome = outcomes[index];
+        if (outcome.outcome === 'created') {
+          const participantByStudentId = new Map(proposal.template_participants.map((entry) => [entry.student_id, entry]));
+          for (const created of outcome.participants) {
+            const participant = participantByStudentId.get(created.student_id);
+            applied.createdParticipants.push({
+              id: created.id,
+              lesson_instance_id: outcome.lesson_instance_id,
+              student_id: created.student_id,
+              student_name: participant?.student_name || '',
+              client_profile_id: participant?.client_profile_id || null,
+            });
+          }
+          applied.createdInstances.push({
+            id: outcome.lesson_instance_id,
             template_id: proposal.template_id,
-            student_id: participant.student_id,
-            student_name: participant.student_name || '',
-            client_profile_id: null,
-            service_name: proposal.service_name || '',
+            student_id: proposal.student_id,
+            student_name: proposal.student_name || '',
             datetime_start: proposal.datetime_start,
             target_date: proposal.target_date,
             time_of_day: proposal.time_of_day,
-            message: 'missing_client_profile_link',
-            retry_item: proposal.retry_item,
           });
-          instanceHadError = true;
-          continue;
-        }
-
-        const { data: insertedParticipant, error: insertParticipantError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-          .insert({
-            lesson_instance_id: insertedInstance.id,
-            client_profile_id: participantClientProfileId,
-            student_id: participant.student_id,
-            participant_status: 'scheduled',
-            metadata: {
-              generation_run_id: generationRunId,
-              generation_mode: 'manual',
-            },
-          })
-          .select('id')
-          .single();
-
-        if (insertParticipantError || !insertedParticipant?.id) {
-          applied.errors.push({
-            type: 'participant_insert_failed',
+        } else if (outcome.outcome === 'exists') {
+          // Another run created it after this one read the calendar.
+          skippedExisting.push({
             template_id: proposal.template_id,
-            student_id: participant.student_id,
-            student_name: participant.student_name || '',
-            client_profile_id: participantClientProfileId,
-            service_name: proposal.service_name || '',
-            datetime_start: proposal.datetime_start,
+            student_id: proposal.student_id,
+            student_name: proposal.student_name || '',
+            client_profile_id: proposal.client_profile_id,
+            service_name: proposal.service_name,
             target_date: proposal.target_date,
             time_of_day: proposal.time_of_day,
-            message: insertParticipantError?.message || 'failed_to_insert_participant',
+            reason: 'matching_template_instance_exists',
             retry_item: proposal.retry_item,
           });
-          instanceHadError = true;
-          continue;
+        } else if (outcome.outcome === 'changed') {
+          reportFailure('plan_changed', proposal);
+        } else {
+          context.log?.error?.('calendar/generate failed to create a lesson', {
+            message: outcome.error, step: outcome.step, templateId: proposal.template_id, date: proposal.target_date,
+          });
+          if (outcome.step === 'participants' && proposal.template_participants.length > 0) {
+            proposal.template_participants.forEach((participant) => reportFailure('participant_insert_failed', proposal, participant));
+          } else {
+            reportFailure('instance_insert_failed', proposal);
+          }
         }
-
-        applied.createdParticipants.push({
-          id: insertedParticipant.id,
-          lesson_instance_id: insertedInstance.id,
-          student_id: participant.student_id,
-          student_name: participant.student_name || '',
-          client_profile_id: participantClientProfileId,
-        });
-      } // end for participant
-
-      if (!instanceHadError) {
-        applied.createdInstances.push({
-          id: insertedInstance.id,
-          template_id: proposal.template_id,
-          student_id: proposal.student_id,
-          student_name: proposal.student_name || '',
-          datetime_start: proposal.datetime_start,
-          target_date: proposal.target_date,
-          time_of_day: proposal.time_of_day,
-        });
-      }
+      });
     }
-  }
 
-  // --- Break template generation pass ---
-  if (!dryRun) {
-    const { data: breakTemplateRows } = await withOrgScope(supabase, 'instructor_break_templates', orgId)
-      .select('id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until')
-      .eq('is_active', true);
-
-    const dates = enumerateDates(startDate, endDate);
-    for (const template of breakTemplateRows || []) {
-      for (const date of dates) {
-        if (!breakTemplateMatchesDate(template, date)) continue;
-        const timeHhMm = normalizeBreakTemplateTime(template.time_of_day);
-        const datetimeStartIso = localDateTimeToUtc(date, timeHhMm);
-        if (!datetimeStartIso) continue;
-        // Idempotency: skip if a break already exists at this time for this instructor
-        const { data: existingBreak } = await withOrgScope(supabase, 'instructor_breaks', orgId)
-          .select('id')
-          .eq('instructor_employee_id', template.instructor_employee_id)
-          .eq('datetime_start', datetimeStartIso)
-          .maybeSingle();
-        if (existingBreak) continue;
-        await withOrgScope(supabase, 'instructor_breaks', orgId).insert({
-          org_id: orgId,
-          instructor_employee_id: template.instructor_employee_id,
-          datetime_start: datetimeStartIso,
-          duration_minutes: template.duration_minutes,
-          break_type: template.break_type || 'break',
-          note: template.note || null,
-          break_template_id: template.id,
-          created_by: userId,
-        });
+    for (const batch of chunkArray(plannedBreaks, PAGE_SIZE)) {
+      const { data: createdBreaks, error: breaksError } = await withOrgScope(supabase, 'instructor_breaks', orgId)
+        .upsert(batch.map((row) => ({ ...row, org_id: orgId, created_by: userId })), {
+          onConflict: 'org_id,break_template_id,template_occurrence_date',
+          ignoreDuplicates: true,
+        })
+        .select('id');
+      if (breaksError) {
+        context.log?.error?.('calendar/generate failed to create breaks', { message: breaksError.message, breaks: batch.length });
+        applied.errors.push({ type: 'break_insert_failed', message: APPLY_ERROR_MESSAGES.break_insert_failed });
+        continue;
       }
+      applied.createdBreaks += createdBreaks.length;
     }
   }
 
@@ -1212,9 +1236,9 @@ export default async function calendarGenerate(context, req) {
     templatesConsidered: templateRows.length,
     candidateSlots,
     proposals,
+    plannedBreaks,
     conflicts,
     warnings,
-    warningsNotice: hmoWarningsNotice,
     skippedExisting,
     skippedOverrides,
     skippedInactiveStudents,

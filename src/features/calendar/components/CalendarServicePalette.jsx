@@ -137,7 +137,7 @@ export default function CalendarServicePalette({ triggerClassName = 'w-full just
           side="bottom"
           align="start"
           sideOffset={10}
-          className="w-[22rem] rounded-2xl border border-slate-200 bg-slate-50 p-0 shadow-2xl"
+          className="w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-slate-50 p-0 shadow-2xl"
         >
           <div className="border-b border-slate-200 bg-white px-4 py-4">
             <div className="flex items-center gap-2 text-primary">
@@ -156,6 +156,7 @@ export default function CalendarServicePalette({ triggerClassName = 'w-full just
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              aria-label="חיפוש שירות"
               placeholder="חיפוש שירות..."
               className="bg-white"
             />
@@ -165,13 +166,13 @@ export default function CalendarServicePalette({ triggerClassName = 'w-full just
             {isLoading ? (
               <div className="flex items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white px-3 py-6 text-sm text-slate-500">
                 <Loader2 className="me-2 h-4 w-4 animate-spin" />
-                טוען שירותים...
+                טוענים שירותים...
               </div>
             ) : null}
 
             {!isLoading && error ? (
               <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-4 text-sm text-red-700">
-                {String(error)}
+                טעינת השירותים נכשלה.
               </div>
             ) : null}
 
@@ -216,7 +217,7 @@ export default function CalendarServicePalette({ triggerClassName = 'w-full just
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1 text-slate-400">
+                    <div className="flex shrink-0 items-center gap-1 text-slate-500">
                       <Grip className="h-4 w-4" />
                       <span className="text-[11px]">גרירה</span>
                     </div>

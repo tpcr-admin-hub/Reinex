@@ -33,12 +33,16 @@ import { getParticipantDisplayName } from '../utils/participantDisplay.js';
 import {
   ATTENDANCE_MARK_UNCHANGED_REASON,
   absenceNeedsPayChoice,
-  absencePayDecisionToSend,
+  absenceCompensationChoice,
+  INSTRUCTOR_PRESENCE_ANSWERS,
+  INSTRUCTOR_PRESENCE_QUESTION,
+  withAbsenceWaiver,
   getParticipantCardHref,
   getParticipantStatusDisplay,
   hasAttendanceMarkChanged,
   shouldShowGraceWaiver,
 } from '../utils/lessonDialogModel.js';
+import { DetailHint } from './DetailHint.jsx';
 import { LessonImpactStrip, ParticipantStatusPill } from './LessonImpactStrip.jsx';
 
 const ABSENCE_STATUSES = ['no_show', 'cancelled_student', 'cancelled_clinic'];
@@ -73,10 +77,13 @@ function HintIcon({ label, children }) {
   );
 }
 
+// A finger needs about 44px and a gap, so a tap on one mark does not hit the next one.
+const ICON_SIZE = 'h-11 w-11 sm:h-8 sm:w-8';
+
 function IconButton({ label, className = '', ...props }) {
   return (
     <HintIcon label={label}>
-      <Button type="button" size="sm" variant="ghost" aria-label={label} className={`h-8 w-8 p-0 ${className}`} {...props} />
+      <Button type="button" size="sm" variant="ghost" aria-label={label} className={`${ICON_SIZE} p-0 ${className}`} {...props} />
     </HintIcon>
   );
 }
@@ -92,22 +99,16 @@ function HmoBadge({ coverage }) {
         : `נותרו ${coverage.remaining_authorized_lessons} מפגשים`)
       : null,
     coverage.expires_at ? `בתוקף עד ${formatShortDate(coverage.expires_at)}` : null,
-    coverage.status === 'blocked' ? 'הכיסוי חסום — דורש בדיקה' : null,
+    coverage.status === 'blocked' ? 'הכיסוי חסום, נדרשת בדיקה' : null,
   ].filter(Boolean);
   const tone = coverage.status === 'blocked'
     ? 'bg-amber-50 text-amber-800'
     : 'bg-violet-50 text-violet-700';
 
   return (
-    <HintIcon label={lines.join('\n')}>
-      <span
-        tabIndex={0}
-        aria-label={lines.join(', ')}
-        className={`inline-flex h-5 cursor-help items-center rounded-md px-1.5 text-[11px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-primary ${tone}`}
-      >
-        {coverage.hmo_provider_name}
-      </span>
-    </HintIcon>
+    <DetailHint label={lines.join('\n')} className={`inline-flex min-h-7 items-center rounded-md px-1.5 text-xs font-bold sm:min-h-5 ${tone}`}>
+      {coverage.hmo_provider_name}
+    </DetailHint>
   );
 }
 
@@ -127,7 +128,7 @@ function ReminderBell({ participant, contact, waPhone, hasSent, hasConfirmed, di
   const [open, setOpen] = useState(false);
   const name = getParticipantDisplayName(participant, 'לקוח/ה');
   const stateLabel = hasConfirmed ? 'אישר/ה הגעה' : hasSent ? 'תזכורת נשלחה — ממתין לאישור הגעה' : 'לא נשלחה תזכורת';
-  const colorClass = hasConfirmed ? 'text-emerald-600' : hasSent ? 'text-amber-500' : 'text-slate-400';
+  const colorClass = hasConfirmed ? 'text-emerald-600' : hasSent ? 'text-amber-600' : 'text-slate-500';
   const run = (action) => {
     setOpen(false);
     action();
@@ -138,7 +139,7 @@ function ReminderBell({ participant, contact, waPhone, hasSent, hasConfirmed, di
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button type="button" size="sm" variant="ghost" className={`h-8 w-8 p-0 ${colorClass}`} aria-label={`תזכורת: ${stateLabel}`} disabled={disabled}>
+            <Button type="button" size="sm" variant="ghost" className={`${ICON_SIZE} p-0 ${colorClass}`} aria-label={`תזכורת: ${stateLabel}`} disabled={disabled}>
               <Bell className="h-4 w-4" />
             </Button>
           </PopoverTrigger>
@@ -196,25 +197,28 @@ function ReminderBell({ participant, contact, waPhone, hasSent, hasConfirmed, di
 function ReportSignal({ participant, hasReport, loading, loadFailed, onOpen, onRetry }) {
   if (hasReport) {
     return (
-      <HintIcon label="דיווח מפגש מתועד">
-        <span tabIndex={0} className="grid h-8 w-8 place-items-center rounded-md text-emerald-600 outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          <FileCheck className="h-4 w-4" />
-        </span>
-      </HintIcon>
+      <DetailHint label="דיווח מפגש מתועד" className={`grid ${ICON_SIZE} place-items-center rounded-md text-emerald-600`}>
+        <FileCheck className="h-4 w-4" />
+      </DetailHint>
     );
   }
   if (loading) {
     return (
-      <span className="grid h-8 w-8 place-items-center text-slate-400" aria-label="בודקים את סטטוס הדיווח">
+      <span role="status" className={`grid ${ICON_SIZE} place-items-center text-slate-500`} aria-label="בודקים את סטטוס הדיווח">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
       </span>
     );
   }
   if (loadFailed) {
-    return <IconButton label="לא ניתן היה לבדוק את סטטוס הדיווח — נסו שוב" className="text-red-500" onClick={onRetry}><RotateCcw className="h-4 w-4" /></IconButton>;
+    return <IconButton label="בדיקת סטטוס הדיווח נכשלה, לחיצה לניסיון חוזר" className="text-red-500" onClick={onRetry}><RotateCcw className="h-4 w-4" /></IconButton>;
   }
-  return <IconButton label="תיעוד דיווח מפגש" className="text-amber-500 hover:text-amber-600" onClick={() => onOpen(participant)}><FileEdit className="h-4 w-4" /></IconButton>;
+  return <IconButton label="תיעוד דיווח מפגש" className="text-amber-600 hover:text-amber-700" onClick={() => onOpen(participant)}><FileEdit className="h-4 w-4" /></IconButton>;
 }
+
+const PAY_CHOICES = [
+  { value: 'compensated', label: 'לשלם' },
+  { value: 'not_compensated', label: 'לא לשלם' },
+];
 
 function AbsenceForm({
   participant,
@@ -231,14 +235,13 @@ function AbsenceForm({
   onContinue,
 }) {
   const waiverEligible = shouldShowGraceWaiver(billingPolicy, absenceForm.status);
-  // A waived absence pays the instructor nothing (payroll PD4, PD20): no pay choice to make.
   const waived = waiverEligible && absenceForm.waiveFee === true;
   const needsCompensation = ABSENCE_STATUSES.includes(absenceForm.status)
     && absenceNeedsPayChoice(requirements, waived);
   const unchanged = !hasAttendanceMarkChanged(participant, {
     status: absenceForm.status,
     notes: absenceForm.notes,
-    instructorCompensationDecision: absencePayDecisionToSend(absenceForm, waived),
+    instructorCompensationDecision: absenceCompensationChoice(absenceForm),
     isExcused: waived,
   });
   const unchangedHintId = `absence-unchanged-${participant.id}`;
@@ -278,13 +281,15 @@ function AbsenceForm({
       {needsCompensation ? (
         <div>
           <div className="mb-1.5 flex items-center gap-2 text-xs font-bold text-slate-600">
-            שכר ל{instructorName || 'מדריך/ה'} על המפגש
+            <span id={`absence-pay-${participant.id}`}>
+              {waived ? INSTRUCTOR_PRESENCE_QUESTION : `שכר ל${instructorName || 'מדריך/ה'} על המפגש`}
+            </span>
             {absenceForm.compensationFromPolicy ? (
               <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">לפי הגדרות השכר</span>
             ) : null}
           </div>
-          <div className="flex gap-1.5" role="radiogroup">
-            {[['compensated', 'לשלם'], ['not_compensated', 'לא לשלם']].map(([value, label]) => (
+          <div className="flex gap-1.5" role="radiogroup" aria-labelledby={`absence-pay-${participant.id}`}>
+            {(waived ? INSTRUCTOR_PRESENCE_ANSWERS : PAY_CHOICES).map(({ value, label, hint }) => (
               <button
                 key={value}
                 type="button"
@@ -294,6 +299,7 @@ function AbsenceForm({
                 onClick={() => setAbsenceForm((prev) => ({ ...prev, instructorCompensationDecision: value, compensationFromPolicy: false }))}
               >
                 {label}
+                {hint ? <span className="text-[11px] font-semibold text-slate-500">{hint}</span> : null}
               </button>
             ))}
           </div>
@@ -307,15 +313,10 @@ function AbsenceForm({
             <Checkbox
               id={`waive-fee-${participant.id}`}
               checked={absenceForm.waiveFee === true}
-              onCheckedChange={(checked) => setAbsenceForm((prev) => ({ ...prev, waiveFee: checked === true }))}
+              onCheckedChange={(checked) => setAbsenceForm((prev) => withAbsenceWaiver(prev, checked === true))}
             />
             <Label htmlFor={`waive-fee-${participant.id}`} className="text-xs font-semibold">ויתור על החיוב</Label>
           </div>
-          {waived ? (
-            <p className="mt-1 text-[11px] text-slate-500">
-              {instructorName ? `ללא שכר ל${instructorName} על המפגש.` : 'ללא שכר על המפגש.'}
-            </p>
-          ) : null}
         </div>
       ) : null}
 
@@ -404,7 +405,7 @@ function ParticipantRow(props) {
 
   return (
     <>
-      <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-3.5 py-3" data-participant-row={participant.id}>
+      <div className="grid grid-cols-[40px_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 px-3.5 py-3 sm:grid-cols-[40px_minmax(0,1fr)_auto]" data-participant-row={participant.id}>
         <div className={`grid h-10 w-10 select-none place-items-center rounded-xl text-[13px] font-bold ${AVATAR_CLASSES[status] || 'bg-primary/10 text-primary'}`} aria-hidden="true">
           {getInitials(name)}
         </div>
@@ -422,7 +423,7 @@ function ParticipantRow(props) {
           </div>
         </div>
 
-        <div className="flex items-center gap-0.5">
+        <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1 sm:gap-0.5">
           {showBell ? (
             <ReminderBell
               participant={participant}
@@ -451,10 +452,10 @@ function ParticipantRow(props) {
 
           {canMarkAttendance && isScheduled ? (
             <>
-              <IconButton label="סימון כנוכח/ת" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
+              <IconButton label="סימון נוכחות" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
                 <Check className="h-4 w-4" />
               </IconButton>
-              <IconButton label="לא הגיע/ה או ביטול" className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
+              <IconButton label="היעדרות או ביטול" className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
                 <XCircle className="h-4 w-4" />
               </IconButton>
             </>
@@ -463,13 +464,13 @@ function ParticipantRow(props) {
               would swallow the next Escape instead of letting it close the dialog. */}
           <DropdownMenu dir="rtl">
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="sm" variant="ghost" className="h-8 w-8 p-0 text-slate-500" aria-label="פעולות נוספות" disabled={busy}>
+              <Button type="button" size="sm" variant="ghost" className={`${ICON_SIZE} p-0 text-slate-500`} aria-label="פעולות נוספות" disabled={busy}>
                 <MoreHorizontal className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
               {canMarkAttendance && status !== 'attended' && !isScheduled ? (
-                <DropdownMenuItem onSelect={() => onMarkAttended(participant)} className="gap-2"><Check className="h-3.5 w-3.5" /> סימון כנוכח/ת</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onMarkAttended(participant)} className="gap-2"><Check className="h-3.5 w-3.5" /> סימון נוכחות</DropdownMenuItem>
               ) : null}
               {canMarkAttendance && !isScheduled ? (
                 <>

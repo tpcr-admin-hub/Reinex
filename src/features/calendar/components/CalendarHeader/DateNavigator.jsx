@@ -35,7 +35,13 @@ function formatShortDate(dateString) {
 function buildWeekRangeLabel(dateString) {
   const { start, end } = getWeekRangeDateStrings(dateString);
   if (!start || !end) return '';
-  return `${formatLongDate(start)} - ${formatLongDate(end)}`;
+  // "20-26 בדצמבר 2026"; two months: "27 בדצמבר - 2 בינואר 2027". The full dates wrap over several lines.
+  const startDate = parseLocalDateString(start);
+  const endDate = parseLocalDateString(end);
+  const endLabel = endDate.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (startDate.getMonth() === endDate.getMonth()) return `${startDate.getDate()}-${endLabel}`;
+  const startYear = startDate.getFullYear() === endDate.getFullYear() ? '' : ` ${startDate.getFullYear()}`;
+  return `${formatShortDate(start)}${startYear} - ${endLabel}`;
 }
 
 function buildWeekPreview(dateString) {
@@ -109,10 +115,6 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
     ? buildWeekRangeLabel(currentDate)
     : formatLongDate(currentDate);
 
-  const subtitle = viewMode === 'week'
-    ? `בחירת יום תציג את השבוע: ${weekPreview.label || '—'}`
-    : 'בחירת יום מדויקת מהלוח';
-
   const calendarSelected = viewMode === 'week'
     ? {
         from: parseLocalDateString(weekPreview.start),
@@ -122,12 +124,12 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
 
   return (
     <div className="flex w-full justify-center">
-      <div className="flex w-full max-w-[40rem] flex-nowrap items-center justify-center gap-2 rounded-[1.75rem] border border-slate-200 bg-slate-50/90 p-1.5 shadow-sm">
+      <div className="flex w-full max-w-[40rem] flex-nowrap items-center justify-center gap-1 sm:gap-2 rounded-[1.75rem] border border-slate-200 bg-slate-50/90 p-1.5 shadow-sm">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="h-10 w-10 rounded-2xl border border-transparent text-slate-700 hover:border-slate-200 hover:bg-white hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+          className="h-11 w-11 shrink-0 rounded-2xl border border-transparent text-slate-700 hover:border-slate-200 hover:bg-white hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500/40"
           onClick={handlePrev}
           aria-label="לתאריך קודם"
           title="לתאריך קודם"
@@ -138,12 +140,12 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
         <Button
           type="button"
           variant="ghost"
-          className="h-10 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          className="h-11 shrink-0 rounded-2xl border border-slate-200 bg-white px-2.5 sm:px-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
           onClick={handleToday}
           aria-label="חזרה להיום"
           title="חזרה להיום"
         >
-          <CalendarIcon className="me-1 h-4 w-4" />
+          <CalendarIcon className="me-1 hidden h-4 w-4 sm:block" />
           היום
         </Button>
 
@@ -152,10 +154,10 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
             <Button
               type="button"
               variant="ghost"
-              className="order-last flex h-auto min-h-12 w-full flex-1 flex-col items-center justify-center rounded-[1.2rem] border border-blue-100 bg-gradient-to-b from-white to-blue-50 px-4 py-2 text-center text-slate-900 shadow-sm hover:border-blue-200 hover:bg-blue-50 sm:order-none"
+              title="בחירת תאריך"
+              className="flex h-auto min-h-12 min-w-0 flex-1 flex-col items-center justify-center rounded-[1.2rem] border border-blue-100 bg-gradient-to-b from-white to-blue-50 whitespace-normal px-2 py-2 text-center text-slate-900 shadow-sm hover:border-blue-200 hover:bg-blue-50 sm:px-4"
             >
-              <span className="truncate text-sm font-semibold sm:text-[0.95rem]">{displayText}</span>
-              <span className="mt-0.5 truncate text-[11px] font-medium text-slate-500 sm:text-xs">{subtitle}</span>
+              <span className="text-sm font-semibold leading-tight sm:text-[0.95rem]">{displayText}</span>
             </Button>
           </PopoverTrigger>
 
@@ -163,7 +165,7 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
             align="center"
             side="bottom"
             sideOffset={12}
-            className="w-[24rem] rounded-[1.6rem] border border-slate-200 bg-white p-0 shadow-2xl"
+            className="w-[min(24rem,calc(100vw-1rem))] rounded-[1.6rem] border border-slate-200 bg-white p-0 shadow-2xl"
           >
             <div className="border-b border-slate-100 bg-gradient-to-b from-white to-slate-50 px-4 py-4">
               <div>
@@ -173,7 +175,7 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
                 <p className="mt-1 text-xs leading-5 text-slate-500">
                   {viewMode === 'week'
                     ? `התאריך שתבחרו יפתח את השבוע שבו הוא נמצא. הטווח שיוצג: ${weekPreview.label || '—'}.`
-                    : 'בחירת תאריך תעביר את הלוח ישירות לאותו יום.'}
+                    : 'בחירת תאריך תעביר את היומן ישירות לאותו יום.'}
                 </p>
               </div>
 
@@ -195,10 +197,10 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
                 classNames={{
                   month_caption: 'flex h-9 w-full items-center justify-center px-9',
                   caption_label: 'text-sm font-semibold text-slate-900',
-                  weekday: 'flex-1 select-none rounded-md text-center text-[0.78rem] font-medium text-slate-400',
+                  weekday: 'flex-1 select-none rounded-md text-center text-[0.78rem] font-medium text-slate-500',
                   day: 'group/day relative aspect-square h-full w-full select-none p-0 text-center',
                   today: 'rounded-xl bg-blue-50 text-blue-700 data-[selected=true]:bg-primary data-[selected=true]:text-primary-foreground',
-                  outside: 'text-slate-300 aria-selected:text-slate-300',
+                  outside: 'text-slate-500 aria-selected:text-slate-500',
                 }}
               />
             </div>
@@ -209,7 +211,7 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
           type="button"
           variant="ghost"
           size="icon"
-          className="h-10 w-10 rounded-2xl border border-transparent text-slate-700 hover:border-slate-200 hover:bg-white hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+          className="h-11 w-11 shrink-0 rounded-2xl border border-transparent text-slate-700 hover:border-slate-200 hover:bg-white hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-blue-500/40"
           onClick={handleNext}
           aria-label="לתאריך הבא"
           title="לתאריך הבא"

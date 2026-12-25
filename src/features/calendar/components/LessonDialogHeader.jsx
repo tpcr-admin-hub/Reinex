@@ -1,17 +1,12 @@
 import { Flag, X } from 'lucide-react';
 import { DialogDescription, DialogTitle } from '../../../components/ui/dialog';
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/ui/tooltip';
+import { DetailHint } from './DetailHint.jsx';
 
 function HeaderFlag({ label, className, children }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} className={`inline-grid h-[26px] w-[26px] cursor-help place-items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary ${className}`}>
-          {children}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs whitespace-pre-line text-start text-xs leading-relaxed">{label}</TooltipContent>
-    </Tooltip>
+    <DetailHint label={label} className={`inline-grid h-8 w-8 place-items-center rounded-lg sm:h-[26px] sm:w-[26px] ${className}`}>
+      {children}
+    </DetailHint>
   );
 }
 
@@ -40,6 +35,17 @@ export function LessonDialogHeader({
   ModeIcon,
   onClose,
 }) {
+  // Arrow keys move between the tabs; only the active one is in the Tab order. The page is RTL, so
+  // the left arrow goes to the next tab.
+  const handleTabKeyDown = (event, index) => {
+    const step = { ArrowLeft: 1, ArrowRight: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const nextIndex = (index + step + tabs.length) % tabs.length;
+    onTabChange(tabs[nextIndex].value);
+    event.currentTarget.parentElement.children[nextIndex].focus();
+  };
+
   const hasEdgeControl = Boolean(tabs?.length) || Boolean(modeLabel);
 
   return (
@@ -48,7 +54,7 @@ export function LessonDialogHeader({
         type="button"
         onClick={onClose}
         aria-label="סגירה"
-        className="absolute -top-[19px] left-1/2 z-20 grid h-[38px] w-[38px] -translate-x-1/2 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className="absolute -top-[19px] left-1/2 z-20 grid h-11 w-11 sm:h-[38px] sm:w-[38px] -translate-x-1/2 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <X className="h-[18px] w-[18px]" />
       </button>
@@ -89,15 +95,17 @@ export function LessonDialogHeader({
         <div className="relative z-10 -mb-5 mt-4 flex justify-center">
           {tabs?.length ? (
             <div role="tablist" aria-label="אזורי השיעור" className="inline-flex gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-md">
-              {tabs.map((tab) => (
+              {tabs.map((tab, index) => (
                 <button
                   key={tab.value}
                   type="button"
                   role="tab"
                   aria-selected={activeTab === tab.value}
+                  tabIndex={activeTab === tab.value ? 0 : -1}
                   onClick={() => onTabChange(tab.value)}
-                  className={`inline-flex h-[30px] items-center gap-1.5 rounded-lg px-4 text-[13.5px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                    activeTab === tab.value ? 'bg-primary/10 text-primary' : 'text-slate-500 hover:text-slate-900'
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  className={`inline-flex h-10 sm:h-[30px] items-center gap-1.5 rounded-lg px-4 text-[13.5px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                    activeTab === tab.value ? 'bg-primary/10 text-primary' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {tab.label}

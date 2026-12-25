@@ -22,11 +22,15 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { ensureStudentForClientProfile } from '../_shared/client-profiles.js';
-import { applyStatusToday, loadStatusTodayByProfile, withStatusToday } from '../_shared/client-status.js';
+import { loadStatusTodayByProfile } from '../_shared/client-status.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 import { ceilClockTimeToGrid } from '../_shared/time-grid.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 import { createActorClient } from '../_shared/history-actor.js';
+
+const PAGE_SIZE = 1000;
 
 function normalizeUuid(value) {
   const normalized = normalizeString(value);
@@ -125,11 +129,13 @@ async function findStudentTemplateConflicts(client, orgId, {
   }
 
   // Step 2: check whether any of our students are already in those templates
-  const { data: participantMatches, error: participantError } = await withOrgScope(client, 'lesson_template_participants', orgId)
-    .select('template_id, student_id')
-    .in('template_id', overlappingIds)
-    .in('student_id', studentIds)
-    .limit(1);
+  const { data: participantMatches, error: participantError } = await selectInChunks(
+    () => withOrgScope(client, 'lesson_template_participants', orgId)
+      .select('template_id, student_id')
+      .in('template_id', overlappingIds),
+    'student_id',
+    studentIds,
+  );
 
   if (participantError) {
     return { conflict: null, error: participantError };
@@ -293,12 +299,17 @@ async function attachPrimaryGuardiansToTemplateRecords(client, orgId, records, c
 
   let guardianLinks = [];
   try {
-    const { data, error } = await withOrgScope(client, 'client_guardians', orgId)
-      .select('client_profile_id, guardian_id, relationship, is_primary, created_at')
-      .in('client_profile_id', clientProfileIds)
-      .order('client_profile_id', { ascending: true })
-      .order('is_primary', { ascending: false })
-      .order('created_at', { ascending: true });
+    const { data, error } = await selectInChunks(
+      () => withOrgScope(client, 'client_guardians', orgId)
+        .select('client_profile_id, guardian_id, relationship, is_primary, created_at')
+        .order('client_profile_id', { ascending: true })
+        .order('is_primary', { ascending: false })
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true }),
+      'client_profile_id',
+      clientProfileIds,
+      { pageSize: PAGE_SIZE },
+    );
 
     if (error) throw error;
     guardianLinks = Array.isArray(data) ? data : [];
@@ -320,9 +331,11 @@ async function attachPrimaryGuardiansToTemplateRecords(client, orgId, records, c
 
   const guardiansById = new Map();
   try {
-    const { data, error } = await withOrgScope(client, 'guardians', orgId)
-      .select('id, first_name, middle_name, last_name, phone, email')
-      .in('id', guardianIds);
+    const { data, error } = await selectInChunks(
+      () => withOrgScope(client, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
+      'id',
+      guardianIds,
+    );
 
     if (error) throw error;
     for (const guardian of data || []) {
@@ -404,21 +417,6 @@ function computeSafeDeactivationUntil(existingTemplate, today) {
   return safeValidUntil;
 }
 
-async function resolveInstructorEmployeeIdsForUser(client, orgId, userId) {
-  const { data, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id')
-    .eq('user_id', userId);
-
-  if (error) {
-    return { ids: [], error };
-  }
-
-  return {
-    ids: Array.isArray(data) ? data.map((row) => normalizeUuid(row?.id)).filter(Boolean) : [],
-    error: null,
-  };
-}
-
 async function loadServiceForTemplate(client, orgId, serviceId, { requireActive = false } = {}) {
   if (!serviceId) {
     return { service: null, error: null };
@@ -498,34 +496,72 @@ async function writeTenantAudit(context, client, params) {
   }
 }
 
-async function rollbackCreatedTemplate(context, client, orgId, templateId, details = {}) {
-  const rollbackResult = await withOrgScope(client, 'lesson_templates', orgId)
-    .delete()
-    .eq('id', templateId);
-
-  if (rollbackResult.error) {
-    context.log?.error?.('lesson-templates failed to rollback created template', {
-      message: rollbackResult.error.message,
-      templateId,
-      ...details,
-    });
-    return { ok: false, error: rollbackResult.error };
-  }
-
-  return { ok: true, error: null };
+/** The clients of the given students. A student who is not in the org is missing from the map. */
+async function loadClientProfileIdByStudent(client, orgId, studentIds) {
+  const { data, error } = await selectInChunks(
+    () => withOrgScope(client, 'students', orgId).select('id, client_profile_id'),
+    'id',
+    studentIds,
+  );
+  if (error) throw error;
+  return new Map(data.map((row) => [row.id, row.client_profile_id]));
 }
 
-async function resolveClientProfileIdsForStudents(client, orgId, studentIds) {
-  if (!studentIds.length) return {};
-  const { data, error } = await withOrgScope(client, 'students', orgId)
-    .select('id, client_profile_id')
-    .in('id', studentIds);
-  if (error) throw error;
-  const map = {};
-  (data || []).forEach((row) => {
-    if (row.id && row.client_profile_id) map[row.id] = row.client_profile_id;
+/** The ids of a body list, each once; null when the list has something that is not an id. */
+function readStudentIds(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const ids = value.map(normalizeUuid);
+  return ids.every(Boolean) ? Array.from(new Set(ids)) : null;
+}
+
+/** The change (save_lesson_template in setup-sql.js): one transaction, or nothing. */
+async function saveLessonTemplate(client, orgId, {
+  templateId = null, template = null, addStudentIds = [], removeStudentIds = [],
+  enrollment = null, futureLessons = null, actorUserId,
+}) {
+  const { data, error } = await client.rpc('save_lesson_template', {
+    p_org_id: orgId,
+    p_template_id: templateId,
+    p_template: template,
+    p_add_student_ids: addStudentIds,
+    p_remove_student_ids: removeStudentIds,
+    p_enrollment: enrollment,
+    p_future_lessons: futureLessons,
+    p_actor_user_id: actorUserId,
   });
-  return map;
+  if (error) throw error;
+  return data;
+}
+
+const NOT_FOUND_ON_SAVE = new Set(['lesson_template_not_found', 'waiting_list_entry_not_found', 'client_profile_not_found']);
+
+/** Answers a save the database refused. Returns false when the error is a failure of ours. */
+function respondSaveRefusal(context, error) {
+  const message = error?.message;
+  if (NOT_FOUND_ON_SAVE.has(message)) {
+    respond(context, 404, { message });
+  } else if (message === 'waiting_list_entry_not_open') {
+    respond(context, 409, { message });
+  } else if (message === 'invalid_student_id') {
+    respond(context, 400, { message });
+  } else if (isDuplicateTemplateConstraintError(error)) {
+    respond(context, 409, { message: resolveTemplateConstraintMessage(error) });
+  } else {
+    return false;
+  }
+  return true;
+}
+
+/** The change touches lessons that were already generated and the user has not chosen what to do. */
+function respondFutureLessonsChoice(context, saved) {
+  return respond(context, 409, {
+    message: 'future_lessons_choice_required',
+    future_lessons: {
+      affected_lesson_count: saved.affected_lesson_count,
+      kept_lesson_count: saved.kept_lesson_count,
+    },
+  });
 }
 
 async function loadRequiredFormSubmissionKeysForEnrollment(client, orgId, {
@@ -539,12 +575,17 @@ async function loadRequiredFormSubmissionKeysForEnrollment(client, orgId, {
     return new Set();
   }
 
-  const { data, error } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('client_profile_id, form_id')
-    .in('client_profile_id', profileIds)
-    .in('form_id', normalizedFormIds)
-    .eq('service_id', serviceId)
-    .contains('metadata', { workflow_kind: 'required_form', workflow_status: 'submitted' });
+  const { data, error } = await selectInChunks(
+    () => withOrgScope(client, 'form_submissions', orgId)
+      .select('client_profile_id, form_id')
+      .in('form_id', normalizedFormIds)
+      .eq('service_id', serviceId)
+      .contains('metadata', { workflow_kind: 'required_form', workflow_status: 'submitted' })
+      .order('id', { ascending: true }),
+    'client_profile_id',
+    profileIds,
+    { pageSize: PAGE_SIZE },
+  );
 
   if (error) throw error;
 
@@ -626,6 +667,31 @@ export default async function lessonTemplates(context, req) {
 
   const isAdmin = isAdminOrOffice(role);
 
+  // The records of the entry match name what changed; the names of the people stay out of the log.
+  const auditWaitingListMatch = async (saved, entryId) => {
+    const details = { origin: 'api/lesson-templates', waiting_list_entry_id: entryId, lesson_template_id: saved.template_id };
+    if (saved.student_reactivated) {
+      await writeTenantAudit(context, supabase, {
+        orgId,
+        actorUserId: userId,
+        eventType: 'student.reactivated_from_waiting_list_match',
+        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+        resourceType: 'client_profile',
+        resourceId: saved.client_profile_id,
+        details: { ...details, changed_fields: ['status', 'onboarding_status', 'metadata'] },
+      });
+    }
+    await writeTenantAudit(context, supabase, {
+      orgId,
+      actorUserId: userId,
+      eventType: 'waiting_list.entry.matched',
+      retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+      resourceType: 'waiting_list_entry',
+      resourceId: entryId,
+      details: { ...details, changed_fields: ['status', 'metadata'] },
+    });
+  };
+
   if (method === 'GET') {
     const studentId = normalizeUuid(req?.query?.student_id || body?.student_id || body?.studentId);
     const listAll = normalizeString(req?.query?.all) === 'true';
@@ -639,28 +705,32 @@ export default async function lessonTemplates(context, req) {
       const showInactive = normalizeString(req?.query?.show_inactive) === 'true';
       const instructorId = normalizeUuid(req?.query?.instructor_id);
 
-      let query = withOrgScope(supabase, 'lesson_templates', orgId)
-        .select(buildTemplateSelect({ includeStudent: true }));
+      const data = [];
+      for (;;) {
+        let query = withOrgScope(supabase, 'lesson_templates', orgId)
+          .select(buildTemplateSelect())
+          .order('id', { ascending: true })
+          .range(data.length, data.length + PAGE_SIZE - 1);
+        if (!showInactive) {
+          query = query.eq('is_active', true);
+        }
+        if (instructorId) {
+          query = query.eq('instructor_employee_id', instructorId);
+        }
 
-      if (!showInactive) {
-        query = query.eq('is_active', true);
-      }
-
-      if (instructorId) {
-        query = query.eq('instructor_employee_id', instructorId);
-      }
-
-      const { data, error } = await query;
-
-      if (error) {
-        context.log?.error?.('lesson-templates failed to list all templates', { message: error.message });
-        return tracked500('failed_to_load_lesson_templates', error);
+        const { data: page, error } = await query;
+        if (error) {
+          context.log?.error?.('lesson-templates failed to list all templates', { message: error.message });
+          return tracked500('failed_to_load_lesson_templates', error);
+        }
+        data.push(...page);
+        if (page.length < PAGE_SIZE) break;
       }
 
       const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
         supabase,
         orgId,
-        (Array.isArray(data) ? [...data] : []).map(normalizeTemplateRecord),
+        data.map(normalizeTemplateRecord),
         context,
       ), context);
       rows.sort(compareTemplatesByDayAndTime);
@@ -669,40 +739,16 @@ export default async function lessonTemplates(context, req) {
     }
 
     // Mode 2: Student-scoped (student detail page)
+    // An instructor reads their own students only, also inside a group with other students.
+    let visibleStudentIds = null;
     if (!isAdmin) {
-      // Verify the requesting user is an instructor assigned to this student
-      const {
-        ids: instructorEmployeeIds,
-        error: instructorLookupError,
-      } = await resolveInstructorEmployeeIdsForUser(supabase, orgId, userId);
-
-      if (instructorLookupError) {
-        context.log?.error?.('lesson-templates failed to resolve instructor mapping', {
-          message: instructorLookupError.message,
-          userId,
-        });
-        return tracked500('failed_to_load_lesson_templates', instructorLookupError);
+      const { studentIds: ownStudentIds, error: scopeError } = await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
+      if (scopeError) {
+        context.log?.error?.('lesson-templates failed to load the students of the instructor', { message: scopeError.message, userId });
+        return tracked500('failed_to_load_lesson_templates', scopeError);
       }
-
-      if (instructorEmployeeIds.length === 0) {
-        return respond(context, 403, { message: 'student_not_assigned_to_user' });
-      }
-
-      const { data: participantCheck, error: participantCheckError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-        .select('template_id')
-        .eq('student_id', studentId)
-        .limit(1);
-
-      if (participantCheckError) {
-        context.log?.error?.('lesson-templates failed to check student assignment', {
-          message: participantCheckError.message,
-          studentId,
-          userId,
-        });
-        return tracked500('failed_to_load_lesson_templates', participantCheckError);
-      }
-
-      if (!participantCheck || participantCheck.length === 0) {
+      visibleStudentIds = new Set(ownStudentIds);
+      if (!visibleStudentIds.has(studentId)) {
         return respond(context, 403, { message: 'student_not_assigned_to_user' });
       }
     }
@@ -725,12 +771,15 @@ export default async function lessonTemplates(context, req) {
       return respond(context, 200, []);
     }
 
-    const { data, error } = await withOrgScope(supabase, 'lesson_templates', orgId)
-      .select(buildTemplateSelect())
-      .in('id', studentTemplateIds)
-      .order('is_active', { ascending: false })
-      .order('valid_from', { ascending: false })
-      .order('created_at', { ascending: false });
+    const { data, error } = await selectInChunks(
+      () => withOrgScope(supabase, 'lesson_templates', orgId)
+        .select(buildTemplateSelect())
+        .order('is_active', { ascending: false })
+        .order('valid_from', { ascending: false })
+        .order('created_at', { ascending: false }),
+      'id',
+      studentTemplateIds,
+    );
 
     if (error) {
       context.log?.error?.('lesson-templates failed to load templates', { message: error.message, studentId });
@@ -740,7 +789,13 @@ export default async function lessonTemplates(context, req) {
     const rows = await attachParticipantStatusToTemplateRecords(supabase, orgId, await attachPrimaryGuardiansToTemplateRecords(
       supabase,
       orgId,
-      (Array.isArray(data) ? data : []).map(normalizeTemplateRecord),
+      data.map(normalizeTemplateRecord).map((template) => (visibleStudentIds
+        ? {
+            ...template,
+            student_id: visibleStudentIds.has(template.student_id) ? template.student_id : null,
+            participants: template.participants.filter((participant) => visibleStudentIds.has(participant.student_id)),
+          }
+        : template)),
       context,
     ), context);
     return respond(context, 200, rows);
@@ -753,9 +808,10 @@ export default async function lessonTemplates(context, req) {
   if (method === 'POST') {
     // student_ids[] is the new multi-student API; student_id (singular) is
     // the legacy single-student path still used by the waiting-list flow.
-    const rawStudentIds = Array.isArray(body?.student_ids)
-      ? body.student_ids.map(normalizeUuid).filter(Boolean)
-      : [];
+    const rawStudentIds = readStudentIds(body?.student_ids);
+    if (!rawStudentIds) {
+      return respond(context, 400, { message: 'invalid_student_id' });
+    }
     const singleStudentId = normalizeUuid(body?.student_id || body?.studentId);
     const clientProfileIdFromBody = normalizeUuid(body?.client_profile_id || body?.clientProfileId);
     const instructorEmployeeId = normalizeUuid(body?.instructor_employee_id || body?.instructorEmployeeId);
@@ -847,14 +903,26 @@ export default async function lessonTemplates(context, req) {
     if (createRateCheck?.error) return tracked500(createRateCheck.body.message, createRateCheck.error);
     if (createRateCheck) return respond(context, 422, createRateCheck.body);
 
-    let waitingListEntry = null;
-    let clientProfileBeforeMatch = null;
-    let studentCreated = false;
-    let effectiveStudentId = studentId;
+    // Everything up to the save only reads: a refusal or a question to the user leaves no trace.
+    // A client who is not a student yet becomes one inside the save.
+    const allStudentIds = rawStudentIds.length > 0 ? rawStudentIds : (studentId ? [studentId] : []);
+    let clientProfileIdByStudent;
+    try {
+      clientProfileIdByStudent = await loadClientProfileIdByStudent(supabase, orgId, allStudentIds);
+      if (clientProfileIdFromBody && !(await rowExistsInOrg(supabase, 'client_profiles', orgId, clientProfileIdFromBody))) {
+        return respond(context, 400, { message: 'invalid_student_id' });
+      }
+    } catch (studentLookupError) {
+      return tracked500('failed_to_create_lesson_template', studentLookupError);
+    }
+    if (allStudentIds.some((id) => !clientProfileIdByStudent.has(id))) {
+      return respond(context, 400, { message: 'invalid_student_id' });
+    }
+
     let resolvedClientProfileId = clientProfileIdFromBody;
     if (waitingListEntryId) {
-      const { data: waitingListData, error: waitingListError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
-        .select('id, client_profile_id, student_id, desired_service_id, status, metadata')
+      const { data: waitingListEntry, error: waitingListError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
+        .select('id, client_profile_id, student_id, desired_service_id, status')
         .eq('id', waitingListEntryId)
         .maybeSingle();
 
@@ -863,112 +931,35 @@ export default async function lessonTemplates(context, req) {
           message: waitingListError.message,
           waitingListEntryId,
         });
-        return tracked500('failed_to_create_lesson_template');
+        return tracked500('failed_to_create_lesson_template', waitingListError);
       }
 
-      if (!waitingListData) {
+      if (!waitingListEntry) {
         return respond(context, 404, { message: 'waiting_list_entry_not_found' });
       }
 
-      if (!['new', 'open'].includes(normalizeString(waitingListData.status).toLowerCase())) {
+      if (!['new', 'open'].includes(normalizeString(waitingListEntry.status).toLowerCase())) {
         return respond(context, 409, { message: 'waiting_list_entry_not_open' });
       }
 
-      if (effectiveStudentId && waitingListData.student_id && waitingListData.student_id !== effectiveStudentId) {
+      if (studentId && waitingListEntry.student_id && waitingListEntry.student_id !== studentId) {
         return respond(context, 400, { message: 'waiting_list_student_mismatch' });
       }
 
-      if (waitingListData.desired_service_id !== serviceId) {
+      if (waitingListEntry.desired_service_id !== serviceId) {
         return respond(context, 400, { message: 'waiting_list_service_mismatch' });
       }
 
-      waitingListEntry = waitingListData;
-      resolvedClientProfileId = waitingListData.client_profile_id || resolvedClientProfileId;
-
-      if (resolvedClientProfileId) {
-        let clientProfileData = null;
-        let clientProfileError = null;
-        try {
-          const loaded = await withOrgScope(supabase, 'client_profiles', orgId)
-            .select('id, first_name, middle_name, last_name, onboarding_status, metadata')
-            .eq('id', resolvedClientProfileId)
-            .maybeSingle();
-          clientProfileError = loaded.error;
-          if (!loaded.error && loaded.data) {
-            // is_active is the status today (client_settings_history), not a column.
-            [clientProfileData] = await withStatusToday(supabase, orgId, [loaded.data]);
-          }
-        } catch (statusError) {
-          clientProfileError = statusError;
-        }
-        if (clientProfileError) {
-          context.log?.error?.('lesson-templates failed to load client profile for waiting-list match', {
-            message: clientProfileError.message,
-            waitingListEntryId,
-            clientProfileId: resolvedClientProfileId,
-          });
-          return tracked500('failed_to_create_lesson_template');
-        }
-        clientProfileBeforeMatch = clientProfileData;
+      if (allStudentIds.length === 0 && waitingListEntry.student_id) {
+        allStudentIds.push(waitingListEntry.student_id);
+        clientProfileIdByStudent.set(waitingListEntry.student_id, waitingListEntry.client_profile_id);
       }
-
-      if (!effectiveStudentId && resolvedClientProfileId) {
-        try {
-          const ensuredStudent = await ensureStudentForClientProfile(supabase, orgId, resolvedClientProfileId);
-          if (ensuredStudent.error || !ensuredStudent.student?.id) {
-            return tracked500('failed_to_activate_student_from_waiting_list');
-          }
-          effectiveStudentId = ensuredStudent.student.id;
-          studentCreated = ensuredStudent.created === true;
-        } catch (studentEnsureError) {
-          context.log?.error?.('lesson-templates failed to convert client profile to student during waiting-list match', {
-            message: studentEnsureError?.message,
-            waitingListEntryId,
-            clientProfileId: resolvedClientProfileId,
-          });
-          return tracked500('failed_to_activate_student_from_waiting_list');
-        }
-      }
-
-      const { data: studentData, error: studentError } = await withOrgScope(supabase, 'students', orgId)
-        .select('id, client_profile_id')
-        .eq('id', effectiveStudentId)
-        .maybeSingle();
-
-      if (studentError) {
-        context.log?.error?.('lesson-templates failed to load student for waiting-list match', {
-          message: studentError.message,
-          studentId: effectiveStudentId,
-          waitingListEntryId,
-        });
-        return tracked500('failed_to_create_lesson_template');
-      }
-
-      if (!studentData) {
-        return respond(context, 400, { message: 'invalid_student_id' });
-      }
-
-    } else if (!effectiveStudentId && resolvedClientProfileId) {
-      try {
-        const ensuredStudent = await ensureStudentForClientProfile(supabase, orgId, resolvedClientProfileId);
-        if (ensuredStudent.error || !ensuredStudent.student?.id) {
-          return tracked500('failed_to_create_lesson_template');
-        }
-        effectiveStudentId = ensuredStudent.student.id;
-        studentCreated = ensuredStudent.created === true;
-      } catch (studentEnsureError) {
-        context.log?.error?.('lesson-templates failed to ensure student overlay from client profile on create', {
-          message: studentEnsureError?.message,
-          clientProfileId: resolvedClientProfileId,
-        });
-        return tracked500('failed_to_create_lesson_template');
-      }
+      resolvedClientProfileId = waitingListEntry.client_profile_id;
     }
 
-    // Build the full list of students being enrolled.
-    const allStudentIds = rawStudentIds.length > 0
-      ? rawStudentIds
-      : (effectiveStudentId ? [effectiveStudentId] : []);
+    if (allStudentIds.length === 0 && !resolvedClientProfileId) {
+      return respond(context, 400, { message: 'invalid_student_id' });
+    }
 
     const { conflict: studentConflict, error: conflictCheckError } = await findStudentTemplateConflicts(supabase, orgId, {
       studentIds: allStudentIds,
@@ -1022,16 +1013,16 @@ export default async function lessonTemplates(context, req) {
 
     // Required-form compliance check
     const requiredForms = Array.isArray(selectedService?.required_forms) ? selectedService.required_forms : [];
-    if (requiredForms.length > 0 && allStudentIds.length > 0) {
+    const enrolled = allStudentIds.length > 0
+      ? allStudentIds.map((sid) => ({ studentId: sid, clientProfileId: clientProfileIdByStudent.get(sid) }))
+      : [{ studentId: null, clientProfileId: resolvedClientProfileId }];
+    if (requiredForms.length > 0) {
       const acknowledgeWarnings = Boolean(body?.acknowledge_required_form_warnings);
       try {
-        const clientProfileMap = await resolveClientProfileIdsForStudents(supabase, orgId, allStudentIds);
         const requiredFormIds = Array.from(new Set(requiredForms
           .map((rf) => normalizeUuid(rf?.form_id))
           .filter(Boolean)));
-        const clientProfileIds = Array.from(new Set(allStudentIds
-          .map((sid) => normalizeUuid(clientProfileMap[sid]))
-          .filter(Boolean)));
+        const clientProfileIds = enrolled.map((entry) => entry.clientProfileId);
         const submittedRequiredFormKeys = await loadRequiredFormSubmissionKeysForEnrollment(supabase, orgId, {
           clientProfileIds,
           formIds: requiredFormIds,
@@ -1039,8 +1030,7 @@ export default async function lessonTemplates(context, req) {
         });
         const hardBlocks = [];
         const warnings = [];
-        for (const sid of allStudentIds) {
-          const cpId = clientProfileMap[sid];
+        for (const { studentId: sid, clientProfileId: cpId } of enrolled) {
           if (!cpId) continue;
           for (const rf of requiredForms) {
             const requiredFormId = normalizeUuid(rf?.form_id);
@@ -1081,232 +1071,38 @@ export default async function lessonTemplates(context, req) {
       }
     }
 
-    const { data, error } = await withOrgScope(supabase, 'lesson_templates', orgId)
-      .insert({
-        // student_id is kept null for new templates; lesson_template_participants is the SSOT.
-        student_id: null,
-        instructor_employee_id: instructorEmployeeId,
-        service_id: serviceId,
-        day_of_week: dayOfWeek,
-        time_of_day: timeOfDay,
-        duration_minutes: durationMinutes,
-        valid_from: validFrom,
-        valid_until: validUntil || null,
-        is_active: true,
-        updated_at: new Date().toISOString(),
-      })
-      .select(buildTemplateSelect())
-      .single();
-
-    if (error) {
-      if (isDuplicateTemplateConstraintError(error)) {
-        return respond(context, 409, {
-          message: resolveTemplateConstraintMessage(error),
-        });
-      }
-
-      context.log?.error?.('lesson-templates failed to create template', { message: error.message, studentIds: allStudentIds });
-      return tracked500('failed_to_create_lesson_template');
-    }
-
-    // Insert all students as template participants.
-    if (allStudentIds.length > 0) {
-      const participantRows = allStudentIds.map((sid) => ({
-        org_id: orgId,
-        template_id: data.id,
-        student_id: sid,
-      }));
-      const { error: participantsError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-        .insert(participantRows);
-
-      if (participantsError) {
-        context.log?.error?.('lesson-templates failed to insert template participants, rolling back template', {
-          message: participantsError.message,
-          templateId: data.id,
-        });
-        await rollbackCreatedTemplate(context, supabase, orgId, data.id, {
-          reason: 'participant_insert_failed',
-        });
-        return tracked500('failed_to_create_lesson_template');
-      }
-    }
-
-    let studentAfterActivation = null;
-    let studentReactivated = false;
-
-    if (waitingListEntry && clientProfileBeforeMatch?.is_active === false) {
-      const activationTimestamp = new Date().toISOString();
-      const activationMetadata = clientProfileBeforeMatch?.metadata && typeof clientProfileBeforeMatch.metadata === 'object'
-        ? clientProfileBeforeMatch.metadata
-        : {};
-      const activationPayload = {
-        metadata: {
-          ...activationMetadata,
-          reactivated_from_waiting_list_entry_id: waitingListEntry.id,
-          reactivated_from_template_id: data.id,
-          reactivated_at: activationTimestamp,
-          reactivated_by_user_id: userId,
+    let saved;
+    try {
+      saved = await saveLessonTemplate(supabase, orgId, {
+        template: {
+          instructor_employee_id: instructorEmployeeId,
+          service_id: serviceId,
+          day_of_week: dayOfWeek,
+          time_of_day: timeOfDay,
+          duration_minutes: durationMinutes,
+          valid_from: validFrom,
+          valid_until: validUntil || null,
         },
-      };
-
-      if (normalizeString(clientProfileBeforeMatch.onboarding_status) === 'pending_forms') {
-        activationPayload.onboarding_status = 'approved';
-      }
-
-      let activatedStudent = null;
-      let activationError = null;
-      try {
-        const activated = await withOrgScope(supabase, 'client_profiles', orgId)
-          .update(activationPayload)
-          .eq('id', resolvedClientProfileId)
-          .select('id, first_name, middle_name, last_name, onboarding_status, metadata')
-          .single();
-        activationError = activated.error;
-        if (!activated.error) {
-          // Active from today, through the status RPC (it also adds the student back to the
-          // scheduled lessons of their templates).
-          await applyStatusToday(supabase, {
-            orgId,
-            clientProfileId: resolvedClientProfileId,
-            isActive: true,
-            actorUserId: userId,
-            notes: 'הופעל משיבוץ מרשימת ההמתנה',
-          });
-          activatedStudent = { ...activated.data, is_active: true };
-        }
-      } catch (statusError) {
-        activationError = statusError;
-      }
-
-      if (activationError) {
-        context.log?.error?.('lesson-templates failed to activate student during waiting-list match', {
-          message: activationError.message,
-          waitingListEntryId: waitingListEntry.id,
-          templateId: data.id,
-          clientProfileId: resolvedClientProfileId,
-        });
-
-        const rollbackTemplateResult = await rollbackCreatedTemplate(context, supabase, orgId, data.id, {
-          waitingListEntryId: waitingListEntry.id,
-          clientProfileId: resolvedClientProfileId,
-          reason: 'student_activation_failed',
-        });
-
-        return tracked500(
-          rollbackTemplateResult.ok ? 'failed_to_activate_student_from_waiting_list' : 'failed_to_finalize_waiting_list_match',
-          activationError,
-        );
-      }
-
-      studentAfterActivation = activatedStudent;
-      studentReactivated = true;
-    }
-
-    if (waitingListEntry) {
-      const matchTimestamp = new Date().toISOString();
-      const existingMetadata = waitingListEntry?.metadata && typeof waitingListEntry.metadata === 'object'
-        ? waitingListEntry.metadata
-        : {};
-      const nextMetadata = {
-        ...existingMetadata,
-        matched_template_id: data.id,
-        matched_at: matchTimestamp,
-        matched_by_user_id: userId,
-      };
-
-      const { data: matchedEntry, error: waitingListUpdateError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
-        .update({
-          status: 'matched',
-          metadata: nextMetadata,
-        })
-        .eq('id', waitingListEntry.id)
-        .select('id, student_id, desired_service_id, status, metadata')
-        .single();
-
-      if (waitingListUpdateError) {
-        context.log?.error?.('lesson-templates failed to mark waiting-list entry as matched', {
-          message: waitingListUpdateError.message,
-          waitingListEntryId: waitingListEntry.id,
-          templateId: data.id,
-        });
-
-        const rollbackTemplateResult = await rollbackCreatedTemplate(context, supabase, orgId, data.id, {
-          waitingListEntryId: waitingListEntry.id,
-          studentId: effectiveStudentId,
-          reason: 'waiting_list_update_failed',
-        });
-        let rollbackStudentOk = true;
-
-        if (studentReactivated && clientProfileBeforeMatch) {
-          let rollbackStudentError = null;
-          try {
-            const rolledBack = await withOrgScope(supabase, 'client_profiles', orgId)
-              .update({
-                onboarding_status: clientProfileBeforeMatch?.onboarding_status,
-                metadata: clientProfileBeforeMatch?.metadata || null,
-              })
-              .eq('id', resolvedClientProfileId);
-            rollbackStudentError = rolledBack.error;
-            if (!rolledBack.error) {
-              await applyStatusToday(supabase, {
-                orgId,
-                clientProfileId: resolvedClientProfileId,
-                isActive: clientProfileBeforeMatch?.is_active !== false,
-                actorUserId: userId,
-                notes: 'ביטול הפעלה משיבוץ שנכשל',
-              });
-            }
-          } catch (statusError) {
-            rollbackStudentError = statusError;
-          }
-
-          if (rollbackStudentError) {
-            rollbackStudentOk = false;
-            context.log?.error?.('lesson-templates failed to rollback student activation after waiting-list update failure', {
-              message: rollbackStudentError.message,
-              waitingListEntryId: waitingListEntry.id,
-              templateId: data.id,
-              clientProfileId: resolvedClientProfileId,
-            });
-          }
-        }
-
-        return tracked500(
-          rollbackTemplateResult.ok && rollbackStudentOk ? 'failed_to_link_waiting_list_entry' : 'failed_to_finalize_waiting_list_match',
-          waitingListUpdateError,
-        );
-      }
-
-      if (studentReactivated && studentAfterActivation) {
-        await writeTenantAudit(context, supabase, {
-          actorUserId: userId,
-          eventType: 'student.reactivated_from_waiting_list_match',
-          retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-          resourceType: 'client_profile',
-          resourceId: studentAfterActivation.id,
-          beforeState: clientProfileBeforeMatch,
-          afterState: studentAfterActivation,
-          details: {
-            origin: 'api/lesson-templates',
-            waiting_list_entry_id: waitingListEntry.id,
-            lesson_template_id: data.id,
-          },
-        });
-      }
-
-      await writeTenantAudit(context, supabase, {
+        addStudentIds: allStudentIds,
+        enrollment: waitingListEntryId || allStudentIds.length === 0
+          ? { waiting_list_entry_id: waitingListEntryId || null, client_profile_id: resolvedClientProfileId || null }
+          : null,
         actorUserId: userId,
-        eventType: 'waiting_list.entry.matched',
-        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-        resourceType: 'waiting_list_entry',
-        resourceId: matchedEntry.id,
-        beforeState: waitingListEntry,
-        afterState: matchedEntry,
-        details: {
-          origin: 'api/lesson-templates',
-          lesson_template_id: data.id,
-        },
       });
+    } catch (saveError) {
+      if (respondSaveRefusal(context, saveError)) return undefined;
+      context.log?.error?.('lesson-templates failed to create template', { message: saveError?.message, waitingListEntryId });
+      return tracked500('failed_to_create_lesson_template', saveError);
+    }
+
+    if (waitingListEntryId) await auditWaitingListMatch(saved, waitingListEntryId);
+
+    const { data, error: createdLoadError } = await withOrgScope(supabase, 'lesson_templates', orgId)
+      .select(buildTemplateSelect())
+      .eq('id', saved.template_id)
+      .single();
+    if (createdLoadError) {
+      return tracked500('failed_to_load_lesson_templates', createdLoadError);
     }
 
     try {
@@ -1338,22 +1134,22 @@ export default async function lessonTemplates(context, req) {
       });
     }
 
-    // Re-fetch with participants included (the initial insert response pre-dates participant rows).
-    const { data: createdRecord } = await withOrgScope(supabase, 'lesson_templates', orgId)
-      .select(buildTemplateSelect())
-      .eq('id', data.id)
-      .single();
-
     return respond(context, 201, {
-      ...normalizeTemplateRecord(createdRecord || data),
-      waiting_list_match: waitingListEntry
+      ...normalizeTemplateRecord(data),
+      waiting_list_match: waitingListEntryId
         ? {
-            waiting_list_entry_id: waitingListEntry.id,
-            student_created: studentCreated,
-            student_reactivated: studentReactivated,
+            waiting_list_entry_id: waitingListEntryId,
+            student_created: saved.student_created,
+            student_reactivated: saved.student_reactivated,
           }
         : null,
     });
+  }
+
+  // The answer to 'future_lessons_choice_required': what to do with the generated lessons.
+  const futureLessons = normalizeString(body?.future_lessons) || null;
+  if (futureLessons && !['keep', 'apply'].includes(futureLessons)) {
+    return respond(context, 400, { message: 'invalid_future_lessons' });
   }
 
   if (method === 'PUT') {
@@ -1384,12 +1180,19 @@ export default async function lessonTemplates(context, req) {
     const updates = {};
 
     // --- Participant management (add / remove students) ---
-    const addStudentIds = Array.isArray(body?.add_student_ids)
-      ? body.add_student_ids.map(normalizeUuid).filter(Boolean)
-      : [];
-    const removeStudentIds = Array.isArray(body?.remove_student_ids)
-      ? body.remove_student_ids.map(normalizeUuid).filter(Boolean)
-      : [];
+    const addStudentIds = readStudentIds(body?.add_student_ids);
+    const removeStudentIds = readStudentIds(body?.remove_student_ids);
+    if (!addStudentIds || !removeStudentIds) {
+      return respond(context, 400, { message: 'invalid_student_id' });
+    }
+    try {
+      const known = await loadClientProfileIdByStudent(supabase, orgId, addStudentIds);
+      if (addStudentIds.some((id) => !known.has(id))) {
+        return respond(context, 400, { message: 'invalid_student_id' });
+      }
+    } catch (studentLookupError) {
+      return tracked500('failed_to_update_lesson_template', studentLookupError);
+    }
     const waitingListEntryId = normalizeUuid(body?.waiting_list_entry_id || body?.waitingListEntryId);
 
     if (Object.prototype.hasOwnProperty.call(body, 'instructor_employee_id') || Object.prototype.hasOwnProperty.call(body, 'instructorEmployeeId')) {
@@ -1477,11 +1280,11 @@ export default async function lessonTemplates(context, req) {
       if (updateRateCheck) return respond(context, 422, updateRateCheck.body);
     }
 
-    // Validate waiting list entry up front (capacity-mode assignment) before any DB writes
-    let waitingEntryToMatch = null;
+    // A waiting-list entry assigned to this template. Its student joins inside the save.
+    const activeStudentIds = [...addStudentIds];
     if (waitingListEntryId) {
       const { data: waitingEntry, error: waitingLoadError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
-        .select('id, student_id, client_profile_id, status, metadata')
+        .select('id, student_id, client_profile_id, status')
         .eq('id', waitingListEntryId)
         .maybeSingle();
 
@@ -1502,90 +1305,11 @@ export default async function lessonTemplates(context, req) {
         return respond(context, 409, { message: 'waiting_list_entry_not_open' });
       }
 
-      waitingEntryToMatch = waitingEntry;
-
-      // Resolve the student to add from the entry when not already in add_student_ids
       if (addStudentIds.length === 0) {
-        const clientProfileId = waitingEntry.client_profile_id;
-
-        // Load the client profile up front so we can activate it if needed
-        let clientProfileSnapshot = null;
-        if (clientProfileId) {
-          const { data: cpData } = await withOrgScope(supabase, 'client_profiles', orgId)
-            .select('id, onboarding_status, metadata')
-            .eq('id', clientProfileId)
-            .maybeSingle();
-          if (cpData) {
-            try {
-              [clientProfileSnapshot] = await withStatusToday(supabase, orgId, [cpData]);
-            } catch (statusError) {
-              return tracked500('failed_to_activate_student_from_waiting_list', statusError);
-            }
-          }
-        }
-
         if (waitingEntry.student_id) {
-          addStudentIds.push(waitingEntry.student_id);
-        } else if (clientProfileId) {
-          try {
-            const ensured = await ensureStudentForClientProfile(supabase, orgId, clientProfileId);
-            if (ensured.error || !ensured.student?.id) {
-              return tracked500('failed_to_activate_student_from_waiting_list');
-            }
-            addStudentIds.push(ensured.student.id);
-          } catch (ensureError) {
-            context.log?.error?.('lesson-templates failed to resolve student from client profile for capacity assign', {
-              message: ensureError?.message,
-              waitingListEntryId,
-              clientProfileId,
-              templateId,
-            });
-            return tracked500('failed_to_activate_student_from_waiting_list');
-          }
-        } else {
+          activeStudentIds.push(waitingEntry.student_id);
+        } else if (!waitingEntry.client_profile_id) {
           return respond(context, 400, { message: 'waiting_list_entry_has_no_student' });
-        }
-
-        // Activate the client profile if it was inactive (mirrors the POST waiting-list flow)
-        if (clientProfileSnapshot?.is_active === false) {
-          const activationMeta = {
-            ...(clientProfileSnapshot.metadata && typeof clientProfileSnapshot.metadata === 'object' ? clientProfileSnapshot.metadata : {}),
-            reactivated_from_waiting_list_entry_id: waitingEntry.id,
-            reactivated_from_template_id: templateId,
-            reactivated_at: new Date().toISOString(),
-            reactivated_by_user_id: userId,
-          };
-          const activationPayload = { metadata: activationMeta };
-          if (normalizeString(clientProfileSnapshot.onboarding_status) === 'pending_forms') {
-            activationPayload.onboarding_status = 'approved';
-          }
-          let activationError = null;
-          try {
-            const activated = await withOrgScope(supabase, 'client_profiles', orgId)
-              .update(activationPayload)
-              .eq('id', clientProfileId);
-            activationError = activated.error;
-            if (!activated.error) {
-              await applyStatusToday(supabase, {
-                orgId,
-                clientProfileId,
-                isActive: true,
-                actorUserId: userId,
-                notes: 'הופעל משיבוץ מרשימת ההמתנה',
-              });
-            }
-          } catch (statusError) {
-            activationError = statusError;
-          }
-          if (activationError) {
-            context.log?.error?.('lesson-templates failed to activate client profile during capacity assign', {
-              message: activationError.message,
-              waitingListEntryId: waitingEntry.id,
-              clientProfileId,
-              templateId,
-            });
-            return tracked500('failed_to_activate_student_from_waiting_list', activationError);
-          }
         }
       }
     }
@@ -1673,14 +1397,17 @@ export default async function lessonTemplates(context, req) {
 
     if (nextTemplateState.is_active) {
       // Collect all students currently in this template plus any being added.
-      const { data: existingParticipants } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
+      const { data: existingParticipants, error: participantsError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
         .select('student_id')
         .eq('template_id', templateId);
+      if (participantsError) {
+        return tracked500('failed_to_update_lesson_template', participantsError);
+      }
 
       const existingStudentIds = (existingParticipants || []).map((p) => p.student_id);
       const allActiveStudentIds = Array.from(new Set([
         ...existingStudentIds,
-        ...addStudentIds,
+        ...activeStudentIds,
       ])).filter((sid) => !removeStudentIds.includes(sid));
 
       if (allActiveStudentIds.length > 0) {
@@ -1737,124 +1464,35 @@ export default async function lessonTemplates(context, req) {
       }
     }
 
-    if (hasScheduleUpdates) {
-      updates.updated_at = new Date().toISOString();
+    let saved;
+    try {
+      saved = await saveLessonTemplate(supabase, orgId, {
+        templateId,
+        template: hasScheduleUpdates ? updates : null,
+        addStudentIds,
+        removeStudentIds,
+        enrollment: waitingListEntryId ? { waiting_list_entry_id: waitingListEntryId } : null,
+        futureLessons,
+        actorUserId: userId,
+      });
+    } catch (saveError) {
+      if (respondSaveRefusal(context, saveError)) return undefined;
+      context.log?.error?.('lesson-templates failed to update template', { message: saveError?.message, templateId });
+      return tracked500('failed_to_update_lesson_template', saveError);
     }
+    if (saved.choice_required) return respondFutureLessonsChoice(context, saved);
 
-    let data;
-    if (hasScheduleUpdates) {
-      const { data: updatedData, error } = await withOrgScope(supabase, 'lesson_templates', orgId)
-        .update(updates)
-        .eq('id', templateId)
-        .select(buildTemplateSelect())
-        .maybeSingle();
+    if (waitingListEntryId) await auditWaitingListMatch(saved, waitingListEntryId);
 
-      if (error) {
-        if (isDuplicateTemplateConstraintError(error)) {
-          return respond(context, 409, {
-            message: resolveTemplateConstraintMessage(error),
-          });
-        }
-
-        context.log?.error?.('lesson-templates failed to update template', { message: error.message, templateId });
-        return tracked500('failed_to_update_lesson_template');
-      }
-
-      if (!updatedData) {
-        return respond(context, 404, { message: 'lesson_template_not_found' });
-      }
-      data = updatedData;
+    const { data, error: updatedLoadError } = await withOrgScope(supabase, 'lesson_templates', orgId)
+      .select(buildTemplateSelect())
+      .eq('id', templateId)
+      .maybeSingle();
+    if (updatedLoadError) {
+      return tracked500('failed_to_load_lesson_templates', updatedLoadError);
     }
-
-    // Apply participant additions
-    if (addStudentIds.length > 0) {
-      const participantRows = addStudentIds.map((sid) => ({
-        org_id: orgId,
-        template_id: templateId,
-        student_id: sid,
-      }));
-      const { error: addError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-        .insert(participantRows)
-        .select('id');
-
-      if (addError && !addError.message?.includes('duplicate')) {
-        context.log?.error?.('lesson-templates failed to add template participants', {
-          message: addError.message,
-          templateId,
-        });
-        return tracked500('failed_to_update_lesson_template');
-      }
-    }
-
-    // Mark waiting list entry as matched (capacity-mode assignment)
-    if (waitingEntryToMatch) {
-      const matchTimestamp = new Date().toISOString();
-      const existingMeta = waitingEntryToMatch.metadata && typeof waitingEntryToMatch.metadata === 'object'
-        ? waitingEntryToMatch.metadata
-        : {};
-      const { error: matchError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
-        .update({
-          status: 'matched',
-          metadata: {
-            ...existingMeta,
-            matched_template_id: templateId,
-            matched_at: matchTimestamp,
-            matched_by_user_id: userId,
-          },
-        })
-        .eq('id', waitingEntryToMatch.id);
-
-      if (matchError) {
-        context.log?.error?.('lesson-templates failed to mark waiting-list entry as matched on participant add', {
-          message: matchError.message,
-          waitingListEntryId: waitingEntryToMatch.id,
-          templateId,
-        });
-        // Rollback: remove the participant(s) we just inserted
-        if (addStudentIds.length > 0) {
-          await withOrgScope(supabase, 'lesson_template_participants', orgId)
-            .delete()
-            .eq('template_id', templateId)
-            .in('student_id', addStudentIds);
-        }
-        return tracked500('failed_to_link_waiting_list_entry', matchError);
-      }
-    }
-
-    // Apply participant removals
-    if (removeStudentIds.length > 0) {
-      const { error: removeError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-        .delete()
-        .eq('template_id', templateId)
-        .in('student_id', removeStudentIds);
-
-      if (removeError) {
-        context.log?.error?.('lesson-templates failed to remove template participants', {
-          message: removeError.message,
-          templateId,
-        });
-        return tracked500('failed_to_update_lesson_template');
-      }
-    }
-
-    // Fetch the latest record (may not have been fetched above if only participant changes)
     if (!data) {
-      const { data: fetchedData, error: fetchError } = await withOrgScope(supabase, 'lesson_templates', orgId)
-        .select(buildTemplateSelect())
-        .eq('id', templateId)
-        .maybeSingle();
-
-      if (fetchError || !fetchedData) {
-        return respond(context, 404, { message: 'lesson_template_not_found' });
-      }
-      data = fetchedData;
-    } else {
-      // Re-fetch to include any participant changes
-      const { data: refreshedData } = await withOrgScope(supabase, 'lesson_templates', orgId)
-        .select(buildTemplateSelect())
-        .eq('id', templateId)
-        .maybeSingle();
-      if (refreshedData) data = refreshedData;
+      return respond(context, 404, { message: 'lesson_template_not_found' });
     }
 
     const actionType = !existingTemplate.is_active && data.is_active
@@ -1884,6 +1522,9 @@ export default async function lessonTemplates(context, req) {
             is_active: existingTemplate.is_active,
           },
           updates,
+          add_student_ids: addStudentIds,
+          remove_student_ids: removeStudentIds,
+          future_lessons: saved.future_lessons,
           after: {
             student_id: data.student_id,
             instructor_employee_id: data.instructor_employee_id,
@@ -1902,7 +1543,7 @@ export default async function lessonTemplates(context, req) {
       });
     }
 
-    return respond(context, 200, normalizeTemplateRecord(data));
+    return respond(context, 200, { ...normalizeTemplateRecord(data), future_lessons: saved.future_lessons });
   }
 
   if (method === 'DELETE') {
@@ -1934,20 +1575,20 @@ export default async function lessonTemplates(context, req) {
 
     const safeValidUntil = computeSafeDeactivationUntil(existingTemplate, today);
 
-    const { data, error } = await withOrgScope(supabase, 'lesson_templates', orgId)
-      .update({ is_active: false, valid_until: safeValidUntil, updated_at: new Date().toISOString() })
-      .eq('id', templateId)
-      .select('id, student_id, instructor_employee_id, day_of_week, time_of_day, valid_from, valid_until, is_active')
-      .maybeSingle();
-
-    if (error) {
-      context.log?.error?.('lesson-templates failed to deactivate template', { message: error.message, templateId });
-      return tracked500('failed_to_deactivate_lesson_template');
+    let saved;
+    try {
+      saved = await saveLessonTemplate(supabase, orgId, {
+        templateId,
+        template: { is_active: false, valid_until: safeValidUntil },
+        futureLessons,
+        actorUserId: userId,
+      });
+    } catch (saveError) {
+      if (respondSaveRefusal(context, saveError)) return undefined;
+      context.log?.error?.('lesson-templates failed to deactivate template', { message: saveError?.message, templateId });
+      return tracked500('failed_to_deactivate_lesson_template', saveError);
     }
-
-    if (!data) {
-      return tracked500('failed_to_deactivate_lesson_template');
-    }
+    if (saved.choice_required) return respondFutureLessonsChoice(context, saved);
 
     try {
       await logAuditEvent(supabase, {
@@ -1958,7 +1599,7 @@ export default async function lessonTemplates(context, req) {
         actionType: AUDIT_ACTIONS.TEMPLATE_DEACTIVATED,
         actionCategory: AUDIT_CATEGORIES.CALENDAR,
         resourceType: 'lesson_template',
-        resourceId: data.id,
+        resourceId: templateId,
         details: {
           before: {
             valid_from: existingTemplate.valid_from,
@@ -1966,21 +1607,22 @@ export default async function lessonTemplates(context, req) {
             is_active: existingTemplate.is_active,
           },
           after: {
-            valid_from: data.valid_from,
-            valid_until: data.valid_until,
-            is_active: data.is_active,
+            valid_from: existingTemplate.valid_from,
+            valid_until: safeValidUntil,
+            is_active: false,
           },
+          future_lessons: saved.future_lessons,
           deactivated_on: today,
         },
       });
     } catch (auditError) {
       context.log?.error?.('lesson-templates failed to write audit event (deactivate)', {
         message: auditError?.message,
-        templateId: data?.id,
+        templateId,
       });
     }
 
-    return respond(context, 200, { message: 'template_deactivated', id: data.id });
+    return respond(context, 200, { message: 'template_deactivated', id: templateId, future_lessons: saved.future_lessons });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' });

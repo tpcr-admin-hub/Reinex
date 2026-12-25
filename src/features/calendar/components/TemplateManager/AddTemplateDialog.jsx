@@ -12,6 +12,9 @@ import { useMissingRateForSelection } from '../../hooks/useMissingRateForSelecti
 import { Loader2, AlertCircle, UserPlus, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { DAY_OPTIONS, normalizeDayToken } from '@/lib/day-of-week.js';
 import { toast } from '@/lib/toast.jsx';
@@ -82,13 +85,16 @@ export function AddTemplateDialog({
 }) {
   const { activeOrgId } = useOrg();
   const { session } = useAuth();
-  const { instructors, isLoading: instructorsLoading } = useCalendarInstructors();
+  const { instructors, isLoading: instructorsLoading, error: instructorsError, loadError: instructorsLoadError, refetch: refetchInstructors } = useCalendarInstructors();
   const { createTemplate, isSubmitting } = useTemplateMutations();
 
   const [services, setServices] = useState([]);
   const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesError, setServicesError] = useState(null);
+  const [servicesAttempt, setServicesAttempt] = useState(0);
   const [existingTemplatesByStudentId, setExistingTemplatesByStudentId] = useState({});
   const [existingTemplatesLoading, setExistingTemplatesLoading] = useState(false);
+  const [existingTemplatesFailed, setExistingTemplatesFailed] = useState(false);
 
   const { students, loadingStudents: studentsLoading } = useStudents({
     status: waitingListEntryId ? 'all' : 'active',
@@ -265,14 +271,18 @@ export function AddTemplateDialog({
 
     async function fetchServices() {
       setServicesLoading(true);
+      setServicesError(null);
       try {
         const payload = await authenticatedFetch('services', {
           session,
           params: { org_id: activeOrgId },
         });
         if (isMounted) setServices(Array.isArray(payload) ? payload : []);
-      } catch {
-        if (isMounted) setServices([]);
+      } catch (cause) {
+        if (isMounted) {
+          setServices([]);
+          setServicesError(cause);
+        }
       } finally {
         if (isMounted) setServicesLoading(false);
       }
@@ -280,7 +290,7 @@ export function AddTemplateDialog({
 
     fetchServices();
     return () => { isMounted = false; };
-  }, [open, activeOrgId, session]);
+  }, [open, activeOrgId, session, servicesAttempt]);
 
   // Auto-fill service/instructor from first selected student's defaults
   const firstStudentId = selectedStudents[0]?.id;
@@ -311,6 +321,7 @@ export function AddTemplateDialog({
     if (!open || !activeOrgId || !selectedStudents.length) {
       setExistingTemplatesByStudentId({});
       setExistingTemplatesLoading(false);
+      setExistingTemplatesFailed(false);
       return;
     }
 
@@ -319,6 +330,7 @@ export function AddTemplateDialog({
 
     async function fetchAll() {
       const results = {};
+      let failed = false;
       await Promise.all(
         selectedStudents.map(async (student) => {
           try {
@@ -329,11 +341,13 @@ export function AddTemplateDialog({
             results[student.id] = Array.isArray(payload) ? payload : [];
           } catch {
             results[student.id] = [];
+            failed = true;
           }
         }),
       );
       if (isMounted) {
         setExistingTemplatesByStudentId(results);
+        setExistingTemplatesFailed(failed);
         setExistingTemplatesLoading(false);
       }
     }
@@ -398,7 +412,7 @@ export function AddTemplateDialog({
       return;
     }
     if (!formData.instructor_employee_id) {
-      setError('יש לבחור מדריך');
+      setError('יש לבחור מדריך/ה');
       return;
     }
     if (!formData.service_id) {
@@ -434,7 +448,7 @@ export function AddTemplateDialog({
       return;
     }
 
-    const { data: createdTemplate, error: apiError, missingRate: apiMissingRate } = await createTemplate({
+    const { data: createdTemplate, error: apiError, cause, missingRate: apiMissingRate } = await createTemplate({
       client_profile_id: formData.client_profile_id || null,
       student_ids: hasStudents ? selectedStudents.map((s) => s.id) : undefined,
       instructor_employee_id: formData.instructor_employee_id,
@@ -461,7 +475,7 @@ export function AddTemplateDialog({
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'לא ניתן ליצור תבנית זהה וחופפת (תלמיד+מדריך+יום+שעה) כאשר כבר קיימת תבנית פעילה.'
+          ? 'כבר קיימת תבנית פעילה לאותם תלמיד/ה, מדריך/ה, יום ושעה.'
           : apiError === 'waiting_list_entry_not_found'
             ? 'רשומת ההמתנה כבר אינה זמינה. אפשר לחזור לרשימת ההמתנה ולרענן את הנתונים.'
           : apiError === 'waiting_list_entry_not_open'
@@ -487,8 +501,8 @@ export function AddTemplateDialog({
           : apiError === 'failed_to_link_waiting_list_entry'
             ? 'התבנית לא נשמרה כי לא הצלחנו לעדכן את רשומת ההמתנה. אפשר לנסות שוב.'
           : apiError === 'failed_to_finalize_waiting_list_match'
-            ? 'השיבוץ לא הושלם עד הסוף. לא פרסמנו את התבנית ורצוי לנסות שוב.'
-          : apiError,
+            ? 'השיבוץ לא הושלם עד הסוף. התבנית לא נשמרה ואפשר לנסות שוב.'
+          : resolveUserErrorMessage(cause, 'יצירת התבנית נכשלה.'),
       );
       return;
     }
@@ -505,8 +519,21 @@ export function AddTemplateDialog({
     onClose();
   }
 
+  // What the user chose or typed, against what the dialog opened with.
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && (
+      selectedStudents.some((student) => student.id !== defaultStudentId)
+      || formData.instructor_employee_id !== (defaultInstructorId || '')
+      || formData.service_id !== (defaultServiceId || '')
+      || Boolean(formData.valid_until)
+    ),
+    busy: isSubmitting,
+    onClose,
+  });
+
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>תבנית חדשה</DialogTitle>
@@ -565,7 +592,7 @@ export function AddTemplateDialog({
                       source: 'add',
                     })}
                   >
-                    תקן זמינות
+                    עדכון זמינות
                   </Button>
                 ) : null}
               </AlertDescription>
@@ -613,8 +640,8 @@ export function AddTemplateDialog({
                       <button
                         type="button"
                         onClick={() => handleRemoveStudent(student.id)}
-                        className="ms-2 text-muted-foreground hover:text-foreground transition-colors"
-                        aria-label={`הסר ${personName(student)}`}
+                        className="-my-1 ms-2 grid h-9 w-9 place-items-center text-muted-foreground transition-colors hover:text-foreground"
+                        aria-label={`הסרת ${personName(student)}`}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -627,8 +654,10 @@ export function AddTemplateDialog({
               {existingTemplatesLoading ? (
                 <div className="text-sm text-gray-500 flex items-center gap-2">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  בודק תבניות קיימות...
+                  בודקים תבניות קיימות...
                 </div>
+              ) : existingTemplatesFailed ? (
+                <p role="alert" className="text-sm text-amber-800">אי אפשר היה לבדוק אם כבר קיימות תבניות לתלמידים שנבחרו.</p>
               ) : hasExistingTemplatesWarning ? (
                 <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
                   <p className="text-sm font-medium text-amber-900">
@@ -669,7 +698,8 @@ export function AddTemplateDialog({
                   <Input
                     ref={addStudentInputRef}
                     autoFocus
-                    placeholder="חפש תלמיד לפי שם..."
+                    aria-label="חיפוש תלמיד/ה לפי שם"
+                    placeholder="חיפוש תלמיד/ה לפי שם"
                     value={addStudentQuery}
                     onChange={(e) => setAddStudentQuery(e.target.value)}
                     onKeyDown={(e) => {
@@ -718,7 +748,7 @@ export function AddTemplateDialog({
                   className="gap-1.5"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
-                  הוסף תלמיד
+                  הוספת תלמיד/ה
                 </Button>
               )}
             </div>
@@ -726,18 +756,20 @@ export function AddTemplateDialog({
 
           {/* Instructor */}
           <div>
-            <Label htmlFor="template-instructor">מדריך *</Label>
+            <Label htmlFor="template-instructor">מדריך/ה *</Label>
             {instructorsLoading ? (
               <div className="text-sm text-gray-500 flex items-center gap-2 mt-1">
                 <Loader2 className="h-3 w-3 animate-spin" />
               </div>
+            ) : instructorsError ? (
+              <LoadFailedNotice message={instructorsError} error={instructorsLoadError} onRetry={() => refetchInstructors()} className="py-2" />
             ) : (
               <Select
                 value={formData.instructor_employee_id}
                 onValueChange={(value) => setFormData((prev) => ({ ...prev, instructor_employee_id: value }))}
               >
                 <SelectTrigger id="template-instructor">
-                  <SelectValue placeholder="בחר מדריך" />
+                  <SelectValue placeholder="בחירת מדריך/ה" />
                 </SelectTrigger>
                 <SelectContent>
                   {(instructors || []).map((inst) => (
@@ -757,6 +789,8 @@ export function AddTemplateDialog({
               <div className="text-sm text-gray-500 flex items-center gap-2 mt-1">
                 <Loader2 className="h-3 w-3 animate-spin" />
               </div>
+            ) : servicesError ? (
+              <LoadFailedNotice message="טעינת השירותים נכשלה." error={servicesError} onRetry={() => setServicesAttempt((count) => count + 1)} className="py-2" />
             ) : (
               <Select
                 value={formData.service_id}
@@ -768,7 +802,7 @@ export function AddTemplateDialog({
                 }}
               >
                 <SelectTrigger id="template-service">
-                  <SelectValue placeholder="בחר שירות" />
+                  <SelectValue placeholder="בחירת שירות" />
                 </SelectTrigger>
                 <SelectContent>
                   {activeServices.map((svc) => (
@@ -789,7 +823,7 @@ export function AddTemplateDialog({
               onValueChange={(value) => setFormData((prev) => ({ ...prev, day_of_week: value }))}
             >
               <SelectTrigger id="template-day">
-                <SelectValue placeholder="בחר יום" />
+                <SelectValue placeholder="בחירת יום" />
               </SelectTrigger>
               <SelectContent>
                 {DAY_OPTIONS.map((day) => (
@@ -818,7 +852,7 @@ export function AddTemplateDialog({
                 disabled={!selectedCapability || !formData.day_of_week || availableTimeSlots.length === 0}
               >
                 <SelectTrigger id="template-time">
-                  <SelectValue placeholder="בחר שעה זמינה" />
+                  <SelectValue placeholder="בחירת שעה זמינה" />
                 </SelectTrigger>
                 <SelectContent>
                   {availableTimeSlots.map((time) => (
@@ -882,7 +916,7 @@ export function AddTemplateDialog({
                     const student = selectedStudents.find((s) => s.id === w.student_id);
                     return (
                       <li key={i}>
-                        {student ? personName(student) : w.student_id} — {w.label}
+                        {student ? personName(student) : (waitingListContext?.studentName || 'התלמיד')} — {w.label}
                       </li>
                     );
                   })}
@@ -903,7 +937,7 @@ export function AddTemplateDialog({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSubmitting}>
               ביטול
             </Button>
             {requiredFormWarnings?.length > 0 ? (
@@ -922,7 +956,7 @@ export function AddTemplateDialog({
                   disabled={isSubmitting}
                 >
                   {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                  צור תבנית בכל זאת
+                  יצירת התבנית בכל זאת
                 </Button>
               </>
             ) : (
@@ -940,12 +974,14 @@ export function AddTemplateDialog({
                 }
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                צור תבנית
+                יצירת תבנית
               </Button>
             )}
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

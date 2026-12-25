@@ -41,7 +41,8 @@ function requireOrgId(orgId, helperName) {
 
 /**
  * The signed-in user's employee row in this organisation. The same person can be an instructor in
- * several organisations, each with its own row, so the lookup is by user and organisation.
+ * several organisations, each with its own row, so the lookup is by user and organisation. A disabled
+ * employee gives no scope.
  */
 export async function resolveActorInstructorId(tenantClient, orgId, userId) {
   const scopedOrgId = requireOrgId(orgId, 'resolveActorInstructorId');
@@ -53,6 +54,7 @@ export async function resolveActorInstructorId(tenantClient, orgId, userId) {
   const { data, error } = await withOrgScope(tenantClient, 'Employees', scopedOrgId)
     .select('id')
     .eq('user_id', normalizedUserId)
+    .eq('is_active', true)
     .limit(1)
     .maybeSingle();
 

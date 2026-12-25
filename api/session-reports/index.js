@@ -46,6 +46,7 @@ import {
 
 const NON_ARRIVAL_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 const PENDING_PAGE_SIZE = 50;
+const DOCUMENTED_UNCONFIRMED_LIMIT = 200;
 
 function respondReportsError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, { error, metadata });
@@ -393,17 +394,14 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'session_report',
       resourceId: created.id,
-      beforeState: null,
-      afterState: {
+      details: {
+        origin: 'api/session-reports',
         lesson_participant_id: lessonParticipantId,
         lesson_instance_id: participant.lesson_instance_id,
         form_id: form.id,
         form_version: insertPayload.form_version,
         service_id: serviceId,
         student_id: participant.student_id,
-      },
-      details: {
-        origin: 'api/session-reports',
         authored_role: role,
         has_red_flags: Boolean(alertFlags?.has_red_flags),
       },
@@ -529,18 +527,11 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'session_report',
       resourceId: reportId,
-      beforeState: {
-        answers: report.answers,
-        reviewed_by: report.reviewed_by ?? null,
-        reviewed_at: report.reviewed_at ?? null,
-      },
-      afterState: {
-        answers: updated.answers,
-        reviewed_by: updated.reviewed_by ?? null,
-        reviewed_at: updated.reviewed_at ?? null,
-      },
       details: {
         origin: 'api/session-reports',
+        previous_reviewed_by: report.reviewed_by ?? null,
+        reviewed_by: updated.reviewed_by ?? null,
+        reviewed_at: updated.reviewed_at ?? null,
         actor_role: role,
         actor_is_author: isAuthor,
         answers_changed: answersChanged,
@@ -780,9 +771,9 @@ async function resolveReportContext(context, req, { supabase, orgId, userId, rol
 // non-admin/office callers) restricts to lessons where the caller is the
 // instructor; scope=all is admin/office only.
 //
-// Also returns documented_unconfirmed (E7 drift signal, admin/office only): the
-// inverse join — participants that DO have a non-legacy report but whose
-// participant_status is still 'scheduled' (attendance never confirmed).
+// Also returns documented_unconfirmed (admin/office only): the inverse — participants that
+// DO have a non-legacy report but whose participant_status is still 'scheduled' (attendance
+// never confirmed). The latest DOCUMENTED_UNCONFIRMED_LIMIT, and documented_unconfirmed_total.
 // ---------------------------------------------------------------------------
 async function resolvePendingReports(context, req, { supabase, orgId, userId, role }) {
   const requestedScope = normalizeString(req.query?.scope).toLowerCase();
@@ -825,6 +816,7 @@ async function resolvePendingReports(context, req, { supabase, orgId, userId, ro
     return respond(context, 200, {
       items: [],
       documented_unconfirmed: [],
+      documented_unconfirmed_total: 0,
       page,
       page_size: PENDING_PAGE_SIZE,
       total: 0,
@@ -853,146 +845,32 @@ async function resolvePendingReports(context, req, { supabase, orgId, userId, ro
     Object.entries(row).filter(([key]) => key !== 'total_count'),
   ));
 
-  // For the E7 drift signal (documented_unconfirmed), we need a broader set:
-  // ALL scheduled participants on in-scope lessons (not just this page), so it
-  // isn't silently paginated away. Admin/office only, and only computed once
-  // (page 1) to avoid repeating an unbounded scan per page.
-  let documentedUnconfirmed = [];
+  // Every page lists the same signal, so only the first one computes it.
+  let documentedUnconfirmed = { total: 0, rows: [] };
   if (callerIsAdminOrOffice && page === 1) {
-    const { data: services, error: servicesError } = await withOrgScope(supabase, 'Services', orgId)
-      .select('id, name, report_form_id')
-      .not('report_form_id', 'is', null);
-
-    if (servicesError) {
-      context.log?.error?.('session-reports: failed to load services for drift signal', { message: servicesError.message });
-      return respondReportsError(context, 500, 'failed_to_load_services', servicesError, { action: 'load_services_drift' });
-    }
-    const serviceMap = new Map((services || []).map((service) => [service.id, service]));
-    const serviceIds = Array.from(serviceMap.keys());
-    const nowIso = new Date().toISOString();
-
-    let lessons = [];
-    if (serviceIds.length) {
-      let lessonsQuery = withOrgScope(supabase, 'lesson_instances', orgId)
-        .select('id, datetime_start, status, instructor_employee_id, service_id, metadata')
-        .in('service_id', serviceIds)
-        .neq('status', 'cancelled')
-        .lte('datetime_start', nowIso)
-        .order('datetime_start', { ascending: false });
-      if (!scopeIsAll && instructorEmployeeId) {
-        lessonsQuery = lessonsQuery.eq('instructor_employee_id', instructorEmployeeId);
-      }
-      const lessonsResult = await lessonsQuery;
-      if (lessonsResult.error) {
-        context.log?.error?.('session-reports: failed to load lessons for drift signal', { message: lessonsResult.error.message });
-        return respondReportsError(context, 500, 'failed_to_load_lessons', lessonsResult.error, { action: 'load_lessons_drift' });
-      }
-      lessons = (lessonsResult.data || []).filter((lesson) => (
-        normalizeJsonObject(lesson.metadata, {}).import?.exclude_from_pending_reports !== true
-      ));
-    }
-
-    const lessonMap = new Map(lessons.map((lesson) => [lesson.id, lesson]));
-    const lessonIds = lessons.map((lesson) => lesson.id);
-    if (!lessonIds.length) {
-      return respond(context, 200, {
-        items,
-        documented_unconfirmed: [],
-        page,
-        page_size: PENDING_PAGE_SIZE,
-        total: totalCount,
-        has_more: from + items.length < totalCount,
+    const { data, error } = await supabase.rpc('list_documented_unconfirmed_reports', {
+      p_org_id: orgId,
+      p_instructor_employee_id: scopeIsAll ? null : instructorEmployeeId,
+      p_limit: DOCUMENTED_UNCONFIRMED_LIMIT,
+    });
+    if (error) {
+      context.log?.error?.('session-reports: failed to load documented unconfirmed reports', { message: error.message });
+      return respondReportsError(context, 500, 'failed_to_load_participants', error, {
+        action: 'list_documented_unconfirmed_reports',
+        scope: scopeIsAll ? 'all' : 'mine',
       });
     }
-
-    const { data: scheduledParticipants, error: scheduledError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status')
-      .in('lesson_instance_id', lessonIds)
-      .eq('participant_status', 'scheduled');
-
-    if (scheduledError) {
-      context.log?.error?.('session-reports: failed to load scheduled participants for drift signal', { message: scheduledError.message });
-    } else if (scheduledParticipants?.length) {
-      const scheduledIds = scheduledParticipants.map((row) => row.id);
-      const { data: reportedRows, error: reportedError } = await withOrgScope(supabase, 'form_submissions', orgId)
-        .select('id, lesson_participant_id, submitted_at')
-        .in('lesson_participant_id', scheduledIds)
-        .eq('is_legacy', false)
-        .eq('source', 'internal');
-
-      if (reportedError) {
-        context.log?.error?.('session-reports: failed to load reports for drift signal', { message: reportedError.message });
-      } else {
-        const reportByParticipant = new Map((reportedRows || []).map((row) => [row.lesson_participant_id, row]));
-        const driftParticipants = scheduledParticipants.filter((row) => reportByParticipant.has(row.id));
-        documentedUnconfirmed = await enrichParticipants(supabase, orgId, driftParticipants, lessonMap, serviceMap, {
-          reportByParticipant,
-        });
-      }
-    }
+    documentedUnconfirmed = data;
   }
 
   return respond(context, 200, {
     items,
-    documented_unconfirmed: documentedUnconfirmed,
+    documented_unconfirmed: documentedUnconfirmed.rows,
+    documented_unconfirmed_total: documentedUnconfirmed.total,
     page,
     page_size: PENDING_PAGE_SIZE,
     total: totalCount,
     has_more: from + items.length < totalCount,
-  });
-}
-
-// Shared enrichment: attaches student display name, service name, instructor
-// display name, and lesson datetime to a list of lesson_participants rows for
-// the pending-reports UI.
-async function enrichParticipants(supabase, orgId, participantRows, lessonMap, serviceMap, { reportByParticipant } = {}) {
-  if (!participantRows?.length) return [];
-
-  const clientProfileIds = Array.from(new Set(participantRows.map((row) => row.client_profile_id).filter(Boolean)));
-  let clientProfileMap = new Map();
-  if (clientProfileIds.length) {
-    const { data: clientProfiles, error: clientProfilesError } = await withOrgScope(supabase, 'client_profiles', orgId)
-      .select('id, first_name, last_name')
-      .in('id', clientProfileIds);
-    if (!clientProfilesError && clientProfiles) {
-      clientProfileMap = new Map(clientProfiles.map((row) => [row.id, row]));
-    }
-  }
-
-  const instructorIds = Array.from(new Set(
-    participantRows
-      .map((row) => lessonMap.get(row.lesson_instance_id)?.instructor_employee_id)
-      .filter(Boolean),
-  ));
-  let employeeMap = new Map();
-  if (instructorIds.length) {
-    const { data: employees, error: employeesError } = await withOrgScope(supabase, 'Employees', orgId)
-      .select('id, first_name, last_name')
-      .in('id', instructorIds);
-    if (!employeesError && employees) {
-      employeeMap = new Map(employees.map((row) => [row.id, row]));
-    }
-  }
-
-  return participantRows.map((participant) => {
-    const lesson = lessonMap.get(participant.lesson_instance_id) || null;
-    const service = lesson ? serviceMap.get(lesson.service_id) || null : null;
-    const clientProfile = clientProfileMap.get(participant.client_profile_id) || null;
-    const instructor = lesson?.instructor_employee_id ? employeeMap.get(lesson.instructor_employee_id) || null : null;
-    const report = reportByParticipant?.get(participant.id) || null;
-    return {
-      lesson_participant_id: participant.id,
-      participant_status: participant.participant_status,
-      student_id: participant.student_id,
-      student_name: clientProfile ? [clientProfile.first_name, clientProfile.last_name].filter(Boolean).join(' ') : null,
-      lesson_instance_id: participant.lesson_instance_id,
-      lesson_datetime_start: lesson?.datetime_start || null,
-      instructor_employee_id: lesson?.instructor_employee_id || null,
-      instructor_name: instructor ? [instructor.first_name, instructor.last_name].filter(Boolean).join(' ') : null,
-      service_id: service?.id || null,
-      service_name: service?.name || null,
-      ...(report ? { report_id: report.id, report_submitted_at: report.submitted_at } : {}),
-    };
   });
 }
 

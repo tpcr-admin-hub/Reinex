@@ -4,14 +4,20 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { useMemo, useState, useEffect } from 'react';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { useOrg } from '@/org/OrgContext';
 import { useCalendarInstructors } from '../../hooks/useCalendar';
-import { useTemplateMutations, useTemplateOverrides } from '../../hooks/useTemplates';
+import { readFutureLessonsChoice, useTemplateMutations, useTemplateOverrides } from '../../hooks/useTemplates';
+import { describeNotJoinedLessons } from '../../utils/futureLessons.js';
 import { useMissingRateForSelection } from '../../hooks/useMissingRateForSelection.js';
 import { Loader2, AlertCircle, Trash2, Pencil, X, RotateCcw, UserPlus } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useStudents } from '@/hooks/useOrgData';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { formatInstant } from '@/lib/local-time.js';
+import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { DAY_OPTIONS, normalizeDayToken } from '@/lib/day-of-week.js';
 import {
@@ -21,6 +27,7 @@ import {
   isWithinAvailabilityWindows,
 } from '@/lib/instructor-availability.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { FutureLessonsChoice } from './FutureLessonsChoice.jsx';
 import { MissingRateNotice } from '../MissingRateNotice.jsx';
 import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 
@@ -73,6 +80,14 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
   const [services, setServices] = useState([]);
   const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesError, setServicesError] = useState(false);
+  const [servicesReload, setServicesReload] = useState(0);
+  const [participantToRemove, setParticipantToRemove] = useState(null);
+  const [overrideToDelete, setOverrideToDelete] = useState(null);
+  // { affected, kept, applyLabel, run(futureLessons) } while the server waits for the choice.
+  const [futureChoice, setFutureChoice] = useState(null);
+  // The form also changes by itself (to a free day or time), so typing is tracked on its own.
+  const [hasTyped, setHasTyped] = useState(false);
 
   const [formData, setFormData] = useState({
     instructor_employee_id: '',
@@ -134,6 +149,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
         valid_until: '',
       });
       setNewOverrideDate('');
+      setParticipantToRemove(null);
+      setOverrideToDelete(null);
+      setFutureChoice(null);
+      setHasTyped(false);
       setError(null);
       clearMissingRate();
     }
@@ -146,6 +165,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
     async function fetchServices() {
       setServicesLoading(true);
+      setServicesError(false);
       try {
         const payload = await authenticatedFetch('services', {
           session,
@@ -153,7 +173,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
         });
         if (isMounted) setServices(Array.isArray(payload) ? payload : []);
       } catch {
-        if (isMounted) setServices([]);
+        if (isMounted) {
+          setServices([]);
+          setServicesError(true);
+        }
       } finally {
         if (isMounted) setServicesLoading(false);
       }
@@ -161,7 +184,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
     fetchServices();
     return () => { isMounted = false; };
-  }, [open, activeOrgId, session]);
+  }, [open, activeOrgId, session, servicesReload]);
 
   const participants = template?.participants || [];
   const { shown: shownParticipants, hidden: hiddenParticipants } = splitTemplateParticipants(participants);
@@ -252,37 +275,66 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     .filter((s) => {
       const q = addParticipantQuery.trim().toLowerCase();
       if (!q) return true;
-      return `${s.first_name || ''} ${s.middle_name || ''} ${s.last_name || ''} ${s.identity_number || ''}`.toLowerCase().includes(q);
+      return `${getPersonName(s)} ${s.identity_number || ''}`.toLowerCase().includes(q);
     })
     .slice(0, 12);
 
-  async function handleAddParticipant(student) {
+  function editField(field, value) {
+    setHasTyped(true);
+    setFutureChoice(null);
+    setFormData((prev) => ({ ...prev, [field]: value }));
+  }
+
+  function editReactivationRange(field, value) {
+    setHasTyped(true);
+    setReactivationRange((prev) => ({ ...prev, [field]: value }));
+  }
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && hasTyped && (isEditing || isReactivating),
+    busy: isSubmitting,
+    onClose,
+  });
+
+  /** True when the server asked about generated lessons; `run` repeats the action with the answer. */
+  function askFutureLessons(cause, applyLabel, run) {
+    const counts = readFutureLessonsChoice(cause);
+    if (!counts) return false;
+    setFutureChoice({ ...counts, applyLabel, run });
+    return true;
+  }
+
+  async function handleAddParticipant(student, futureLessons) {
     setError(null);
-    const { error: apiError } = await addTemplateParticipant(template.id, student.id);
+    const { data, error: apiError, cause } = await addTemplateParticipant(template.id, student.id, { futureLessons });
+    if (askFutureLessons(cause, 'הוספה גם לשיעורים', (choice) => handleAddParticipant(student, choice))) return;
+    setFutureChoice(null);
     if (apiError) {
-      setError(apiError === 'student_template_conflict'
-        ? 'לתלמיד/ה הזה כבר קיימת תבנית חופפת ביום ובשעה האלה.'
-        : apiError);
+      setError(apiError === 'duplicate_template_conflict'
+        ? 'כבר קיימת תבנית חופפת עם התלמיד הזה ביום ובשעה האלה.'
+        : resolveUserErrorMessage(cause, 'הוספת המשתתף נכשלה.'));
       return;
     }
+    const notJoined = describeNotJoinedLessons(data?.future_lessons);
+    if (notJoined) toast.warning(notJoined);
     setIsAddingParticipant(false);
     setAddParticipantQuery('');
     onUpdate?.();
   }
 
-  async function handleRemoveParticipant(studentId) {
+  async function handleRemoveParticipant(studentId, futureLessons) {
     setError(null);
-    const { error: apiError } = await removeTemplateParticipant(template.id, studentId);
+    const { error: apiError, cause } = await removeTemplateParticipant(template.id, studentId, { futureLessons });
+    if (askFutureLessons(cause, 'הסרה גם מהשיעורים', (choice) => handleRemoveParticipant(studentId, choice))) return;
+    setFutureChoice(null);
     if (apiError) {
-      setError(apiError === 'cannot_remove_last_participant'
-        ? 'לא ניתן להסיר את המשתתף/ת האחרון/ה מהתבנית.'
-        : apiError);
+      setError(resolveUserErrorMessage(cause, 'הסרת המשתתף נכשלה.'));
       return;
     }
     onUpdate?.();
   }
 
-  async function handleSave() {
+  async function handleSave(futureLessons) {
     setError(null);
     clearMissingRate();
 
@@ -332,7 +384,12 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
       return;
     }
 
-    const { error: apiError, missingRate: apiMissingRate } = await updateTemplate(template.id, updates);
+    const { data, error: apiError, cause, missingRate: apiMissingRate } = await updateTemplate(template.id, {
+      ...updates,
+      future_lessons: futureLessons,
+    });
+    if (askFutureLessons(cause, 'עדכון השיעורים', handleSave)) return;
+    setFutureChoice(null);
 
     if (apiMissingRate) {
       setMissingRate(apiMissingRate);
@@ -342,7 +399,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'לא ניתן לשמור תבנית זהה וחופפת (תלמיד+מדריך+יום+שעה) כאשר כבר קיימת תבנית פעילה.'
+          ? 'לא ניתן לשמור תבנית זהה וחופפת (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיימת תבנית פעילה.'
           : apiError === 'missing_instructor_service_capability'
             ? 'לא ניתן לשמור בלי יכולת שירות פעילה למדריך/ה עבור השירות שנבחר.'
             : apiError === 'missing_instructor_service_availability'
@@ -353,24 +410,32 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                 ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני שמירת התבנית.'
               : apiError === 'instructor_template_time_conflict'
                 ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.'
-              : apiError === 'template_group_capacity_exceeded'
-                ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.'
-          : apiError,
+          : resolveUserErrorMessage(cause, 'שמירת התבנית נכשלה.'),
       );
       return;
     }
 
+    const unmoved = data?.future_lessons?.unmoved || [];
+    if (unmoved.length > 0) {
+      const dates = unmoved.map((lesson) => formatInstant(lesson.datetime_start, { day: 'numeric', month: 'numeric' }));
+      toast.warning(`התבנית נשמרה. המועד החדש תפוס או לא אפשרי, ולכן אלה נשארו במועד הקודם: ${dates.join(', ')}.`);
+    }
     setIsEditing(false);
     onUpdate?.();
     onClose();
   }
 
-  async function handleDelete() {
+  async function handleDelete(futureLessons) {
     setError(null);
-    const { error: apiError } = await deleteTemplate(template.id);
+    const { error: apiError, cause } = await deleteTemplate(template.id, { futureLessons });
+    if (askFutureLessons(cause, 'הסרה מהיומן', handleDelete)) {
+      setShowDeleteConfirm(false);
+      return;
+    }
+    setFutureChoice(null);
 
     if (apiError) {
-      setError(apiError);
+      setError(resolveUserErrorMessage(cause, 'ביטול התבנית נכשל.'));
       return;
     }
 
@@ -392,7 +457,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
       return;
     }
 
-    const { error: apiError, missingRate: apiMissingRate } = await updateTemplate(template.id, {
+    const { error: apiError, cause, missingRate: apiMissingRate } = await updateTemplate(template.id, {
       is_active: true,
       valid_from: reactivationRange.valid_from,
       valid_until: reactivationRange.valid_until || null,
@@ -406,12 +471,12 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'לא ניתן להפעיל תבנית זהה וחופפת (תלמיד+מדריך+יום+שעה) כאשר כבר קיימת תבנית פעילה.'
-          : apiError === 'instructor_template_time_conflict' || apiError === 'template_group_capacity_exceeded'
+          ? 'לא ניתן להפעיל תבנית זהה וחופפת (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיימת תבנית פעילה.'
+          : apiError === 'instructor_template_time_conflict'
             ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו טווח תוקף אחר או ערכו את התבנית הקיימת.'
           : apiError === 'reactivation_requires_new_valid_range'
             ? 'כדי להפעיל תבנית לא פעילה יש לבחור טווח תוקף חדש.'
-            : apiError,
+            : resolveUserErrorMessage(cause, 'הפעלת התבנית נכשלה.'),
       );
       return;
     }
@@ -425,11 +490,11 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     setError(null);
 
     if (!newOverrideDate) {
-      setError('בחר תאריך לביטול חד-פעמי.');
+      setError('יש לבחור תאריך לביטול חד-פעמי.');
       return;
     }
 
-    const { error: apiError } = await createTemplateOverride({
+    const { error: apiError, cause } = await createTemplateOverride({
       template_id: template.id,
       target_date: newOverrideDate,
       override_type: 'cancel',
@@ -441,7 +506,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
           ? 'כבר קיימת חריגה לתאריך הזה.'
           : apiError === 'target_date_outside_template_range'
             ? 'התאריך הנבחר מחוץ לטווח התוקף של התבנית.'
-            : apiError,
+            : resolveUserErrorMessage(cause, 'הוספת הביטול נכשלה.'),
       );
       return;
     }
@@ -453,9 +518,9 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
   async function handleDeleteOverride(overrideId) {
     setError(null);
 
-    const { error: apiError } = await deleteTemplateOverride(overrideId);
+    const { error: apiError, cause } = await deleteTemplateOverride(overrideId);
     if (apiError) {
-      setError(apiError);
+      setError(resolveUserErrorMessage(cause, 'מחיקת החריגה נכשלה.'));
       return;
     }
 
@@ -466,15 +531,25 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     return null;
   }
 
+  const futureLessonsChoice = futureChoice ? (
+    <FutureLessonsChoice
+      choice={futureChoice}
+      disabled={isSubmitting}
+      onChoose={(value) => futureChoice.run(value)}
+      onCancel={() => setFutureChoice(null)}
+    />
+  ) : null;
+
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {isEditing ? 'עריכת תבנית' : 'פרטי תבנית'}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {isEditing ? 'ערוך את פרטי התבנית.' : 'צפה בפרטי התבנית.'}
+            {isEditing ? 'עריכת פרטי התבנית.' : 'צפייה בפרטי התבנית.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -505,10 +580,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   {template.is_active && (
                     <button
                       type="button"
-                      onClick={() => handleRemoveParticipant(p.student_id)}
+                      onClick={() => setParticipantToRemove(p)}
                       disabled={isSubmitting}
                       className="ms-2 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
-                      aria-label={`הסר ${getPersonName(p?.student)}`}
+                      aria-label={`הסרת ${getPersonName(p?.student)} מהתבנית`}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -522,8 +597,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   className="text-xs text-muted-foreground underline-offset-2 hover:underline"
                 >
                   {showInactiveParticipants
-                    ? 'הסתר תלמידים לא פעילים'
-                    : `הצג ${hiddenParticipants.length} תלמידים לא פעילים`}
+                    ? 'הסתרת תלמידים לא פעילים'
+                    : `הצגת ${hiddenParticipants.length} תלמידים לא פעילים`}
                 </button>
               )}
               {template.is_active && (
@@ -531,7 +606,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   <div className="relative">
                     <Input
                       autoFocus
-                      placeholder="חפש תלמיד לפי שם..."
+                      aria-label="חיפוש תלמיד לפי שם"
+                      placeholder="חיפוש תלמיד לפי שם..."
                       value={addParticipantQuery}
                       onChange={(e) => setAddParticipantQuery(e.target.value)}
                       onKeyDown={(e) => {
@@ -579,14 +655,14 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                     className="gap-1.5"
                   >
                     <UserPlus className="h-3.5 w-3.5" />
-                    הוסף משתתף
+                    הוספת משתתף
                   </Button>
                 )
               )}
             </div>
 
             <div className="grid grid-cols-2 gap-y-2 text-sm">
-              <span className="text-gray-500">מדריך:</span>
+              <span className="text-gray-500">מדריך/ה:</span>
               <span className="font-medium">{instructorName}</span>
 
               <span className="text-gray-500">שירות:</span>
@@ -639,7 +715,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   disabled={isSubmitting || !template.is_active || !newOverrideDate}
                 >
                   {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                  הוסף ביטול
+                  הוספת ביטול
                 </Button>
               </div>
 
@@ -657,7 +733,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               )}
 
               {!overridesLoading && overridesError && (
-                <p className="text-sm text-red-600">שגיאה בטעינת חריגות: {overridesError}</p>
+                <div className="flex items-center gap-2 text-sm text-red-600">
+                  <span>טעינת החריגות נכשלה.</span>
+                  <Button type="button" variant="outline" size="sm" onClick={refetchOverrides}>ניסיון חוזר</Button>
+                </div>
               )}
 
               {!overridesLoading && !overridesError && overrides.length === 0 && (
@@ -683,9 +762,9 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                         type="button"
                         variant="ghost"
                         size="icon"
-                        onClick={() => handleDeleteOverride(override.id)}
+                        onClick={() => setOverrideToDelete(override)}
                         disabled={isSubmitting}
-                        aria-label="מחק חריגה"
+                        aria-label={`מחיקת החריגה בתאריך ${formatDate(override.target_date)}`}
                       >
                         <Trash2 className="h-4 w-4 text-red-600" />
                       </Button>
@@ -700,9 +779,9 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription>
-                  <div className="mb-2">האם לבטל תבנית זו? התבנית תסומן כלא פעילה.</div>
+                  <div className="mb-2">לבטל את התבנית? היא תסומן כלא פעילה.</div>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="destructive" onClick={handleDelete} disabled={isSubmitting}>
+                    <Button size="sm" variant="destructive" onClick={() => handleDelete()} disabled={isSubmitting}>
                       {isSubmitting && <Loader2 className="h-3 w-3 animate-spin ms-1" />}
                       אישור ביטול
                     </Button>
@@ -713,6 +792,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                 </AlertDescription>
               </Alert>
             )}
+
+            {futureLessonsChoice}
 
             {error && (
               <Alert variant="destructive">
@@ -740,7 +821,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                         source: 'edit',
                       })}
                     >
-                      תקן זמינות
+                      תיקון זמינות
                     </Button>
                   ) : null}
                 </AlertDescription>
@@ -752,11 +833,11 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                 <div className="flex gap-2">
                   {template.is_active && (
                     <>
-                      <Button variant="outline" size="sm" onClick={() => setIsEditing(true)}>
+                      <Button variant="outline" size="sm" onClick={() => { setFutureChoice(null); setIsEditing(true); }}>
                         <Pencil className="h-4 w-4 ms-1" />
                         עריכה
                       </Button>
-                      <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700" onClick={() => setShowDeleteConfirm(true)}>
+                      <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700" onClick={() => { setFutureChoice(null); setShowDeleteConfirm(true); }}>
                         <Trash2 className="h-4 w-4 ms-1" />
                         ביטול תבנית
                       </Button>
@@ -769,8 +850,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                     </Button>
                   )}
                 </div>
-                <Button variant="outline" onClick={onClose}>
-                  סגור
+                <Button variant="outline" onClick={requestClose}>
+                  סגירה
                 </Button>
               </div>
             </DialogFooter>
@@ -803,7 +884,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   id="reactivate-valid-from"
                   type="date"
                   value={reactivationRange.valid_from}
-                  onChange={(e) => setReactivationRange((prev) => ({ ...prev, valid_from: e.target.value }))}
+                  onChange={(e) => editReactivationRange('valid_from', e.target.value)}
                   required
                 />
               </div>
@@ -813,7 +894,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   id="reactivate-valid-until"
                   type="date"
                   value={reactivationRange.valid_until}
-                  onChange={(e) => setReactivationRange((prev) => ({ ...prev, valid_until: e.target.value }))}
+                  onChange={(e) => editReactivationRange('valid_until', e.target.value)}
                 />
               </div>
             </div>
@@ -834,7 +915,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               </Button>
               <Button onClick={handleReactivate} disabled={isSubmitting}>
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                הפעל תבנית
+                הפעלת התבנית
               </Button>
             </DialogFooter>
           </div>
@@ -855,7 +936,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
             {/* Instructor */}
             <div>
-              <Label htmlFor="edit-instructor">מדריך *</Label>
+              <Label htmlFor="edit-instructor">מדריך/ה *</Label>
               {instructorsLoading ? (
                 <div className="text-sm text-gray-500 flex items-center gap-2 mt-1">
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -863,10 +944,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               ) : (
                 <Select
                   value={formData.instructor_employee_id}
-                  onValueChange={(value) => setFormData((prev) => ({ ...prev, instructor_employee_id: value }))}
+                  onValueChange={(value) => editField('instructor_employee_id', value)}
                 >
                   <SelectTrigger id="edit-instructor">
-                    <SelectValue placeholder="בחר מדריך" />
+                    <SelectValue placeholder="בחירת מדריך/ה" />
                   </SelectTrigger>
                   <SelectContent>
                     {(instructors || []).map((inst) => (
@@ -889,15 +970,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               ) : (
                 <Select
                   value={formData.service_id}
-                onValueChange={(value) => {
-                    setFormData((prev) => ({
-                      ...prev,
-                      service_id: value,
-                    }));
-                  }}
+                  onValueChange={(value) => editField('service_id', value)}
                 >
                   <SelectTrigger id="edit-service">
-                    <SelectValue placeholder="בחר שירות" />
+                    <SelectValue placeholder="בחירת שירות" />
                   </SelectTrigger>
                   <SelectContent>
                     {activeServices.map((svc) => (
@@ -908,6 +984,12 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   </SelectContent>
                 </Select>
               )}
+              {servicesError ? (
+                <div className="mt-1 flex items-center gap-2 text-sm text-red-600">
+                  <span>טעינת השירותים נכשלה.</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setServicesReload((count) => count + 1)}>ניסיון חוזר</Button>
+                </div>
+              ) : null}
             </div>
 
             {/* Day of week */}
@@ -915,10 +997,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               <Label htmlFor="edit-day">יום בשבוע *</Label>
               <Select
                 value={formData.day_of_week || undefined}
-                onValueChange={(value) => setFormData((prev) => ({ ...prev, day_of_week: value }))}
+                onValueChange={(value) => editField('day_of_week', value)}
               >
                 <SelectTrigger id="edit-day">
-                  <SelectValue placeholder="בחר יום" />
+                  <SelectValue placeholder="בחירת יום" />
                 </SelectTrigger>
                 <SelectContent>
                   {DAY_OPTIONS.map((day) => (
@@ -943,11 +1025,11 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                 <Label htmlFor="edit-time">שעה *</Label>
                 <Select
                   value={formData.time_of_day || undefined}
-                  onValueChange={(value) => setFormData((prev) => ({ ...prev, time_of_day: value }))}
+                  onValueChange={(value) => editField('time_of_day', value)}
                   disabled={!selectedCapability || !formData.day_of_week || availableTimeSlots.length === 0}
                 >
                   <SelectTrigger id="edit-time">
-                    <SelectValue placeholder="בחר שעה זמינה" />
+                    <SelectValue placeholder="בחירת שעה זמינה" />
                   </SelectTrigger>
                   <SelectContent>
                     {availableTimeSlots.map((time) => (
@@ -985,7 +1067,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   id="edit-valid-from"
                   type="date"
                   value={formData.valid_from}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, valid_from: e.target.value }))}
+                  onChange={(e) => editField('valid_from', e.target.value)}
                 />
               </div>
               <div>
@@ -994,12 +1076,14 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                   id="edit-valid-until"
                   type="date"
                   value={formData.valid_until}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, valid_until: e.target.value }))}
+                  onChange={(e) => editField('valid_until', e.target.value)}
                 />
               </div>
             </div>
 
             <MissingRateNotice missingRate={missingRate} onRateAdded={() => clearMissingRate()} />
+
+            {futureLessonsChoice}
 
             {error && (
               <Alert variant="destructive">
@@ -1009,18 +1093,36 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
             )}
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setIsEditing(false)} disabled={isSubmitting}>
+              <Button type="button" variant="outline" onClick={() => { setFutureChoice(null); setIsEditing(false); }} disabled={isSubmitting}>
                 <X className="h-4 w-4 ms-1" />
                 ביטול עריכה
               </Button>
-              <Button onClick={handleSave} disabled={isSubmitting || !formData.day_of_week || !formData.time_of_day || !selectedServiceHasValidDuration || availableTimeSlots.length === 0}>
+              <Button onClick={() => handleSave()} disabled={isSubmitting || !formData.day_of_week || !formData.time_of_day || !selectedServiceHasValidDuration || availableTimeSlots.length === 0}>
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                שמור שינויים
+                שמירת השינויים
               </Button>
             </DialogFooter>
           </div>
         )}
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={Boolean(participantToRemove)}
+      onOpenChange={(isOpen) => { if (!isOpen) setParticipantToRemove(null); }}
+      title="להסיר את המשתתף מהתבנית?"
+      description="ההסרה נשמרת מיד."
+      confirmLabel="הסרה"
+      onConfirm={() => handleRemoveParticipant(participantToRemove.student_id)}
+    />
+    <ConfirmDialog
+      open={Boolean(overrideToDelete)}
+      onOpenChange={(isOpen) => { if (!isOpen) setOverrideToDelete(null); }}
+      title="למחוק את החריגה?"
+      description="התבנית תחזור לחול בתאריך הזה כרגיל."
+      confirmLabel="מחיקה"
+      onConfirm={() => handleDeleteOverride(overrideToDelete.id)}
+    />
+    {discardDialog}
+    </>
   );
 }

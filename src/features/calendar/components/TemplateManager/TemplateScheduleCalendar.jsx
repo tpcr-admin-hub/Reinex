@@ -12,6 +12,8 @@ import { DAY_OPTIONS, dayLabel, normalizeDayToken } from '@/lib/day-of-week.js';
 import { getAvailabilityWindowsForDay, isWithinAvailabilityWindows, timeToMinutes } from '@/lib/instructor-availability.js';
 import { cn } from '@/lib/utils';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
+import { breakTypeLabel } from '../../utils/breakOptions.js';
 import { toast } from '@/lib/toast.jsx';
 import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 import '../reinex-fullcalendar.css';
@@ -185,7 +187,8 @@ function buildBounds({ templates, breakTemplates, instructors, viewMode, selecte
     return { slotMinTime: '08:00:00', slotMaxTime: '18:00:00' };
   }
 
-  const min = Math.max(0, Math.floor(Math.min(...bounds) / 15) * 15 - 30);
+  // From a full hour, like the calendar.
+  const min = Math.max(0, Math.floor((Math.min(...bounds) - 30) / 60) * 60);
   const max = Math.min(24 * 60, Math.ceil(Math.max(...bounds) / 15) * 15 + 30);
   return {
     slotMinTime: formatCalendarBound(min),
@@ -267,7 +270,6 @@ function buildResources({ instructors, templates, breakTemplates, showInactive, 
 }
 
 function buildBreakTemplateEvents({ breakTemplates, showInactive }) {
-  const BREAK_TYPE_LABELS = { break: 'הפסקה', meeting: 'פגישה', unavailable: 'חסימה', personal: 'אישי' };
   return (breakTemplates || [])
     .filter((bt) => bt?.id && bt?.instructor_employee_id)
     .filter((bt) => showInactive || bt.is_active !== false)
@@ -283,7 +285,7 @@ function buildBreakTemplateEvents({ breakTemplates, showInactive }) {
         start,
         end,
         resourceId: String(bt.instructor_employee_id),
-        title: BREAK_TYPE_LABELS[bt.break_type] || 'הפסקה',
+        title: breakTypeLabel(bt.break_type),
         classNames: ['reinex-template-break-event', bt.is_active === false ? 'reinex-template-break-event--inactive' : ''],
         extendedProps: {
           kind: 'break_template',
@@ -370,12 +372,11 @@ function TemplateEventContent({ event }) {
   const { kind, previewKind, template, waitingCount, missingFormsCount } = event.extendedProps || {};
   if (kind === 'break_template') {
     const bt = event.extendedProps?.breakTemplate;
-    const BREAK_TYPE_LABELS = { break: 'הפסקה', meeting: 'פגישה', unavailable: 'חסימה', personal: 'אישי' };
     return (
       <div className={cn('reinex-template-break-card', bt?.is_active === false && 'reinex-template-break-card--inactive')}>
         <div className="reinex-template-break-card__title">
           <Coffee className="h-3 w-3 shrink-0" />
-          <span>{BREAK_TYPE_LABELS[bt?.break_type] || 'הפסקה'}</span>
+          <span>{breakTypeLabel(bt?.break_type)}</span>
         </div>
         {bt?.note ? <div className="reinex-template-break-card__note">{bt.note}</div> : null}
         <div className="reinex-template-break-card__time">
@@ -478,6 +479,7 @@ export function TemplateScheduleCalendar({
   onMissingFormsClick,
 }) {
   const calendarRef = useRef(null);
+  const isNarrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const resources = useMemo(
     () => buildResources({ instructors, templates, breakTemplates, showInactive, showUnavailable, viewMode, selectedDay }),
     [breakTemplates, instructors, selectedDay, showInactive, showUnavailable, templates, viewMode],
@@ -503,6 +505,7 @@ export function TemplateScheduleCalendar({
       ...buildClearSpaceEvents(waitingListCandidates),
     ];
   }, [breakTemplates, missingFormsMap, showInactive, showWaitingListMatches, templates, waitingListCandidates, waitingListTemplateMatches]);
+  const columnCount = resources.length * (viewMode === 'week' ? DAY_OPTIONS.length : 1);
   const initialDate = viewMode === 'day' ? DAY_DATE_BY_TOKEN[selectedDay] || TEMPLATE_WEEK_START : TEMPLATE_WEEK_START;
   const initialView = viewMode === 'day' ? 'resourceTimeGridDay' : 'resourceTimeGridWeek';
 
@@ -534,7 +537,7 @@ export function TemplateScheduleCalendar({
     });
 
     if (!isAvailable) {
-      toast.error('המדריך/ה לא זמינ/ה לשירות הזה ביום ובשעה שנבחרו.', {
+      toast.error('אין זמינות של המדריך/ה לשירות הזה ביום ובשעה שנבחרו.', {
         description: 'בחרו יום או שעה אחרת, או עדכנו את זמינות המדריך/ה.',
         action: {
           label: 'עריכת זמינות',
@@ -561,7 +564,7 @@ export function TemplateScheduleCalendar({
       toast.error('כבר קיימת תבנית למדריך/ה בשעה הזו.', {
         description: 'בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.',
         action: {
-          label: 'פתח תבנית',
+          label: 'פתיחת התבנית',
           onClick: () => onTemplateClick?.(occupiedTemplate),
         },
       });
@@ -586,12 +589,15 @@ export function TemplateScheduleCalendar({
   return (
     <div className="reinex-fullcalendar-shell reinex-template-calendar-shell">
       {isLoading ? (
-        <div className="reinex-fullcalendar-loading">
-          <Loader2 className="h-8 w-8 animate-spin text-gray-500" />
+        <div role="status" aria-label="טוענים ממתינים לשיבוץ" className="reinex-fullcalendar-loading">
+          <Loader2 className="h-8 w-8 animate-spin text-slate-500" />
         </div>
       ) : null}
 
-      <div className="reinex-fullcalendar reinex-template-calendar">
+      <div
+        className={`reinex-fullcalendar reinex-template-calendar ${isNarrow ? 'reinex-fullcalendar--narrow' : ''}`}
+        style={isNarrow ? { '--reinex-calendar-min-width': `${3 + columnCount * 9.25}rem` } : undefined}
+      >
         {resources.length === 0 ? (
           <div className="flex h-full min-h-[26rem] items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
             <div className="max-w-md space-y-2">
@@ -627,7 +633,7 @@ export function TemplateScheduleCalendar({
             eventShortHeight={26}
             slotMinTime={bounds.slotMinTime}
             slotMaxTime={bounds.slotMaxTime}
-            height="100%"
+            height={isNarrow ? 'auto' : '100%'}
             resourceOrder="title"
             drop={handleExternalDrop}
             eventClick={(info) => {
@@ -684,7 +690,7 @@ export function TemplateScheduleCalendar({
                 toast.error('כבר קיימת תבנית למדריך/ה בשעה הזו.', {
                   description: 'בחרו שעה פנויה או ערכו את התבנית הקיימת.',
                   action: {
-                    label: 'פתח תבנית',
+                    label: 'פתיחת התבנית',
                     onClick: () => onTemplateClick?.(occupiedTemplate),
                   },
                 });
@@ -692,7 +698,7 @@ export function TemplateScheduleCalendar({
                 return;
               }
               if (!instructorHasAnyAvailabilityOnDay(instructor, day)) {
-                toast.error('המדריך/ה לא זמינ/ה ביום הזה.', {
+                toast.error('אין זמינות של המדריך/ה ביום הזה.', {
                   description: 'בחרו יום אחר או עדכנו את זמינות המדריך/ה.',
                   action: {
                     label: 'עריכת זמינות',

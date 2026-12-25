@@ -132,3 +132,21 @@ test('decideAuthorizationCoverage: which authorization covers a date, and what r
   const exhausted = decide([AUTHORIZATION], new Map([['auth-1', 12]]));
   assert.deepEqual([exhausted.status, exhausted.reason, exhausted.remaining_authorized_lessons], ['post_coverage', 'authorization_exhausted', 0]);
 });
+
+test('a completed authorization covers its past lessons on the badge, and no lesson ahead', async () => {
+  const authorization = { ...AUTHORIZATION, status: 'completed' };
+  const past = { id: 'lesson-past', service_id: 'service-1', datetime_start: '2026-03-02T08:00:00.000Z', participants: [{ id: 'p-1', student_id: 'student-1' }] };
+  const facts = {
+    participants: [factRow('p-1', past.datetime_start, 'attended'), factRow('participant-new', LESSON.datetime_start, 'scheduled')],
+    authorizations: [authorization],
+  };
+  const tables = { ...TABLES, hmo_authorizations: [authorization] };
+  const [pastLesson, aheadLesson] = await enrichLessonInstancesWithHmoCoverage(createFakeClient(tables, facts), 'org-1', [past, LESSON], { now: NOW });
+  assert.equal(pastLesson.participants[0].hmo_coverage.authorization_id, 'auth-1');
+  assert.equal(pastLesson.participants[0].hmo_coverage.status, 'covered');
+  assert.equal(aheadLesson.participants[0].hmo_coverage, null);
+  // A new booking still needs an active authorization.
+  assert.equal(decideAuthorizationCoverage({
+    authorizations: [authorization], studentId: 'student-1', serviceId: 'service-1', lessonDate: LESSON.datetime_start,
+  }).reason, 'no_active_authorization');
+});

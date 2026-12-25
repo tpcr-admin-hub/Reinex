@@ -38,14 +38,14 @@ export default function InstructorWhatsAppDialog({
     try {
       await navigator.clipboard.writeText(message);
       toast.success('ההודעה הועתקה ללוח.');
-    } catch (error) {
-      toast.error(error?.message || 'העתקת ההודעה נכשלה.');
+    } catch {
+      toast.error('העתקת ההודעה נכשלה.');
     }
   };
 
   const handleOpenWhatsApp = () => {
     if (!waLink) {
-      toast.error(phoneError || 'לא ניתן לפתוח את WhatsApp כרגע.');
+      toast.error(phoneError || 'פתיחת וואטסאפ נכשלה.');
       return;
     }
     window.open(waLink, '_blank', 'noopener,noreferrer');
@@ -56,7 +56,7 @@ export default function InstructorWhatsAppDialog({
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description || (mode === 'week' ? 'שליחה שבועית למדריך.' : 'שליחה יומית למדריך.')}</DialogDescription>
+          <DialogDescription>{description || (mode === 'week' ? 'שליחה שבועית למדריך/ה.' : 'שליחה יומית למדריך/ה.')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
@@ -86,11 +86,11 @@ export default function InstructorWhatsAppDialog({
         <DialogFooter>
           <Button type="button" variant="outline" onClick={handleCopy} disabled={!message.trim()}>
             <Copy className="ms-2 h-4 w-4" />
-            העתק
+            העתקה
           </Button>
           <Button type="button" onClick={handleOpenWhatsApp} disabled={!waLink}>
             <MessageCircle className="ms-2 h-4 w-4" />
-            פתח ב-WhatsApp
+            פתיחה בוואטסאפ
           </Button>
         </DialogFooter>
       </DialogContent>

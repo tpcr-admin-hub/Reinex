@@ -59,7 +59,7 @@ export function LessonImpactStrip({
         {loading ? (
           <span className="inline-flex items-center gap-2 text-xs text-slate-500">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            בודקים את ההשפעה מול השרת...
+            בודקים את ההשפעה...
           </span>
         ) : null}
 
@@ -77,7 +77,7 @@ export function LessonImpactStrip({
                 key={`${segment.key}-${index}`}
                 className={`inline-flex items-center gap-1.5 ${index > 0 ? 'border-s border-slate-200 ps-2.5 ms-2.5' : ''}`}
               >
-                <span className="text-[11px] font-bold text-slate-400">{segment.label}</span>
+                <span className="text-[11px] font-bold text-slate-500">{segment.label}</span>
                 <span className={`font-bold ${segment.key === 'hmo' ? 'text-violet-700' : 'text-slate-900'}`}>{segment.value}</span>
               </span>
             ))}
@@ -133,7 +133,7 @@ export function LessonImpactStrip({
         <ul className="grid gap-1.5 sm:grid-cols-2">
           {summary.details.map((detail, index) => (
             <li key={`${detail.type}-${index}`} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700">
-              <span className="block text-[11px] font-bold text-slate-400">{detail.group}</span>
+              <span className="block text-[11px] font-bold text-slate-500">{detail.group}</span>
               {detail.message}
             </li>
           ))}

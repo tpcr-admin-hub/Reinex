@@ -3,12 +3,15 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   readEnv,
   respond,
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { describeLessonOverlap } from '../_shared/lesson-create.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
@@ -81,10 +84,22 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  return await handleConflictCheck(context, body, supabase, orgId);
+  // An instructor checks their own lessons only.
+  const seesWholeOrg = isAdminOrOffice(role);
+  if (!seesWholeOrg) {
+    const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
+    if (instructorError) {
+      return respondTracked(context, 500, { message: 'failed_to_check_conflicts' }, undefined, { error: instructorError });
+    }
+    if (!instructorId || instructorId !== body.instructor_employee_id) {
+      return respond(context, 403, { message: 'forbidden' });
+    }
+  }
+
+  return await handleConflictCheck(context, body, supabase, orgId, seesWholeOrg);
 }
 
-async function handleConflictCheck(context, body, supabase, orgId) {
+async function handleConflictCheck(context, body, supabase, orgId, seesWholeOrg) {
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
@@ -118,6 +133,7 @@ async function handleConflictCheck(context, body, supabase, orgId) {
       lesson_participants (
         client_profile_id,
         student_id,
+        participant_status,
         student:students (
           client_profile_id,
           client_profile:client_profiles (
@@ -171,19 +187,26 @@ async function handleConflictCheck(context, body, supabase, orgId) {
     if (instance.instructor_employee_id === body.instructor_employee_id) {
       const instructorName = instance.Employees 
         ? `${instance.Employees.first_name} ${instance.Employees.last_name}`
-        : 'לא ידוע';
-      
+        : '';
+
       conflicts.push({
         type: 'instructor_overlap',
         instance_id: instance.id,
-        message: `המדריך ${instructorName} כבר משובץ לשיעור אחר בזמן זה`,
+        message: describeLessonOverlap('instructor_overlap', instructorName),
         datetime_start: instance.datetime_start,
         duration_minutes: instance.duration_minutes,
       });
     }
 
+    // A lesson of another instructor is reported to an instructor without the client's name.
+    const namesClients = seesWholeOrg || instance.instructor_employee_id === body.instructor_employee_id;
+
+    // Someone who cancelled is free at that time, as in create_lesson_with_participants.
+    const activeParticipants = (instance.lesson_participants || [])
+      .filter((participant) => ['scheduled', 'attended'].includes(participant.participant_status));
+
     // Check student overlap
-    const instanceStudentIds = (instance.lesson_participants || []).map(p => p.student_id).filter(Boolean);
+    const instanceStudentIds = activeParticipants.map(p => p.student_id).filter(Boolean);
     const overlappingStudents = studentIds.filter(id => instanceStudentIds.includes(id));
 
     if (overlappingStudents.length > 0) {
@@ -192,20 +215,20 @@ async function handleConflictCheck(context, body, supabase, orgId) {
         const studentProfile = participant?.student?.client_profile || participant?.client_profile || null;
         const studentName = studentProfile
           ? [studentProfile.first_name, studentProfile.middle_name, studentProfile.last_name].filter(Boolean).join(' ').trim()
-          : 'לא ידוע';
+          : '';
 
         conflicts.push({
           type: 'student_overlap',
           instance_id: instance.id,
           student_id: studentId,
-          message: `${studentName || 'הלקוח/ה'} כבר משובץ/ת לשיעור אחר בזמן זה`,
+          message: describeLessonOverlap('student_overlap', namesClients ? studentName : ''),
           datetime_start: instance.datetime_start,
           duration_minutes: instance.duration_minutes,
         });
       });
     }
 
-    const instanceClientProfileIds = (instance.lesson_participants || []).map(p => p.client_profile_id).filter(Boolean);
+    const instanceClientProfileIds = activeParticipants.map(p => p.client_profile_id).filter(Boolean);
     const overlappingClientProfiles = clientProfileIds.filter(id => instanceClientProfileIds.includes(id));
 
     if (overlappingClientProfiles.length > 0) {
@@ -214,13 +237,13 @@ async function handleConflictCheck(context, body, supabase, orgId) {
         const clientProfile = participant?.client_profile || participant?.student?.client_profile || null;
         const clientName = clientProfile
           ? [clientProfile.first_name, clientProfile.middle_name, clientProfile.last_name].filter(Boolean).join(' ').trim()
-          : 'לא ידוע';
+          : '';
 
         conflicts.push({
           type: 'client_profile_overlap',
           instance_id: instance.id,
           client_profile_id: clientProfileId,
-          message: `${clientName || 'הלקוח/ה'} כבר משובץ/ת לשיעור אחר בזמן זה`,
+          message: describeLessonOverlap('client_profile_overlap', namesClients ? clientName : ''),
           datetime_start: instance.datetime_start,
           duration_minutes: instance.duration_minutes,
         });
@@ -230,11 +253,14 @@ async function handleConflictCheck(context, body, supabase, orgId) {
 
   // Check capacity (if instructor_service_capabilities exists)
   if (body.service_id) {
-    const { data: capability } = await withOrgScope(supabase, 'instructor_service_capabilities', orgId)
+    const { data: capability, error: capabilityError } = await withOrgScope(supabase, 'instructor_service_capabilities', orgId)
       .select('max_students')
       .eq('employee_id', body.instructor_employee_id)
       .eq('service_id', body.service_id)
-      .single();
+      .maybeSingle();
+    if (capabilityError) {
+      return respondTracked(context, 500, { message: 'failed_to_check_conflicts' }, undefined, { error: capabilityError });
+    }
 
     const participantCount = studentIds.length + clientProfileIds.length;
     if (capability && capability.max_students && participantCount > capability.max_students) {
