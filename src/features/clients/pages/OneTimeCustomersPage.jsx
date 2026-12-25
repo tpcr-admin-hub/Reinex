@@ -9,6 +9,7 @@ import { Loader2, Search, UserRound, Phone, Mail } from 'lucide-react';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useClientProfiles } from '@/hooks/useOrgData.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import CreateClientProfileDialog from '@/features/clients/components/CreateClientProfileDialog.jsx';
@@ -51,8 +52,11 @@ export default function OneTimeCustomersPage() {
     [...clientProfiles].sort((left, right) => renderDisplayName(left).localeCompare(renderDisplayName(right), 'he'))
   ), [clientProfiles]);
 
+  const latestDetail = useLatestRequest();
   const loadDetailProfile = useCallback(async () => {
     if (!clientProfileId || !canFetch) return;
+    // A late answer for a client the page has left is dropped.
+    const isCurrent = latestDetail.begin();
     setDetailState('loading');
     setDetailError('');
     try {
@@ -60,6 +64,7 @@ export default function OneTimeCustomersPage() {
         session,
         params: { org_id: activeOrgId },
       });
+      if (!isCurrent()) return;
       // The client is a student: their card is the student's.
       if (profile?.student_id) {
         navigate(`/students/${profile.student_id}`, { replace: true });
@@ -68,22 +73,24 @@ export default function OneTimeCustomersPage() {
       setDetailProfile(profile || null);
       setDetailState('idle');
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load one-time customer profile', error);
       setDetailProfile(null);
       setDetailState('error');
       setDetailError(error?.message || 'טעינת כרטיס הלקוח/ה נכשלה.');
     }
-  }, [activeOrgId, canFetch, clientProfileId, navigate, session]);
+  }, [activeOrgId, canFetch, clientProfileId, latestDetail, navigate, session]);
 
   useEffect(() => {
     if (clientProfileId && canFetch) {
       void loadDetailProfile();
     } else {
+      latestDetail.cancel();
       setDetailProfile(null);
       setDetailState('idle');
       setDetailError('');
     }
-  }, [canFetch, clientProfileId, loadDetailProfile]);
+  }, [canFetch, clientProfileId, latestDetail, loadDetailProfile]);
 
   if (!canManage) {
     return (
