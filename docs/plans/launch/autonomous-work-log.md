@@ -48,6 +48,7 @@
 | [#19](https://github.com/yosefshaked/Reinex/issues/19) הקונסולה נראית לפני אימות דו־שלבי | פתור: דף נפתח רק אחרי שהאימות אושר |
 | [#21](https://github.com/yosefshaked/Reinex/issues/21) סעיף חדש בטופס לא מקבל שאלות | פתור: שאלה חדשה נכנסת לסעיף שבו עובדים, ומה שנוסף נגלל לתצוגה |
 | [#22](https://github.com/yosefshaked/Reinex/issues/22) שמות טפסים כפולים | פתור: שם תפוס נחסם, גם בשינוי שם (D21) |
+| [#46](https://github.com/yosefshaked/Reinex/issues/46) מצב סביבת ייבוא | פתור: המסד קובע "יובא" או "יובא חלקית" לפי השורות עצמן (מיגרציה 0039) |
 | [#47](https://github.com/yosefshaked/Reinex/issues/47) מילוי מראש של פרטי חשבון | פתור: שם וטלפון מכרטיס העובד ממלאים שדות ריקים, והמוזמן מאשר |
 | [#57](https://github.com/yosefshaked/Reinex/issues/57) ביטול גבייה לא מנע חיוב | פתור |
 | [#58](https://github.com/yosefshaked/Reinex/issues/58) יצירת שבועות החזירה תלמיד מושעה | פתור |

@@ -41,4 +41,5 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0036_roster_only_students',
   '0037_client_retention',
   '0038_sealed_client_records',
+  '0039_import_workspace_status',
 ]);

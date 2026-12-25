@@ -776,28 +776,6 @@ export default async function importCommitChunk(context, req) {
     }
   }
 
-  // Flip workspace status: 'committed' only when no non-terminal candidates remain
-  const nonTerminalStatuses = ['needs_review', 'ready', 'blocked', 'blocked_by_dependency', 'failed'];
-  const { count: remainingCount, error: remainingError } = await withOrgScope(supabase, 'import_candidates', orgId)
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .in('status', nonTerminalStatuses);
-  if (remainingError) {
-    return respondCommitError(context, 500, 'failed_to_update_workspace', remainingError, {
-      action: 'count_remaining_candidates', workspaceId,
-    });
-  }
-
-  const newWorkspaceStatus = remainingCount === 0 ? 'committed' : 'needs_review';
-  const { error: workspaceError } = await withOrgScope(supabase, 'import_workspaces', orgId)
-    .update({ status: newWorkspaceStatus, updated_at: now })
-    .eq('id', workspaceId);
-  if (workspaceError) {
-    return respondCommitError(context, 500, 'failed_to_update_workspace', workspaceError, {
-      action: 'update_workspace_status', workspaceId,
-    });
-  }
-
   return respond(context, 200, {
     committed: committedCount,
     failed: failures.length,

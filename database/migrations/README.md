@@ -187,3 +187,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   kept. Run it before `setup-sql.js`, which adds the functions that delete a client when the period ends.
 - `0038_sealed_client_records.sql` - the table `sealed_client_records`, the encrypted copies of a sealed client's
   forms, document details and other records. Run it before `setup-sql.js`; the API seals and recovers with it.
+- `0039_import_workspace_status.sql` - sets the status of import workspaces that already have imported rows. Run it
+  before `setup-sql.js`, which adds the triggers that keep the status right.

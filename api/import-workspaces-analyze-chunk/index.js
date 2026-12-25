@@ -1045,19 +1045,6 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
       return respondAnalyzeError(context, 500, 'failed_to_upsert_candidates', upsertErr, { action: 'upsert_candidates' });
     }
     upserted = data || [];
-
-    if (workspace.status === 'committed') {
-      const { error: reopenErr } = await withOrgScope(supabase, 'import_workspaces', orgId)
-        .update({ status: 'needs_review', updated_at: now })
-        .eq('id', workspaceId);
-
-      if (reopenErr) {
-        context.log?.error?.('import-workspaces-analyze-chunk: failed to reopen committed workspace', {
-          message: reopenErr.message,
-        });
-        return respondAnalyzeError(context, 500, 'failed_to_reopen_workspace', reopenErr, { action: 'reopen_workspace' });
-      }
-    }
   }
 
   return respond(context, 200, {

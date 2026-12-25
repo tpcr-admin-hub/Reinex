@@ -246,7 +246,7 @@ describe('the audit log keeps no personal values and no clinical answers', () =>
 });
 
 describe('the import commit', () => {
-  it('fails when the status of a candidate or of the workspace cannot be saved', async () => {
+  it('fails when the status of a candidate cannot be saved', async () => {
     const [workspace] = await insertRows('import_workspaces', [{ org_id: org.orgId, name: 'ייבוא', status: 'needs_review' }]);
     const [candidate] = await insertRows('import_candidates', [{
       org_id: org.orgId, workspace_id: workspace.id, import_key: 'row-1', entity_type: 'customer', status: 'skipped',
@@ -257,11 +257,33 @@ describe('the import commit', () => {
     const noCandidateWrite = await proxy((method, path) => method === 'PATCH' && path.startsWith('/rest/v1/import_candidates'));
     const first = await commit(noCandidateWrite.url);
     assert.equal(first.status, 500, explain(first));
-    const noWorkspaceWrite = await proxy((method, path) => method === 'PATCH' && path.startsWith('/rest/v1/import_workspaces'));
-    const second = await commit(noWorkspaceWrite.url);
-    assert.equal(second.status, 500, explain(second));
-    const third = await commit(undefined);
-    assert.equal(third.status, 200, explain(third));
-    assert.equal((await rowsOf('import_workspaces', org.orgId, { id: workspace.id }))[0].status, 'committed');
+    const second = await commit(undefined);
+    assert.equal(second.status, 200, explain(second));
+  });
+
+  it('the status of the workspace follows its rows once one of them is imported', async () => {
+    const [workspace] = await insertRows('import_workspaces', [{ org_id: org.orgId, name: 'ייבוא', status: 'needs_review' }]);
+    const add = (key, status) => insertRows('import_candidates', [{
+      org_id: org.orgId, workspace_id: workspace.id, import_key: key, entity_type: 'customer', status,
+    }]);
+    const status = async () => (await rowsOf('import_workspaces', org.orgId, { id: workspace.id }))[0].status;
+    const set = async (row, next) => {
+      const { error } = await admin.from('import_candidates').update({ status: next }).eq('id', row.id);
+      assert.equal(error, null);
+    };
+    const [one] = await add('row-1', 'ready');
+    const [two] = await add('row-2', 'needs_review');
+    await set(two, 'skipped');
+    assert.equal(await status(), 'needs_review');
+    await set(two, 'needs_review');
+    await set(one, 'committed');
+    assert.equal(await status(), 'partially_committed');
+    await set(two, 'skipped');
+    assert.equal(await status(), 'committed');
+    const [three] = await add('row-3', 'needs_review');
+    assert.equal(await status(), 'partially_committed');
+    const { error } = await admin.from('import_candidates').delete().eq('id', three.id);
+    assert.equal(error, null);
+    assert.equal(await status(), 'committed');
   });
 });

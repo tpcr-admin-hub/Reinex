@@ -5100,6 +5100,65 @@ CREATE INDEX IF NOT EXISTS import_candidates_dependency_idx
   ON public.import_candidates (depends_on_candidate_id)
   WHERE depends_on_candidate_id IS NOT NULL;
 
+-- The status of a workspace whose rows started to go live follows the rows: 'partially_committed' while
+-- one is still open, 'committed' when all are imported or skipped. Before the first imported row the
+-- steps of the import write the status themselves. Nothing else writes these two values.
+CREATE OR REPLACE FUNCTION public.refresh_import_workspace_status()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_ids uuid[];
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT array_agg(DISTINCT n.workspace_id) INTO v_ids FROM new_rows AS n;
+  ELSIF TG_OP = 'DELETE' THEN
+    SELECT array_agg(DISTINCT o.workspace_id) INTO v_ids FROM old_rows AS o;
+  ELSE
+    SELECT array_agg(DISTINCT n.workspace_id) INTO v_ids
+    FROM new_rows AS n JOIN old_rows AS o ON o.id = n.id
+    WHERE o.status IS DISTINCT FROM n.status;
+  END IF;
+  IF v_ids IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  -- Locked first, so two commits at once count one after the other.
+  PERFORM 1 FROM public.import_workspaces AS w WHERE w.id = ANY (v_ids) ORDER BY w.id FOR UPDATE;
+
+  UPDATE public.import_workspaces AS w
+  SET status = CASE WHEN c.open_rows THEN 'partially_committed' ELSE 'committed' END, updated_at = now()
+  FROM (
+    SELECT ic.workspace_id, bool_or(ic.status NOT IN ('committed', 'skipped')) AS open_rows
+    FROM public.import_candidates AS ic
+    WHERE ic.workspace_id = ANY (v_ids)
+    GROUP BY ic.workspace_id
+    HAVING bool_or(ic.status = 'committed')
+  ) AS c
+  WHERE c.workspace_id = w.id AND w.status NOT IN ('archived', 'cancelled');
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS import_candidates_workspace_status_insert ON public.import_candidates;
+CREATE TRIGGER import_candidates_workspace_status_insert
+  AFTER INSERT ON public.import_candidates
+  REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_import_workspace_status();
+
+DROP TRIGGER IF EXISTS import_candidates_workspace_status_update ON public.import_candidates;
+CREATE TRIGGER import_candidates_workspace_status_update
+  AFTER UPDATE ON public.import_candidates
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_import_workspace_status();
+
+DROP TRIGGER IF EXISTS import_candidates_workspace_status_delete ON public.import_candidates;
+CREATE TRIGGER import_candidates_workspace_status_delete
+  AFTER DELETE ON public.import_candidates
+  REFERENCING OLD TABLE AS old_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.refresh_import_workspace_status();
+
 -- source_row_id: the anchor import_row this candidate was derived from.
 -- Enables idempotent re-analysis upsert. Multiple rows merged into one candidate
 -- are captured in merged_from_row_ids; source_row_id is the primary/first row.
