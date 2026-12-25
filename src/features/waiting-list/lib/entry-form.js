@@ -84,6 +84,8 @@ export function buildEntryForm(entry, studentMap) {
     preferredDays: Array.isArray(entry?.preferred_days) ? entry.preferred_days : [],
     preferredTimesByDay: buildPreferredTimesMap(entry?.preferred_times),
     priorityFlag: Boolean(entry?.priority_flag),
+    seeksRegularSlot: entry?.seeks_regular_slot !== false,
+    acceptsOneOff: Boolean(entry?.accepts_one_off),
     notes: entry?.notes || '',
     status: entry?.status || 'open',
   };
@@ -99,6 +101,8 @@ export function entryFormToBody(form) {
     preferred_days: form.preferredDays.length ? form.preferredDays : null,
     preferred_times: preferredTimes.length ? preferredTimes : null,
     priority_flag: form.priorityFlag,
+    seeks_regular_slot: form.seeksRegularSlot,
+    accepts_one_off: form.acceptsOneOff,
     notes: form.notes.trim() || null,
     status: form.status,
   };

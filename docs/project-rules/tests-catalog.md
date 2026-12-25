@@ -179,6 +179,10 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/features/waiting-list/lib/entry-form.test.js`](../../src/features/waiting-list/lib/entry-form.test.js) | The waiting-list form's values, its request body and the names it shows. |
 | [`tests/integration/stale-edits.test.js`](../../tests/integration/stale-edits.test.js) | A waiting-list entry or a service is not saved over a newer change, and an entry takes only ids of its own org. |
 | [`api/_shared/waiting-list-matching.test.js`](../../api/_shared/waiting-list-matching.test.js) | Waiting-list matches with templates and instructors. |
+| [`api/_shared/one-off-matching.test.js`](../../api/_shared/one-off-matching.test.js) | Who fits a free time or an open seat: hours, leave, breaks, suspension, the order, and refusals. |
+| [`src/features/calendar/utils/oneOffOffers.test.js`](../../src/features/calendar/utils/oneOffOffers.test.js) | The badge's number and what a booking is filled with. |
+| [`tests/integration/one-off-offers.test.js`](../../tests/integration/one-off-offers.test.js) | Offers are for the office only and of the org only; the calls are saved with who made them; a booked lesson takes the person off the offers. |
+| [`one-off-offers`](../../tests/automatic-tester/scripts/one-off-offers.json) (scenario) | An entry joins the offers, a refusal is recorded, a free hour is booked with the details filled in, and an open seat is filled. |
 | [`tests/submission-subject.test.js`](../../tests/submission-subject.test.js) | Who a form submission may be about. |
 | [`tests/settings.session-form.test.js`](../../tests/settings.session-form.test.js) | The session report form's saved config. |
 | [`tests/automatic-tester/engine/viewport.test.js`](../../tests/automatic-tester/engine/viewport.test.js) | The window size a tester scenario asks for. |

@@ -99,16 +99,18 @@ function normalizeTimeInputToLabel(input) {
 export default function TimePickerInput({ id, name, value, onChange, disabled, required, placeholder = 'בחירת שעה', className, dir = 'rtl' }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState(toLabelFromValue(value));
-  const lastCommittedRef = React.useRef(toLabelFromValue(value));
+  const [lastCommitted, setLastCommitted] = React.useState(() => toLabelFromValue(value));
+  const [syncedValue, setSyncedValue] = React.useState(value);
   const selectedRef = React.useRef(null);
   const hintRef = React.useRef(null);
 
-  // Sync displayed text when value changes from outside
-  React.useEffect(() => {
-    const lbl = toLabelFromValue(value);
-    setQuery(lbl);
-    lastCommittedRef.current = lbl;
-  }, [value]);
+  // A value from outside is taken during the render, text and committed value together. In an effect,
+  // the check below would compare the old text with the new value and put the old time back.
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setQuery(toLabelFromValue(value));
+    setLastCommitted(toLabelFromValue(value));
+  }
 
   const displayValue = toLabelFromValue(value);
 
@@ -121,7 +123,7 @@ export default function TimePickerInput({ id, name, value, onChange, disabled, r
     if (!lbl) return; // do nothing on invalid
     const newValue = toValueFromLabel(lbl);
     onChange?.(newValue);
-    lastCommittedRef.current = lbl;
+    setLastCommitted(lbl);
     setQuery(lbl);
     setOpen(false);
   };
@@ -138,16 +140,16 @@ export default function TimePickerInput({ id, name, value, onChange, disabled, r
 
   // Commit when popover closes and query differs from last committed
   React.useEffect(() => {
-    if (!open && query !== lastCommittedRef.current) {
+    if (!open && query !== lastCommitted) {
       const lbl = normalizeTimeInputToLabel(query);
       if (lbl) {
         const newValue = toValueFromLabel(lbl);
         onChange?.(newValue);
-        lastCommittedRef.current = lbl;
+        setLastCommitted(lbl);
         setQuery(lbl);
       }
     }
-  }, [open, query, onChange]);
+  }, [open, query, lastCommitted, onChange]);
 
   // When the popover opens, scroll the current selection into view
   React.useEffect(() => {

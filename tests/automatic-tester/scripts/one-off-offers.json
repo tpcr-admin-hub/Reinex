@@ -1,0 +1,491 @@
+{
+  "meta": {
+    "id": "one-off-offers",
+    "name": "Offers of a single lesson",
+    "description": "A waiting list entry joins the one-off offers; the calendar shows how many people fit the free time of an instructor; the office records a refusal, books a free hour with the details filled in, and fills an open seat of an existing lesson.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-26T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/waiting-list",
+        "/calendar"
+      ],
+      "api_endpoints": [
+        "GET /api/one-off-offers",
+        "POST /api/one-off-offers",
+        "PUT /api/waiting-list",
+        "POST /api/calendar/instances",
+        "PATCH /api/lesson-instances"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-service",
+      "name": "API – a service of this run",
+      "steps": [
+        {
+          "id": "service",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "הצעות {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate"
+          },
+          "store": "SERVICE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "price",
+          "action": "apiCall",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-fixtures",
+      "name": "API – instructor, clients and entries",
+      "steps": [
+        {
+          "id": "instructor",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "הצעות {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-OFFER-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "OFFER_INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "capability",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{OFFER_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 2,
+            "availability_windows": [
+              {
+                "day": "monday",
+                "start": "09:00",
+                "end": "12:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          }
+        },
+        {
+          "id": "rate",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{OFFER_INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "client-1",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "אורי",
+            "last_name": "הצעה {{RUN_NUMERIC_ID}}",
+            "phone": "0501234601"
+          },
+          "store": "CLIENT_1",
+          "storeField": "id"
+        },
+        {
+          "id": "client-2",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "גלי",
+            "last_name": "הצעה {{RUN_NUMERIC_ID}}",
+            "phone": "0501234602"
+          },
+          "store": "CLIENT_2",
+          "storeField": "id"
+        },
+        {
+          "id": "client-3",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "נועם",
+            "last_name": "הצעה {{RUN_NUMERIC_ID}}",
+            "phone": "0501234603"
+          },
+          "store": "CLIENT_3",
+          "storeField": "id"
+        },
+        {
+          "id": "entry-1",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/waiting-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "client_profile_id": "{{CLIENT_1}}",
+            "desired_service_id": "{{SERVICE_ID}}",
+            "preferred_days": [
+              1
+            ],
+            "preferred_times": [
+              {
+                "day": 1,
+                "ranges": [
+                  {
+                    "start": "10:00",
+                    "end": "12:00"
+                  }
+                ]
+              }
+            ]
+          },
+          "store": "ENTRY_1",
+          "storeField": "id"
+        },
+        {
+          "id": "entry-2",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/waiting-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "client_profile_id": "{{CLIENT_2}}",
+            "desired_service_id": "{{SERVICE_ID}}",
+            "preferred_days": [
+              1
+            ],
+            "accepts_one_off": true,
+            "seeks_regular_slot": false
+          },
+          "store": "ENTRY_2",
+          "storeField": "id"
+        },
+        {
+          "id": "entry-for-nothing",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/waiting-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "client_profile_id": "{{CLIENT_3}}",
+            "desired_service_id": "{{SERVICE_ID}}",
+            "seeks_regular_slot": false
+          },
+          "description": "An entry must ask for something",
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "waiting_list_request_missing"
+          }
+        }
+      ]
+    },
+    {
+      "id": "join-offers",
+      "name": "The waiting entry joins the offers",
+      "steps": [
+        {
+          "id": "open-list",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/waiting-list"
+        },
+        {
+          "id": "open-entry",
+          "description": "The entry in the list",
+          "action": "click",
+          "selector": "main button:has-text('אורי הצעה {{RUN_NUMERIC_ID}}')"
+        },
+        {
+          "id": "edit",
+          "description": "Edit the entry",
+          "action": "click",
+          "selector": "button:has-text('עריכת רשומה')"
+        },
+        {
+          "id": "dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] #waiting-one-off",
+          "state": "visible"
+        },
+        {
+          "id": "switch-on",
+          "description": "Offers of single lessons",
+          "action": "click",
+          "selector": "#waiting-one-off"
+        },
+        {
+          "id": "shot-form",
+          "action": "screenshot",
+          "name": "one-off-entry-form"
+        },
+        {
+          "id": "save",
+          "description": "Save",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירה')"
+        },
+        {
+          "id": "closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "badge-in-list",
+          "action": "waitForSelector",
+          "selector": "main button:has-text('אורי הצעה {{RUN_NUMERIC_ID}}'):has-text('מפגש מזדמן')",
+          "state": "visible"
+        }
+      ]
+    },
+    {
+      "id": "offer-free-time",
+      "name": "A free time: refusal and booking",
+      "steps": [
+        {
+          "id": "open-day",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar?date=2099-03-02"
+        },
+        {
+          "id": "two-fit",
+          "action": "waitForSelector",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']:has-text('2')",
+          "state": "visible"
+        },
+        {
+          "id": "shot-calendar",
+          "action": "screenshot",
+          "name": "one-off-badge"
+        },
+        {
+          "id": "open-offers",
+          "description": "Open the list",
+          "action": "click",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']"
+        },
+        {
+          "id": "exact",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_1}}']",
+          "state": "visible"
+        },
+        {
+          "id": "flexible",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}']:has-text('כל שעה ביום הזה')",
+          "state": "visible"
+        },
+        {
+          "id": "exact-first",
+          "action": "assert",
+          "type": "exists",
+          "selector": "[role='dialog'] li:first-child[data-offer-candidate='{{ENTRY_1}}']"
+        },
+        {
+          "id": "shot-list",
+          "action": "screenshot",
+          "name": "one-off-list"
+        },
+        {
+          "id": "refuse",
+          "description": "Gali cannot",
+          "action": "click",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}'] button:has-text('לא מתאים הפעם')"
+        },
+        {
+          "id": "refusal-shown",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}'] span:has-text('לא מתאים הפעם ·')",
+          "state": "visible"
+        },
+        {
+          "id": "book",
+          "description": "Book Uri",
+          "action": "click",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_1}}'] button:has-text('קביעת שיעור')"
+        },
+        {
+          "id": "add-window",
+          "description": "The new lesson window has the client, the instructor and the hour",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('אורי הצעה {{RUN_NUMERIC_ID}}') #time:has-text('10:00')",
+          "state": "visible"
+        },
+        {
+          "id": "shot-add",
+          "action": "screenshot",
+          "name": "one-off-prefilled"
+        },
+        {
+          "id": "submit",
+          "description": "Save the lesson",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']"
+        },
+        {
+          "id": "saved",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "lesson",
+          "action": "waitForSelector",
+          "selector": ".fc-event:has-text('אורי')",
+          "state": "visible"
+        },
+        {
+          "id": "badge-gone",
+          "description": "Uri has a lesson and Gali said no today",
+          "action": "waitForSelector",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']",
+          "state": "hidden"
+        }
+      ]
+    },
+    {
+      "id": "offer-open-seat",
+      "name": "An open seat of an existing lesson",
+      "steps": [
+        {
+          "id": "entry-3",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/waiting-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "client_profile_id": "{{CLIENT_3}}",
+            "desired_service_id": "{{SERVICE_ID}}",
+            "preferred_days": [
+              1
+            ],
+            "accepts_one_off": true
+          },
+          "store": "ENTRY_3",
+          "storeField": "id"
+        },
+        {
+          "id": "reload",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/waiting-list"
+        },
+        {
+          "id": "back",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar?date=2099-03-02"
+        },
+        {
+          "id": "one-fits",
+          "action": "waitForSelector",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']:has-text('1')",
+          "state": "visible"
+        },
+        {
+          "id": "open-again",
+          "description": "Open the list",
+          "action": "click",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']"
+        },
+        {
+          "id": "join",
+          "description": "Add to the existing lesson",
+          "action": "click",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_3}}'] button:has-text('הוספה לשיעור')"
+        },
+        {
+          "id": "joined",
+          "action": "waitForSelector",
+          "selector": "text=נועם הצעה {{RUN_NUMERIC_ID}} נוסף/ה לשיעור.",
+          "state": "visible"
+        },
+        {
+          "id": "no-window",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        }
+      ]
+    },
+    {
+      "id": "logout",
+      "name": "Logout",
+      "steps": [
+        {
+          "id": "do-logout",
+          "action": "logout"
+        },
+        {
+          "id": "assert-login-page",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/login"
+        }
+      ]
+    }
+  ]
+}

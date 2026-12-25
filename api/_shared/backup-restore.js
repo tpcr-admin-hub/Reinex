@@ -45,6 +45,7 @@ export const USER_REFERENCE_COLUMNS = Object.freeze({
   insurance_submissions: ['created_by', 'voided_by', 'rejected_by', 'resolved_by'],
   lesson_instances: ['created_by'],
   lesson_participants: ['charge_waived_by'],
+  one_off_offer_contacts: ['created_by'],
   service_price_history: ['created_by'],
   shared_form_blocks: ['created_by'],
 });

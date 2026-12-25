@@ -105,7 +105,7 @@ The hiring pipeline (CV, interview) is out of scope.
 | ID | Scenario | Status |
 |---|---|---|
 | S6.1 | After a final summary session, the student is removed from their fixed slot, and their lessons from that date on are removed. | 🟡 Removing from the template exists; handling of already-generated future lessons 🔍 |
-| S6.2 | The freed slot is offered to matching waiting-list entries and to students who want to switch. | ❌ Nothing links a student leaving to the waiting-list suggestions 🔍 |
+| S6.2 | The freed slot is offered to matching waiting-list entries and to students who want to switch. | 🟡 For single lessons: the calendar shows who fits a free time (`one-off-offers`). For a regular place: the matches in the template manager; nothing links a student leaving to them 🔍 |
 | S6.3 | The student's record and history stay; the student becomes inactive. Any unused package balance is handled as in S3.9. | 🔍 |
 
 ## Across stages

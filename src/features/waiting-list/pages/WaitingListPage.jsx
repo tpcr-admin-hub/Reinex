@@ -1361,6 +1361,7 @@ export default function WaitingListPage() {
                           {getStatusLabel(entry.status)}
                         </Badge>
                         {entry.priority_flag ? <Badge variant="destructive">דחוף</Badge> : null}
+                        {entry.accepts_one_off ? <Badge variant="secondary">מפגש מזדמן</Badge> : null}
                         <span className={cn('rounded-full border px-2 py-0.5 text-xs', getWaitingAgeTone(waitingDays))}>
                           {formatWaitingAge(entry.created_at)}
                         </span>
@@ -1472,6 +1473,7 @@ export default function WaitingListPage() {
                             {getStatusLabel(selectedEntry.status)}
                           </Badge>
                           {selectedEntry.priority_flag ? <Badge variant="destructive">דחוף</Badge> : null}
+                          {selectedEntry.accepts_one_off ? <Badge variant="secondary">מפגש מזדמן</Badge> : null}
                           {!selectedEntry?.student_id ? (
                             <Badge variant="outline">
                               {selectedEntry.status === 'pending_form' ? 'לקוח/ה חד-פעמי/ת' : 'טרם הומר/ה לתלמיד/ה'}
@@ -1975,7 +1977,7 @@ export default function WaitingListPage() {
           <DialogHeader>
             <DialogTitle>{formValues.id ? 'עריכת רשומה' : 'רשומה חדשה'}</DialogTitle>
             <DialogDescription>
-              השירות המבוקש והזמנים שמתאימים לשיבוץ קבוע.
+              השירות המבוקש והזמנים שמתאימים.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit}>
@@ -2054,9 +2056,34 @@ export default function WaitingListPage() {
                 <p className="text-xs text-neutral-600">
                   {formValues.preferredDays.length === 0
                     ? 'לא נבחרו ימים.'
-                    : `נבחרו ${formValues.preferredDays.length} ימים: ${formatPreferredDays(formValues.preferredDays)}`}
+                    : `${formValues.preferredDays.length === 1 ? 'נבחר יום אחד' : `נבחרו ${formValues.preferredDays.length} ימים`}: ${formatPreferredDays(formValues.preferredDays)}`}
                 </p>
                 <p className="text-xs text-neutral-500">אפשר להוסיף כמה טווחים לכל יום (לדוגמה: 14:00-16:00, 17:00-18:00).</p>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="waiting-regular">מקום קבוע</Label>
+                  <Switch
+                    id="waiting-regular"
+                    checked={formValues.seeksRegularSlot}
+                    onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, seeksRegularSlot: checked }))}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="waiting-one-off" className="block">הצעות למפגש מזדמן</Label>
+                    <p className="text-xs text-neutral-500">כשמתפנה זמן ביומן בימים ובשעות שנבחרו. יום בלי שעות: כל שעה ביום הזה.</p>
+                  </div>
+                  <Switch
+                    id="waiting-one-off"
+                    checked={formValues.acceptsOneOff}
+                    onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, acceptsOneOff: checked }))}
+                  />
+                </div>
+                {formValues.acceptsOneOff && formValues.preferredDays.length === 0 ? (
+                  <p className="text-xs text-amber-700">לא נבחרו ימים, ולכן לא יוצגו הצעות.</p>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">

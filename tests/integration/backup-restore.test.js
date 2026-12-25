@@ -152,7 +152,8 @@ async function seedOrg(orgId, { staying, leaving }) {
     ...ofClient, form_id: form.id, student_id: student.id, answers: { q: 'תשובה' }, otp_metadata: {}, service_id: service.id,
     lesson_participant_id: participants[0].id, submitted_by_guardian_id: guardian.id, is_legacy: false,
   });
-  await put('waiting_list_entries', { ...ofStudent, desired_service_id: service.id, latest_submission_id: report.id });
+  const waiting = await put('waiting_list_entries', { ...ofStudent, desired_service_id: service.id, latest_submission_id: report.id, accepts_one_off: true });
+  await put('one_off_offer_contacts', { waiting_list_entry_id: waiting.id, instructor_employee_id: lessons[0].instructor_employee_id, offered_start: '2026-02-01T08:00:00Z', outcome: 'no_answer', created_by: leaving });
   await put('insurance_submissions', {
     lesson_participant_id: participants[0].id, hmo_authorization_id: authorization.id, created_by: leaving,
   });

@@ -306,10 +306,17 @@ function buildWaitingListSelect() {
     'status',
     'created_at',
     'metadata',
+    'seeks_regular_slot',
+    'accepts_one_off',
     'student:students(id, client_profile_id)',
     'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags)',
     'service:Services(id, name)',
   ].join(',');
+}
+
+/** An entry that asks for neither would wait in the list and never be offered anything. */
+function asksForNothing(entry) {
+  return !entry.seeks_regular_slot && !entry.accepts_one_off;
 }
 
 const REFERENCES = [
@@ -494,7 +501,10 @@ export default async function waitingList(context, req) {
       priority_flag: priorityFlag,
       notes,
       status,
+      seeks_regular_slot: normalizeBoolean(body?.seeks_regular_slot, true),
+      accepts_one_off: normalizeBoolean(body?.accepts_one_off, false),
     };
+    if (asksForNothing(payload)) return respond(context, 400, { message: 'waiting_list_request_missing' });
 
     try {
       const foreignReference = await findForeignReference(supabase, orgId, payload);
@@ -584,6 +594,10 @@ export default async function waitingList(context, req) {
     updates.priority_flag = normalizeBoolean(body?.priority_flag ?? body?.priorityFlag ?? body?.priority, false);
   }
 
+  for (const field of ['seeks_regular_slot', 'accepts_one_off']) {
+    if (field in body) updates[field] = normalizeBoolean(body[field], false);
+  }
+
   if ('notes' in body) {
     updates.notes = normalizeString(body?.notes) || null;
   }
@@ -621,6 +635,10 @@ export default async function waitingList(context, req) {
   const stale = staleFields(existingEntry, body?.expected);
   if (stale.length > 0) {
     return respond(context, 409, { message: 'record_changed', fields: stale, current: existingEntry });
+  }
+
+  if (('seeks_regular_slot' in updates || 'accepts_one_off' in updates) && asksForNothing({ ...existingEntry, ...updates })) {
+    return respond(context, 400, { message: 'waiting_list_request_missing' });
   }
 
   try {

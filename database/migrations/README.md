@@ -195,3 +195,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   Run it before `setup-sql.js`, whose `set_employee_active` fills it.
 - `0042_voided_session_reports.sql` - `form_submissions.voided_at` and `voided_by`; the index of one report per
   participant leaves voided reports out. Run it before `setup-sql.js`, whose report lists leave them out too.
+- `0043_one_off_offers.sql` - `waiting_list_entries.seeks_regular_slot` and `accepts_one_off`, and the table
+  `one_off_offer_contacts` (the calls made about a single free place).

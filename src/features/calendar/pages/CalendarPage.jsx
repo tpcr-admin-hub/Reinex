@@ -13,7 +13,10 @@ import { LessonInstanceDialog } from '../components/LessonInstanceDialog';
 import { AddLessonDialog } from '../components/AddLessonDialog';
 import { ManualGenerationDialog } from '../components/ManualGenerationDialog';
 import { useCalendarAutoRefresh } from '../hooks/useCalendarAutoRefresh.js';
-import { useCalendarInstances, useCalendarInstructors, useInstructorBreaks } from '../hooks/useCalendar';
+import { useCalendarInstances, useCalendarInstructors, useInstructorBreaks, useOneOffOffers } from '../hooks/useCalendar';
+import { authenticatedFetch } from '@/lib/api-client.js';
+import OneOffOffersDialog from '../components/OneOffOffersDialog.jsx';
+import { contactBody, groupOffers, offerBooking, offerKey } from '../utils/oneOffOffers.js';
 import AddBreakDialog from '../components/AddBreakDialog';
 import EditBreakDialog from '../components/EditBreakDialog';
 import ReinexFullCalendar from '../components/ReinexFullCalendar';
@@ -35,6 +38,7 @@ import {
 import { addLocalDays, getTodayLocalDateString, getWeekStartDate, parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import { clearGenerationReview, readGenerationReview } from '../utils/generationReviewStorage.js';
 import { toast } from '@/lib/toast.jsx';
+import { formatDateKey } from '@/lib/date-key-format.js';
 
 const CALENDAR_DATE_KEY = 'reinex_calendar_date';
 const CALENDAR_VIEW_KEY = 'reinex_calendar_view';
@@ -77,6 +81,10 @@ export default function CalendarPage() {
   const [savedGenerationReview, setSavedGenerationReview] = useState(null);
   const [pendingSlotSelection, setPendingSlotSelection] = useState(null);
   const [pendingServiceId, setPendingServiceId] = useState('');
+  const [pendingParticipant, setPendingParticipant] = useState(null);
+  // The instructor and day whose offers are open: { instructorId, date }.
+  const [openOffers, setOpenOffers] = useState(null);
+  const [busyOfferEntryId, setBusyOfferEntryId] = useState('');
   const [whatsAppCompose, setWhatsAppCompose] = useState(null);
   const [availabilityFixIssue, setAvailabilityFixIssue] = useState(null);
   const [showAddBreakDialog, setShowAddBreakDialog] = useState(false);
@@ -178,6 +186,8 @@ export default function CalendarPage() {
   } = useCalendarInstructors();
   const { instances, isLoading: instancesLoading, loadError: instancesError, refetch: refetchInstances } = useCalendarInstances(dateForQuery, viewMode);
   const { breaks, isLoading: breaksLoading, loadError: breaksError, refetch: refetchBreaks } = useInstructorBreaks(dateForQuery, viewMode);
+  const { offers, loadError: offersError, refetch: refetchOffers } = useOneOffOffers(dateForQuery, viewMode, canManageSchedule);
+  const offerGroups = useMemo(() => groupOffers(offers), [offers]);
   const isCalendarLoading = instructorsLoading || instancesLoading;
   const calendarError = instancesError || instructorsError;
 
@@ -185,7 +195,8 @@ export default function CalendarPage() {
     void refetchInstructors(options);
     void refetchInstances(options);
     void refetchBreaks(options);
-  }, [refetchBreaks, refetchInstances, refetchInstructors]);
+    void refetchOffers(options);
+  }, [refetchBreaks, refetchInstances, refetchInstructors, refetchOffers]);
 
   useCalendarAutoRefresh({
     isLoading: isCalendarLoading || breaksLoading,
@@ -216,6 +227,8 @@ export default function CalendarPage() {
   useEffect(() => {
     setPendingSlotSelection(null);
     setPendingServiceId('');
+    setPendingParticipant(null);
+    setOpenOffers(null);
     setSelectedInstance(null);
     setShowInstanceDialog(false);
   }, [currentDate, viewMode]);
@@ -255,20 +268,68 @@ export default function CalendarPage() {
 
   const handleAddSuccess = () => {
     refetchInstances();
+    void refetchOffers({ silent: true });
     setPendingSlotSelection(null);
     setPendingServiceId('');
+    setPendingParticipant(null);
+  };
+
+  const recordOfferAnswer = async (offer) => {
+    setBusyOfferEntryId(offer.candidate.entry_id);
+    try {
+      await authenticatedFetch('one-off-offers', { method: 'POST', body: { org_id: activeOrgId, ...contactBody(offer) } });
+      await refetchOffers({ silent: true });
+      return true;
+    } catch (error) {
+      toast.apiError(error, { fallback: 'שמירת התשובה נכשלה.' });
+      return false;
+    } finally {
+      setBusyOfferEntryId('');
+    }
+  };
+
+  // The answer is saved first, so a colleague sees that this person is being booked.
+  const handleOfferBook = async ({ slot, candidate, person, time }) => {
+    if (!(await recordOfferAnswer({ slot, candidate, time, outcome: 'accepted' }))) return;
+    if (slot.kind === 'free') {
+      const booking = offerBooking({ slot, person, time });
+      setOpenOffers(null);
+      setPendingSlotSelection(booking.selection);
+      setPendingServiceId(booking.serviceId);
+      setPendingParticipant(booking.participant);
+      setShowAddDialog(true);
+      return;
+    }
+    setBusyOfferEntryId(candidate.entry_id);
+    try {
+      await authenticatedFetch('lesson-instances', {
+        method: 'PATCH',
+        body: { action: 'add-participant', org_id: activeOrgId, instance_id: slot.lesson_instance_id, client_profile_id: person.client_profile_id },
+      });
+      toast.success(`${person.name} נוסף/ה לשיעור.`);
+      setOpenOffers(null);
+      refetchInstances();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'ההוספה לשיעור נכשלה.' });
+    } finally {
+      setBusyOfferEntryId('');
+      void refetchOffers({ silent: true });
+    }
   };
 
   const handleBreakAdded = () => {
     refetchBreaks();
+    void refetchOffers({ silent: true });
   };
 
   const handleUpdateSuccess = () => {
     refetchInstances();
+    void refetchOffers({ silent: true });
   };
 
   const handleRescheduleSuccess = () => {
     refetchInstances();
+    void refetchOffers({ silent: true });
   };
 
   const handleGenerationApplied = (payload = null) => {
@@ -525,6 +586,15 @@ export default function CalendarPage() {
         />
       ) : null}
 
+      {offersError && !calendarError ? (
+        <LoadFailedNotice
+          className="mx-4 mt-3 flex-shrink-0 flex-row flex-wrap justify-center rounded-lg border border-amber-200 bg-amber-50 py-2"
+          message="טעינת ההצעות למפגש מזדמן נכשלה, ולכן הן לא מוצגות ביומן."
+          error={offersError}
+          onRetry={() => refetchOffers()}
+        />
+      ) : null}
+
       {canManageSchedule && savedGenerationReview?.issues?.length > 0 ? (
         <div className="mx-4 mt-3 flex-shrink-0">
           <Alert className="border-amber-300 bg-amber-50 text-amber-950">
@@ -577,6 +647,8 @@ export default function CalendarPage() {
                   onEventRescheduled={handleRescheduleSuccess}
                   onExternalServiceDrop={handleExternalServiceDrop}
                   onOpenInstructorWhatsApp={openInstructorWhatsApp}
+                  offerGroups={offerGroups}
+                  onOpenOffers={setOpenOffers}
                   emptyState={workspaceSummary.emptyState}
                   onEmptyStateAction={handleCalendarEmptyStateAction}
                   onBreakUpdated={refetchBreaks}
@@ -602,11 +674,25 @@ export default function CalendarPage() {
         onClose={() => {
           setShowAddDialog(false);
           setPendingServiceId('');
+          setPendingParticipant(null);
         }}
         onSuccess={handleAddSuccess}
         defaultDate={currentDate}
         defaultSelection={pendingSlotSelection}
         defaultServiceId={pendingServiceId}
+        defaultParticipant={pendingParticipant}
+      />
+
+      <OneOffOffersDialog
+        open={Boolean(openOffers)}
+        onClose={() => setOpenOffers(null)}
+        instructorName={instructors.find((instructor) => instructor.id === openOffers?.instructorId)?.full_name || ''}
+        dateLabel={openOffers ? formatDateKey(openOffers.date) : ''}
+        slots={(openOffers && offerGroups.get(offerKey(openOffers.instructorId, openOffers.date))?.slots) || []}
+        people={offers?.people || {}}
+        busyEntryId={busyOfferEntryId}
+        onContact={recordOfferAnswer}
+        onBook={handleOfferBook}
       />
 
       <ManualGenerationDialog

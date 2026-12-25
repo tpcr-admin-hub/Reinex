@@ -102,12 +102,13 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 
 | # | Table | FK dependencies | Notes |
 |---|-------|-----------------|-------|
-| 4.1 | `public.waiting_list_entries` | `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `desired_service_id → "Services"(id)`; `latest_submission_id → form_submissions(id)` | First: `latest_submission_id` points to a submission. |
-| 4.2 | `public.form_submissions` | `form_id → forms(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `submitted_by_guardian_id → guardians(id)`; `service_id → "Services"(id)`; `lesson_participant_id → lesson_participants(id)` | Before the lesson participants it documents, the forms, clients, students and guardians. |
-| 4.3 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before instances. |
-| 4.4 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Participant rows already removed. |
-| 4.5 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
-| 4.6 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
+| 4.1 | `public.one_off_offer_contacts` | `waiting_list_entry_id → waiting_list_entries(id) ON DELETE CASCADE`; `instructor_employee_id → "Employees"(id)` | Before its entry and before the employees (phase 13). |
+| 4.2 | `public.waiting_list_entries` | `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `desired_service_id → "Services"(id)`; `latest_submission_id → form_submissions(id)` | First: `latest_submission_id` points to a submission. |
+| 4.3 | `public.form_submissions` | `form_id → forms(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)`; `submitted_by_guardian_id → guardians(id)`; `service_id → "Services"(id)`; `lesson_participant_id → lesson_participants(id)` | Before the lesson participants it documents, the forms, clients, students and guardians. |
+| 4.4 | `public.lesson_participants` | `lesson_instance_id → lesson_instances(id)`; `client_profile_id → client_profiles(id)`; `student_id → students(id)` | Delete before instances. |
+| 4.5 | `public.lesson_instances` | `template_id → lesson_templates(id)` (nullable); `instructor_employee_id → "Employees"(id)`; `service_id → "Services"(id)`; `applied_override_id → lesson_template_overrides(id)` | Participant rows already removed. |
+| 4.6 | `public.instructor_breaks` | `instructor_employee_id → "Employees"(id)` (no cascade); `break_template_id → instructor_break_templates(id) ON DELETE SET NULL` | Before the employees (phase 13) and before its template. |
+| 4.7 | `public.instructor_break_templates` | `instructor_employee_id → "Employees"(id)` (no cascade) | Before the employees (phase 13). |
 
 #### Phase 5 — Lesson templates and overrides
 
@@ -310,7 +311,7 @@ WHERE kcu.table_schema = 'public'
     'employee_attendance_records','lesson_participants',
     'lesson_instances','instructor_breaks','instructor_break_templates','lesson_template_overrides','lesson_templates',
     'hmo_authorizations','form_shared_block_links','form_submissions',
-    'otp_challenges','waiting_list_entries','forms','shared_form_blocks',
+    'otp_challenges','one_off_offer_contacts','waiting_list_entries','forms','shared_form_blocks',
     'Documents','Settings','ledger_accounts',
     'import_commit_ledger','import_candidates','import_rows','import_workspaces','instructor_service_capabilities',
     'instructor_profiles','RateHistory','hmo_provider_tracks','hmo_providers',
@@ -777,6 +778,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 | v1 | Initial | Full 52-table manifest. 46 tenant tables, 6 platform tables. 14 deletion phases. Hard-delete on organizations root. |
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
+| v1.11 | 2026-12-26 | Added `one_off_offer_contacts` (migration 0043) to Phase 4 as step 4.1; the steps after it moved by one. Coverage is now 58 tables: 50 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.10 | 2026-12-25 | Added `sealed_client_records` (migration 0038) to Phase 12 as step 12.5; `history_log` is 12.6 and `client_profiles` 12.7. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.9 | 2026-12-23 | Order fixed by the foreign keys: `waiting_list_entries` (4.1) and `form_submissions` (4.2) now run before `lesson_participants` (4.3), and `forms` moved to 13.3, after `Services`. Before, a purge failed for an org with a documented lesson, a waiting list entry with a submission, or a service with a report form. `api/org-purge/purge-manifest.test.js` now reads every foreign key in the snapshot and fails on an order that deletes a referenced row first. Stage 7 S8 (migration 0020) removed 5 tables and phase 1. Coverage is now 56 tables: 48 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.8 | 2026-12-22 | `money_change_history` is now `history_log` (migration 0017), still step 12.5; its only foreign key is `org_id`. The phases run through a client that carries the system admin as the actor. |

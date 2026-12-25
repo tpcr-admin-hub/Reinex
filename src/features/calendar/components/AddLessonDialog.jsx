@@ -119,7 +119,7 @@ function extractCreatedClientProfile(payload) {
   return null;
 }
 
-function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '') {
+function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '', defaultParticipant = null) {
   const baseDate = defaultSelection?.start instanceof Date
     ? toLocalDateString(defaultSelection.start)
     : (defaultDate || toLocalDateString(new Date()));
@@ -131,8 +131,8 @@ function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = 
     : 60;
 
   return {
-    student_ids: [],
-    client_profile_ids: [],
+    student_ids: defaultParticipant?.student_id ? [defaultParticipant.student_id] : [],
+    client_profile_ids: defaultParticipant?.client_profile_id ? [defaultParticipant.client_profile_id] : [],
     instructor_employee_id: defaultSelection?.resourceId ? String(defaultSelection.resourceId) : '',
     service_id: defaultServiceId ? String(defaultServiceId) : '',
     date: baseDate,
@@ -145,7 +145,7 @@ function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = 
  * AddLessonDialog - Create new lesson instance
  * Flow: Select student → Auto-fetch their service/instructor → Add more students if group session → Set date/time
  */
-export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, defaultSelection = null, defaultServiceId = '' }) {
+export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, defaultSelection = null, defaultServiceId = '', defaultParticipant = null }) {
   const { activeOrgId } = useOrg();
   const { session } = useAuth();
   const { instructors, isLoading: instructorsLoading, error: instructorsError } = useCalendarInstructors();
@@ -166,7 +166,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   });
   const [isGroupSession, setIsGroupSession] = useState(false);
   
-  const [formData, setFormData] = useState(() => buildInitialFormData(defaultDate, defaultSelection, defaultServiceId));
+  const [formData, setFormData] = useState(() => buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant));
 
   const [conflicts, setConflicts] = useState([]);
   const [isCheckingConflicts, setIsCheckingConflicts] = useState(false);
@@ -203,7 +203,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
       return;
     }
 
-    setFormData(buildInitialFormData(defaultDate, defaultSelection, defaultServiceId));
+    setFormData(buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant));
     setConflicts([]);
     setConflictCheckFailed(false);
     setError(null);
@@ -216,7 +216,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     setCustomOverrideReason('');
     setCreatedClientProfiles([]);
     setDirectClientChargeAmount('');
-  }, [open, defaultDate, defaultSelection, defaultServiceId, clearMissingRate]);
+  }, [open, defaultDate, defaultSelection, defaultServiceId, defaultParticipant, clearMissingRate]);
 
   useEffect(() => {
     if (!open || !activeOrgId || !session) return;
@@ -621,7 +621,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   const { requestClose, discardDialog } = useDiscardGuard({
     isDirty: open && hasLessonDraft({
       form: formData,
-      initial: buildInitialFormData(defaultDate, defaultSelection, defaultServiceId),
+      initial: buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant),
       price: directClientChargeAmount,
       override: useSchedulingOverride,
     }),

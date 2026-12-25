@@ -4,7 +4,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import resourceTimeGridPlugin from '@fullcalendar/resource-timegrid';
 import heLocale from '@fullcalendar/core/locales/he';
-import { Loader2 } from 'lucide-react';
+import { Loader2, UserPlus } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { cn } from '@/lib/utils.js';
@@ -46,6 +46,7 @@ import {
 import { getParticipantDisplayName, participantsStillIn } from '../utils/participantDisplay.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
+import { offerCountLabel, offerKey } from '../utils/oneOffOffers.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
 import { ClockChangeNotice } from './ClockChangeNotice.jsx';
 import {
@@ -676,6 +677,8 @@ export default function ReinexFullCalendar({
   onEventRescheduled,
   onExternalServiceDrop,
   onOpenInstructorWhatsApp,
+  offerGroups = null,
+  onOpenOffers,
   onBreakUpdated,
   emptyState = null,
   onEmptyStateAction,
@@ -1294,30 +1297,53 @@ export default function ReinexFullCalendar({
 
     // A week on a wide screen gives each instructor a very narrow column: first name and an icon.
     const isCompact = viewMode === 'week' && !isNarrow;
+    const date = viewMode === 'week' && arg.date ? toLocalDateString(arg.date) : currentDate;
+    const offerCount = offerGroups?.get(offerKey(instructor.id, date))?.count || 0;
 
     return (
       <div className={cn('reinex-resource-label', isCompact && 'reinex-resource-label--compact')} title={isCompact ? instructor.full_name : undefined}>
         <span className="reinex-resource-label__name">
           {isCompact ? (instructor.first_name || String(instructor.full_name || '').split(' ')[0]) : instructor.full_name}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="reinex-resource-label__button"
-          aria-label={`סיכום בוואטסאפ ל${instructor.full_name || 'מדריך/ה'}`}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onOpenInstructorWhatsApp?.(instructor);
-          }}
-        >
-          <WhatsAppIcon className="h-3.5 w-3.5" />
-          {isCompact || isNarrow ? null : 'וואטסאפ'}
-        </Button>
+        <div className="reinex-resource-label__actions">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="reinex-resource-label__button"
+            aria-label={`סיכום בוואטסאפ ל${instructor.full_name || 'מדריך/ה'}`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenInstructorWhatsApp?.(instructor);
+            }}
+          >
+            <WhatsAppIcon className="h-3.5 w-3.5" />
+            {isCompact || isNarrow ? null : 'וואטסאפ'}
+          </Button>
+          {offerCount > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="reinex-resource-label__button reinex-resource-label__button--offers"
+              title={offerCountLabel(offerCount)}
+              aria-label={`${offerCountLabel(offerCount)}, ${instructor.full_name || 'מדריך/ה'}`}
+              data-one-off-offers={offerKey(instructor.id, date)}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenOffers?.({ instructorId: instructor.id, date });
+              }}
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              {offerCount}
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
-  }, [isNarrow, onOpenInstructorWhatsApp, viewMode]);
+  }, [currentDate, isNarrow, offerGroups, onOpenInstructorWhatsApp, onOpenOffers, viewMode]);
 
   const formatPendingDropPreviewValue = useCallback((field, value) => {
     if (field === 'instructor_employee_id') {

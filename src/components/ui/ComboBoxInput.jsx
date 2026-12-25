@@ -40,7 +40,8 @@ export default function ComboBoxInput({
 }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState(value);
-  const lastCommittedRef = React.useRef(value);
+  const [lastCommitted, setLastCommitted] = React.useState(value);
+  const [syncedValue, setSyncedValue] = React.useState(value);
 
   const normalizedOptions = React.useMemo(() => {
     const normalize = (opt) => {
@@ -100,11 +101,14 @@ export default function ComboBoxInput({
     });
   }, [options]);
 
-  // Sync displayed text when value changes from outside
-  React.useEffect(() => {
+  // A value from outside is taken during the render, text and committed value together. In an effect,
+  // the check below would compare the old text with the new value and clear the selection when the
+  // value and the options arrive at once.
+  if (value !== syncedValue) {
+    setSyncedValue(value);
     setQuery(value);
-    lastCommittedRef.current = value;
-  }, [value]);
+    setLastCommitted(value);
+  }
 
   const filtered = React.useMemo(() => {
     const q = String(query || '').toLowerCase().trim();
@@ -120,7 +124,7 @@ export default function ComboBoxInput({
     if (!optionLabel) {
       onChange?.('');
       onOptionSelect?.(null);
-      lastCommittedRef.current = '';
+      setLastCommitted('');
       setQuery('');
       setOpen(false);
       return;
@@ -128,7 +132,7 @@ export default function ComboBoxInput({
 
     onChange?.(optionLabel);
     onOptionSelect?.(option);
-    lastCommittedRef.current = optionLabel;
+    setLastCommitted(optionLabel);
     setQuery(optionLabel);
     setOpen(false);
   }, [onChange, onOptionSelect]);
@@ -149,7 +153,7 @@ export default function ComboBoxInput({
     if (!allowCustomValue) {
       onChange?.('');
       onOptionSelect?.(null);
-      lastCommittedRef.current = '';
+      setLastCommitted('');
       setQuery('');
       setOpen(false);
       return;
@@ -157,17 +161,17 @@ export default function ComboBoxInput({
 
     onChange?.(trimmed);
     onOptionSelect?.(null);
-    lastCommittedRef.current = trimmed;
+    setLastCommitted(trimmed);
     setQuery(trimmed);
     setOpen(false);
   }, [allowCustomValue, commitOption, normalizedOptions, onChange, onOptionSelect]);
 
   // Commit when popover closes and query differs from last committed value
   React.useEffect(() => {
-    if (!open && query !== lastCommittedRef.current) {
+    if (!open && query !== lastCommitted) {
       commit(query);
     }
-  }, [open, query, commit]);
+  }, [open, query, lastCommitted, commit]);
 
   const { activeIndex, clearActive, inputProps, listId, optionId } = useListKeyboard({
     id: id || name,

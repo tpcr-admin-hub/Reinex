@@ -97,6 +97,26 @@ export function useCalendarInstructors(includeInactive = false) {
 }
 
 /**
+ * Who from the waiting list can take a free place in the visible days: `{ slots, people }`, or null.
+ * Only the office may read it (`enabled`).
+ */
+export function useOneOffOffers(date, viewMode, enabled) {
+  const { activeOrgId } = useOrg();
+
+  const load = useCallback(async () => {
+    const { start, end } = visibleRange(date, viewMode);
+    return [await authenticatedFetch('one-off-offers', { params: { org_id: activeOrgId, start_date: start, end_date: end } })];
+  }, [activeOrgId, date, viewMode]);
+
+  const { rows, ...status } = useCalendarRows({
+    loadKey: enabled && activeOrgId && date ? `${activeOrgId}:${viewMode}:${date}` : null,
+    load,
+    fallback: 'טעינת ההצעות למפגש מזדמן נכשלה.',
+  });
+  return { offers: rows[0] || null, ...status };
+}
+
+/**
  * Hook for fetching instructor breaks for the visible date range
  */
 export function useInstructorBreaks(date, viewMode = 'day') {

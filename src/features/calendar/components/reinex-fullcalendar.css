@@ -196,6 +196,24 @@
   background: rgb(240 253 244);
 }
 
+.reinex-resource-label__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.reinex-resource-label--compact .reinex-resource-label__actions {
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.reinex-resource-label__button--offers {
+  border-color: rgb(191 219 254);
+  color: rgb(30 64 175);
+  background: rgb(239 246 255);
+}
+
 /* The week on a wide screen: the column can be narrower than a name. */
 .reinex-fullcalendar .fc .fc-col-header-cell-cushion:has(.reinex-resource-label--compact) {
   display: block;

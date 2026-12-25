@@ -150,6 +150,8 @@ export const EXPORT_TABLES = [
   'form_submissions',
   // After form_submissions: an entry references its latest submission.
   'waiting_list_entries',
+  // After waiting_list_entries: the calls made about a free place.
+  'one_off_offer_contacts',
   'ledger_accounts',
   // After lesson_participants and hmo_authorizations, which it references.
   'insurance_submissions',

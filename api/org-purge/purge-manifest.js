@@ -122,38 +122,45 @@ export const PURGE_MANIFEST = [
   // submission, so both go first: waiting_list_entries → form_submissions → lesson_participants
   // → lesson_instances.
   {
+    // The calls about a free place reference their entry and Employees.
     phase: 4, step: '4.1',
+    table: 'one_off_offer_contacts', pgName: 'one_off_offer_contacts',
+    schemaQuoted: 'public.one_off_offer_contacts',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
+    phase: 4, step: '4.2',
     table: 'waiting_list_entries',   pgName: 'waiting_list_entries',
     schemaQuoted: 'public.waiting_list_entries',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    phase: 4, step: '4.2',
+    phase: 4, step: '4.3',
     table: 'form_submissions',       pgName: 'form_submissions',
     schemaQuoted: 'public.form_submissions',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    phase: 4, step: '4.3',
+    phase: 4, step: '4.4',
     table: 'lesson_participants',    pgName: 'lesson_participants',
     schemaQuoted: 'public.lesson_participants',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    phase: 4, step: '4.4',
+    phase: 4, step: '4.5',
     table: 'lesson_instances',       pgName: 'lesson_instances',
     schemaQuoted: 'public.lesson_instances',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
     // An instructor's breaks reference Employees (no cascade): before phase 13; a break before its template.
-    phase: 4, step: '4.5',
+    phase: 4, step: '4.6',
     table: 'instructor_breaks',    pgName: 'instructor_breaks',
     schemaQuoted: 'public.instructor_breaks',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    phase: 4, step: '4.6',
+    phase: 4, step: '4.7',
     table: 'instructor_break_templates', pgName: 'instructor_break_templates',
     schemaQuoted: 'public.instructor_break_templates',
     strategy: 'hard_delete', orgIdColumn: 'org_id',

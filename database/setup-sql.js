@@ -2740,6 +2740,9 @@ CREATE TABLE IF NOT EXISTS public.waiting_list_entries (
   created_at timestamptz NOT NULL DEFAULT now(),
   latest_submission_id uuid NULL,
   metadata jsonb NULL,
+  -- What the person asks for: a regular place, offers of single lessons when a place opens, or both.
+  seeks_regular_slot boolean NOT NULL DEFAULT true,
+  accepts_one_off boolean NOT NULL DEFAULT false,
   CONSTRAINT waiting_list_entries_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id),
   CONSTRAINT waiting_list_entries_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
   CONSTRAINT waiting_list_entries_latest_submission_id_fkey FOREIGN KEY (latest_submission_id) REFERENCES public.form_submissions(id),
@@ -2756,6 +2759,27 @@ CREATE INDEX IF NOT EXISTS waiting_list_entries_student_id_idx
 
 CREATE INDEX IF NOT EXISTS waiting_list_entries_status_idx
   ON public.waiting_list_entries (org_id, status);
+
+CREATE INDEX IF NOT EXISTS waiting_list_entries_one_off_idx
+  ON public.waiting_list_entries (org_id) WHERE accepts_one_off;
+
+-- one_off_offer_contacts: who was called about a single free place, by whom, and what they answered.
+CREATE TABLE IF NOT EXISTS public.one_off_offer_contacts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  waiting_list_entry_id uuid NOT NULL REFERENCES public.waiting_list_entries(id) ON DELETE CASCADE,
+  instructor_employee_id uuid NOT NULL REFERENCES public."Employees"(id),
+  offered_start timestamptz NOT NULL,
+  outcome text NOT NULL,
+  created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT one_off_offer_contacts_outcome_check CHECK (outcome IN ('no_answer', 'not_now', 'accepted'))
+);
+
+CREATE INDEX IF NOT EXISTS one_off_offer_contacts_start_idx
+  ON public.one_off_offer_contacts (org_id, offered_start);
+CREATE INDEX IF NOT EXISTS one_off_offer_contacts_entry_idx
+  ON public.one_off_offer_contacts (waiting_list_entry_id);
 
 DO $$
 BEGIN
@@ -4012,6 +4036,7 @@ ALTER TABLE public.form_shared_block_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.form_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.otp_challenges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.waiting_list_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.one_off_offer_contacts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Settings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."SettingsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_settings_history ENABLE ROW LEVEL SECURITY;

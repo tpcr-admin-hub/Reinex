@@ -43,3 +43,14 @@ export async function selectInChunks(buildQuery, column, ids, { size = DEFAULT_I
   }
   return { data: rows, error: null };
 }
+
+/** Every row of a query, a page at a time. The query needs an order that ends in a unique column. */
+export async function readAllPages(buildQuery) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await buildQuery().range(rows.length, rows.length + DEFAULT_PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...data);
+    if (data.length < DEFAULT_PAGE_SIZE) return { data: rows, error: null };
+  }
+}

@@ -17,7 +17,7 @@ import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { dayTokenForDate, normalizeDayToken } from '../_shared/day-of-week.js';
 import { breakTemplateMatchesDate, normalizeBreakTemplateTime } from '../_shared/break-template-schedule.js';
 import { addDays, enumerateDateKeys, localDateKey, localDateRangeUtc, localDateTimeToUtc, localTime, weekdayOfDateKey } from '../_shared/local-time.js';
-import { chunkArray, selectInChunks } from '../_shared/query-chunks.js';
+import { chunkArray, readAllPages, selectInChunks } from '../_shared/query-chunks.js';
 import {
   describeLessonStartClockChange,
   GENERATION_SKIPPED_BY_CLOCK_CHANGE_TYPE,
@@ -84,17 +84,6 @@ function normalizeTimeHms(timeValue) {
 function extractTimePart(dateTimeValue) {
   const time = localTime(dateTimeValue);
   return time ? `${time}:00` : '';
-}
-
-/** Every row of a query, a page at a time. The query needs an order that ends in a unique column. */
-async function readAllPages(buildQuery) {
-  const rows = [];
-  for (;;) {
-    const { data, error } = await buildQuery().range(rows.length, rows.length + PAGE_SIZE - 1);
-    if (error) return { data: null, error };
-    rows.push(...data);
-    if (data.length < PAGE_SIZE) return { data: rows, error: null };
-  }
 }
 
 /** The Sunday that starts the week of a date. */

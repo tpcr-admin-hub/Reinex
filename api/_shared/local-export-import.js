@@ -46,6 +46,7 @@ const EXPORTABLE_TABLES = [
   { name: 'finance_corrections', references: { employee_id: 'Employees', lesson_instance_id: 'lesson_instances' } },
   { name: 'form_submissions', references: { form_id: 'forms', client_profile_id: 'client_profiles', student_id: 'students', service_id: 'Services', lesson_participant_id: 'lesson_participants', submitted_by_guardian_id: 'guardians' } },
   { name: 'waiting_list_entries', references: { client_profile_id: 'client_profiles', student_id: 'students', desired_service_id: 'Services', assigned_instructor_id: 'Employees', latest_submission_id: 'form_submissions' }, arrayReferences: { instructor_preferences: 'Employees' } },
+  { name: 'one_off_offer_contacts', references: { waiting_list_entry_id: 'waiting_list_entries', instructor_employee_id: 'Employees' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Documents', transform: 'documentMetadataOnly' },
 ];
 

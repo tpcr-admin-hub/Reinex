@@ -103,7 +103,10 @@ There is no dashboard (owner decision 2026-12-20): after login, and after choosi
 Calendar
 ├── View switcher: Day | Week
 ├── Instructor column headers
-│   └── [WhatsApp icon] → open WhatsApp conversation with instructor
+│   ├── [WhatsApp icon] → open WhatsApp conversation with instructor
+│   └── [office] [person + number] → "הצעות למפגש מזדמן": who from the waiting list fits a free time or an open seat that day
+│       ├── phone link, "לא ענה", "לא מתאים הפעם" (the last answer shows with who and when)
+│       └── "קביעת שיעור" → the new-lesson dialog, filled in; "הוספה לשיעור" → joins the existing lesson
 ├── Lesson slot (click) → Lesson Instance Dialog
 │   ├── Tab: סקירה (Overview)
 │   │   ├── Mark lesson as complete
@@ -196,7 +199,7 @@ Waiting List  (3-column workspace)
 ├── Right column — Queue
 │   └── All open waiting-list entries (sorted by wait time)
 ├── [+ רשומה חדשה] → New Entry Dialog
-│   └── Select student, service, preferences
+│   └── Select student, service, preferences, and what is asked for: "מקום קבוע", "הצעות למפגש מזדמן", or both
 └── [שליחת טופס] → Send intake form to prospective student
 ```
 

@@ -119,6 +119,7 @@ export default async function waitingListMatches(context, req) {
 
   const { data: entries, error: entriesError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
     .select(buildWaitingListEntrySelect())
+    .eq('seeks_regular_slot', true)
     .in('status', ['new', 'open']);
 
   if (entriesError) {
