@@ -93,6 +93,7 @@ test('the badge shows the authorization and what remains of it by the live engin
   assert.equal(coverage.authorized_lessons, 12);
   assert.equal(coverage.expires_at, '2026-12-31');
   assert.equal(coverage.remaining_authorized_lessons, 9);
+  assert.equal(coverage.available_lessons_to_book, 8, 'the scheduled lesson itself is already booked');
   assert.equal(coverage.hmo_provider_name, 'כללית');
   assert.equal(coverage.hmo_provider_track_name, 'מסלול טיפולי');
 });

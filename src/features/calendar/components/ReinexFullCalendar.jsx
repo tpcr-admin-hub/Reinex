@@ -43,7 +43,7 @@ import {
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn } from '../utils/participantDisplay.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
@@ -512,8 +512,9 @@ function EventContent({ arg }) {
     return <div className="reinex-calendar-event">פריט חסר</div>;
   }
 
-  const firstStudentName = getParticipantDisplayName(instance.participants?.[0], 'ללא לקוח/ה');
-  const additionalCount = Math.max(0, (instance.participants?.length || 1) - 1);
+  const participants = participantsStillIn(instance.participants);
+  const firstStudentName = getParticipantDisplayName(participants[0], 'ללא לקוח/ה');
+  const additionalCount = Math.max(0, participants.length - 1);
   const statusInfo = getInstanceStatusIcon(instance.status, instance.documentation_status);
   const workflowStyles = getEventWorkflowStyles(instance);
   const durationMinutes = Number(instance.duration_minutes) || 0;
@@ -525,13 +526,12 @@ function EventContent({ arg }) {
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
   const serviceLabel = instance.service?.service_name || 'שיעור';
-  const participants = Array.isArray(instance.participants) ? instance.participants : [];
   const remindersTotal = participants.length;
   const remindersSent = participants.filter((participant) => participant?.reminder_sent).length;
   const remindersAccepted = participants.filter((participant) => participant?.reminder_seen).length;
-  const remindersDeclined = participants.filter((participant) => participant?.participant_status === 'cancelled_student').length;
+  const remindersDeclined = (instance.participants || []).filter((participant) => participant?.participant_status === 'cancelled_student').length;
   const remindersUnsent = Math.max(0, remindersTotal - remindersSent);
-  const remindersPendingApproval = Math.max(0, remindersSent - remindersAccepted - remindersDeclined);
+  const remindersPendingApproval = Math.max(0, remindersSent - remindersAccepted);
   const showApprovalPhase = remindersTotal > 0 && remindersSent >= remindersTotal;
   const reminderBadgeLabel = showApprovalPhase
     ? `✅ ${remindersAccepted}/${remindersTotal}`

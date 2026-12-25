@@ -472,7 +472,7 @@ describe('lessonDialogModel: resolveMutationError', () => {
   });
 
   it('a translated 409 (documented session report) shows its own message, not the version-conflict text', () => {
-    const translated = 'קיים דיווח מתועד לשיעור הזה. יש למחוק או לבטל את הדיווח לפני ביצוע הפעולה.';
+    const translated = 'הודעה בעברית על הדיווח שנשמר.';
     const error = apiError(
       { message: 'report_has_documentation', documented_participant_ids: ['p1'] },
       409,

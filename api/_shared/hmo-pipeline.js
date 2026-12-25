@@ -446,9 +446,9 @@ async function loadProvider(client, orgId, providerId) {
  * The funds' payments for a service month ('YYYY-MM-01'), without those cancelled by a reversal: one
  * fund's when providerId is given, else every fund's (each row has hmo_provider_id).
  */
-async function loadMonthPayments(client, orgId, providerId, serviceMonth) {
+export async function loadMonthPayments(client, orgId, providerId, serviceMonth) {
   let query = withOrgScope(client, 'ledger_transactions', orgId)
-    .select('id, hmo_provider_id, amount, effective_at, external_reference, notes, created_at')
+    .select('id, hmo_provider_id, amount, effective_at, external_reference, notes, created_at, metadata')
     .eq('source_type', 'hmo_invoice_payment')
     .eq('direction', 'CREDIT')
     .eq('service_month', serviceMonth);
@@ -581,7 +581,9 @@ export async function fetchHmoMonth(client, { orgId, providerId, month, now = ne
   });
   const { charges } = computeLiveCharges(facts, { now });
   const view = buildHmoMonth({ facts, charges, provider, month, payments, closure: closures[0] || null, history, moved });
-  return { ...view, lines: await withActorNames(client, view.lines), payments };
+  return { ...view, lines: await withActorNames(client, view.lines), payments: payments.map((row) => ({
+    id: row.id, amount: row.amount, effective_at: row.effective_at, external_reference: row.external_reference, notes: row.notes, created_at: row.created_at,
+  })) };
 }
 
 /**

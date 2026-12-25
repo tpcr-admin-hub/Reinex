@@ -93,10 +93,10 @@ function HmoBadge({ coverage }) {
   const lines = [
     [coverage.hmo_provider_name, coverage.hmo_provider_track_name].filter(Boolean).join(' · '),
     coverage.authorization_reference ? `מספר אישור: ${coverage.authorization_reference}` : null,
-    coverage.remaining_authorized_lessons != null
+    coverage.available_lessons_to_book != null
       ? (coverage.authorized_lessons
-        ? `פנויים לקביעה: ${coverage.remaining_authorized_lessons} מתוך ${coverage.authorized_lessons} מפגשים`
-        : `פנויים לקביעה: ${coverage.remaining_authorized_lessons} מפגשים`)
+        ? `פנויים לקביעה: ${coverage.available_lessons_to_book} מתוך ${coverage.authorized_lessons} מפגשים`
+        : `פנויים לקביעה: ${coverage.available_lessons_to_book} מפגשים`)
       : null,
     coverage.expires_at ? `בתוקף עד ${formatShortDate(coverage.expires_at)}` : null,
     coverage.status === 'blocked' ? 'הכיסוי חסום, נדרשת בדיקה' : null,

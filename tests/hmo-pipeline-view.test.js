@@ -121,6 +121,8 @@ test('the payment: before any submission nothing, then not paid, partly paid wit
   assert.ok(partly.label.startsWith('שולם חלקית · חסרים '));
   assert.equal(paymentAfter({ expected: 56000, received: 28000 }, 28000).status, 'paid');
   assert.equal(paymentAfter({ expected: 0, received: 0 }).status, 'nothing_submitted');
+  const twice = describePayment(paymentAfter({ expected: 45000, received: 45000 }, 45000));
+  assert.deepEqual([twice.tone, twice.label], ['warning', `התקבלו ${formatCurrency(45000)} יותר ממה שהוגש`]);
 });
 
 const ils = (agorot) => formatCurrency(agorot);

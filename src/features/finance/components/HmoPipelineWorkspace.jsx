@@ -763,6 +763,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
           providerName={providerName}
           monthKey={monthKey}
           payment={month.payment}
+          payments={month.payments || []}
           submittedCount={month?.totals?.submitted?.count || 0}
           onSaved={reload}
         />

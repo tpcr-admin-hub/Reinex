@@ -6,6 +6,7 @@ import {
   fetchHmoMonthBalances,
   fetchHmoOpenMonthCandidates,
   fetchHmoMonth,
+  loadMonthPayments,
   markHmoLinesSubmitted,
   rejectHmoSubmission,
   reopenHmoMonth,
@@ -354,6 +355,16 @@ export default async function (context, req) {
       const serviceMonth = normalizeString(body?.service_month);
       if (!providerId) return respond(context, 400, { message: 'missing_hmo_provider_id' });
       if (!isMonthKey(serviceMonth)) return respond(context, 400, { message: 'invalid_service_month' });
+      // The same bank reference twice in a fund's month is the same money. A repeat of this very
+      // request (its idempotency key) is not a second payment, and answers with the row already saved.
+      const reference = normalizeString(body?.external_reference);
+      if (reference) {
+        const saved = (await loadMonthPayments(supabase, orgId, providerId, `${serviceMonth}-01`))
+          .find((row) => normalizeString(row.external_reference) === reference);
+        if (saved && saved.metadata?.idempotency_key !== normalizeString(body?.idempotency_key)) {
+          return respond(context, 409, { message: 'duplicate_payment_reference' });
+        }
+      }
       const result = await billingService.appendManualCredit({
         accountType: 'hmo_provider',
         accountRefId: providerId,

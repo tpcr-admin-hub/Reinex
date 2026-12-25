@@ -220,6 +220,20 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.equal(await resubmit(), 'resubmitted');
   });
 
+  it('a fund payment is recorded once per bank reference, until it is cancelled', async () => {
+    const payment = (key) => call(billingHandler, 'POST', {
+      action: 'record_hmo_payment', hmo_provider_id: seed.providerId, service_month: '2026-02', amount: 45000,
+      effective_at: '2026-03-10', external_reference: `KL-${RUN_ID}`, idempotency_key: `${key}-${RUN_ID}`,
+    });
+    const first = await payment('fund-a');
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal((await payment('fund-a')).status, 200, 'the same request again is the same payment');
+    const again = await payment('fund-b');
+    assert.deepEqual([again.status, again.body.message], [409, 'duplicate_payment_reference']);
+    assert.equal((await call(billingHandler, 'POST', { action: 'reverse_transaction', transaction_id: first.body.transactionId })).status, 201);
+    assert.equal((await payment('fund-c')).status, 201, 'a cancelled payment can be recorded again');
+  });
+
   it('the audit log says who changed money, for whom, and the amounts before and after; a repeat adds nothing', async () => {
     const employee = await insertRow('Employees', { org_id: seed.orgId, first_name: 'שירה', last_name: 'יומן', employee_id: `ma-${RUN_ID}` });
     const payment = {

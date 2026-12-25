@@ -25,6 +25,15 @@ export function getParticipantDisplayName(participant, fallback = 'ללא לקו
   return composedName || fallback;
 }
 
+const CANCELLED_STATUSES = new Set(['cancelled_student', 'cancelled_clinic']);
+
+/** The participants still in the lesson. When everyone cancelled, all of them, so the lesson keeps its names. */
+export function participantsStillIn(participants) {
+  const all = Array.isArray(participants) ? participants : [];
+  const remaining = all.filter((participant) => !CANCELLED_STATUSES.has(participant?.participant_status));
+  return remaining.length > 0 ? remaining : all;
+}
+
 export function getParticipantDisplayNames(participants, fallback = 'ללא לקוח/ה') {
   const names = Array.isArray(participants)
     ? participants

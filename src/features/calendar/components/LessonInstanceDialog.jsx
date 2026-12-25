@@ -32,7 +32,7 @@ import {
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
@@ -1366,9 +1366,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const capacity = Number(lessonCapability?.max_students) || 0;
   const seatedCount = displayParticipants.filter((participant) => ['scheduled', 'attended'].includes(participant.participant_status)).length;
   const freeSeats = capacity > 0 && isReportable ? capacity - seatedCount : null;
-  const participantsLabel = displayParticipants.length === 0
+  const stillInCount = participantsStillIn(displayParticipants).length;
+  const participantsLabel = stillInCount === 0
     ? 'אין משתתפים'
-    : (displayParticipants.length === 1 ? 'משתתף/ת אחד/ת' : displayParticipants.length + ' משתתפים');
+    : (stillInCount === 1 ? 'משתתף/ת אחד/ת' : stillInCount + ' משתתפים');
   const seatsLabel = freeSeats == null
     ? ''
     : (freeSeats <= 0 ? ' · השיעור מלא' : (freeSeats === 1 ? ' · מקום פנוי אחד' : ' · ' + freeSeats + ' מקומות פנויים'));
@@ -1592,7 +1593,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         );
       })() : null}
       {!isSearchingStudents && addStudentQuery.length >= 2 && addStudentResults.length === 0 ? (
-        <p className="text-xs text-slate-500">לא נמצאו לקוחות.</p>
+        <p className="text-xs text-slate-500">לא נמצאו תלמידים. לקוח/ה חד-פעמי/ת אפשר לשבץ בשיעור חדש.</p>
       ) : null}
     </div>
   ) : null;

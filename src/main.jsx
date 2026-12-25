@@ -127,7 +127,7 @@ function App({ config = null }) {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
               {/* At the root, so login, public pages and the admin console show messages too. */}
-              <Toaster richColors position="top-right" closeButton />
+              <Toaster richColors position="top-center" closeButton />
             </HashRouter>
           </OrgProvider>
           </AccountProvider>

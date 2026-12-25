@@ -51,7 +51,8 @@ export function decideAuthorizationCoverage({ authorizations = [], usedById = ne
  * The HMO badge of each participant of the given lessons, from the live engine the wallet and the
  * authorization's counts use: one billing_charge_facts read for the lessons' dates (it brings every
  * earlier lesson an authorization's slots need). "Remaining" is the authorized lessons less the
- * lessons the engine gave a slot. A participant whose live charge is blocked shows as blocked.
+ * lessons the engine gave a slot; `available_lessons_to_book` also leaves out the lessons already
+ * scheduled, as on the student's card. A participant whose live charge is blocked shows as blocked.
  */
 export async function buildParticipantCoverageById(client, orgId, instances = [], { now = new Date() } = {}) {
   const coverageByParticipantId = new Map();
@@ -88,6 +89,7 @@ export async function buildParticipantCoverageById(client, orgId, instances = []
       reason: charge?.blocked || decision.reason,
       authorization_id: decision.authorization_id,
       remaining_authorized_lessons: decision.remaining_authorized_lessons,
+      available_lessons_to_book: usage.get(decision.authorization_id)?.available_lessons_to_book ?? null,
       hmo_provider_id: authorization?.provider_id || null,
       hmo_provider_name: authorization?.provider?.name || null,
       hmo_provider_track_id: authorization?.provider_track_id || null,

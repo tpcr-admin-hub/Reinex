@@ -115,7 +115,9 @@ export function describePayment(payment) {
   if (!payment || payment.status === 'nothing_submitted') return null;
   const sums = `הוגש ${formatCurrency(payment.expected)} · התקבל ${formatCurrency(payment.received)}`;
   switch (payment.status) {
-    case 'paid': return { tone: 'ok', label: 'שולם במלואו', sums };
+    case 'paid': return payment.received > payment.expected
+      ? { tone: 'warning', label: `התקבלו ${formatCurrency(payment.received - payment.expected)} יותר ממה שהוגש`, sums }
+      : { tone: 'ok', label: 'שולם במלואו', sums };
     case 'partly_paid': return { tone: 'warning', label: `שולם חלקית · חסרים ${formatCurrency(payment.gap)}`, sums };
     case 'closed_with_gap': return { tone: 'ok', label: `נסגר עם הפרש ${formatCurrency(payment.closure?.gap_amount ?? payment.gap)}`, sums };
     default: return { tone: 'warning', label: 'טרם שולם', sums };
@@ -171,7 +173,7 @@ export function describeRailStatus(fund) {
     case 'record_payment': return { tone: 'waiting', text: 'הוגש · ממתין לתשלום' };
     case 'payment_gap': return { tone: 'action', text: `שולם חלקית · חסר ${formatCurrency(next.amount || 0)}` };
     case 'done':
-      return { tone: 'done', text: payment.status === 'closed_with_gap' ? 'נסגר עם הפרש ✓' : (payment.status === 'paid' ? 'שולם במלואו ✓' : 'אין מה להגיש ✓') };
+      return { tone: 'done', text: payment.status === 'closed_with_gap' ? 'נסגר עם הפרש ✓' : (payment.status === 'paid' ? (payment.received > payment.expected ? 'שולם יותר ממה שהוגש' : 'שולם במלואו ✓') : 'אין מה להגיש ✓') };
     default: return { tone: 'waiting', text: '' };
   }
 }
@@ -194,7 +196,7 @@ export function describeStepDetail(key, month) {
   if (key === 'payment') {
     if (payment.status === 'nothing_submitted') return totals.ready?.count ? 'אחרי ההגשה' : 'אין סכום צפוי';
     if (payment.status === 'not_paid') return `צפוי ${formatCurrency(payment.expected)} · לא התקבל`;
-    if (payment.status === 'paid') return `התקבל ${formatCurrency(payment.received)}`;
+    if (payment.status === 'paid') return payment.received > payment.expected ? describePayment(payment).label : `התקבל ${formatCurrency(payment.received)}`;
     const rejected = totals.rejected?.count ? ` · ${plural(totals.rejected.count, 'נדחתה אחת', 'נדחו')}` : '';
     return `התקבל ${formatCurrency(payment.received)} מתוך ${formatCurrency(payment.expected)}${rejected}`;
   }

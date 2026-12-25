@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.jsx';
 import { Input } from '@/components/ui/input.jsx';
@@ -9,7 +10,8 @@ import { formatMonthKey } from '@/features/finance/lib/pay-summary.js';
 import { describePayment, paymentAfter } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { formatCurrency, isValidCurrencyInput, MAX_LEDGER_AMOUNT_AGOROT, toAgorot } from '@/lib/currency.js';
-import { todayKey } from '@/lib/local-time.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
+import { localDateKey, todayKey } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -20,9 +22,10 @@ const MAX_FUND_PAYMENT_AGOROT = MAX_LEDGER_AMOUNT_AGOROT;
 
 /**
  * Money received from a fund for one service month (stage 7 S7). The amount is per month, not per
- * line: the dialog shows what the month will look like after it (paid in full, partly, the gap).
+ * line: the dialog shows what the month will look like after it (paid in full, partly, the gap). The
+ * payments already recorded are listed, and one recorded by mistake is cancelled here.
  */
-export default function HmoPaymentDialog({ open, onOpenChange, providerId, providerName, monthKey, payment, submittedCount = 0, onSaved }) {
+export default function HmoPaymentDialog({ open, onOpenChange, providerId, providerName, monthKey, payment, payments = [], submittedCount = 0, onSaved }) {
   const { session } = useAuth();
   const { activeOrgId } = useOrg();
   const [amount, setAmount] = useState('');
@@ -30,6 +33,7 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
   const [reference, setReference] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [cancelling, setCancelling] = useState(null);
 
   useEffect(() => {
     if (!open) return;
@@ -72,6 +76,24 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
     }
   };
 
+  const cancelPayment = async () => {
+    setSaving(true);
+    try {
+      await authenticatedFetch('billing', {
+        session,
+        method: 'POST',
+        body: { org_id: activeOrgId, action: 'reverse_transaction', transaction_id: cancelling.id, reason_code: 'manual_reversal' },
+      });
+      toast.success('התשלום בוטל.');
+      setCancelling(null);
+      if (typeof onSaved === 'function') await onSaved();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'ביטול התשלום נכשל.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     // While the payment is saving the dialog stays open: closing it and opening it again would start
     // a new entry (a new idempotency key) and could record the same payment twice.
@@ -85,6 +107,19 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
               : 'לא הוגשו שיעורים בחודש הזה.'}
           </DialogDescription>
         </DialogHeader>
+
+        {payments.length > 0 && (
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm" aria-label="תשלומים שנרשמו">
+            {payments.map((row) => (
+              <li key={row.id} className="flex items-center gap-3 px-3 py-1.5">
+                <span className="tabular-nums text-slate-600">{formatDateKey(localDateKey(row.effective_at))}</span>
+                <span className="font-semibold tabular-nums">{formatCurrency(row.amount)}</span>
+                {row.external_reference && <span className="min-w-0 truncate text-xs text-slate-500" title={row.external_reference}><bdi>{row.external_reference}</bdi></span>}
+                <Button type="button" variant="ghost" size="sm" className="ms-auto h-8 px-2 text-xs" onClick={() => setCancelling(row)} disabled={saving}>ביטול התשלום</Button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
@@ -117,6 +152,15 @@ export default function HmoPaymentDialog({ open, onOpenChange, providerId, provi
           </Button>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>ביטול</Button>
         </DialogFooter>
+
+        <ConfirmDialog
+          open={Boolean(cancelling)}
+          onOpenChange={(next) => { if (!next) setCancelling(null); }}
+          onConfirm={cancelPayment}
+          title="לבטל את התשלום?"
+          description={cancelling ? `${formatCurrency(cancelling.amount)}${cancelling.external_reference ? ` · אסמכתה ${cancelling.external_reference}` : ''}. הסכום יירד ממה שהתקבל בחודש הזה.` : ''}
+          confirmLabel="ביטול התשלום"
+        />
       </DialogContent>
     </Dialog>
   );
