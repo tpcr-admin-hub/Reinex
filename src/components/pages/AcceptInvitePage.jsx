@@ -246,7 +246,7 @@ export default function AcceptInvitePage() {
         <p className="text-sm text-blue-500 font-medium">{organizationName}</p>
         <h2 className="text-2xl font-bold text-slate-900">שלום{user?.name ? ` ${user.name}` : ''}!</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          באמצעות אישור ההזמנה תזכה לגישה מלאה למשאבי הארגון. אם אינך מצפה להזמנה הזו, ניתן לדחות אותה.
+          אישור ההזמנה פותח גישה לארגון, לפי ההרשאה שנקבעה בו. אם ההזמנה לא מוכרת, אפשר לדחות אותה.
         </p>
       </div>
       {actionError ? (

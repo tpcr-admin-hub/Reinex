@@ -81,6 +81,8 @@ export function OrgProvider({ children }) {
   }, [authClient]);
   const [status, setStatus] = useState('idle');
   const [organizations, setOrganizations] = useState([]);
+  // The list as last loaded: right after a refresh, a caller's selectOrg still holds the previous render's state.
+  const organizationsRef = useRef([]);
   const [activeOrgId, setActiveOrgId] = useState(null);
   const [activeOrg, setActiveOrg] = useState(null);
   const [incomingInvites, setIncomingInvites] = useState([]);
@@ -116,6 +118,7 @@ export function OrgProvider({ children }) {
   const resetState = useCallback(() => {
     forgetTabOrg();
     setStatus('idle');
+    organizationsRef.current = [];
     setOrganizations([]);
     setActiveOrgId(null);
     setActiveOrg(null);
@@ -168,6 +171,7 @@ export function OrgProvider({ children }) {
         ? payload.maxOwnedOrganizations
         : null;
 
+      organizationsRef.current = organizationsPayload;
       setOrganizations(organizationsPayload);
       setIncomingInvites(invitesPayload);
       setCanCreateOrganizations(canCreate);
@@ -360,14 +364,15 @@ export function OrgProvider({ children }) {
 
   const selectOrg = useCallback(
     async (orgId) => {
+      const orgList = organizationsRef.current;
       if (!orgId) {
         applyActiveOrg(null);
         rememberActiveOrg('');
-        setStatus(determineStatus(organizations, null));
+        setStatus(determineStatus(orgList, null));
         return;
       }
 
-      const next = organizations.find((org) => org.id === orgId);
+      const next = orgList.find((org) => org.id === orgId);
       if (!next) {
         toast.error('הארגון שנבחר אינו זמין.');
         return;
@@ -377,9 +382,9 @@ export function OrgProvider({ children }) {
       rememberActiveOrg(orgId);
       setOtherOrgChosen(false);
       await loadOrgDirectory(orgId);
-      setStatus(determineStatus(organizations, orgId));
+      setStatus(determineStatus(orgList, orgId));
     },
-    [organizations, determineStatus, applyActiveOrg, loadOrgDirectory],
+    [determineStatus, applyActiveOrg, loadOrgDirectory],
   );
 
   const refreshOrganizations = useCallback(
