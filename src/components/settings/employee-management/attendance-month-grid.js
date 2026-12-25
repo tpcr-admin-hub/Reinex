@@ -1,6 +1,7 @@
 // Presentation only: lessons come from the calendar, other work from manual records.
 import { toAgorot, toShekel } from '../../../lib/currency.js';
 import { formatDateKey } from '../../../lib/date-key-format.js';
+import { localDateKey } from '../../../lib/local-time.js';
 import { versionInForce } from '../../../features/settings/lib/dated-setting.js';
 
 function minutes(value) {
@@ -221,7 +222,7 @@ export function describeBalanceEvent(entry, formatDate = (value) => value) {
   let reason = [reasonLabel, entry?.notes].filter(Boolean).join(' - ');
   if (reasonLabel === 'אחר') reason = `אחר: ${entry?.notes || ''}`;
   if (!reasonLabel) reason = entry?.notes || '';
-  const created = entry?.created_at ? formatDate(String(entry.created_at).slice(0, 10)) : '';
+  const created = entry?.created_at ? formatDate(localDateKey(entry.created_at)) : '';
   const who = [created ? `נרשם ב-${created}` : 'נרשם', entry?.created_by_name ? `ע"י ${entry.created_by_name}` : ''].filter(Boolean).join(' ');
   return {
     title: `${formatDate(entry?.effective_date)} · ${balanceEventLabel(entry?.event_type)} · ${quantity > 0 ? '+' : ''}${quantity}`,

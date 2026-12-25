@@ -1743,6 +1743,110 @@
       ]
     },
     {
+      "id": "removing-a-balance-change-asks-first",
+      "name": "Removing a manual leave balance change asks first",
+      "steps": [
+        {
+          "id": "add-change",
+          "description": "The office adds three leave days",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/employee-leave",
+          "body": {
+            "entity_type": "balance_event",
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{UNRATED_INSTRUCTOR_ID}}",
+            "event_type": "adjustment",
+            "quantity_days": 3,
+            "effective_date": "{{TODAY}}",
+            "reason": "previous_system",
+            "idempotency_key": "balance-{{RUN_NUMERIC_ID}}"
+          }
+        },
+        {
+          "id": "navigate-home",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/"
+        },
+        {
+          "id": "navigate-employees",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/employees"
+        },
+        {
+          "id": "open-employee",
+          "action": "click",
+          "selector": "button:has-text('תעריף {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-attendance-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('נוכחות')"
+        },
+        {
+          "id": "open-balance",
+          "action": "click",
+          "selector": "[data-leave-balance] button:has-text('שינוי יתרה')"
+        },
+        {
+          "id": "remove",
+          "action": "click",
+          "selector": "[data-balance-event] button:has-text('הסרה')",
+          "first": true
+        },
+        {
+          "id": "asks",
+          "description": "The question names the change",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']:has-text('להסיר את שינוי היתרה?'):has-text('+3')"
+        },
+        {
+          "id": "shot-question",
+          "action": "screenshot",
+          "name": "balance-removal-question"
+        },
+        {
+          "id": "cancel",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('ביטול')"
+        },
+        {
+          "id": "question-closed",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "shot-after-cancel",
+          "action": "screenshot",
+          "name": "balance-after-cancel"
+        },
+        {
+          "id": "still-there",
+          "description": "Cancelling keeps the three days",
+          "action": "click",
+          "selector": "[data-leave-balance] button:has-text('שינוי יתרה')"
+        },
+        {
+          "id": "remove-again",
+          "action": "click",
+          "selector": "[data-balance-event] button:has-text('הסרה')",
+          "first": true
+        },
+        {
+          "id": "confirm",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('הסרה')"
+        },
+        {
+          "id": "removed",
+          "action": "waitForSelector",
+          "selector": "[data-leave-balance-line]:has-text('נשארו 0')"
+        }
+      ]
+    },
+    {
       "id": "ui-missing-rate-in-lesson-form",
       "name": "UI – The lesson form offers to add a missing rate and keeps what was typed",
       "description": "In the calendar's add-lesson form, an instructor without a rate for the service on the date is refused by the server. The form stays open with the missing-rate notice; 'הוספת תעריף' opens the rate dialog prefilled with that service and date; after the rate is saved the form still holds everything typed, and saving again creates the lesson.",

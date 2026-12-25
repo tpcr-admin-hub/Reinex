@@ -64,6 +64,9 @@ describe('a manual leave-balance change needs a reason', () => {
     assert.equal(line.title, '2026-03-01 · הוספה או הורדה · -2');
     assert.equal(line.reason, 'אחר: סיכום בעל פה');
     assert.equal(line.who, 'נרשם ב-2026-03-02 ע"י דנה כהן');
+    // Saved at 00:30 in Israel: the day is the office's day, not the UTC one.
+    const night = describeBalanceEvent({ event_type: 'adjustment', quantity_days: 1, effective_date: '2026-03-01', created_at: '2026-03-01T22:30:00Z', metadata: {} });
+    assert.equal(night.who, 'נרשם ב-2026-03-02');
     const old = describeBalanceEvent({ event_type: 'allocation', quantity_days: 3, effective_date: '2026-01-01', notes: 'ישן', metadata: {} });
     assert.equal(old.title, '2026-01-01 · הקצאה · +3');
     assert.equal(old.reason, 'ישן');

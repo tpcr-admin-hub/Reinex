@@ -3,6 +3,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { toast } from '@/lib/toast.jsx';
 import { Image, Trash2, Loader2, AlertCircle, Link as LinkIcon } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -16,6 +17,7 @@ const REQUEST = {
 export default function LogoManager({ session, orgId }) {
   const [saveState, setSaveState] = useState(REQUEST.idle);
   const [deleteState, setDeleteState] = useState(REQUEST.idle);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [logoUrl, setLogoUrl] = useState(null);
   const [logoUrlInput, setLogoUrlInput] = useState('');
   const [loading, setLoading] = useState(true);
@@ -149,7 +151,7 @@ export default function LogoManager({ session, orgId }) {
             </div>
             <div className="flex gap-2">
               <Button
-                onClick={handleDelete}
+                onClick={() => setConfirmingDelete(true)}
                 disabled={deleteState === REQUEST.loading}
                 variant="destructive"
                 size="sm"
@@ -204,6 +206,17 @@ export default function LogoManager({ session, orgId }) {
           </p>
         </div>
       </CardContent>
+      <ConfirmDialog
+        open={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+        onConfirm={() => {
+          setConfirmingDelete(false);
+          void handleDelete();
+        }}
+        confirmLabel="הסרה"
+        title="להסיר את הלוגו?"
+        description="לוגו ברירת המחדל יוצג במקומו. כדי להחזיר את הלוגו יש להזין שוב את הכתובת שלו."
+      />
     </Card>
   );
 }

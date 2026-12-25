@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { Loader2 } from 'lucide-react';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { toast } from '@/lib/toast.jsx';
@@ -48,6 +49,7 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyBalanceForm());
+  const [pendingRemoval, setPendingRemoval] = useState(null);
   const entryKey = useRef(null);
   entryKey.current ??= createEntryKey();
   const text = leaveBalanceText(summary, entitlement, Number(todayKey().slice(0, 4)));
@@ -149,7 +151,7 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
                     {line.reason ? <span className="block text-slate-600">{line.reason}</span> : null}
                     {line.who ? <span className="block text-[11px] text-slate-500">{line.who}</span> : null}
                   </span>
-                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => handleRemove(entry.id)} disabled={saving}>הסרה</Button>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setPendingRemoval({ id: entry.id, title: line.title })} disabled={saving}>הסרה</Button>
                 </li>
                 </React.Fragment>
                 );
@@ -210,6 +212,18 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
       </Popover>
       ) : null}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingRemoval)}
+        onOpenChange={(next) => { if (!next) setPendingRemoval(null); }}
+        onConfirm={() => {
+          const { id } = pendingRemoval;
+          setPendingRemoval(null);
+          void handleRemove(id);
+        }}
+        confirmLabel="הסרה"
+        title="להסיר את שינוי היתרה?"
+        description={pendingRemoval ? <bdi dir="ltr">{pendingRemoval.title}</bdi> : ''}
+      />
       {manualReason ? <p className="text-xs text-amber-700" data-leave-entitlement-reason>{manualReason}</p> : null}
     </div>
   );
