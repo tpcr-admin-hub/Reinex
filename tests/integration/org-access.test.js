@@ -15,6 +15,7 @@ import { createClient } from '@supabase/supabase-js';
 import auditLog from '../../api/audit-log/index.js';
 import directory from '../../api/directory/index.js';
 import employeeActivity from '../../api/employee-activity/index.js';
+import instructorsLinkUser from '../../api/instructors-link-user/index.js';
 import invitations from '../../api/invitations/index.js';
 import me from '../../api/me/index.js';
 import orgLogo from '../../api/org-logo/index.js';
@@ -174,6 +175,52 @@ describe('membership', () => {
     const { data } = await db.from('org_memberships').select('role, is_active').eq('id', memberships.formerAdmin.id).single();
     assert.deepEqual(data, { role: 'member', is_active: true });
     await setMembership('formerAdmin', { role: 'admin', is_active: false });
+  });
+});
+
+describe('the role in the org', () => {
+  it('an invited office employee joins with the office role, and an invited instructor as a member', async () => {
+    const mailServer = createServer((req, res) => {
+      req.resume().on('end', () => res.writeHead(201, { 'Content-Type': 'application/json' }).end('{"messageId":"test"}'));
+    });
+    await new Promise((resolve) => { mailServer.listen(0, '127.0.0.1', resolve); });
+    const env = {
+      APP_PUBLIC_APP_URL: 'https://app.example.com', BREVO_API_KEY: 'test', BREVO_SENDER_EMAIL: 'sender@test.local',
+      BREVO_BASE_URL: `http://127.0.0.1:${mailServer.address().port}`,
+    };
+    try {
+      for (const [employeeType, role] of [['office', 'office'], ['instructor', 'member']]) {
+        const key = `invited-${employeeType}`;
+        await createPerson(key);
+        const employee = await insertRow('Employees', {
+          org_id: orgs.own.id, employee_id: `${RUN_ID}-${employeeType}`, first_name: 'א', last_name: 'ב', employee_type: employeeType,
+        });
+        const invited = await call(instructorsLinkUser, 'POST', {
+          person: people.admin, env, body: { org_id: orgs.own.id, employee_id: employee.id, email: people[key].email },
+        });
+        assert.equal(invited.status, 200, JSON.stringify(invited.body));
+        const accepted = await call(invitations, 'POST', { person: people[key], path: `${invited.body.invitation_id}/accept` });
+        assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+        assert.equal(await ensureMembership(db, orgs.own.id, people[key].id), role);
+      }
+    } finally {
+      mailServer.close();
+    }
+  });
+
+  it('an admin gives and takes the office role; a member cannot, and an admin does not demote an admin to it', async () => {
+    const give = (person, target, role) => call(orgMemberships, 'PATCH', { person, path: memberships[target].id, body: { role } });
+    assert.equal((await give(people.member, 'member', 'office')).status, 403);
+    assert.equal((await give(people.admin, 'member', 'office')).status, 200);
+    assert.equal(await ensureMembership(db, orgs.own.id, people.member.id), 'office');
+    assert.equal((await give(people.admin, 'member', 'member')).status, 200);
+    const other = await insertRow('org_memberships', { org_id: orgs.own.id, user_id: people.stranger.id, role: 'admin' });
+    memberships.otherAdmin = other;
+    try {
+      assert.equal((await give(people.admin, 'otherAdmin', 'office')).status, 403);
+    } finally {
+      await db.from('org_memberships').delete().eq('id', other.id);
+    }
   });
 });
 

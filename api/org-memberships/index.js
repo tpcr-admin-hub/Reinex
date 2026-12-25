@@ -32,7 +32,7 @@ function normalizeUuid(v){
 }
 function normalizeRole(r){
   if (typeof r !== 'string') return null; const t=r.trim().toLowerCase();
-  if (t === 'member' || t === 'admin') return t; // owner changes are not supported here
+  if (t === 'member' || t === 'office' || t === 'admin') return t; // owner changes are not supported here
   return null;
 }
 
@@ -157,7 +157,7 @@ async function handlePatch(context, req, supabase, membershipId){
     if (!actorIsOwner && role === 'admin' && targetRole === 'admin'){
       if (!normalizedName.provided){ respond(context,200,{message:'no-op', role: targetRole}); return; }
     }
-    if (!actorIsOwner && targetRole === 'admin' && role === 'member'){ respond(context,403,{message: 'admin_cannot_demote_admin'}); return; }
+    if (!actorIsOwner && targetRole === 'admin' && role !== 'admin'){ respond(context,403,{message: 'admin_cannot_demote_admin'}); return; }
     if (role !== targetRole){
       const upd = await supabase.from('org_memberships').update({ role }).eq('id', membershipId);
       if (upd.error){

@@ -31,9 +31,14 @@ async function respondTrackedLinkError(context, status, message, error, metadata
   });
 }
 
+/** An office employee joins with the office role; everyone else as a member, who works as an instructor. */
+function roleForEmployeeType(employeeType) {
+  return normalizeString(employeeType).toLowerCase() === 'office' ? 'office' : 'member';
+}
+
 async function loadEmployee(client, orgId, employeeId) {
   const { data, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id, user_id, first_name, last_name, email, metadata')
+    .select('id, user_id, first_name, last_name, email, employee_type, metadata')
     .eq('id', employeeId)
     .maybeSingle();
 
@@ -275,12 +280,13 @@ async function sendInvitationFlow({
   const organizationName = await fetchOrganizationName(supabase, orgId);
   const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
   const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
+  const invitedRole = roleForEmployeeType(employee.employee_type);
   const invitationPayload = {
     id: invitationId,
     org_id: orgId,
     email,
     invited_by: userId,
-    role: 'member',
+    role: invitedRole,
     status: 'pending',
     token: invitationToken,
     expires_at: expiresAt,
@@ -389,6 +395,7 @@ async function sendInvitationFlow({
     try {
       await rotatePendingInvitation(supabase, pendingInvitation.id, {
         invited_by: userId,
+        role: invitedRole,
         token: invitationToken,
         expires_at: expiresAt,
       });

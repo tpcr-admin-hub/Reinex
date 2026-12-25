@@ -1090,9 +1090,11 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     return;
   }
 
+  // The role the inviting admin's invitation carries. An invitation never makes an admin or an owner.
+  const grantedRole = invitation.role === 'office' ? 'office' : 'member';
   const membershipResult = await supabase
     .from('org_memberships')
-    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: 'member', is_active: true }, { onConflict: 'org_id,user_id' })
+    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: grantedRole, is_active: true }, { onConflict: 'org_id,user_id' })
     .select('id')
     .maybeSingle();
 

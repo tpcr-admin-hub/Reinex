@@ -76,7 +76,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/config/index.test.js`](../../api/config/index.test.js) | `/api/config` returns the public config. |
 | [`api/_shared/public-app-url.test.js`](../../api/_shared/public-app-url.test.js) | The links the product sends use the configured or an allow-listed address only. |
 | [`tests/integration/support-session.test.js`](../../tests/integration/support-session.test.js) | A support (impersonation) session: its sign-in works while it is open and is refused after exit, revoke and expiry; the user's own sign-in is not touched. |
-| [`tests/integration/org-access.test.js`](../../tests/integration/org-access.test.js) | Only an active member with an active account gets into an org; what the organisation, invitation, account and password-reset endpoints allow and tell; the audit log names who did it; identity numbers are unique inside an org. |
+| [`tests/integration/org-access.test.js`](../../tests/integration/org-access.test.js) | Only an active member with an active account gets into an org; what the organisation, invitation, account and password-reset endpoints allow and tell; which role an invitation and an admin give; the audit log names who did it; identity numbers are unique inside an org. |
 | [`tests/supabase-client.test.js`](../../tests/supabase-client.test.js) | The shared Supabase auth client is a singleton. |
 | [`api/_shared/system-admin-mfa-bypass.test.js`](../../api/_shared/system-admin-mfa-bypass.test.js) | The MFA bypass works only locally, with its flag. |
 

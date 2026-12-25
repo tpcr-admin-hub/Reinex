@@ -62,6 +62,15 @@ const TAB_KEYS = {
   activity: 'activity',
 };
 
+// What an admin can give (docs/product/roles-and-permissions.md); an invitation takes it from the employee type.
+const ORG_ROLES = [
+  { value: 'member', label: 'הדרכה', description: 'צפייה בתלמידים ובמפגשים האישיים, סימון נוכחות ותיעוד. ללא כספים וללא שיבוץ.' },
+  { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים. ללא הגדרות, מחירון והזמנות.' },
+  { value: 'admin', label: 'ניהול', description: 'כל הפעולות, כולל הגדרות, מחירון, הזמנות והרשאות.' },
+];
+
+const orgRoleOption = (role) => ORG_ROLES.find((option) => option.value === role) || ORG_ROLES[0];
+
 const FILTER_ALL = 'all';
 const FILTER_INSTRUCTORS = 'instructor';
 const FILTER_OFFICE = 'office';
@@ -416,9 +425,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const currentEmployeeOrgRole = String(currentEmployeeMembership?.role || 'member').toLowerCase();
   const currentEmployeeRoleLabel = currentEmployeeOrgRole === 'owner'
     ? 'בעלים'
-    : currentEmployeeOrgRole === 'admin'
-      ? 'מנהל/ת ארגון'
-      : 'חבר/ת ארגון';
+    : orgRoleOption(currentEmployeeOrgRole).label;
   const canManageCurrentEmployeeRole = Boolean(canManageAccounts && currentEmployeeMembership?.id && currentEmployeeOrgRole !== 'owner');
 
   useEffect(() => {
@@ -429,7 +436,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
   useEffect(() => {
     if (!showRoleDialog) return;
-    setTargetOrgRole(currentEmployeeOrgRole === 'admin' ? 'admin' : 'member');
+    setTargetOrgRole(orgRoleOption(currentEmployeeOrgRole).value);
   }, [currentEmployeeOrgRole, showRoleDialog]);
 
   const openEmployeeEditor = useCallback((employee) => {
@@ -697,7 +704,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     setActionState(REQUEST.loading);
     try {
       await updateMemberRole(currentEmployeeMembership.id, targetOrgRole);
-      toast.success(targetOrgRole === 'admin' ? 'העובד קודם למנהל ארגון.' : 'הרשאת המנהל הוסרה.');
+      toast.success(`ההרשאה עודכנה: ${orgRoleOption(targetOrgRole).label}.`);
       setShowRoleDialog(false);
     } catch (error) {
       console.error('Failed to update employee org role', error);
@@ -1428,7 +1435,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         onOpenChange={(open) => {
           setShowRoleDialog(open);
           if (!open) {
-            setTargetOrgRole(currentEmployeeOrgRole === 'admin' ? 'admin' : 'member');
+            setTargetOrgRole(orgRoleOption(currentEmployeeOrgRole).value);
           }
         }}
       >
@@ -1449,38 +1456,26 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
             <div className="space-y-2">
               <Label>הרשאה חדשה</Label>
               <div className="grid gap-2">
-                <button
-                  type="button"
-                  aria-pressed={targetOrgRole === 'member'}
-                  onClick={() => setTargetOrgRole('member')}
-                  className={cn(
-                    'rounded-2xl border px-4 py-3 text-start transition',
-                    targetOrgRole === 'member'
-                      ? 'border-slate-900 bg-slate-900 text-white'
-                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300',
-                  )}
-                >
-                  <div className="text-sm font-bold">חבר/ת ארגון</div>
-                  <div className={cn('mt-1 text-xs', targetOrgRole === 'member' ? 'text-slate-200' : 'text-slate-500')}>
-                    ללא הרשאות ניהול ארגון. ההרשאה מתאימה למדריכים ולעובדי משרד רגילים.
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={targetOrgRole === 'admin'}
-                  onClick={() => setTargetOrgRole('admin')}
-                  className={cn(
-                    'rounded-2xl border px-4 py-3 text-start transition',
-                    targetOrgRole === 'admin'
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300',
-                  )}
-                >
-                  <div className="text-sm font-bold">מנהל/ת ארגון</div>
-                  <div className={cn('mt-1 text-xs', targetOrgRole === 'admin' ? 'text-blue-100' : 'text-slate-500')}>
-                    הרשאה זו מאפשרת ניהול צוות, עובדים, כספים והגדרות ארגוניות. יש להעניק אותה במכוון בלבד.
-                  </div>
-                </button>
+                {ORG_ROLES.map((option) => {
+                  const selected = targetOrgRole === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setTargetOrgRole(option.value)}
+                      className={cn(
+                        'rounded-2xl border px-4 py-3 text-start transition',
+                        selected
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300',
+                      )}
+                    >
+                      <div className="text-sm font-bold">{option.label}</div>
+                      <div className={cn('mt-1 text-xs', selected ? 'text-slate-200' : 'text-slate-500')}>{option.description}</div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1499,7 +1494,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
               disabled={actionState === REQUEST.loading || !canManageCurrentEmployeeRole || targetOrgRole === currentEmployeeOrgRole}
             >
               {actionState === REQUEST.loading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Shield className="me-2 h-4 w-4" />}
-              {targetOrgRole === 'admin' ? 'הענקת הרשאת ניהול' : 'שמירה כחבר ארגון'}
+              שמירת ההרשאה
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1536,6 +1531,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
               }}
               placeholder="user@example.com"
             />
+            <p className="text-xs text-slate-500">
+              הרשאה במערכת: {orgRoleOption(inviteUserEmployee?.employee_type).label}
+            </p>
           </div>
           {inviteUserPendingConflict ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 text-end">

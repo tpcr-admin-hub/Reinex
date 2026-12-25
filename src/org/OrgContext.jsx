@@ -459,7 +459,7 @@ export function OrgProvider({ children }) {
     async (membershipId, role) => {
       if (!membershipId) throw new Error('membership id required');
       const normalized = typeof role === 'string' ? role.trim().toLowerCase() : '';
-      if (!normalized || (normalized !== 'member' && normalized !== 'admin')) {
+      if (!['member', 'office', 'admin'].includes(normalized)) {
         throw new Error('תפקיד לא חוקי');
       }
       await authenticatedFetch(`/api/org-memberships/${membershipId}`, {

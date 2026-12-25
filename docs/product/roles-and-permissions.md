@@ -15,6 +15,7 @@ Owner decisions of 2026-12-25. The server enforces each rule; the screens show o
 | ROLE-7 | **The office manages** the schedule, the finances, the forms and the employees, and sees every student and employee. | Owner decision. | built | [`roles`](../../tests/integration/roles.test.js) |
 | ROLE-8 | **An admin or owner only:** whatever opens or closes an account (linking a user, invitations, the role in the org, enabling and disabling an employee), the services catalogue and prices, the organisation settings, imports and the audit log. | These decide who has access, or change the rules for the whole farm. | built | [`roles`](../../tests/integration/roles.test.js) |
 | ROLE-9 | **An instructor sees the names of colleagues**, not their email, phone or the open invitations. | The contact details of the team are needed to manage it, not to teach. | built | [`roles`](../../tests/integration/roles.test.js) |
+| ROLE-10 | **An invited employee gets the role of their employee type:** office staff the office role, an instructor the instructor's. An admin can change it afterwards. | Without it the office cannot do its work. | built | [`org-access`](../../tests/integration/org-access.test.js) |
 
 ## Needs confirmation
 
