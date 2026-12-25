@@ -39,4 +39,5 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0034_participant_agreed_price',
   '0035_remove_unused_bulk_cancel',
   '0036_roster_only_students',
+  '0037_client_retention',
 ]);

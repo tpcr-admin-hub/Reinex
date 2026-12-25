@@ -183,3 +183,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   which nothing calls.
 - `0036_roster_only_students.sql` - `list_students_roster` takes `p_only_student_ids`, the students a signed-in
   instructor may see. It drops the old signature: run `setup-sql.js` right after it, or no student list opens.
+- `0037_client_retention.sql` - `client_profiles.minor_records_until`, how long the record of a sealed minor is
+  kept. Run it before `setup-sql.js`, which adds the functions that delete a client when the period ends.

@@ -7,6 +7,7 @@ import { BACKUP_FILE_PREFIX, selectExpiredPurgedOrgBackups } from '../_shared/ba
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { deleteExpiredClients } from '../_shared/client-retention.js';
 import { backupOrg, backupOrgGroup, deleteBackupFiles } from './org-backup-run.js';
 
 const ORG_PAGE_SIZE = 1000;
@@ -34,7 +35,7 @@ async function deletePurgedOrgBackups(supabase, storageDriver) {
 /**
  * Backs up a group of orgs, as many as fit the time budget, in id order. `{ after }` continues after
  * that org; the answer's `next` is the `after` of the next request, or null when every org is done.
- * The request that reaches the end also runs the retention of purged orgs and of audit_log.
+ * The request that reaches the end also runs the retention: purged orgs, clients, audit_log and email_log.
  */
 export default async function backupRun(context, req) {
   const env = readEnv(context);
@@ -97,6 +98,24 @@ export default async function backupRun(context, req) {
         results.errors.push({ stage: 'audit_log_retention', message: auditPurgeError.message });
       } else {
         results.audit_log_purged = Number(purgedAuditRows) || 0;
+      }
+
+      const { data: purgedEmails, error: emailPurgeError } = await supabase.rpc('purge_expired_email_log');
+      if (emailPurgeError) {
+        results.failed += 1;
+        results.errors.push({ stage: 'email_log_retention', message: emailPurgeError.message });
+      } else {
+        results.email_log_purged = Number(purgedEmails) || 0;
+      }
+
+      try {
+        const clients = await deleteExpiredClients(supabase, storageDriver);
+        results.clients_deleted = clients.deleted;
+        results.failed += clients.errors.length;
+        results.errors.push(...clients.errors);
+      } catch (clientsError) {
+        results.failed += 1;
+        results.errors.push({ stage: 'client_retention', message: clientsError?.message || 'client_retention_failed' });
       }
     }
 

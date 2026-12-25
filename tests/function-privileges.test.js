@@ -33,7 +33,7 @@ test('the snapshot passes the function privileges check', () => {
 
 test('every SECURITY DEFINER signature in the snapshot has exactly one entry', () => {
   const definers = [...findSecurityDefinerFunctions(SETUP_SQL_SCRIPT)].sort();
-  assert.equal(definers.length, 10);
+  assert.equal(definers.length, 11);
   for (const key of definers) {
     assert.ok(byKey.has(key), key);
   }
@@ -141,6 +141,7 @@ test('migration 0006 covers every SECURITY DEFINER entry with the same roles as 
   // SECURITY DEFINER functions added after 0006: the snapshot's last section grants them.
   const addedAfter0006 = new Set([
     'public.purge_expired_audit_log()',
+    'public.delete_expired_client(uuid, uuid)',
     'public.bind_impersonation_session(uuid, uuid)',
     'public.end_impersonation_session(uuid, text, text, uuid)',
     'public.expire_impersonation_sessions()',

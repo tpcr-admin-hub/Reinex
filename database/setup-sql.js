@@ -3456,8 +3456,8 @@ END $$;
 -- balance adjustments) and the fields of an HMO submission line that change in place (the client's
 -- charge after a rejection, the closing). Tables that already keep a row per change (prices,
 -- rates, settings, the ledger, HMO month closures) are not tracked. Only record_history writes it,
--- from triggers in the same transaction as the change, so no write path can skip it, and nothing
--- expires it. audit_log is a different record: who did what, for usage and terms-of-use review,
+-- from triggers in the same transaction as the change, so no write path can skip it. The history of a
+-- client is deleted with the client (delete_expired_client), and nothing else expires it. audit_log is a different record: who did what, for usage and terms-of-use review,
 -- with no student data.
 --   * entity_table / entity_id: the changed row; entity_id stays when that row is deleted.
 --   * related_ids: the lessons, participants, students, client profiles and employees of the change,
@@ -3781,7 +3781,7 @@ END;
 $$;
 
 -- Deletes the audit_log rows past their expiry (set_audit_log_expiry). The nightly job
--- (api/backup-run) calls it. history_log never expires.
+-- (api/backup) calls it.
 CREATE OR REPLACE FUNCTION public.purge_expired_audit_log()
 RETURNS integer
 LANGUAGE plpgsql
@@ -4718,6 +4718,10 @@ END $$;
 -- audit_log (client.legal_hold_placed).
 ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS legal_hold_at timestamptz NULL;
 
+-- minor_records_until: the last day of the year in which a sealed client turns 26. Sealing empties the
+-- birth date, and client_delete_after needs it.
+ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS minor_records_until date NULL;
+
 -- seal_client_pii: writes the ciphertexts of one client in one transaction: all rows or none.
 -- p_rows is an array of {"table", "id", "expected", "sealed"}: "expected" holds the values the API
 -- encrypted and "sealed" the ciphertext. A row whose values are no longer the expected ones stops
@@ -4790,6 +4794,7 @@ BEGIN
       END IF;
       UPDATE public.client_profiles
       SET pii_encrypted_data = v_sealed, privacy_status = 'anonymized',
+        minor_records_until = COALESCE(make_date(EXTRACT(YEAR FROM date_of_birth)::integer + 26, 12, 31), minor_records_until),
         identity_number = NULL, phone = NULL, email = NULL, date_of_birth = NULL, metadata = NULL
       WHERE org_id = p_org_id AND id = v_id;
 
@@ -8160,6 +8165,302 @@ BEGIN
 END;
 $function$;
 
+-- -----------------------------------------------------------------
+-- Retention: a client's record is deleted when its period ends (docs/product/privacy-retention-options.md)
+-- -----------------------------------------------------------------
+-- The last day a client's record is kept: 8 years after the end of the year of the last activity
+-- (7 years and one more, which covers care, money and the tax year), or the client's 26th birthday,
+-- whichever is later. Without a birth date the client counts as born on the day the record was
+-- created, so a missing date never shortens the period. Activity is anything dated on the record;
+-- the "active" status is not, since a one-time customer keeps it for ever. A weekly template that
+-- still runs is activity today. NULL when there is no such client.
+CREATE OR REPLACE FUNCTION public.client_delete_after(p_org_id uuid, p_client_profile_id uuid)
+RETURNS date
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+  WITH client AS (
+    SELECT cp.id, cp.created_at, cp.date_of_birth, cp.minor_records_until,
+      ARRAY(SELECT s.id FROM public.students AS s WHERE s.org_id = p_org_id AND s.client_profile_id = cp.id) AS student_ids
+    FROM public.client_profiles AS cp
+    WHERE cp.org_id = p_org_id AND cp.id = p_client_profile_id
+  ), activity AS (
+    SELECT created_at AS at FROM client
+    UNION ALL
+    SELECT s.created_at FROM public.students AS s, client WHERE s.org_id = p_org_id AND s.id = ANY (client.student_ids)
+    UNION ALL
+    SELECT i.datetime_start
+    FROM client
+    JOIN public.lesson_participants AS p ON p.org_id = p_org_id AND p.client_profile_id = client.id
+    JOIN public.lesson_instances AS i ON i.org_id = p_org_id AND i.id = p.lesson_instance_id
+    UNION ALL
+    SELECT GREATEST(t.effective_at, t.created_at)
+    FROM public.ledger_transactions AS t, client
+    WHERE t.org_id = p_org_id AND (t.client_profile_id = client.id OR t.student_id = ANY (client.student_ids))
+    UNION ALL
+    SELECT GREATEST(sub.submitted_at, sub.created_at, sub.rejected_at, sub.resolved_at)
+    FROM client
+    JOIN public.lesson_participants AS p ON p.org_id = p_org_id AND p.client_profile_id = client.id
+    JOIN public.insurance_submissions AS sub ON sub.org_id = p_org_id AND sub.lesson_participant_id = p.id
+    UNION ALL
+    SELECT f.submitted_at FROM public.form_submissions AS f, client WHERE f.org_id = p_org_id AND f.client_profile_id = client.id
+    UNION ALL
+    SELECT d.uploaded_at FROM public."Documents" AS d, client
+    WHERE d.org_id = p_org_id AND d.entity_id = ANY (client.student_ids || client.id)
+    UNION ALL
+    SELECT GREATEST(h.created_at, h.effective_date::timestamptz)
+    FROM public.client_settings_history AS h, client WHERE h.org_id = p_org_id AND h.client_profile_id = client.id
+    UNION ALL
+    SELECT GREATEST(a.created_at, a.expires_at::timestamptz)
+    FROM public.hmo_authorizations AS a, client WHERE a.org_id = p_org_id AND a.student_id = ANY (client.student_ids)
+    UNION ALL
+    SELECT w.created_at FROM public.waiting_list_entries AS w, client WHERE w.org_id = p_org_id AND w.client_profile_id = client.id
+    UNION ALL
+    SELECT CASE WHEN t.is_active AND COALESCE(t.valid_until, 'infinity'::date) >= (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN now() ELSE t.created_at END
+    FROM public.lesson_templates AS t, client
+    WHERE t.org_id = p_org_id
+      AND (t.student_id = ANY (client.student_ids) OR EXISTS (
+        SELECT 1 FROM public.lesson_template_participants AS tp
+        WHERE tp.org_id = p_org_id AND tp.template_id = t.id AND tp.student_id = ANY (client.student_ids)
+      ))
+  )
+  SELECT GREATEST(
+    make_date(EXTRACT(YEAR FROM (SELECT max(at) FROM activity) AT TIME ZONE 'Asia/Jerusalem')::integer + 8, 12, 31),
+    COALESCE(
+      (client.date_of_birth + interval '26 years')::date,
+      client.minor_records_until,
+      ((client.created_at AT TIME ZONE 'Asia/Jerusalem') + interval '26 years')::date
+    )
+  )
+  FROM client;
+$$;
+
+-- The clients whose period ended, oldest first, without those under a legal hold. A client of an org
+-- that was purged has no rows left. The first condition only spares the calculation for newer records.
+CREATE OR REPLACE FUNCTION public.clients_past_retention(p_limit integer)
+RETURNS TABLE (org_id uuid, client_profile_id uuid)
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+  SELECT cp.org_id, cp.id
+  FROM public.client_profiles AS cp
+  WHERE cp.created_at < now() - interval '8 years'
+    AND cp.legal_hold_at IS NULL
+    AND public.client_delete_after(cp.org_id, cp.id) < (now() AT TIME ZONE 'Asia/Jerusalem')::date
+  ORDER BY cp.created_at, cp.id
+  LIMIT p_limit;
+$$;
+
+-- What a document of the client can belong to: the profile, the student, a form, or a guardian no
+-- other client needs. delete_expired_client removes the same documents.
+CREATE OR REPLACE FUNCTION public.client_document_owners(p_org_id uuid, p_client_profile_id uuid)
+RETURNS uuid[]
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+  WITH student AS (
+    SELECT id FROM public.students WHERE org_id = p_org_id AND client_profile_id = p_client_profile_id
+  ), form AS (
+    SELECT f.id FROM public.form_submissions AS f
+    WHERE f.org_id = p_org_id AND (
+      f.client_profile_id = p_client_profile_id
+      OR f.student_id IN (SELECT id FROM student)
+      OR f.lesson_participant_id IN (
+        SELECT p.id FROM public.lesson_participants AS p WHERE p.org_id = p_org_id AND p.client_profile_id = p_client_profile_id
+      )
+    )
+  )
+  SELECT ARRAY(
+    SELECT p_client_profile_id
+    UNION SELECT id FROM student
+    UNION SELECT id FROM form
+    UNION SELECT link.guardian_id FROM public.client_guardians AS link
+      WHERE link.org_id = p_org_id AND link.client_profile_id = p_client_profile_id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.client_guardians AS other
+          WHERE other.org_id = p_org_id AND other.guardian_id = link.guardian_id AND other.client_profile_id <> p_client_profile_id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM public.form_submissions AS f
+          WHERE f.org_id = p_org_id AND f.submitted_by_guardian_id = link.guardian_id AND f.id NOT IN (SELECT id FROM form)
+        )
+  );
+$$;
+
+-- Deletes one client whose period ended, with everything that is only about them, in one
+-- transaction: the profile, the student, lessons nobody else took part in, money, forms, document
+-- rows, dated settings, the imported source rows, their history, and the guardians no other client
+-- needs. A lesson or a template shared with others stays without this client. It checks the period
+-- and the legal hold again, so nothing is deleted on an old answer. The files are deleted before it
+-- (api/_shared/client-retention.js). audit_log gets the id and the counts.
+CREATE OR REPLACE FUNCTION public.delete_expired_client(p_org_id uuid, p_client_profile_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_hold timestamptz;
+  v_delete_after date;
+  v_students uuid[];
+  v_participants uuid[];
+  v_submissions uuid[];
+  v_guardians uuid[];
+  v_lessons uuid[];
+  v_templates uuid[];
+  v_import_rows uuid[];
+  v_candidates uuid[];
+  v_ids uuid[];
+  v_document_owners uuid[];
+  v_counts jsonb;
+BEGIN
+  SELECT legal_hold_at INTO v_hold
+  FROM public.client_profiles
+  WHERE org_id = p_org_id AND id = p_client_profile_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('deleted', false, 'reason', 'client_not_found');
+  END IF;
+  IF v_hold IS NOT NULL THEN
+    RETURN jsonb_build_object('deleted', false, 'reason', 'legal_hold_active');
+  END IF;
+  v_delete_after := public.client_delete_after(p_org_id, p_client_profile_id);
+  IF v_delete_after IS NULL OR v_delete_after >= (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN
+    RETURN jsonb_build_object('deleted', false, 'reason', 'period_not_over');
+  END IF;
+
+  PERFORM set_config('reinex.actor', 'system:client_retention', true);
+
+  v_students := ARRAY(SELECT id FROM public.students WHERE org_id = p_org_id AND client_profile_id = p_client_profile_id);
+  v_participants := ARRAY(
+    SELECT id FROM public.lesson_participants
+    WHERE org_id = p_org_id AND (client_profile_id = p_client_profile_id OR student_id = ANY (v_students))
+  );
+  v_submissions := ARRAY(
+    SELECT id FROM public.form_submissions
+    WHERE org_id = p_org_id AND (
+      client_profile_id = p_client_profile_id OR student_id = ANY (v_students) OR lesson_participant_id = ANY (v_participants)
+    )
+  );
+  v_lessons := ARRAY(
+    SELECT DISTINCT p.lesson_instance_id FROM public.lesson_participants AS p
+    WHERE p.org_id = p_org_id AND p.id = ANY (v_participants)
+      AND NOT EXISTS (
+        SELECT 1 FROM public.lesson_participants AS other
+        WHERE other.org_id = p_org_id AND other.lesson_instance_id = p.lesson_instance_id AND other.id <> ALL (v_participants)
+      )
+  );
+  v_guardians := ARRAY(
+    SELECT link.guardian_id FROM public.client_guardians AS link
+    WHERE link.org_id = p_org_id AND link.client_profile_id = p_client_profile_id
+      AND NOT EXISTS (
+        SELECT 1 FROM public.client_guardians AS other
+        WHERE other.org_id = p_org_id AND other.guardian_id = link.guardian_id AND other.client_profile_id <> p_client_profile_id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM public.form_submissions AS f
+        WHERE f.org_id = p_org_id AND f.submitted_by_guardian_id = link.guardian_id AND f.id <> ALL (v_submissions)
+      )
+  );
+
+  v_document_owners := public.client_document_owners(p_org_id, p_client_profile_id);
+
+  DELETE FROM public.waiting_list_entries
+  WHERE org_id = p_org_id AND (client_profile_id = p_client_profile_id OR student_id = ANY (v_students));
+  UPDATE public.waiting_list_entries SET latest_submission_id = NULL
+  WHERE org_id = p_org_id AND latest_submission_id = ANY (v_submissions);
+  DELETE FROM public.otp_challenges
+  WHERE org_id = p_org_id AND (client_profile_id = p_client_profile_id OR student_id = ANY (v_students));
+  DELETE FROM public.insurance_submissions WHERE org_id = p_org_id AND lesson_participant_id = ANY (v_participants);
+  DELETE FROM public.form_submissions WHERE org_id = p_org_id AND id = ANY (v_submissions);
+  DELETE FROM public.ledger_transactions
+  WHERE org_id = p_org_id AND (
+    client_profile_id = p_client_profile_id OR student_id = ANY (v_students) OR lesson_participant_id = ANY (v_participants)
+  );
+  DELETE FROM public.ledger_accounts
+  WHERE org_id = p_org_id AND (client_profile_id = p_client_profile_id OR student_id = ANY (v_students));
+  DELETE FROM public.lesson_participants WHERE org_id = p_org_id AND id = ANY (v_participants);
+  DELETE FROM public.lesson_instances WHERE org_id = p_org_id AND id = ANY (v_lessons);
+
+  -- A template another student or a remaining lesson uses stays, without this student.
+  DELETE FROM public.lesson_template_participants WHERE org_id = p_org_id AND student_id = ANY (v_students);
+  v_templates := ARRAY(
+    SELECT t.id FROM public.lesson_templates AS t
+    WHERE t.org_id = p_org_id AND t.student_id = ANY (v_students)
+      AND NOT EXISTS (SELECT 1 FROM public.lesson_template_participants AS tp WHERE tp.org_id = p_org_id AND tp.template_id = t.id)
+      AND NOT EXISTS (SELECT 1 FROM public.lesson_instances AS i WHERE i.org_id = p_org_id AND i.template_id = t.id)
+  );
+  DELETE FROM public.lesson_template_overrides WHERE org_id = p_org_id AND template_id = ANY (v_templates);
+  DELETE FROM public.lesson_templates WHERE org_id = p_org_id AND id = ANY (v_templates);
+  UPDATE public.lesson_templates SET student_id = NULL, notes_internal = NULL
+  WHERE org_id = p_org_id AND student_id = ANY (v_students);
+
+  DELETE FROM public.hmo_authorizations WHERE org_id = p_org_id AND student_id = ANY (v_students);
+  DELETE FROM public."Documents"
+  WHERE org_id = p_org_id AND entity_id = ANY (v_document_owners);
+
+  v_candidates := ARRAY(
+    SELECT candidate_id FROM public.import_commit_ledger
+    WHERE org_id = p_org_id AND live_resource_id = ANY (v_students || v_guardians || v_participants || v_lessons || p_client_profile_id)
+  );
+  v_import_rows := ARRAY(
+    SELECT DISTINCT row_id
+    FROM public.import_candidates AS c, unnest(c.merged_from_row_ids || c.source_row_id) AS row_id
+    WHERE c.org_id = p_org_id AND c.id = ANY (v_candidates) AND row_id IS NOT NULL
+  );
+  DELETE FROM public.import_commit_ledger WHERE org_id = p_org_id AND candidate_id = ANY (v_candidates);
+  UPDATE public.import_candidates SET depends_on_candidate_id = NULL
+  WHERE org_id = p_org_id AND depends_on_candidate_id = ANY (v_candidates) AND id <> ALL (v_candidates);
+  DELETE FROM public.import_candidates WHERE org_id = p_org_id AND id = ANY (v_candidates);
+  DELETE FROM public.import_rows AS r
+  WHERE r.org_id = p_org_id AND r.id = ANY (v_import_rows)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.import_candidates AS c
+      WHERE c.org_id = p_org_id AND (c.source_row_id = r.id OR r.id = ANY (c.merged_from_row_ids))
+    );
+
+  DELETE FROM public.client_guardians WHERE org_id = p_org_id AND client_profile_id = p_client_profile_id;
+  DELETE FROM public.guardians WHERE org_id = p_org_id AND id = ANY (v_guardians);
+  DELETE FROM public.client_settings_history WHERE org_id = p_org_id AND client_profile_id = p_client_profile_id;
+  DELETE FROM public.students WHERE org_id = p_org_id AND id = ANY (v_students);
+  DELETE FROM public.client_profiles WHERE org_id = p_org_id AND id = p_client_profile_id;
+
+  -- Last, since each delete above wrote the row it removed to history_log.
+  v_ids := v_students || v_participants || v_submissions || v_lessons || v_templates || p_client_profile_id;
+  PERFORM set_config('reinex.log_maintenance', 'on', true);
+  DELETE FROM public.history_log
+  WHERE org_id = p_org_id AND (entity_id = ANY (v_ids) OR related_ids && v_ids);
+  PERFORM set_config('reinex.log_maintenance', 'off', true);
+
+  v_counts := jsonb_build_object(
+    'students', cardinality(v_students), 'lessons', cardinality(v_lessons), 'participations', cardinality(v_participants),
+    'forms', cardinality(v_submissions), 'guardians', cardinality(v_guardians)
+  );
+  INSERT INTO public.audit_log (org_id, actor_role, event_type, action_category, retention_category, resource_type, resource_id, details)
+  VALUES (p_org_id, 'system', 'client.retention_deleted', 'data_retention', 'critical', 'client_profile', p_client_profile_id::text,
+    v_counts || jsonb_build_object('kept_until', v_delete_after));
+  RETURN v_counts || jsonb_build_object('deleted', true);
+END;
+$$;
+
+-- Deletes the log of sent emails after 24 months. The nightly job (api/backup) calls it.
+CREATE OR REPLACE FUNCTION public.purge_expired_email_log()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  DELETE FROM public.email_log WHERE sent_at < now() - interval '24 months';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
 -- =================================================================
 -- Browser role access
 -- =================================================================
@@ -8239,6 +8540,8 @@ REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authe
 GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
 REVOKE ALL ON FUNCTION public.purge_expired_audit_log() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.purge_expired_audit_log() TO service_role;
+REVOKE ALL ON FUNCTION public.delete_expired_client(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.delete_expired_client(uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.bind_impersonation_session(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.bind_impersonation_session(uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.end_impersonation_session(uuid, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

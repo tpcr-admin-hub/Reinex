@@ -30,6 +30,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/backup-run (the nightly job) deletes the audit_log rows past their expiry.',
   },
   {
+    signature: 'public.delete_expired_client(uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/backup (the nightly job) deletes a client whose retention period ended; it deletes from history_log.',
+  },
+  {
     signature: 'public.bind_impersonation_session(uuid, uuid)',
     grants: ['service_role'],
     reason: 'api/system-admin-impersonation-start after ensureSystemAdmin; it writes auth.sessions.',
