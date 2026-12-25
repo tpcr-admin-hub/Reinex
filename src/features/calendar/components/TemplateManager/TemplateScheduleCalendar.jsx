@@ -12,6 +12,7 @@ import { DAY_OPTIONS, dayLabel, normalizeDayToken } from '@/lib/day-of-week.js';
 import { getAvailabilityWindowsForDay, isWithinAvailabilityWindows, timeToMinutes } from '@/lib/instructor-availability.js';
 import { cn } from '@/lib/utils';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { useDragEdgeScroll } from '../../hooks/useDragEdgeScroll.js';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { breakTypeLabel } from '../../utils/breakOptions.js';
 import { toast } from '@/lib/toast.jsx';
@@ -479,6 +480,8 @@ export function TemplateScheduleCalendar({
   onMissingFormsClick,
 }) {
   const calendarRef = useRef(null);
+  const gridRef = useRef(null);
+  useDragEdgeScroll(gridRef);
   const isNarrow = useMediaQuery(NARROW_SCREEN_QUERY);
   const resources = useMemo(
     () => buildResources({ instructors, templates, breakTemplates, showInactive, showUnavailable, viewMode, selectedDay }),
@@ -595,8 +598,9 @@ export function TemplateScheduleCalendar({
       ) : null}
 
       <div
-        className={`reinex-fullcalendar reinex-template-calendar ${isNarrow ? 'reinex-fullcalendar--narrow' : ''}`}
-        style={isNarrow ? { '--reinex-calendar-min-width': `${3 + columnCount * 9.25}rem` } : undefined}
+        ref={gridRef}
+        className="reinex-fullcalendar reinex-template-calendar"
+        style={{ '--reinex-calendar-min-width': `${3 + columnCount * (isNarrow || viewMode !== 'week' ? 9.25 : 6)}rem` }}
       >
         {resources.length === 0 ? (
           <div className="flex h-full min-h-[26rem] items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-8 text-center">
@@ -633,7 +637,7 @@ export function TemplateScheduleCalendar({
             eventShortHeight={26}
             slotMinTime={bounds.slotMinTime}
             slotMaxTime={bounds.slotMaxTime}
-            height={isNarrow ? 'auto' : '100%'}
+            height="auto"
             resourceOrder="title"
             drop={handleExternalDrop}
             eventClick={(info) => {

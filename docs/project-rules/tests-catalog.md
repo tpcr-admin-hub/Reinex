@@ -142,6 +142,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`tests/lesson-dialog-model.test.js`](../../tests/lesson-dialog-model.test.js) | The lesson dialog's pure helpers: statuses, labels, errors, conflicts, impact groups. |
+| [`src/features/calendar/hooks/drag-edge-scroll.test.js`](../../src/features/calendar/hooks/drag-edge-scroll.test.js) | A drag near an edge of the calendar scrolls toward it, faster near the edge, and a lesson picked up beside an edge does not run away. |
 | [`src/features/calendar/utils/lessonMoveRequest.test.js`](../../src/features/calendar/utils/lessonMoveRequest.test.js) | A dragged lesson is sent with its version and without a status. |
 | [`src/features/calendar/utils/lessonEditForm.test.js`](../../src/features/calendar/utils/lessonEditForm.test.js) | When the edit form counts as changed, and the version it saves with. |
 | [`src/features/calendar/utils/futureLessons.test.js`](../../src/features/calendar/utils/futureLessons.test.js) | The lessons a student who joined a template could not enter are named by date and reason. |

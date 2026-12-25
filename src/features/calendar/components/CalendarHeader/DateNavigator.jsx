@@ -124,7 +124,7 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
 
   return (
     <div className="flex w-full justify-center">
-      <div className="flex w-full max-w-[40rem] flex-nowrap items-center justify-center gap-1 sm:gap-2 rounded-[1.75rem] border border-slate-200 bg-slate-50/90 p-1.5 shadow-sm">
+      <div className="flex w-full max-w-[40rem] flex-nowrap items-center justify-center gap-1 sm:gap-2 lg:rounded-[1.75rem] lg:border lg:border-slate-200 lg:bg-slate-50/90 lg:p-1.5 lg:shadow-sm">
         <Button
           type="button"
           variant="ghost"
@@ -155,7 +155,7 @@ export function DateNavigator({ currentDate, onDateChange, onNavigate, viewMode 
               type="button"
               variant="ghost"
               title="בחירת תאריך"
-              className="flex h-auto min-h-12 min-w-0 flex-1 flex-col items-center justify-center rounded-[1.2rem] border border-blue-100 bg-gradient-to-b from-white to-blue-50 whitespace-normal px-2 py-2 text-center text-slate-900 shadow-sm hover:border-blue-200 hover:bg-blue-50 sm:px-4"
+              className="flex h-auto min-h-11 min-w-0 lg:min-h-12 flex-1 flex-col items-center justify-center rounded-[1.2rem] border border-blue-100 bg-gradient-to-b from-white to-blue-50 whitespace-normal px-2 py-1 text-center lg:py-2 text-slate-900 shadow-sm hover:border-blue-200 hover:bg-blue-50 sm:px-4"
             >
               <span className="text-sm font-semibold leading-tight sm:text-[0.95rem]">{displayText}</span>
             </Button>

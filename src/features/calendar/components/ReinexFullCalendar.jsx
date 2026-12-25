@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils.js';
 import { Button } from '@/components/ui/button.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { breakTypeLabel } from '../utils/breakOptions.js';
+import { useDragEdgeScroll } from '../hooks/useDragEdgeScroll.js';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -503,6 +504,9 @@ function EventContent({ arg }) {
     );
   }
 
+  // The slot being picked for a new lesson is a background event: a color, no text.
+  if (arg.event.display === 'background') return null;
+
   if (!instance) {
     return <div className="reinex-calendar-event">פריט חסר</div>;
   }
@@ -517,6 +521,8 @@ function EventContent({ arg }) {
   const isNarrow = contentWidth != null && contentWidth < 175;
   const isStudentOnlySummary = durationMinutes <= 20 || isVeryNarrow;
   const isInlineSummary = !isStudentOnlySummary && (durationMinutes <= 30 || isNarrow);
+  // A narrow column: the name gets the full width, and the status and reminders go below it.
+  const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
   const serviceLabel = instance.service?.service_name || 'שיעור';
   const participants = Array.isArray(instance.participants) ? instance.participants : [];
@@ -575,7 +581,7 @@ function EventContent({ arg }) {
     <TooltipProvider delayDuration={120}>
       <div
         ref={rootRef}
-        className={`reinex-calendar-event ${densityClass} ${isInlineSummary ? 'reinex-calendar-event--inline' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''}`.trim()}
+        className={`reinex-calendar-event ${densityClass} ${isInlineSummary ? 'reinex-calendar-event--inline' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''} ${isStacked ? 'reinex-calendar-event--stacked' : ''}`.trim()}
         style={{
           backgroundColor: workflowStyles.backgroundColor,
           borderColor: workflowStyles.borderColor,
@@ -750,7 +756,7 @@ export default function ReinexFullCalendar({
   const fullCalendarView = resolveCalendarView(viewMode);
   const initialCalendarViewRef = useRef(fullCalendarView);
   const isNarrow = useMediaQuery(NARROW_SCREEN_QUERY);
-  const narrowGridWidth = viewMode === 'week'
+  const gridWidth = viewMode === 'week'
     ? TIME_AXIS_WIDTH_REM + mappedResources.length * 7 * WEEK_COLUMN_WIDTH_REM
     : TIME_AXIS_WIDTH_REM + mappedResources.length * DAY_COLUMN_WIDTH_REM;
   const pendingDropConfirmDisabled = useMemo(() => {
@@ -978,25 +984,34 @@ export default function ReinexFullCalendar({
     api?.updateSize?.();
   }, [hasVisibleResources, currentDate, viewMode]);
 
-  // The narrow calendar scrolls in its own box, so it opens on the first lesson and not on empty hours.
-  const narrowGridRef = useRef(null);
+  // The calendar scrolls in its own box, so it opens on the first lesson and not on empty hours; a week
+  // that includes today opens on today. From day to day the same instructors stay in view.
+  const gridRef = useRef(null);
+  const handleEventDragStart = useDragEdgeScroll(gridRef);
   const scrolledRangeRef = useRef('');
   const rangeKey = `${viewMode}:${currentDate}`;
   useEffect(() => {
-    if (!isNarrow || isLoading || scrolledRangeRef.current === rangeKey) return undefined;
+    if (isLoading || scrolledRangeRef.current === rangeKey) return undefined;
+    const keepColumns = viewMode === 'day' && scrolledRangeRef.current.startsWith('day:');
     const frame = window.requestAnimationFrame(() => {
-      const grid = narrowGridRef.current;
-      const events = [...(grid?.querySelectorAll('.fc-timegrid-event') || [])];
+      const grid = gridRef.current;
+      const scope = grid?.querySelectorAll('.fc-timegrid-col.fc-day-today .fc-timegrid-event');
+      const events = [...(scope?.length ? scope : grid?.querySelectorAll('.fc-timegrid-event') || [])];
       scrolledRangeRef.current = rangeKey;
       if (!events.length) return;
-      const first = events.map((event) => event.getBoundingClientRect()).sort((a, b) => a.top - b.top)[0];
+      const rects = events.map((event) => event.getBoundingClientRect());
+      const top = Math.min(...rects.map((rect) => rect.top));
+      // The first column in reading order: on the right.
+      const right = Math.max(...rects.map((rect) => rect.right));
       const box = grid.getBoundingClientRect();
       const headerHeight = grid.querySelector('.fc-scrollgrid-section-header')?.offsetHeight || 0;
-      grid.scrollTop += first.top - box.top - headerHeight - 12;
-      if (first.left < box.left) grid.scrollLeft += first.left - box.left - 12;
+      grid.scrollTop += top - box.top - headerHeight - 12;
+      if (keepColumns) return;
+      const axisWidth = grid.querySelector('.fc-timegrid-axis')?.offsetWidth || 0;
+      grid.scrollLeft += right - (box.right - axisWidth) + 4;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isLoading, isNarrow, mappedEvents, rangeKey]);
+  }, [isLoading, mappedEvents, rangeKey, viewMode]);
 
   const handleDatesSet = useCallback((info) => {
     const nextViewMode = info.view.type === 'resourceTimeGridWeek' ? 'week' : 'day';
@@ -1311,7 +1326,7 @@ export default function ReinexFullCalendar({
           }}
         >
           <WhatsAppIcon className="h-3.5 w-3.5" />
-          {isCompact ? null : 'וואטסאפ'}
+          {isCompact || isNarrow ? null : 'וואטסאפ'}
         </Button>
       </div>
     );
@@ -1384,9 +1399,9 @@ export default function ReinexFullCalendar({
       ) : null}
 
       <div
-        ref={narrowGridRef}
-        className={`reinex-fullcalendar ${isNarrow ? 'reinex-fullcalendar--narrow' : ''} ${hasVisibleResources ? '' : 'reinex-fullcalendar--collapsed'}`}
-        style={isNarrow ? { '--reinex-calendar-min-width': `${narrowGridWidth}rem` } : undefined}
+        ref={gridRef}
+        className={`reinex-fullcalendar ${hasVisibleResources ? '' : 'reinex-fullcalendar--collapsed'}`}
+        style={{ '--reinex-calendar-min-width': `${gridWidth}rem` }}
       >
         <FullCalendar
           ref={calendarRef}
@@ -1420,9 +1435,10 @@ export default function ReinexFullCalendar({
           nowIndicator
           slotMinTime={availabilityPresentation.slotMinTime}
           slotMaxTime={availabilityPresentation.slotMaxTime}
-          height={isNarrow ? 'auto' : '100%'}
+          height="auto"
           resourceOrder="title"
           eventClick={handleEventClick}
+          eventDragStart={handleEventDragStart}
           eventDrop={handleEventDrop}
           eventResize={handleEventResize}
           datesSet={handleDatesSet}

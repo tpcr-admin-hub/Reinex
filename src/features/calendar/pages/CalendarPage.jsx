@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge.jsx';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Plus, LayoutTemplate, Wand2, ChevronDown, Coffee } from 'lucide-react';
+import { Plus, LayoutTemplate, Wand2, ChevronDown, Coffee, TriangleAlert } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DateNavigator } from '../components/CalendarHeader/DateNavigator.jsx';
@@ -416,13 +416,13 @@ export default function CalendarPage() {
   }, [handleFixAvailabilityIssue, handleOpenBlankCreateLesson, navigate, workspaceSummary.availabilityIssues, workspaceSummary.emptyState]);
 
   return (
-    <div className="flex flex-col lg:h-full lg:overflow-hidden">
+    <div className="flex h-full flex-col overflow-y-auto lg:overflow-hidden">
       {/* Compact top bar: page title + action buttons + date navigator + view toggle */}
-      <div className="flex-shrink-0 border-b border-slate-100 bg-background px-4 py-3">
-        <div className="mx-auto" style={{ maxWidth: "min(1680px, calc(100vw - 1.5rem))" }}>
-          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between 2xl:flex-nowrap">
+      <div className="flex-shrink-0 border-b border-slate-100 bg-background px-2 py-1.5 lg:px-4 lg:py-3">
+        <div className="mx-auto lg:max-w-[min(1680px,calc(100vw-1.5rem))]">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 lg:gap-3 2xl:flex-nowrap">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="shrink-0 text-lg font-semibold text-neutral-900">יומן</h1>
+              <h1 className="sr-only shrink-0 text-lg lg:not-sr-only font-semibold text-neutral-900">יומן</h1>
               {canManageSchedule ? <>
               {/* Split button: primary = new lesson, dropdown = new break */}
               <div className="flex">
@@ -441,14 +441,23 @@ export default function CalendarPage() {
                       <Coffee className="me-2 h-4 w-4" />
                       הוספת הפסקה
                     </DropdownMenuItem>
+                    {/* On a wide screen these two have buttons of their own */}
+                    <DropdownMenuItem className="lg:hidden" onClick={() => setShowGenerationDialog(true)}>
+                      <Wand2 className="me-2 h-4 w-4" />
+                      יצירה מתבניות
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="lg:hidden" onClick={() => navigate('/calendar/templates')}>
+                      <LayoutTemplate className="me-2 h-4 w-4" />
+                      תבניות
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
-              <Button variant="outline" onClick={() => setShowGenerationDialog(true)} className="gap-2">
+              <Button variant="outline" onClick={() => setShowGenerationDialog(true)} className="hidden gap-2 lg:inline-flex">
                 <Wand2 className="h-4 w-4" />
                 יצירה מתבניות
               </Button>
-              <Button variant="outline" onClick={() => navigate('/calendar/templates')} className="gap-2">
+              <Button variant="outline" onClick={() => navigate('/calendar/templates')} className="hidden gap-2 lg:inline-flex">
                 <LayoutTemplate className="h-4 w-4" />
                 תבניות
               </Button>
@@ -458,11 +467,11 @@ export default function CalendarPage() {
             </div>
 
             {/* Below 2xl the date takes a row of its own: beside the buttons it wraps over several lines. */}
-            <div className="flex justify-center lg:order-last lg:basis-full 2xl:order-none 2xl:flex-1 2xl:basis-auto">
+            <div className="order-first flex basis-full justify-center lg:order-last 2xl:order-none 2xl:flex-1 2xl:basis-auto">
               <DateNavigator currentDate={currentDate} onDateChange={setCurrentDate} onNavigate={handleCalendarNavigate} viewMode={viewMode} />
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-1.5 lg:gap-2">
               <Button
                 variant={viewMode === 'day' ? 'default' : 'outline'}
                 size="sm"
@@ -483,7 +492,8 @@ export default function CalendarPage() {
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="outline" size="sm" className="rounded-full border-slate-200 bg-slate-50 text-xs text-slate-700">
-                      דורש תשומת לב: {workspaceSummary.attentionCount}
+                      <TriangleAlert className="text-amber-600 lg:hidden" aria-hidden="true" />
+                      <span className="sr-only lg:not-sr-only">דורש תשומת לב:</span> {workspaceSummary.attentionCount}
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1rem))] p-3">
@@ -547,11 +557,11 @@ export default function CalendarPage() {
           onRetry={() => reloadCalendar()}
         />
       ) : (
-        <div className="min-h-0 flex-1 px-2 pb-4 pt-3 sm:px-4 lg:overflow-hidden">
-          <div className="mx-auto h-full" style={{ maxWidth: "min(1680px, calc(100vw - 1.5rem))" }}>
+        <div className="min-h-0 flex-1 lg:overflow-hidden lg:px-4 lg:pb-4 lg:pt-3">
+          <div className="mx-auto h-full lg:max-w-[min(1680px,calc(100vw-1.5rem))]">
             <div className="h-full">
               {/* Calendar card — full width now the operations dock is gone */}
-              <div className="flex h-full min-h-0 flex-col rounded-3xl border border-slate-200 bg-white p-2 shadow-sm sm:p-4">
+              <div className="flex h-full min-h-0 flex-col bg-white lg:rounded-3xl lg:border lg:border-slate-200 lg:p-4 lg:shadow-sm">
                 <ReinexFullCalendar
                   currentDate={currentDate}
                   viewMode={viewMode}
