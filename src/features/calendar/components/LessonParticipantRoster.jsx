@@ -194,12 +194,12 @@ function ReminderBell({ participant, contact, waPhone, hasSent, hasConfirmed, di
   );
 }
 
-function ReportSignal({ participant, hasReport, loading, loadFailed, onOpen, onRetry }) {
-  if (hasReport) {
+function ReportSignal({ participant, report, loading, loadFailed, onOpen, onOpenSaved, onRetry }) {
+  if (report) {
     return (
-      <DetailHint label="דיווח מפגש מתועד" className={`grid ${ICON_SIZE} place-items-center rounded-md text-emerald-600`}>
+      <IconButton label="צפייה בדיווח המפגש" className="text-emerald-600 hover:text-emerald-700" onClick={() => onOpenSaved(participant, report)} data-open-report={participant.id}>
         <FileCheck className="h-4 w-4" />
-      </DetailHint>
+      </IconButton>
     );
   }
   if (loading) {
@@ -379,6 +379,7 @@ function ParticipantRow(props) {
     sessionReportsLoading,
     sessionReportsLoadFailed,
     onOpenSessionReport,
+    onOpenSavedReport,
     onRetrySessionReports,
     resolveReminderContact,
     formatPhoneForWhatsApp,
@@ -452,10 +453,11 @@ function ParticipantRow(props) {
           {showReport ? (
             <ReportSignal
               participant={participant}
-              hasReport={Boolean(reportsByParticipant?.[participant.id])}
+              report={reportsByParticipant?.[participant.id] || null}
               loading={sessionReportsLoading}
               loadFailed={sessionReportsLoadFailed}
               onOpen={onOpenSessionReport}
+              onOpenSaved={onOpenSavedReport}
               onRetry={onRetrySessionReports}
             />
           ) : null}

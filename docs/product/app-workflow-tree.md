@@ -111,6 +111,7 @@ Calendar
 │   │   └── Lesson summary info
 │   ├── Tab: משתתפים (Participants)
 │   │   ├── Per-student attendance toggle
+│   │   ├── [session reports on] Report icon → write a report, or open the saved one (תיקון; office: נשמר בטעות → void with a reason)
 │   │   └── [WhatsApp icon] per student → message student/guardian
 │   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable
 │   └── Tab: ניהול (Management)

@@ -34,6 +34,7 @@ import {
 } from '../utils/schedulingOverride.js';
 import { getParticipantDisplayName, participantsStillIn, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
+import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
 import {
@@ -229,6 +230,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setEditPreviewLoading(false);
     setPendingEditBody(null);
   }, [formData, useSchedulingOverride, selectedOverrideReasonCode, customOverrideReason]);
+
+  // The saved report that is open: { report, name }.
+  const [savedReport, setSavedReport] = useState(null);
 
   const handleOpenSessionReport = useCallback((participant) => {
     if (!participant?.id) return;
@@ -1643,6 +1647,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           sessionReportsLoading={sessionReportsLoading}
           sessionReportsLoadFailed={sessionReportsLoadFailed}
           onOpenSessionReport={handleOpenSessionReport}
+          onOpenSavedReport={(participant, report) => setSavedReport({ report, name: getParticipantDisplayName(participant, '') })}
           onRetrySessionReports={() => void loadSessionReports()}
           resolveReminderContact={resolveReminderContact}
           formatPhoneForWhatsApp={formatPhoneForWhatsApp}
@@ -2104,6 +2109,16 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <SavedReportDialog
+          report={savedReport?.report || null}
+          title={savedReport?.name ? `דיווח מפגש — ${savedReport.name}` : 'דיווח מפגש'}
+          onClose={() => setSavedReport(null)}
+          onChanged={(report) => {
+            recordReport(report);
+            void loadSessionReports();
+          }}
+        />
 
         <Dialog open={Boolean(discardConfirm)} onOpenChange={(openValue) => { if (!openValue) setDiscardConfirm(null); }}>
           <DialogContent className="sm:max-w-md">

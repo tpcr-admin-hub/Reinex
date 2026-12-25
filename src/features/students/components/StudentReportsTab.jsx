@@ -2,13 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileText, Eye } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
-import ReportView from '@/features/sessions/components/ReportView.jsx';
+import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 
 function formatReportDate(isoString) {
   if (!isoString) return '';
@@ -27,7 +26,7 @@ function formatReportDate(isoString) {
  *
  * Lists this student's reports via GET /api/session-reports?student_id=,
  * newest first (the API already orders by submitted_at desc). Each row opens
- * a read-only ReportView.jsx dialog, which renders from the report's own
+ * SavedReportDialog.jsx (read, correct, void), which renders from the report's own
  * captured metadata.form_schema_snapshot so it always displays correctly even
  * if the service's report form has since changed (see
  * docs/plans/session-reports/session-reports.md, Phase 3
@@ -129,6 +128,7 @@ export default function StudentReportsTab({ studentId }) {
               return (
                 <div
                   key={report.id}
+                  data-session-report={report.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/10 px-3 py-2"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
@@ -138,6 +138,9 @@ export default function StudentReportsTab({ studentId }) {
                         <Badge variant="outline" className="text-xs bg-neutral-50 text-neutral-600 border-neutral-300">
                           דיווח ישן
                         </Badge>
+                      )}
+                      {report.voided_at && (
+                        <Badge variant="outline" className="border-red-200 bg-red-50 text-xs text-red-700">בוטל</Badge>
                       )}
                       {report.reviewed_at && (
                         <Badge variant="outline" className="text-xs bg-emerald-50 text-emerald-700 border-emerald-300">
@@ -163,14 +166,11 @@ export default function StudentReportsTab({ studentId }) {
         )}
       </div>
 
-      <Dialog open={Boolean(selectedReport)} onOpenChange={(next) => { if (!next) setSelectedReport(null); }}>
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>דוח מפגש</DialogTitle>
-          </DialogHeader>
-          {selectedReport ? <ReportView report={selectedReport} /> : null}
-        </DialogContent>
-      </Dialog>
+      <SavedReportDialog
+        report={selectedReport}
+        onClose={() => setSelectedReport(null)}
+        onChanged={() => void loadReports()}
+      />
     </div>
   );
 }

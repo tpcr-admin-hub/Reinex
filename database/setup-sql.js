@@ -2585,14 +2585,22 @@ ALTER TABLE public.form_submissions
 ALTER TABLE public.form_submissions
   ADD COLUMN IF NOT EXISTS is_legacy boolean NOT NULL DEFAULT false;
 
+-- A session report the office voided: kept with its answers, but it no longer documents the lesson.
+-- The reason is in metadata.void_reason.
+ALTER TABLE public.form_submissions
+  ADD COLUMN IF NOT EXISTS voided_at timestamptz NULL;
+
+ALTER TABLE public.form_submissions
+  ADD COLUMN IF NOT EXISTS voided_by uuid NULL;
+
 CREATE INDEX IF NOT EXISTS form_submissions_lesson_participant_id_idx
   ON public.form_submissions (org_id, lesson_participant_id)
   WHERE lesson_participant_id IS NOT NULL;
 
--- Enforce: at most one non-legacy report per lesson_participant_id (Invariant)
+-- Enforce: at most one non-legacy report in force per lesson_participant_id (Invariant)
 CREATE UNIQUE INDEX IF NOT EXISTS form_submissions_report_participant_uidx
   ON public.form_submissions (lesson_participant_id)
-  WHERE lesson_participant_id IS NOT NULL AND is_legacy = false;
+  WHERE lesson_participant_id IS NOT NULL AND is_legacy = false AND voided_at IS NULL;
 
 -- Exact, database-side pagination for the session-reports pending queue.
 -- Filtering documented participants before LIMIT/OFFSET keeps pages and
@@ -2665,6 +2673,7 @@ AS $function$
         AND report.lesson_participant_id = lp.id
         AND report.source = 'internal'
         AND report.is_legacy = false
+        AND report.voided_at IS NULL
     )
   ORDER BY li.datetime_start DESC, lp.id
   LIMIT LEAST(GREATEST(COALESCE(p_limit, 50), 1), 100)
@@ -6340,6 +6349,7 @@ AS $function$
     WHERE report.org_id = p_org_id
       AND report.source = 'internal'
       AND report.is_legacy = false
+      AND report.voided_at IS NULL
       AND lp.participant_status = 'scheduled'
       AND li.status <> 'cancelled'
       AND li.datetime_start <= now()

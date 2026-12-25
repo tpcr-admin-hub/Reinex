@@ -44,4 +44,5 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0039_import_workspace_status',
   '0040_remove_setup_assistant',
   '0041_employee_end_date',
+  '0042_voided_session_reports',
 ]);

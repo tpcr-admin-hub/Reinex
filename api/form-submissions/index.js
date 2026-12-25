@@ -836,6 +836,7 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
 
   let submissionsQuery = withOrgScope(controlClient, 'form_submissions', orgId)
     .select('id, form_id, client_profile_id, student_id, answers, alert_flags, otp_metadata, source, submitted_at, metadata')
+    .is('voided_at', null)
     .order('submitted_at', { ascending: false })
     .limit(limit);
 

@@ -14,7 +14,8 @@
 // POST  /api/session-reports                body: { lesson_participant_id, answers, notes? }
 // POST  /api/session-reports/preanswers     body: { field_key, answers } (Phase 4 — caller's
 //         own Employees.metadata.report_preanswers bank; narrow, self-row-only)
-// PATCH /api/session-reports/{reportId}     body: { answers?, notes?, mark_reviewed? }
+// PATCH /api/session-reports/{reportId}     body: { answers?, notes?, mark_reviewed?, expected_last_edited_at? }
+//         the author or the office corrects a report; or { void: true, reason } by the office only.
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   UUID_PATTERN,
@@ -47,6 +48,7 @@ import {
 const NON_ARRIVAL_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 const PENDING_PAGE_SIZE = 50;
 const DOCUMENTED_UNCONFIRMED_LIMIT = 200;
+const VOID_REASON_MAX_LENGTH = 300;
 
 function respondReportsError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, { error, metadata });
@@ -260,6 +262,7 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
     .select('id')
     .eq('lesson_participant_id', lessonParticipantId)
     .eq('is_legacy', false)
+    .is('voided_at', null)
     .maybeSingle();
 
   if (existingReportError) {
@@ -427,7 +430,7 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
   const body = parseRequestBody(req);
 
   const { data: report, error: reportError } = await withOrgScope(supabase, 'form_submissions', orgId)
-    .select('id, form_id, answers, alert_flags, metadata, locked_at, is_legacy, source, lesson_participant_id, reviewed_by, reviewed_at')
+    .select('id, form_id, answers, alert_flags, metadata, locked_at, is_legacy, source, lesson_participant_id, reviewed_by, reviewed_at, voided_at')
     .eq('id', reportId)
     .eq('source', 'internal')
     .not('lesson_participant_id', 'is', null)
@@ -446,6 +449,9 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
   if (report.locked_at) {
     return respond(context, 409, { message: 'report_locked' });
   }
+  if (report.voided_at) {
+    return respond(context, 409, { message: 'report_voided' });
+  }
 
   const currentMetadata = normalizeJsonObject(report.metadata, {});
   const authoredBy = normalizeString(currentMetadata.authored_by);
@@ -455,11 +461,31 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     return respond(context, 403, { message: 'forbidden' });
   }
 
+  const previousEdit = currentMetadata.last_edited_at || null;
+  if (body && Object.prototype.hasOwnProperty.call(body, 'expected_last_edited_at')
+    && (body.expected_last_edited_at || null) !== previousEdit) {
+    return respond(context, 409, { message: 'report_changed' });
+  }
+
   const updates = {};
   const nowIso = new Date().toISOString();
   let nextMetadata = { ...currentMetadata };
 
-  if (Object.prototype.hasOwnProperty.call(body || {}, 'answers')) {
+  const isVoid = body?.void === true;
+  if (isVoid) {
+    if (!isAdminOrOffice(role)) {
+      return respond(context, 403, { message: 'forbidden' });
+    }
+    const reason = normalizeString(body.reason).slice(0, VOID_REASON_MAX_LENGTH);
+    if (!reason) {
+      return respond(context, 400, { message: 'void_reason_required' });
+    }
+    updates.voided_at = nowIso;
+    updates.voided_by = userId;
+    nextMetadata.void_reason = reason;
+  }
+
+  if (!isVoid && Object.prototype.hasOwnProperty.call(body || {}, 'answers')) {
     const answersInput = normalizeJsonObject(body.answers, {});
     const schemaSnapshot = normalizeJsonObject(currentMetadata.form_schema_snapshot, null);
     if (schemaSnapshot && !report.is_legacy) {
@@ -502,11 +528,15 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
 
   updates.metadata = nextMetadata;
 
-  const { data: updated, error: updateError } = await withOrgScope(supabase, 'form_submissions', orgId)
+  // Saved only over the version that was read: of two people who save together, the second is told.
+  let updateQuery = withOrgScope(supabase, 'form_submissions', orgId)
     .update(updates)
     .eq('id', reportId)
-    .select()
-    .single();
+    .is('voided_at', null);
+  updateQuery = previousEdit
+    ? updateQuery.eq('metadata->>last_edited_at', previousEdit)
+    : updateQuery.is('metadata->>last_edited_at', null);
+  const { data: updated, error: updateError } = await updateQuery.select().maybeSingle();
 
   if (updateError) {
     context.log?.error?.('session-reports: failed to update report', { message: updateError.message });
@@ -516,6 +546,10 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     });
   }
 
+  if (!updated) {
+    return respond(context, 409, { message: 'report_changed' });
+  }
+
   const wasReviewed = body?.mark_reviewed === true;
   const answersChanged = Object.prototype.hasOwnProperty.call(updates, 'answers');
   const notesChanged = Object.prototype.hasOwnProperty.call(body || {}, 'notes');
@@ -523,7 +557,7 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     await logTenantAuditEvent(supabase, {
       orgId,
       actorUserId: userId,
-      eventType: wasReviewed ? 'session_report.reviewed' : 'session_report.updated',
+      eventType: isVoid ? 'session_report.voided' : (wasReviewed ? 'session_report.reviewed' : 'session_report.updated'),
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'session_report',
       resourceId: reportId,
@@ -693,6 +727,7 @@ async function resolveReportContext(context, req, { supabase, orgId, userId, rol
     .select('id')
     .eq('lesson_participant_id', lessonParticipantId)
     .eq('is_legacy', false)
+    .is('voided_at', null)
     .maybeSingle();
 
   if (existingReportError) {
@@ -902,7 +937,7 @@ async function listReports(context, req, { supabase, orgId, userId, role }) {
     instructorEmployeeId = actingEmployee.id;
   }
 
-  const selectColumns = 'id, form_id, form_version, answers, submitted_at, metadata, lesson_participant_id, student_id, client_profile_id, service_id, is_legacy, reviewed_by, reviewed_at, locked_at';
+  const selectColumns = 'id, form_id, form_version, answers, submitted_at, metadata, lesson_participant_id, student_id, client_profile_id, service_id, is_legacy, reviewed_by, reviewed_at, locked_at, voided_at';
 
   if (studentId) {
     let query = withOrgScope(supabase, 'form_submissions', orgId)

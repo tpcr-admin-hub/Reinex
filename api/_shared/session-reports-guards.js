@@ -26,7 +26,8 @@ export async function findBlockingReportParticipantIds(client, orgId, participan
   const { data, error } = await withOrgScope(client, 'form_submissions', orgId)
     .select('lesson_participant_id')
     .in('lesson_participant_id', ids)
-    .eq('is_legacy', false);
+    .eq('is_legacy', false)
+    .is('voided_at', null);
 
   if (error) {
     throw error;

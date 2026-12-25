@@ -31,7 +31,7 @@ export function useLessonSessionReports({ enabled, open, orgId, instanceId }) {
 
       const map = {};
       for (const report of Array.isArray(payload?.reports) ? payload.reports : []) {
-        if (report?.lesson_participant_id && !report?.is_legacy) {
+        if (report?.lesson_participant_id && !report?.is_legacy && !report?.voided_at) {
           map[report.lesson_participant_id] = report;
         }
       }
@@ -55,10 +55,11 @@ export function useLessonSessionReports({ enabled, open, orgId, instanceId }) {
 
   const recordReport = useCallback((report) => {
     if (!report?.lesson_participant_id) return;
-    setReportsByParticipant((current) => ({
-      ...current,
-      [report.lesson_participant_id]: report,
-    }));
+    setReportsByParticipant((current) => {
+      const next = { ...current, [report.lesson_participant_id]: report };
+      if (report.voided_at) delete next[report.lesson_participant_id];
+      return next;
+    });
   }, []);
 
   return {

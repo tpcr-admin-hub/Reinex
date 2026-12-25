@@ -27,6 +27,7 @@ export async function loadLessonDocumentation(client, orgId, instances) {
       .select('id, lesson_participant_id')
       .eq('source', 'internal')
       .eq('is_legacy', false)
+      .is('voided_at', null)
       .order('id', { ascending: true }),
     'lesson_participant_id',
     expected.flatMap(([, rows]) => rows.map((row) => row.id)),

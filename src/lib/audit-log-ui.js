@@ -64,6 +64,7 @@ const ACTION_LABELS_HE = {
   'invitation.send_failed': 'שליחת הזמנה נכשלה',
   'session_report.created': 'נשמר דיווח מפגש',
   'session_report.updated': 'דיווח מפגש עודכן',
+  'session_report.voided': 'דיווח מפגש בוטל',
   'session_report.reviewed': 'דיווח מפגש אושר',
   'student.pseudonymized': 'פרטי תלמיד נאטמו',
   'student.reactivated_from_waiting_list_match': 'תלמיד הוחזר לפעילות מרשימת ההמתנה',

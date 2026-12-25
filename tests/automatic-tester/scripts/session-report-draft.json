@@ -2,13 +2,14 @@
   "meta": {
     "id": "session-report-draft",
     "name": "Session report draft",
-    "description": "A filled session report is never lost by a stray key: Esc asks first, 'המשך עריכה' keeps the text, 'סגירה בלי שמירה' drops it, the next opening is empty, and a saved report leaves the pending list.",
+    "description": "A filled session report is never lost by a stray key: Esc asks first, 'המשך עריכה' keeps the text, 'סגירה בלי שמירה' drops it, the next opening is empty, and a saved report leaves the pending list. The office corrects a saved report and voids one saved by mistake.",
     "version": "1.0.0",
-    "last_validated_at": "2026-12-25T00:00:00Z",
+    "last_validated_at": "2026-12-26T00:00:00Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
-        "/pending-reports"
+        "/pending-reports",
+        "/students/:id/:tab?"
       ],
       "api_endpoints": [
         "POST /api/system-admin-org-features",
@@ -21,7 +22,8 @@
         "POST /api/students-list",
         "POST /api/lesson-instances",
         "GET /api/session-reports",
-        "POST /api/session-reports"
+        "POST /api/session-reports",
+        "PATCH /api/session-reports"
       ]
     }
   },
@@ -376,6 +378,104 @@
           "description": "The lesson no longer waits for a report",
           "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0",
           "state": "hidden"
+        }
+      ]
+    },
+    {
+      "id": "correct-and-void",
+      "name": "The office corrects a saved report and voids one saved by mistake",
+      "steps": [
+        {
+          "id": "open-reports",
+          "action": "navigate",
+          "description": "The student's reports",
+          "url": "{{BASE_URL}}/#/students/{{STUDENT_UUID}}/reports"
+        },
+        {
+          "id": "open-saved",
+          "action": "click",
+          "description": "Open the saved report",
+          "selector": "[data-session-report] >> button:has-text('צפייה')"
+        },
+        {
+          "id": "start-correction",
+          "action": "click",
+          "description": "Correct it",
+          "selector": "[role='dialog'] button:has-text('תיקון')"
+        },
+        {
+          "id": "fill-correction",
+          "action": "fill",
+          "description": "Change the answer",
+          "selector": "#session_summary",
+          "value": "רכיבה רגועה, בלי אוכף"
+        },
+        {
+          "id": "save-correction",
+          "action": "click",
+          "description": "Save the correction",
+          "selector": "[role='dialog'] button:has-text('שמירת דיווח')"
+        },
+        {
+          "id": "wait-corrected",
+          "action": "waitForSelector",
+          "description": "The correction is saved",
+          "selector": "text=התיקון נשמר"
+        },
+        {
+          "id": "open-corrected",
+          "action": "click",
+          "description": "Open it again",
+          "selector": "[data-session-report] >> button:has-text('צפייה')"
+        },
+        {
+          "id": "assert-corrected",
+          "action": "waitForSelector",
+          "description": "The new answer shows",
+          "selector": "[role='dialog'] >> text=בלי אוכף"
+        },
+        {
+          "id": "screenshot-report",
+          "action": "screenshot",
+          "description": "The saved report and its actions",
+          "name": "02-saved-report"
+        },
+        {
+          "id": "start-void",
+          "action": "click",
+          "description": "It was saved by mistake",
+          "selector": "[role='dialog'] button:has-text('נשמר בטעות')"
+        },
+        {
+          "id": "fill-reason",
+          "action": "fill",
+          "description": "Say why",
+          "selector": "#void-report-reason",
+          "value": "נשמר לתלמיד אחר"
+        },
+        {
+          "id": "confirm-void",
+          "action": "click",
+          "description": "Void it",
+          "selector": "[role='dialog'] button:has-text('ביטול הדיווח')"
+        },
+        {
+          "id": "assert-voided",
+          "action": "waitForSelector",
+          "description": "The report stays, marked as voided",
+          "selector": "[data-session-report] >> text=בוטל"
+        },
+        {
+          "id": "open-pending-again",
+          "action": "navigate",
+          "description": "Back to the pending reports",
+          "url": "{{BASE_URL}}/#/pending-reports"
+        },
+        {
+          "id": "assert-waits-again",
+          "action": "waitForSelector",
+          "description": "The lesson waits for a report again",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0"
         }
       ]
     },

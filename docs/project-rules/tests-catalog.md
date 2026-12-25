@@ -185,7 +185,9 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`form-sending`](../../tests/automatic-tester/scripts/form-sending.json) (scenario) | Sending a form from every entry point. |
 | [`required-forms-workflow`](../../tests/automatic-tester/scripts/required-forms-workflow.json) (scenario) | A required form from its template to the public submission. |
 | [`tests/session-report-draft.test.js`](../../tests/session-report-draft.test.js) | A report form shows only for the participant it was loaded for, and when it counts as filled. |
-| [`session-report-draft`](../../tests/automatic-tester/scripts/session-report-draft.json) (scenario) | A filled session report asks before it closes, and a saved one leaves the pending list. |
+| [`session-report-draft`](../../tests/automatic-tester/scripts/session-report-draft.json) (scenario) | A filled session report asks before it closes, a saved one leaves the pending list, and the office corrects and voids it from the student's page. |
+| [`tests/integration/session-reports.test.js`](../../tests/integration/session-reports.test.js) | A saved report is corrected by its writer or the office, one save wins, and a voided one no longer blocks a new report or an absence. |
+| [`tests/session-report-actions.test.js`](../../tests/session-report-actions.test.js) | Which actions a saved report offers to whom. |
 | [`session-reports-gate`](../../tests/automatic-tester/scripts/session-reports-gate.json) (scenario) | With session reports off, no report form type on the forms page and no report form section in the service dialog. |
 | [`tests/form-builder-section.test.js`](../../tests/form-builder-section.test.js) | A new question joins the selected section of the form builder. |
 | [`tests/integration/form-names.test.js`](../../tests/integration/form-names.test.js) | A form name is used once in an org, whatever its spaces and case. |
