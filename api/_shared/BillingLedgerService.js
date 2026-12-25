@@ -158,35 +158,34 @@ async function resolveLedgerAccount(tenantClient, orgId, accountType, accountRef
     hmoProviderId = normalizedRefId;
   }
 
-  let accountQuery = tenantClient
-    .from('ledger_accounts')
-    .select('id, org_id, account_type, client_profile_id, student_id, hmo_provider_id, service_id, metadata')
-    .eq('org_id', normalizedOrgId)
-    .eq('account_type', normalizedType);
+  const buildAccountQuery = () => {
+    const query = tenantClient
+      .from('ledger_accounts')
+      .select('id, org_id, account_type, client_profile_id, student_id, hmo_provider_id, service_id, metadata')
+      .eq('org_id', normalizedOrgId)
+      .eq('account_type', normalizedType);
+    if (normalizedType === STUDENT_ACCOUNT_TYPE) return query.eq('student_id', studentId);
+    if (normalizedType === CLIENT_ACCOUNT_TYPE) return query.eq('client_profile_id', clientProfileId).is('student_id', null);
+    return query.eq('hmo_provider_id', hmoProviderId);
+  };
 
-  if (normalizedType === STUDENT_ACCOUNT_TYPE) {
-    accountQuery = accountQuery.eq('student_id', studentId);
-  } else if (normalizedType === CLIENT_ACCOUNT_TYPE) {
-    accountQuery = accountQuery.eq('client_profile_id', clientProfileId).is('student_id', null);
-  } else if (normalizedType === HMO_ACCOUNT_TYPE) {
-    accountQuery = accountQuery.eq('hmo_provider_id', hmoProviderId);
-  }
+  const toAccount = (row) => ({
+    id: row.id,
+    accountType: normalizedType,
+    accountRefId: normalizedRefId,
+    clientProfileId: row.client_profile_id || clientProfileId || null,
+    studentId: row.student_id || studentId || null,
+    hmoProviderId: row.hmo_provider_id || hmoProviderId || null,
+  });
 
-  const { data: existingAccount, error: existingAccountError } = await accountQuery.maybeSingle();
+  const { data: existingAccount, error: existingAccountError } = await buildAccountQuery().maybeSingle();
 
   if (existingAccountError) {
     throw existingAccountError;
   }
 
   if (existingAccount?.id) {
-    return {
-      id: existingAccount.id,
-      accountType: normalizedType,
-      accountRefId: normalizedRefId,
-      clientProfileId: existingAccount.client_profile_id || clientProfileId || null,
-      studentId: existingAccount.student_id || studentId || null,
-      hmoProviderId: existingAccount.hmo_provider_id || hmoProviderId || null,
-    };
+    return toAccount(existingAccount);
   }
 
   const { data, error } = await tenantClient
@@ -203,17 +202,16 @@ async function resolveLedgerAccount(tenantClient, orgId, accountType, accountRef
     .select('id, org_id, account_type, client_profile_id, student_id, hmo_provider_id, service_id, metadata')
     .single();
 
+  // Another request opened the same account between the read and this insert: both use that one.
+  if (error?.code === '23505') {
+    const { data: openedAccount, error: openedAccountError } = await buildAccountQuery().single();
+    if (openedAccountError) throw openedAccountError;
+    return toAccount(openedAccount);
+  }
   if (error) {
     throw error;
   }
-  return {
-    id: data.id,
-    accountType: normalizedType,
-    accountRefId: normalizedRefId,
-    clientProfileId: data.client_profile_id || clientProfileId || null,
-    studentId: data.student_id || studentId || null,
-    hmoProviderId: data.hmo_provider_id || hmoProviderId || null,
-  };
+  return toAccount(data);
 }
 
 /** Whether a hand-entered row of this direction may have this source type. */

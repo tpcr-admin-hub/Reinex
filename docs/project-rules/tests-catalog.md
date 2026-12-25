@@ -235,6 +235,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/dated-billing.test.js`](../../tests/integration/dated-billing.test.js) | Dated policies and prices saved and read by date. |
 | [`tests/integration/hmo-track-prices.test.js`](../../tests/integration/hmo-track-prices.test.js) | HMO track amounts by date through the endpoints. |
 | [`tests/integration/money-once.test.js`](../../tests/integration/money-once.test.js) | One pay correction, balance change, reversal and active authorization when two requests arrive together; cancelling, shrinking and completing an authorization with submissions; the warning before a submitted lesson is changed; money actions in the audit log. |
+| [`tests/integration/money-screens-agree.test.js`](../../tests/integration/money-screens-agree.test.js) | After a random, repeatable sequence of marks, waivers, payments, adjustments, cancellations and pay corrections (`MONEY_SEED`), the wallet, the clients overview, the pay of the month and the fund's month agree to the agora. |
 | [`tests/integration/leave-save.test.js`](../../tests/integration/leave-save.test.js) | A leave entry is saved and cancelled in one transaction. |
 | [`client-wallet`](../../tests/automatic-tester/scripts/client-wallet.json) (scenario) | The wallet: a charge, a payment, its cancellation, not charging. |
 | [`charge-waiver`](../../tests/automatic-tester/scripts/charge-waiver.json) (scenario) | The waiver through the attendance endpoint, with the answer about the instructor's pay. |

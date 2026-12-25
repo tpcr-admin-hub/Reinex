@@ -23,6 +23,7 @@ import {
 import { logMoneyAudit } from '../_shared/money-audit.js';
 import { assertAgorot, FINANCE_LIMITS } from '../_shared/currency.js';
 import { insertOnceByKey } from '../_shared/insert-once.js';
+import { withUserMessage } from '../_shared/user-message.js';
 
 const MAX_BODY_BYTES = 48 * 1024;
 const CORRECTION_COLUMNS = 'id, employee_id, correction_type, amount, effective_date, notes, created_by, updated_by, created_at, updated_at, metadata';
@@ -122,6 +123,13 @@ export default async function (context, req) {
     }
     if (!correctionType) {
       return respond(context, 400, { message: 'invalid_correction_type' });
+    }
+    // Pay adds the amount as it is, so its sign must say what its name says.
+    if ((correctionType === 'bonus' && amount < 0) || (correctionType === 'deduction' && amount > 0)) {
+      return respond(context, 400, withUserMessage({
+        message: correctionType === 'bonus' ? 'סכום של בונוס חייב להיות חיובי. להורדה מהשכר יש לבחור "ניכוי".' : 'ניכוי חייב להוריד מהשכר. להוספה לשכר יש לבחור "בונוס".',
+        code: 'correction_sign_mismatch',
+      }));
     }
     if (!isYmdDate(effectiveDate)) {
       return respond(context, 400, { message: 'invalid_effective_date' });

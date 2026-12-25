@@ -124,6 +124,29 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.equal((await rowsOf('finance_corrections', seed.orgId)).length, 2);
   });
 
+  it('a bonus that lowers the pay and a deduction that raises it are refused', async () => {
+    for (const [correction_type, amount] of [['bonus', -50000], ['deduction', 50000]]) {
+      const refused = await call(adjustmentsHandler, 'POST', { employee_id: seed.employeeId, correction_type, amount, effective_date: '2026-11-01' });
+      assert.deepEqual([refused.status, refused.body.code], [400, 'correction_sign_mismatch'], correction_type);
+    }
+    assert.equal((await rowsOf('finance_corrections', seed.orgId)).length, 2, 'nothing was saved');
+  });
+
+  it('the first two payments of a client, sent together, are both saved in one account', async () => {
+    const profile = await insertRow('client_profiles', { org_id: seed.orgId, first_name: 'לקוח', last_name: 'ראשון' });
+    const pay = (amount) => call(billingHandler, 'POST', {
+      action: 'append_manual_credit', account_type: 'client_profile', account_ref_id: profile.id, amount, source_type: 'manual_payment',
+      effective_at: '2026-11-02', idempotency_key: `first-${amount}`,
+    });
+    const answers = await Promise.all([1000, 2000, 3000, 4000].map(pay));
+    assert.deepEqual(answers.map((answer) => answer.status), [201, 201, 201, 201], JSON.stringify(answers));
+    const accounts = await rowsOf('ledger_accounts', seed.orgId, 'id, client_profile_id');
+    assert.equal(accounts.filter((row) => row.client_profile_id === profile.id).length, 1);
+    const { data, error } = await admin.from('ledger_transactions').delete().eq('org_id', seed.orgId).eq('client_profile_id', profile.id).select('amount');
+    assert.ifError(error);
+    assert.equal(data.reduce((total, row) => total + row.amount, 0), 10000);
+  });
+
   it('a leave balance change sent twice with one key is one change', async () => {
     const change = {
       entity_type: 'balance_event', employee_id: seed.employeeId, event_type: 'adjustment', quantity_days: 2,
