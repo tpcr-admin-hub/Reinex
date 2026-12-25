@@ -10,6 +10,18 @@ const ACTION_LABELS_HE = {
   'calendar.generation_applied': 'נוצרו מופעים ביומן',
   'student.lessons_bulk_cancelled': 'בוטלו שיעורים לתלמיד',
 
+  // Who opened a record
+  'access.student.viewed': 'צפייה בפרטי תלמיד',
+  'access.client_profile.viewed': 'צפייה בפרטי לקוח',
+  'access.document.viewed': 'צפייה במסמך',
+  'access.document.downloaded': 'הורדת מסמך',
+  'access.students.exported': 'ייצוא רשימת התלמידים',
+  'access.student.viewed.refused': 'נדחה ניסיון לצפות בפרטי תלמיד',
+  'access.client_profile.viewed.refused': 'נדחה ניסיון לצפות בפרטי לקוח',
+  'access.document.viewed.refused': 'נדחה ניסיון לצפות במסמך',
+  'access.document.downloaded.refused': 'נדחה ניסיון להוריד מסמך',
+  'access.students.exported.refused': 'נדחה ניסיון לייצא את רשימת התלמידים',
+
   // Students
   'student.created': 'נוצר תלמיד חדש',
   'student.updated': 'פרטי תלמיד עודכנו',
@@ -133,6 +145,20 @@ const DETAIL_LABELS_HE = {
   default_notification_method: 'שיטת התראה ברירת מחדל',
   notification_method: 'שיטת התראה',
   updated_fields: 'שדות שעודכנו',
+  changed_fields: 'שדות שעודכנו',
+  removed_fields: 'שדות שערכם לא נשמר',
+  first_name: 'שם פרטי',
+  last_name: 'שם משפחה',
+  identity_number: 'מספר זהות',
+  phone: 'טלפון',
+  email: 'אימייל',
+  notes: 'הערות',
+  metadata: 'פרטים נוספים',
+  service_ids: 'שירותים',
+  previous_service_ids: 'שירותים קודמים',
+  reason: 'סיבה',
+  amount: 'סכום',
+  decision: 'החלטה',
   guardian_change: 'שינוי אפוטרופוס',
   relationship: 'מערכת יחסים',
   reject_reason: 'סיבת דחייה',
@@ -232,6 +258,9 @@ const VALUE_LABELS_BY_KEY = {
     instructor_earning_update: 'עדכון שכר מדריך',
     instructor_attendance_update: 'עדכון שעות המפגשים של המדריך',
     hmo_task_resolve: 'סגירת משימת גורם מממן',
+    hmo_split_detail: 'חלוקת התשלום עם הגורם המממן',
+    post_coverage_charge: 'חיוב לאחר ניצול הזכאות',
+    billing_blocked: 'החיוב נעצר',
     instructor_compensation_decision: 'החלטת פיצוי למדריך',
   },
   role: {
@@ -370,7 +399,7 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
   if (Array.isArray(value)) {
     if (value.length === 0) return '—';
 
-    if (String(key || '') === 'updated_fields') {
+    if (['updated_fields', 'changed_fields', 'removed_fields'].includes(String(key || ''))) {
       return value.map((item) => getAuditDetailLabel(item)).join(', ');
     }
 

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { containsFilterValue } from '../_shared/filter-text.js';
 import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
@@ -107,9 +108,9 @@ export default async function systemAdminAuditLog(context, req) {
     if (since) query = query.gte('created_at', since);
     if (until) query = query.lt('created_at', until);
     if (q) {
-      const escaped = q.replace(/[%_,]/g, (m) => `\\${m}`);
+      const value = containsFilterValue(q);
       query = query.or(
-        `event_type.ilike.%${escaped}%,resource_type.ilike.%${escaped}%,actor_email.ilike.%${escaped}%,resource_id.ilike.%${escaped}%`,
+        `event_type.ilike.${value},resource_type.ilike.${value},actor_email.ilike.${value},resource_id.ilike.${value}`,
       );
     }
 

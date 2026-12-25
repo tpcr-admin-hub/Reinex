@@ -13,13 +13,14 @@
  * "Rollback" semantics:
  *   Azure Functions + Supabase JS does NOT support distributed ACID transactions across
  *   all manifest tables. Instead, the manifest is ordered so that each delete is idempotent:
- *   re-running execute on a partially-purged org will skip tables that already have 0 rows
- *   (the .delete().eq() succeeds with count=0, which is fine). This means recovery from
- *   a mid-run crash is: fix the blocker, call execute again.
+ *   re-running execute on a partially-purged org finds 0 rows in the tables already done. Rows are
+ *   deleted in batches, and the run stops at the deadline or at the first table that fails; the org
+ *   gets its tombstone only when every table is empty, so an org with rows left never looks purged.
+ *   Recovery from a failure is: fix the blocker, prepare and execute again.
  *   A true single-transaction rollback is out of scope for v1 (see README Section 1).
  *
  * Returns:
- *   { aborted, deletedCounts, tombstonedOrg, phaseErrors, storage }
+ *   { aborted, finished, deletedCounts, tombstonedOrg, phaseErrors, storage }
  *
  * See README Section 3 for the full manifest and phase descriptions.
  */
@@ -27,12 +28,16 @@
 import { DELETABLE_ENTRIES, TOMBSTONE_ENTRY } from './purge-manifest.js';
 import { deleteOrgManagedFiles } from './storage-handler.js';
 
+// One batch must stay far below the statement timeout, also where each row writes history.
+const BATCH_SIZE = 1000;
+
 /**
  * @typedef {Object} ExecutePhasesResult
  * @property {boolean} aborted                        - True when the storage cleanup failed and nothing was deleted.
- * @property {Record<string, number>} deletedCounts   - Rows deleted per table.
- * @property {TombstonedOrg|null} tombstonedOrg       - Tombstone result for the org row (null when aborted).
- * @property {PhaseError[]}  phaseErrors              - Non-fatal per-table errors logged for diagnostics.
+ * @property {boolean} finished                       - True when every table is empty and the tombstone is written.
+ * @property {Record<string, number>} deletedCounts   - Rows this run deleted per table.
+ * @property {TombstonedOrg|null} tombstonedOrg       - Tombstone result for the org row (null when not finished).
+ * @property {PhaseError[]}  phaseErrors              - The failure that stopped the run, or empty.
  * @property {import('./storage-handler.js').StorageResult} storage - Storage cleanup result.
  *
  * @typedef {Object} TombstonedOrg
@@ -54,11 +59,13 @@ import { deleteOrgManagedFiles } from './storage-handler.js';
  * @param {string} orgId     UUID of the org to purge.
  * @param {string} orgName   Live org name captured at prepare time (used for tombstone).
  * @param {Record<string, string>} env  Azure Function environment (for storage bucket name and R2).
- * @param {{ deleteManagedFiles?: typeof deleteOrgManagedFiles }} [deps]
+ * @param {{ deleteManagedFiles?: typeof deleteOrgManagedFiles, deadline?: number }} [options]
+ *   deadline: the time (ms) after which no new batch starts; the caller runs it again to continue.
  * @returns {Promise<ExecutePhasesResult>}
  */
 export async function executePhases(client, orgId, orgName, env, {
   deleteManagedFiles = deleteOrgManagedFiles,
+  deadline = Infinity,
 } = {}) {
   const deletedCounts = {};
   const phaseErrors = [];
@@ -66,36 +73,31 @@ export async function executePhases(client, orgId, orgName, env, {
   // ── Storage first: a failure stops the purge before any row is deleted ────
   const storage = await deleteManagedFiles(client, orgId, env);
   if (storage.error) {
-    return { aborted: true, deletedCounts, tombstonedOrg: null, phaseErrors, storage };
+    return { aborted: true, finished: false, deletedCounts, tombstonedOrg: null, phaseErrors, storage };
   }
 
   // ── Phase 1–13 + 14.1–14.3: hard_delete entries ───────────────────────────
+  const stopped = () => ({ aborted: false, finished: false, deletedCounts, tombstonedOrg: null, phaseErrors, storage });
   for (const entry of DELETABLE_ENTRIES) {
-    try {
-      const filterCol = entry.orgIdColumn; // 'org_id' for all DELETABLE_ENTRIES
-      const { count, error } = await client
-        .from(entry.pgName)
-        .delete({ count: 'exact' })
-        .eq(filterCol, orgId);
-
+    deletedCounts[entry.table] = 0;
+    for (;;) {
+      if (Date.now() >= deadline) return stopped();
+      const { data: count, error } = await client.rpc('purge_org_rows', {
+        p_table: entry.table, p_org_column: entry.orgIdColumn, p_org_id: orgId, p_limit: BATCH_SIZE,
+      });
       if (error) {
-        console.error(`[execute-phases] delete error on ${entry.table}:`, error.message);
         phaseErrors.push({ table: entry.table, step: entry.step, message: error.message });
-        deletedCounts[entry.table] = -1;
-      } else {
-        deletedCounts[entry.table] = count ?? 0;
+        return stopped();
       }
-    } catch (err) {
-      console.error(`[execute-phases] unexpected error on ${entry.table}:`, err?.message);
-      phaseErrors.push({ table: entry.table, step: entry.step, message: err?.message ?? 'unknown' });
-      deletedCounts[entry.table] = -1;
+      deletedCounts[entry.table] += count;
+      if (count < BATCH_SIZE) break;
     }
   }
 
   // ── Phase 14.4: tombstone the organizations row ────────────────────────────
   const tombstonedOrg = await applyTombstone(client, orgId, orgName, phaseErrors);
 
-  return { aborted: false, deletedCounts, tombstonedOrg, phaseErrors, storage };
+  return { aborted: false, finished: phaseErrors.length === 0, deletedCounts, tombstonedOrg, phaseErrors, storage };
 }
 
 /**
@@ -140,7 +142,6 @@ async function applyTombstone(client, orgId, originalName, phaseErrors) {
     .eq('id', orgId);
 
   if (error) {
-    console.error('[execute-phases] tombstone UPDATE failed:', error.message);
     phaseErrors.push({
       table: TOMBSTONE_ENTRY.table,
       step: TOMBSTONE_ENTRY.step,

@@ -16,6 +16,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 
+import executePurge from '../../api/org-purge/execute/index.js';
+import preparePurge from '../../api/org-purge/prepare/index.js';
+import { createClient } from '@supabase/supabase-js';
 import { executePhases, TOMBSTONE_PRESERVED_COLUMNS } from '../../api/org-purge/execute-phases.js';
 import { DELETABLE_ENTRIES } from '../../api/org-purge/purge-manifest.js';
 import { createActorClient, historyLogDeleteOptions } from '../../api/_shared/history-actor.js';
@@ -165,5 +168,48 @@ describe('org purge on a real database (local stack)', () => {
 
   it('the other org kept every row', async () => {
     assert.deepEqual(await countsOf(seed.kept.orgId), seed.keptBefore);
+  });
+
+  it('through the endpoints: a wrong name deletes nothing, the plan works once, and the org is purged', async () => {
+    const email = `purge-admin-${RUN_ID}@test.local`;
+    const password = crypto.randomBytes(12).toString('hex');
+    const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (error) throw error;
+    cleanup.userIds.push(created.user.id);
+    const profile = await admin.from('profiles').upsert({ id: created.user.id, first_name: 'admin', is_system_admin: true }, { onConflict: 'id' });
+    if (profile.error) throw profile.error;
+    const signIn = await createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+      .auth.signInWithPassword({ email, password });
+    if (signIn.error) throw signIn.error;
+
+    const call = async (handler, body) => {
+      const log = Object.assign(() => {}, { error() {}, warn() {}, info() {} });
+      // The local-only setting stands in for the authenticator app of the admin.
+      const env = { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SYSTEM_ADMIN_ALLOW_WITHOUT_MFA: 'true', ORG_PURGE_CHALLENGE_SECRET: 'x'.repeat(32) };
+      const context = { env, log, res: null, bindingData: {}, invocationId: RUN_ID };
+      await handler(context, { method: 'POST', headers: { authorization: `Bearer ${signIn.data.session.access_token}` }, body, query: {}, params: {} });
+      const payload = context.res.body;
+      return { status: context.res.status, body: typeof payload === 'string' ? JSON.parse(payload) : payload };
+    };
+    const prepare = async () => {
+      const plan = await call(preparePurge, { org_id: seed.kept.orgId, force_skip_backup_check: true });
+      assert.equal(plan.status, 200, JSON.stringify(plan.body));
+      return plan.body;
+    };
+
+    const first = await prepare();
+    const wrong = await call(executePurge, { plan_id: first.plan_id, challenge: first.challenge, org_name_confirm: 'אחר', reason: 'test' });
+    assert.deepEqual([wrong.status, wrong.body.reason], [400, 'ORG_NAME_MISMATCH']);
+    assert.ok((await countsOf(seed.kept.orgId)).students > 0);
+
+    const plan = await prepare();
+    const request = { plan_id: plan.plan_id, challenge: plan.challenge, org_name_confirm: seed.kept.name, reason: 'test' };
+    const answers = await Promise.all([call(executePurge, request), call(executePurge, request)]);
+    assert.equal(answers.filter((answer) => answer.status === 200 && answer.body.status === 'done').length, 1, JSON.stringify(answers));
+    const left = Object.entries(await countsOf(seed.kept.orgId)).filter(([, count]) => count > 0);
+    assert.deepEqual(left, []);
+    const { data: org } = await admin.from('organizations').select('name, purged_at').eq('id', seed.kept.orgId).single();
+    assert.equal(org.name, `PURGED: ${seed.kept.name}`);
+    assert.ok(org.purged_at);
   });
 });

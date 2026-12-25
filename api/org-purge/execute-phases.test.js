@@ -14,15 +14,20 @@ import { deleteOrgManagedFiles } from './storage-handler.js';
 const ORG = '11111111-1111-4111-8111-111111111111';
 const PREFIXES = [`managed/${ORG}/`, `imports/${ORG}/`];
 
-function fakeClient(log, { documents = [], documentsError = null } = {}) {
+function fakeClient(log, { documents = [], documentsError = null, rows = {}, failOn = null } = {}) {
   return {
+    async rpc(name, { p_table: table, p_limit: limit }) {
+      assert.equal(name, 'purge_org_rows');
+      log.push(`delete:${table}`);
+      if (table === failOn) return { data: null, error: { message: 'boom' } };
+      const count = Math.min(rows[table] || 0, limit);
+      rows[table] = (rows[table] || 0) - count;
+      return { data: count, error: null };
+    },
     from(table) {
       return {
         select() {
           return { eq: async () => ({ data: documentsError ? null : documents, error: documentsError }) };
-        },
-        delete() {
-          return { eq: async () => { log.push(`delete:${table}`); return { count: 0, error: null }; } };
         },
         update(values) {
           log.updates = [...(log.updates || []), { table, values }];
@@ -93,6 +98,28 @@ test('the purge removes the files first, then every table, then the tombstone', 
   assert.equal(log.filter((line) => line.startsWith('delete:')).length, DELETABLE_ENTRIES.length);
   assert.equal(log.at(-1), 'tombstone:organizations');
   assert.equal(result.aborted, false);
+  assert.equal(result.finished, true);
+});
+
+const noFiles = async () => ({ prefixes: [], deleted: 0, byosFilesKept: 0, skipped: true, error: null });
+
+test('a big table is deleted in batches until it is empty', async () => {
+  const log = [];
+  const result = await executePhases(fakeClient(log, { rows: { students: 2500 } }), ORG, 'חווה', {}, { deleteManagedFiles: noFiles });
+  assert.equal(log.filter((line) => line === 'delete:students').length, 3);
+  assert.equal(result.deletedCounts.students, 2500);
+});
+
+test('a table that fails, or a deadline, stops the purge without a tombstone', async () => {
+  const failedLog = [];
+  const failed = await executePhases(fakeClient(failedLog, { failOn: 'students' }), ORG, 'חווה', {}, { deleteManagedFiles: noFiles });
+  assert.equal(failed.finished, false);
+  assert.deepEqual(failed.phaseErrors.map((row) => row.table), ['students']);
+  assert.equal(failedLog.at(-1), 'delete:students');
+
+  const lateLog = [];
+  const late = await executePhases(fakeClient(lateLog), ORG, 'חווה', {}, { deleteManagedFiles: noFiles, deadline: Date.now() - 1 });
+  assert.deepEqual([late.finished, late.phaseErrors, late.tombstonedOrg, lateLog], [false, [], null, []]);
 });
 
 test('a storage failure stops the purge before any row is deleted', async () => {

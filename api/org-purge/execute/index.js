@@ -9,17 +9,18 @@
  *   2. Fetch the plan from active_routing by plan_id + category='org_purge_plan'.
  *   3. Enforce expiry (expires_at check).
  *   4. Verify the challenge: SHA-256(incoming_token) must match routing_info.challenge_hash.
- *   5. DELETE the active_routing row immediately (single-use — on success OR failure).
+ *   5. Claim the plan: DELETE the active_routing row (single-use — on success OR failure). Only the
+ *      request whose DELETE removed it goes on, so a plan never runs twice at the same time.
  *   6. Re-resolve the live org name and check org_name_confirm matches (human gate).
- *   7. Acquire a pg_advisory_lock keyed on org_id to prevent concurrent executes.
- *   8. Re-run drift checks to catch schema changes in the last 15 minutes.
- *   9. Delete the org's files in managed storage (R2) first; on failure stop with 502 and delete
+ *   7. Re-run drift checks to catch schema changes in the last 15 minutes.
+ *   8. Delete the org's files in managed storage (R2) first; on failure stop with 502 and delete
  *      no row (owner decision 2026-12-16: no orphaned files). Then execute phases 1–14:
  *        Phase 1–13 + 14.1–14.3: hard DELETE per manifest entry.
  *        Phase 14.4: tombstone UPDATE on organizations row.
- *  10. Write the permanent audit_log entry (org_id = tombstone UUID — FK is valid).
- *  11. Release the advisory lock.
- *  12. Return the full execute response.
+ *      When the time of one request is over, the plan is put back and the answer is
+ *      { status: 'in_progress' }: the console sends the same request again and the purge goes on.
+ *   9. Write the permanent audit_log entry (org_id = tombstone UUID — FK is valid).
+ *  10. Return the full execute response.
  *
  * See README Sections 6, 7, 9, and 14 for the full contract.
  */
@@ -42,47 +43,15 @@ import { MANIFEST_VERSION } from '../purge-manifest.js';
 import { createActorClient, historyLogDeleteOptions } from '../../_shared/history-actor.js';
 
 const ACTIVE_ROUTING_CATEGORY = 'org_purge_plan';
+// A request is cut off after 45 seconds; the last batch and the answer need the rest.
+const RUN_BUDGET_MS = 25_000;
+const CONTINUE_TTL_MS = 15 * 60 * 1000;
 
-// ─── Advisory lock helpers ────────────────────────────────────────────────────
-
-/**
- * Derive a stable int64 lock key from the org UUID.
- * Takes the first 16 hex characters (= 8 bytes = signed int64 range).
- */
-function orgIdToLockKey(orgId) {
-  return BigInt('0x' + orgId.replace(/-/g, '').slice(0, 16));
-}
-
-/**
- * Acquire a pg_advisory_lock via Supabase RPC.
- * Returns true if acquired, false if an error occurred (including lock contention).
- *
- * pg_try_advisory_lock returns true/false immediately (non-blocking).
- * We use try_lock so we can return 409 immediately rather than hanging the request.
- */
-async function tryAcquireAdvisoryLock(client, orgId) {
-  const lockKey = orgIdToLockKey(orgId);
-  try {
-    const { data, error } = await client.rpc('pg_try_advisory_lock', { key: lockKey });
-    if (error) {
-      console.error('[org-purge/execute] pg_try_advisory_lock error:', error.message);
-      return false;
-    }
-    return data === true;
-  } catch (err) {
-    console.error('[org-purge/execute] pg_try_advisory_lock threw:', err?.message);
-    return false;
-  }
-}
-
-async function releaseAdvisoryLock(client, orgId) {
-  const lockKey = orgIdToLockKey(orgId);
-  try {
-    await client.rpc('pg_advisory_unlock', { key: lockKey });
-  } catch (err) {
-    // Non-fatal — the lock will expire with the DB connection anyway.
-    console.error('[org-purge/execute] pg_advisory_unlock threw:', err?.message);
-  }
+/** Adds the rows this run deleted to those of the runs before it. */
+function addCounts(previous, current) {
+  const total = { ...previous };
+  for (const [table, count] of Object.entries(current)) total[table] = (total[table] || 0) + count;
+  return total;
 }
 
 // ─── Azure Function handler ───────────────────────────────────────────────────
@@ -153,14 +122,17 @@ export default async function executePurge(context, req) {
   const challengeValid = typeof storedHash === 'string' && incomingHash === storedHash;
 
   // Atomic single-use: delete the plan row before proceeding (prevents replay on any outcome).
-  const { error: deleteError } = await client
+  const { data: claimed, error: deleteError } = await client
     .from('active_routing')
     .delete()
-    .eq('id', planId);
+    .eq('id', planId)
+    .select('id');
 
   if (deleteError) {
-    // Log but continue — the row will expire naturally; the hash check is still the gate.
-    context.log?.warn?.('[org-purge/execute] failed to delete plan row', { message: deleteError.message });
+    return respondWithTracking(context, req, client, 500, { error: 'INTERNAL_ERROR' }, { error: deleteError, orgId });
+  }
+  if (!claimed.length) {
+    return respond(context, 409, { error: 'ORG_PURGE_IN_PROGRESS', hint: 'Another request is running this plan. Wait and retry.' });
   }
 
   if (!challengeValid) {
@@ -193,116 +165,136 @@ export default async function executePurge(context, req) {
 
   const orgName = liveOrg.name; // Canonical name captured before tombstone.
 
-  // 6. Acquire advisory lock to prevent concurrent executes for the same org.
-  const lockAcquired = await tryAcquireAdvisoryLock(client, orgId);
-  if (!lockAcquired) {
-    return respond(context, 409, {
-      error: 'ORG_PURGE_IN_PROGRESS',
-      hint: 'Another purge for this org is currently running. Wait and retry.',
+  // 7. Re-run drift checks to catch schema changes in the last 15 minutes.
+  //    Backup guard is force-skipped here (it was already validated at prepare time).
+  const reDriftResult = await runDriftChecks(client, orgId, { forceSkipBackupCheck: true });
+  if (!reDriftResult.passed) {
+    context.log?.warn?.('[org-purge/execute] re-drift check failed', reDriftResult.blocking);
+    return respond(context, 400, {
+      error: 'DRIFT_CHECK_FAILED',
+      hint: 'A check that passed at prepare fails now. Fix what `checks` says and run prepare again.',
+      checks: reDriftResult.blocking,
     });
   }
 
+  // 8. Execute all 14 phases (phases 1–13 hard delete, 8 storage-aware, 14 tombstone).
+  context.log?.info?.('[org-purge/execute] starting phase runner', { orgId, planId, adminId: admin.userId });
+
+  // The deletions carry the system admin to history_log (api/_shared/history-actor.js).
+  const purgeClient = createActorClient(env, { userId: admin.userId, requestId: context.invocationId }, historyLogDeleteOptions('org_purge'));
+  const { aborted, finished, deletedCounts: runCounts, tombstonedOrg, phaseErrors, storage } =
+    await executePhases(purgeClient, orgId, orgName, env, { deadline: startTime + RUN_BUDGET_MS });
+  const deletedCounts = addCounts(planRow.routing_info?.deleted_counts, runCounts);
+
+  if (aborted) {
+    // No row was deleted: the org stays as it was, except for the files already removed. Run
+    // prepare again once storage works. The details go to the support event.
+    return respondWithTracking(context, req, client, 502, { error: 'ORG_PURGE_STORAGE_FAILED' }, {
+      error: new Error(storage.error),
+      orgId,
+      metadata: { action: 'org_purge_storage', prefixes: storage.prefixes, deleted: storage.deleted },
+    });
+  }
+
+  if (phaseErrors.length) {
+    // The org keeps its name and is not marked as purged; what was deleted stays deleted.
+    return respondWithTracking(context, req, client, 500, {
+      error: 'ORG_PURGE_INCOMPLETE',
+      hint: 'Some rows were not deleted. Prepare and execute the purge again.',
+      deleted_counts: deletedCounts,
+    }, {
+      error: new Error(`${phaseErrors[0].table}: ${phaseErrors[0].message}`),
+      orgId,
+      metadata: { action: 'org_purge_rows', phase_errors: phaseErrors, deleted_counts: deletedCounts },
+    });
+  }
+
+  if (!finished) {
+    const { error: continueError } = await client.from('active_routing').insert({
+      id: planId,
+      org_id: orgId,
+      category: ACTIVE_ROUTING_CATEGORY,
+      routing_info: { ...planRow.routing_info, deleted_counts: deletedCounts },
+      expires_at: new Date(Date.now() + CONTINUE_TTL_MS).toISOString(),
+      created_by: admin.userId,
+    });
+    if (continueError) {
+      return respondWithTracking(context, req, client, 500, {
+        error: 'ORG_PURGE_INCOMPLETE',
+        hint: 'Some rows were not deleted. Prepare and execute the purge again.',
+        deleted_counts: deletedCounts,
+      }, { error: continueError, orgId });
+    }
+    return respond(context, 200, { status: 'in_progress', org_id: orgId, org_name: orgName, deleted_counts: deletedCounts });
+  }
+
+  // 9. Write the permanent audit_log entry.
+  //    org_id = tombstone UUID (the row still exists, FK is valid).
+  let auditLogEventId = null;
   try {
-    // 7. Re-run drift checks to catch schema changes in the last 15 minutes.
-    //    Backup guard is force-skipped here (it was already validated at prepare time).
-    const reDriftResult = await runDriftChecks(client, orgId, { forceSkipBackupCheck: true });
-    if (!reDriftResult.passed) {
-      context.log?.warn?.('[org-purge/execute] re-drift check failed', reDriftResult.blocking);
-      return respond(context, 400, {
-        error: 'DRIFT_CHECK_FAILED',
-        hint: 'Schema drift was detected since the prepare call. Re-run prepare.',
-        checks: reDriftResult.blocking,
-      });
-    }
-
-    // 8. Execute all 14 phases (phases 1–13 hard delete, 8 storage-aware, 14 tombstone).
-    context.log?.info?.('[org-purge/execute] starting phase runner', { orgId, planId, adminId: admin.userId });
-
-    // The deletions carry the system admin to history_log (api/_shared/history-actor.js).
-    const purgeClient = createActorClient(env, { userId: admin.userId, requestId: context.invocationId }, historyLogDeleteOptions('org_purge'));
-    const { aborted, deletedCounts, tombstonedOrg, phaseErrors, storage } =
-      await executePhases(purgeClient, orgId, orgName, env);
-
-    if (aborted) {
-      // No row was deleted: the org stays as it was, except for the files already removed. Run
-      // prepare again once storage works. The details go to the support event.
-      return respondWithTracking(context, req, client, 502, { error: 'ORG_PURGE_STORAGE_FAILED' }, {
-        error: new Error(storage.error),
-        orgId,
-        metadata: { action: 'org_purge_storage', prefixes: storage.prefixes, deleted: storage.deleted },
-      });
-    }
-
-    // 9. Write the permanent audit_log entry.
-    //    org_id = tombstone UUID (the row still exists, FK is valid).
-    let auditLogEventId = null;
-    try {
-      auditLogEventId = await logAuditEvent(client, {
-        orgId,               // FK resolves to the tombstone row.
-        userId:    admin.userId,
-        userEmail: admin.email,
-        userRole:  'system_admin',
-        actionType:     'system_admin.org_purge_executed',
-        actionCategory: 'admin_control',
-        resourceType:   'organization',
-        resourceId:     orgId,
-        details: {
-          original_org_name:    orgName,
-          tombstone_name:       tombstonedOrg.tombstoneName,
-          tombstone_slug:       tombstonedOrg.tombstoneSlug,
-          manifest_version:     MANIFEST_VERSION,
-          deleted_counts:       deletedCounts,
-          storage_prefixes:     storage.prefixes,
-          storage_deleted:      storage.deleted,
-          storage_byos_kept:    storage.byosFilesKept,
-          storage_skipped:      storage.skipped,
-          phase_errors:         phaseErrors,
-          before_state: {
-            original_org_name: orgName,
-            row_counts:        storedRowCounts,
-          },
+    auditLogEventId = await logAuditEvent(client, {
+      orgId,               // FK resolves to the tombstone row.
+      userId:    admin.userId,
+      userEmail: admin.email,
+      userRole:  'system_admin',
+      actionType:     'system_admin.org_purge_executed',
+      actionCategory: 'admin_control',
+      resourceType:   'organization',
+      resourceId:     orgId,
+      details: {
+        reason:               typeof body.reason === 'string' ? body.reason.trim() : null,
+        original_org_name:    orgName,
+        tombstone_name:       tombstonedOrg.tombstoneName,
+        tombstone_slug:       tombstonedOrg.tombstoneSlug,
+        manifest_version:     MANIFEST_VERSION,
+        deleted_counts:       deletedCounts,
+        storage_prefixes:     storage.prefixes,
+        storage_deleted:      storage.deleted,
+        storage_byos_kept:    storage.byosFilesKept,
+        storage_skipped:      storage.skipped,
+        phase_errors:         phaseErrors,
+        before_state: {
+          original_org_name: orgName,
+          row_counts:        storedRowCounts,
         },
-      });
-    } catch (auditErr) {
-      // Audit failure must NEVER block the response — the purge already happened.
-      context.log?.error?.('[org-purge/execute] audit log failed', { message: auditErr?.message });
-    }
-
-    // 10. (Plan already consumed in step 5 via DB DELETE.)
-
-    const durationMs = Date.now() - startTime;
-
-    context.log?.info?.('[org-purge/execute] completed', {
-      orgId, orgName, durationMs, planId, adminId: admin.userId,
-      phaseErrorCount: phaseErrors.length,
-      storageDeleted: storage.deleted,
-    });
-
-    return respond(context, 200, {
-      org_id:           orgId,
-      org_name:         orgName,
-      purged_at:        new Date().toISOString(),
-      duration_ms:      durationMs,
-      manifest_version: MANIFEST_VERSION,
-      deleted_counts:   deletedCounts,
-      tombstoned_org: {
-        id:             tombstonedOrg.id,
-        original_name:  tombstonedOrg.originalName,
-        tombstone_name: tombstonedOrg.tombstoneName,
-        tombstone_slug: tombstonedOrg.tombstoneSlug,
       },
-      storage: {
-        prefixes:        storage.prefixes,
-        deleted:         storage.deleted,
-        byos_files_kept: storage.byosFilesKept,
-        skipped:         storage.skipped,
-      },
-      phase_errors:      phaseErrors,
-      audit_log_event_id: auditLogEventId,
     });
-
-  } finally {
-    // Always release the advisory lock, even if an error is thrown above.
-    await releaseAdvisoryLock(client, orgId);
+  } catch (auditErr) {
+    // Audit failure must NEVER block the response — the purge already happened.
+    context.log?.error?.('[org-purge/execute] audit log failed', { message: auditErr?.message });
   }
+
+  // 10. (Plan already consumed in step 5 via DB DELETE.)
+
+  const durationMs = Date.now() - startTime;
+
+  context.log?.info?.('[org-purge/execute] completed', {
+    orgId, orgName, durationMs, planId, adminId: admin.userId,
+    phaseErrorCount: phaseErrors.length,
+    storageDeleted: storage.deleted,
+  });
+
+  return respond(context, 200, {
+    status:           'done',
+    org_id:           orgId,
+    org_name:         orgName,
+    purged_at:        new Date().toISOString(),
+    duration_ms:      durationMs,
+    manifest_version: MANIFEST_VERSION,
+    deleted_counts:   deletedCounts,
+    tombstoned_org: {
+      id:             tombstonedOrg.id,
+      original_name:  tombstonedOrg.originalName,
+      tombstone_name: tombstonedOrg.tombstoneName,
+      tombstone_slug: tombstonedOrg.tombstoneSlug,
+    },
+    storage: {
+      prefixes:        storage.prefixes,
+      deleted:         storage.deleted,
+      byos_files_kept: storage.byosFilesKept,
+      skipped:         storage.skipped,
+    },
+    phase_errors:      phaseErrors,
+    audit_log_event_id: auditLogEventId,
+  });
 }

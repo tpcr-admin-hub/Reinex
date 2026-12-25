@@ -1,5 +1,13 @@
 import { coerceAgorot } from './currency.js';
 
+/** The preview's impacts for the audit entry: type, amounts and ids. Their text names the people. */
+export function auditImpacts(preview) {
+  return (preview?.impacts || []).map((impact) => {
+    const { message: _message, hmo_provider_name: _providerName, ...kept } = impact;
+    return kept;
+  });
+}
+
 export async function buildAttendanceTransitionAuditChanges(preview) {
   if (!preview) {
     return [];

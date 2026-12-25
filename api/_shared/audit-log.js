@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { withoutPersonalValues } from './audit-content.js';
 import { trackErrorEvent } from './error-events.js';
 /**
  * Audit Logging Utilities
@@ -20,7 +21,7 @@ import { trackErrorEvent } from './error-events.js';
  * @param {string} params.actionCategory - Action category (e.g., 'storage', 'backup', 'permissions')
  * @param {string} [params.resourceType] - Resource type (e.g., 'storage_profile', 'files')
  * @param {string} [params.resourceId] - Resource ID
- * @param {Object} [params.details] - Structured details about the action
+ * @param {Object} [params.details] - Structured details about the action (ids, codes and field names; audit-content.js)
  * @param {Object} [params.metadata] - Additional context (IP, user agent, etc.)
  * @returns {Promise<string>} Log entry ID
  */
@@ -80,8 +81,8 @@ export async function logAuditEvent(supabaseClient, params) {
       retention_category: retentionCategory,
       resource_type: resourceType || null,
       resource_id: resourceId ? String(resourceId) : null,
-      details: details || null,
-      metadata: metadata || null,
+      details: withoutPersonalValues(details),
+      metadata: withoutPersonalValues(metadata),
     })
     .select('id')
     .single();
@@ -130,8 +131,8 @@ export async function logSystemAuditEvent(supabaseClient, params) {
       retention_category: retentionCategory,
       resource_type: resourceType || null,
       resource_id: resourceId ? String(resourceId) : null,
-      details: details || null,
-      metadata: metadata || null,
+      details: withoutPersonalValues(details),
+      metadata: withoutPersonalValues(metadata),
     })
     .select('id')
     .single();
@@ -224,7 +225,6 @@ export const AUDIT_ACTIONS = {
   STUDENT_UPDATED: 'student.updated',
   STUDENT_DELETED: 'student.deleted',
   STUDENTS_BULK_UPDATE: 'students.bulk_update',
-  STUDENT_LESSONS_BULK_CANCELLED: 'student.lessons_bulk_cancelled',
   
   // Instructors
   INSTRUCTOR_CREATED: 'instructor.created',
