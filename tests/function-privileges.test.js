@@ -44,6 +44,7 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
   const definers = findSecurityDefinerFunctions(SETUP_SQL_SCRIPT);
   const invokers = [...byKey.keys()].filter((key) => !definers.has(key)).sort();
   assert.deepEqual(invokers, [
+    'add_lesson_participant(uuid,uuid,uuid,uuid,uuid[])',
     'billing_charge_facts(uuid,uuid,date,date,text)',
     'cancel_employee_leave_entry(uuid,uuid,uuid)',
     'change_student_tags(uuid,text,text,text)',

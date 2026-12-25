@@ -7388,6 +7388,106 @@ BEGIN
 END;
 $function$;
 
+-- Adds a client to an existing lesson. The lock of create_lesson_with_participants and the lesson's own
+-- row are held to the end, so of two people who take the last place one is refused. Refused also for a
+-- lesson that is no longer planned, a client suspended on that day, one who is already in the lesson, and
+-- another lesson of the client at that time that is not in p_acknowledged_instance_ids (seen on screen).
+CREATE OR REPLACE FUNCTION public.add_lesson_participant(
+  p_org_id uuid,
+  p_instance_id uuid,
+  p_client_profile_id uuid,
+  p_student_id uuid,
+  p_acknowledged_instance_ids uuid[]
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_lesson public.lesson_instances%ROWTYPE;
+  v_capacity integer;
+  v_count integer;
+  v_rows jsonb;
+  v_id uuid;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('create_lesson:' || p_org_id::text, 0));
+
+  SELECT * INTO v_lesson FROM public.lesson_instances
+  WHERE id = p_instance_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_found');
+  END IF;
+  IF v_lesson.status <> 'scheduled' THEN
+    RETURN jsonb_build_object('outcome', 'not_scheduled');
+  END IF;
+
+  -- A suspension locks the profile: it waits and then sees this participant.
+  PERFORM 1 FROM public.client_profiles WHERE org_id = p_org_id AND id = p_client_profile_id FOR SHARE;
+  SELECT jsonb_agg(jsonb_build_object('client_profile_id', c.id, 'name', concat_ws(' ', c.first_name, c.last_name)))
+  INTO v_rows
+  FROM public.client_profiles AS c
+  WHERE c.org_id = p_org_id
+    AND c.id = p_client_profile_id
+    AND (
+      SELECT h.settings_value #>> '{}'
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.client_profile_id = c.id
+        AND h.setting_key = 'status'
+        AND h.effective_date <= (v_lesson.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
+      ORDER BY h.effective_date DESC
+      LIMIT 1
+    ) = 'inactive';
+  IF v_rows IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome', 'suspended', 'clients', v_rows);
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.lesson_participants AS lp
+    WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = p_instance_id AND lp.client_profile_id = p_client_profile_id
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'already_in_lesson');
+  END IF;
+
+  -- Whoever cancelled or did not come leaves the place free.
+  SELECT count(*) INTO v_count FROM public.lesson_participants AS lp
+  WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = p_instance_id AND lp.participant_status IN ('scheduled', 'attended');
+  SELECT cap.max_students INTO v_capacity FROM public.instructor_service_capabilities AS cap
+  WHERE cap.org_id = p_org_id AND cap.employee_id = v_lesson.instructor_employee_id AND cap.service_id = v_lesson.service_id;
+  IF v_capacity > 0 AND v_count >= v_capacity THEN
+    RETURN jsonb_build_object('outcome', 'full', 'current_count', v_count, 'max_capacity', v_capacity);
+  END IF;
+
+  SELECT jsonb_agg(jsonb_build_object(
+    'type', 'client_profile_overlap', 'instance_id', li.id, 'datetime_start', li.datetime_start,
+    'duration_minutes', li.duration_minutes, 'name', concat_ws(' ', c.first_name, c.last_name), 'client_profile_id', c.id
+  ) ORDER BY li.datetime_start)
+  INTO v_rows
+  FROM public.lesson_participants AS lp
+  JOIN public.lesson_instances AS li ON li.id = lp.lesson_instance_id AND li.org_id = p_org_id
+  JOIN public.client_profiles AS c ON c.id = lp.client_profile_id AND c.org_id = p_org_id
+  WHERE lp.org_id = p_org_id
+    AND lp.client_profile_id = p_client_profile_id
+    AND lp.participant_status IN ('scheduled', 'attended')
+    AND li.id <> p_instance_id
+    AND li.status <> 'cancelled'
+    AND li.datetime_start > v_lesson.datetime_start - interval '1 day'
+    AND li.datetime_start < v_lesson.datetime_start + make_interval(mins => v_lesson.duration_minutes)
+    AND li.datetime_start + make_interval(mins => li.duration_minutes) > v_lesson.datetime_start
+    AND NOT (li.id = ANY(COALESCE(p_acknowledged_instance_ids, ARRAY[]::uuid[])));
+  IF v_rows IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome', 'conflict', 'conflicts', v_rows);
+  END IF;
+
+  INSERT INTO public.lesson_participants (org_id, lesson_instance_id, client_profile_id, student_id, participant_status)
+  VALUES (p_org_id, p_instance_id, p_client_profile_id, p_student_id, 'scheduled')
+  RETURNING id INTO v_id;
+  RETURN jsonb_build_object('outcome', 'added', 'participant_id', v_id);
+END;
+$function$;
+
 -- Takes a participant who was added by mistake out of a lesson. The row is deleted (history_log keeps
 -- who and when), so nobody is charged, paid or reminded for it. Refused when the lesson has something
 -- to say about them: a mark, a session report in force, or a line that was ever sent to a fund; and for
@@ -8784,6 +8884,8 @@ REVOKE ALL ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) TO service_role;
 REVOKE ALL ON FUNCTION public.claim_form_access(jsonb, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.claim_form_access(jsonb, text) TO service_role;
+REVOKE ALL ON FUNCTION public.add_lesson_participant(uuid, uuid, uuid, uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.add_lesson_participant(uuid, uuid, uuid, uuid, uuid[]) TO service_role;
 REVOKE ALL ON FUNCTION public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.set_employee_active(uuid, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role, app_user;

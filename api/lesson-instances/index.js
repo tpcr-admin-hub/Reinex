@@ -5,7 +5,6 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
-  fetchLessonMutationState,
   normalizeEntityVersion,
   normalizeUuid,
   resolveActorInstructorId,
@@ -22,7 +21,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { localDateKey, localDateRangeUtc } from '../_shared/local-time.js';
+import { localDateRangeUtc } from '../_shared/local-time.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import {
   ACTIVE_LESSON_INSTANCE_STATUSES,
@@ -33,7 +32,6 @@ import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
-import { clientStatusOnDate, loadClientStatusRowsForProfile } from '../_shared/client-status.js';
 import {
   createLessonWithParticipants,
   lessonCreateRefusal,
@@ -693,23 +691,13 @@ export default async function lessonInstances(context, req) {
     if (!instanceId) return respond(context, 400, { message: 'missing_instance_id' });
     if (!studentId && !clientProfileId) return respond(context, 400, { message: 'missing_client_profile_or_student_id' });
 
-    const { error: addStateError, result: addMutationState } = await fetchLessonMutationState(supabase, orgId, { instanceId });
-    if (addStateError) {
-      context.log?.error?.('lesson-instances add-participant failed to load state', { message: addStateError.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addStateError, {
-        action: 'load_add_participant_state',
-        lesson_instance_id: instanceId,
-      });
-    }
-    if (!addMutationState.instance) return respond(context, 404, { message: 'lesson_instance_not_found' });
-    if (addMutationState.instance.status !== 'scheduled') {
-      return respond(context, 422, { message: 'instance_not_scheduled' });
-    }
-
+    const addOptions = readLessonCreateOptions(body);
+    if (addOptions.refusal) return respond(context, 400, addOptions.refusal);
 
     // The student and the client are of this org, and are the same person when both are sent.
     let resolvedStudentId;
     let resolvedClientProfileId;
+    let added;
     try {
       const resolved = await resolveLessonParticipants(supabase, orgId, {
         studentIds: [studentId],
@@ -721,70 +709,29 @@ export default async function lessonInstances(context, req) {
       }
       [{ student_id: resolvedStudentId, client_profile_id: resolvedClientProfileId }] = resolved.participants;
 
-      const statusRows = await loadClientStatusRowsForProfile(supabase, orgId, resolvedClientProfileId);
-      if (clientStatusOnDate(statusRows, localDateKey(addMutationState.instance.datetime_start)) === 'inactive') {
-        return respond(context, 409, lessonCreateRefusal({ outcome: 'suspended', clients: [] }));
-      }
-    } catch (resolveError) {
-      return respondLessonInstanceError(context, 500, 'failed_to_validate_participants', resolveError, {
-        action: 'validate_added_participant',
-        lesson_instance_id: instanceId,
+      const { data, error } = await supabase.rpc('add_lesson_participant', {
+        p_org_id: orgId,
+        p_instance_id: instanceId,
+        p_client_profile_id: resolvedClientProfileId,
+        p_student_id: resolvedStudentId || null,
+        p_acknowledged_instance_ids: addOptions.acknowledgedInstanceIds,
       });
-    }
-
-    // Capacity check: cancelled/absent participants do not count toward max_students
-    const [{ data: activeParticipants, error: countError }, { data: capability, error: capabilityError }] = await Promise.all([
-      withOrgScope(supabase, 'lesson_participants', orgId)
-        .select('id')
-        .eq('lesson_instance_id', instanceId)
-        .in('participant_status', ['scheduled', 'attended']),
-      withOrgScope(supabase, 'instructor_service_capabilities', orgId)
-        .select('max_students')
-        .eq('employee_id', addMutationState.instance.instructor_employee_id)
-        .eq('service_id', addMutationState.instance.service_id)
-        .maybeSingle(),
-    ]);
-
-    const capacityError = countError || capabilityError;
-    if (capacityError) {
-      context.log?.error?.('lesson-instances add-participant capacity check failed', { message: capacityError.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_check_capacity', capacityError, {
-        action: 'check_add_participant_capacity',
-        lesson_instance_id: instanceId,
-      });
-    }
-
-    if (capability?.max_students) {
-      const activeCount = (activeParticipants ?? []).length;
-      if (activeCount >= capability.max_students) {
-        return respond(context, 422, {
-          message: 'capacity_exceeded',
-          current_count: activeCount,
-          max_capacity: capability.max_students,
-        });
-      }
-    }
-
-    const { data: newParticipant, error: insertError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-      .insert({
-        lesson_instance_id: instanceId,
-        client_profile_id: resolvedClientProfileId,
-        student_id: resolvedStudentId || null,
-        participant_status: 'scheduled',
-      })
-      .select('id')
-      .single();
-
-    if (insertError) {
-      if (insertError.code === '23505') return respond(context, 409, { message: 'participant_already_exists' });
-      context.log?.error?.('lesson-instances add-participant failed', { message: insertError.message });
-      return respondLessonInstanceError(context, 500, 'failed_to_add_participant', insertError, {
+      if (error) throw error;
+      added = data;
+    } catch (addError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_add_participant', addError, {
         action: 'add_participant',
         lesson_instance_id: instanceId,
-        student_id: resolvedStudentId || null,
-        client_profile_id: resolvedClientProfileId,
       });
     }
+    if (added.outcome === 'not_found') return respond(context, 404, { message: 'lesson_instance_not_found' });
+    if (added.outcome === 'not_scheduled') return respond(context, 422, { message: 'instance_not_scheduled' });
+    if (added.outcome === 'already_in_lesson') return respond(context, 409, { message: 'participant_already_exists' });
+    if (added.outcome === 'full') {
+      return respond(context, 422, { message: 'capacity_exceeded', current_count: added.current_count, max_capacity: added.max_capacity });
+    }
+    const addRefusal = lessonCreateRefusal(added);
+    if (addRefusal) return respond(context, 409, addRefusal);
 
     try {
       await logTenantAuditEvent(supabase, {
@@ -793,7 +740,7 @@ export default async function lessonInstances(context, req) {
         eventType: 'calendar.lesson_participant.added',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'lesson_participant',
-        resourceId: newParticipant.id,
+        resourceId: added.participant_id,
         details: {
           origin: 'api/lesson-instances',
           action: 'add-participant',

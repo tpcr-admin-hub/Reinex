@@ -35,6 +35,7 @@ import {
 import { getParticipantDisplayName, participantsStillIn, removalDescription, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import { acknowledgedLessonIds, readLessonOverlapRefusal } from '../utils/addLessonModel.js';
 import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
@@ -235,6 +236,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   // The saved report that is open: { report, name }.
   const [savedReport, setSavedReport] = useState(null);
   const [participantToRemove, setParticipantToRemove] = useState(null);
+  // The student who is being added and has another lesson at that time: { studentId, studentName, overlaps }.
+  const [addOverlap, setAddOverlap] = useState(null);
 
   const handleOpenSessionReport = useCallback((participant) => {
     if (!participant?.id) return;
@@ -1093,7 +1096,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     await openAttendancePreview(participant, 'scheduled');
   }
 
-  async function handleAddParticipant(studentId, studentName = '') {
+  /** `acknowledged`: the other lessons of the student at that time, once the office chose to add anyway. */
+  async function handleAddParticipant(studentId, studentName = '', acknowledged = []) {
     if (!org?.id || !instance?.id || addingParticipantId) return;
     setAddingParticipantId(studentId);
     setError(null);
@@ -1105,6 +1109,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           org_id: org.id,
           instance_id: instance.id,
           student_id: studentId,
+          acknowledged_conflict_instance_ids: acknowledged,
         },
       });
       setIsAddingParticipant(false);
@@ -1114,7 +1119,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       onUpdate?.();
       toast.success(studentName ? `${studentName} נוסף/ה לשיעור.` : 'המשתתף/ת נוסף/ה לשיעור.');
     } catch (err) {
-      setError(err);
+      const overlaps = readLessonOverlapRefusal(err);
+      if (overlaps) {
+        setAddOverlap({ studentId, studentName, overlaps });
+      } else {
+        setError(err);
+      }
     } finally {
       setAddingParticipantId(null);
     }
@@ -2151,6 +2161,16 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             recordReport(report);
             void loadSessionReports();
           }}
+        />
+
+        <ConfirmDialog
+          open={Boolean(addOverlap)}
+          onOpenChange={(next) => { if (!next) setAddOverlap(null); }}
+          title="יש שיעור נוסף בזמן הזה"
+          description={(addOverlap?.overlaps || []).map((overlap) => overlap.message).join(' ')}
+          confirmLabel="הוספה בכל זאת"
+          destructive={false}
+          onConfirm={() => void handleAddParticipant(addOverlap.studentId, addOverlap.studentName, acknowledgedLessonIds(addOverlap.overlaps))}
         />
 
         <ConfirmDialog

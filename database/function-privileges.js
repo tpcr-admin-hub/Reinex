@@ -198,6 +198,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/form-submissions (the public form): checks the code of a sent form and counts a wrong one. There is no signed-in user; the link names the org. SECURITY INVOKER, so RLS applies to any other role.',
   },
   {
+    signature: 'public.add_lesson_participant(uuid, uuid, uuid, uuid, uuid[])',
+    grants: ['service_role'],
+    reason: 'api/lesson-instances (adding a client to a lesson) after ensureMembership and the office check; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
     signature: 'public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid)',
     grants: ['service_role'],
     reason: 'api/lesson-instances (taking out a participant who was added by mistake) after ensureMembership and the office check; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',

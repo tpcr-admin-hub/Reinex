@@ -1003,6 +1003,7 @@
         { "id": "open-add", "action": "click", "selector": "[role='dialog'] button:has-text('הוספת משתתף/ת')" },
         { "id": "search-student", "action": "fill", "selector": "[aria-label='חיפוש לקוח/ה להוספה']", "value": "קבוצה {{RUN_NUMERIC_ID}}" },
         { "id": "add-student", "description": "Add the wrong student", "action": "click", "selector": "[role='dialog'] button:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
+        { "id": "add-anyway", "description": "The student has another lesson at that time: the app asks", "action": "click", "selector": "[role='alertdialog']:has-text('יש שיעור נוסף בזמן הזה') button:has-text('הוספה בכל זאת')" },
         { "id": "wait-added", "action": "waitForSelector", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
         { "id": "open-menu", "action": "click", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}') button[aria-label='פעולות נוספות']" },
         { "id": "choose-remove", "action": "click", "selector": "[role='menuitem']:has-text('הסרה מהשיעור')" },

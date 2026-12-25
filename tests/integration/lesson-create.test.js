@@ -128,6 +128,38 @@ describe('creating a lesson (local stack)', () => {
     assert.equal(added.body.code, 'client_suspended_on_date');
   });
 
+  it('one place is left: of two people who add a client together one is refused, and a place that was cancelled is free', async () => {
+    const students = await seedStudents(org, 4, 'מקום');
+    const { data: capability } = await admin.from('instructor_service_capabilities').select('id, max_students').eq('org_id', org.orgId).limit(1).single();
+    await admin.from('instructor_service_capabilities').update({ max_students: 2 }).eq('org_id', org.orgId);
+    const lesson = await create(org, { datetime_start: slot(), student_ids: [students[0].studentId] });
+    assertStatus(lesson, 201);
+    const add = (student, extra = {}) => call(lessonInstancesHandler, org, { method: 'PATCH', body: { action: 'add-participant', instance_id: lesson.body.id, student_id: student.studentId, ...extra } });
+    const results = await Promise.all([students[1], students[2], students[3]].map((student) => add(student)));
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 422, 422]);
+    assert.equal(results.find((result) => result.status === 422).body.message, 'capacity_exceeded');
+    assert.equal((await add(students[0])).body.message, 'participant_already_exists');
+    await admin.from('lesson_participants').update({ participant_status: 'cancelled_student' }).eq('lesson_instance_id', lesson.body.id).eq('student_id', students[0].studentId);
+    const late = [students[1], students[2], students[3]][results.findIndex((result) => result.status === 422)];
+    assertStatus(await add(late), 200);
+    await admin.from('instructor_service_capabilities').update({ max_students: capability.max_students }).eq('org_id', org.orgId);
+  });
+
+  it('a client who has another lesson at that time is added only past the overlap the office saw', async () => {
+    const [busy, other] = await seedStudents(org, 2, 'כפול');
+    const start = slot();
+    const first = await create(org, { datetime_start: start, student_ids: [busy.studentId] });
+    assertStatus(first, 201);
+    const second = await create(org, { datetime_start: start, student_ids: [other.studentId], acknowledged_conflict_instance_ids: [first.body.id] });
+    assertStatus(second, 201);
+    const add = (acknowledged) => call(lessonInstancesHandler, org, { method: 'PATCH', body: { action: 'add-participant', instance_id: second.body.id, student_id: busy.studentId, acknowledged_conflict_instance_ids: acknowledged } });
+    const refused = await add([]);
+    assertStatus(refused, 409);
+    assert.equal(refused.body.code, 'lesson_overlap');
+    assert.deepEqual(refused.body.conflicts.map((conflict) => conflict.instance_id), [first.body.id]);
+    assertStatus(await add([first.body.id]), 200);
+  });
+
   it('every id in the request is of the org', async () => {
     const other = await seedOrg('foreign');
     const [mine] = await seedStudents(org, 1, 'שלי');

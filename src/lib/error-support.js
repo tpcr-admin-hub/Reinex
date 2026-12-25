@@ -7,6 +7,8 @@ export const API_ERROR_MESSAGES = {
   admin_or_owner_required: 'נדרשות הרשאות מנהל או בעלים.',
   cannot_delete_committed_workspace: 'לא ניתן למחוק סביבת ייבוא שכבר יובאו ממנה רשומות למערכת.',
   cancel_instance_requires_dedicated_action: 'ביטול שיעור נעשה דרך "בטל שיעור" ולא דרך העריכה.',
+  participant_already_exists: 'הלקוח/ה כבר ברשימת המשתתפים של השיעור הזה.',
+  instance_not_scheduled: 'אפשר להוסיף משתתפים רק לשיעור מתוכנן.',
   participant_marked: 'הנוכחות כבר סומנה, ולכן אי אפשר להסיר מהשיעור. אפשר להחזיר קודם למצב מתוכנן ואז להסיר.',
   participant_has_report: 'נשמר דיווח מפגש, ולכן אי אפשר להסיר מהשיעור. אם הדיווח נשמר בטעות, אפשר לפתוח אותו, לבחור "נשמר בטעות", ואז להסיר.',
   participant_sent_to_fund: 'השיעור כבר הוגש לקופה, ולכן אי אפשר להסיר ממנו. אפשר לסמן ביטול.',
