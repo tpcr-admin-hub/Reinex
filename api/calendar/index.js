@@ -28,6 +28,7 @@ import {
 import { localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
+import { loadLessonDocumentation } from '../_shared/lesson-documentation.js';
 import { loadLessonBillingWarnings, loadLessonChargeChanges } from '../_shared/billing-facts.js';
 import { FINANCE_LIMITS, toShekel } from '../_shared/currency.js';
 import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
@@ -585,7 +586,6 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
         instructor_employee_id,
         service_id,
         status,
-        documentation_status,
         version,
         created_source,
         metadata,
@@ -631,7 +631,8 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
           id,
           name,
           color,
-          is_active
+          is_active,
+          report_form_id
         ),
         instructor:Employees(
           id,
@@ -752,6 +753,14 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
   }
   const guardiansById = new Map(guardians.map((guardian) => [guardian.id, guardian]));
 
+  let documentation;
+  try {
+    documentation = await loadLessonDocumentation(client, orgId, instances);
+  } catch (documentationError) {
+    context.log?.error?.('calendar/instances failed to load the session reports', { message: documentationError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: documentationError });
+  }
+
   // Transform data for frontend consumption
   const transformedInstances = (instances || []).map(instance => {
     const participants = Array.isArray(instance.participants) 
@@ -830,7 +839,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
       instructor_employee_id: instance.instructor_employee_id,
       service_id: instance.service_id,
       status: normalizeLessonInstanceStatus(instance.status) || instance.status,
-      documentation_status: instance.documentation_status,
+      documentation_status: documentation.get(instance.id) || null,
       version: instance.version ?? 1,
       created_source: instance.created_source,
       metadata: instance.metadata,
@@ -842,6 +851,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
         service_name: instance.service.name,
         color: instance.service.color,
         is_active: instance.service.is_active,
+        report_form_id: instance.service.report_form_id || null,
       } : null,
       instructor: instance.instructor ? {
         id: instance.instructor.id,

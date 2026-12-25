@@ -17,7 +17,9 @@ import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import attendanceHandler from '../../api/calendar-attendance/index.js';
+import calendarHandler from '../../api/calendar/index.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
+import { localDateKey } from '../../api/_shared/local-time.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
@@ -228,6 +230,57 @@ describe('attendance moves the lesson status (local stack)', () => {
     await admin.from('insurance_submissions').update({ voided_at: new Date().toISOString() }).eq('id', line.id);
     assert.equal((await restore()).status, 200);
     assert.equal((await readLesson(lesson.id)).status, 'scheduled');
+  });
+
+  it('a lesson is undocumented until everyone who came has a saved report, where a report is expected', async () => {
+    const { lesson, participants } = await seedPastLesson(org, 3);
+    await mark(org, lesson.id, participants[0].id, 'attended');
+    await mark(org, lesson.id, participants[1].id, 'attended');
+    await mark(org, lesson.id, participants[2].id, 'no_show');
+    const state = async () => {
+      const day = localDateKey(lesson.datetime_start);
+      const context = { env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY }, log: Object.assign(() => {}, { info: () => {}, warn: () => {}, error: () => {} }), res: null };
+      await calendarHandler(context, {
+        method: 'GET', headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
+        query: { org_id: org.orgId, start_date: day, end_date: day }, params: {},
+      });
+      assert.equal(context.res.status, 200, JSON.stringify(context.res.body));
+      const body = typeof context.res.body === 'string' ? JSON.parse(context.res.body) : context.res.body;
+      return (Array.isArray(body) ? body : body.instances).find((row) => row.id === lesson.id).documentation_status;
+    };
+    const report = (participant) => insertRow('form_submissions', {
+      org_id: org.orgId, form_id: form.id, client_profile_id: participant.client_profile_id, student_id: participant.student_id,
+      lesson_participant_id: participant.id, source: 'internal', answers: {}, otp_metadata: {},
+    });
+    const form = await insertRow('forms', { org_id: org.orgId, name: 'דיווח', form_usage: 'session_report', form_schema: {} });
+
+    await admin.from('organizations').update({ permissions: { session_reports_enabled: true } }).eq('id', org.orgId);
+    assert.equal(await state(), null, 'the service has no report form');
+    await admin.from('Services').update({ report_form_id: form.id }).eq('id', org.serviceId);
+    assert.equal(await state(), 'undocumented');
+    await report(participants[0]);
+    assert.equal(await state(), 'undocumented');
+    await report(participants[1]);
+    assert.equal(await state(), 'documented');
+    await admin.from('organizations').update({ permissions: { session_reports_enabled: false } }).eq('id', org.orgId);
+    assert.equal(await state(), null, 'the feature is off');
+    await admin.from('Services').update({ report_form_id: null }).eq('id', org.serviceId);
+  });
+
+  it('who came is marked only from the day of the lesson; a cancellation can be marked ahead', async () => {
+    const { lesson, participants } = await seedPastLesson(org, 1);
+    await admin.from('lesson_instances').update({ datetime_start: new Date(Date.now() + 3 * 86400000).toISOString() }).eq('id', lesson.id);
+    const ids = { instance_id: lesson.id, participant_id: participants[0].id };
+    const send = async (body) => {
+      const result = await callAttendance(org, { ...ids, ...body });
+      return [result.status, (typeof result.body === 'string' ? JSON.parse(result.body) : result.body).code];
+    };
+    for (const body of [
+      { participant_status: 'attended' }, { participant_status: 'no_show' }, { attended: true },
+      { action: 'preview-participant-status-change', target_participant_status: 'no_show' },
+    ]) assert.deepEqual(await send(body), [409, 'lesson_day_not_reached'], JSON.stringify(body));
+    assert.equal((await readLesson(lesson.id)).status, 'scheduled');
+    assert.equal((await send({ participant_status: 'cancelled_student' }))[0], 200);
   });
 
   it('an instructor marks who came in their own lessons, and nothing the office decides', async () => {

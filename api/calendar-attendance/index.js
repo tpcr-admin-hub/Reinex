@@ -853,6 +853,17 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
     if (refusal) return respond(context, 403, withUserMessage(refusal));
   }
 
+  // Who came is known only from the lesson's day; a cancellation can be marked ahead.
+  const requestedMark = isStatusChangePreviewAction
+    ? String(body.target_participant_status || '').trim().toLowerCase()
+    : (hasAttendedFlag ? (body.attended ? 'attended' : 'no_show') : requestedParticipantStatus);
+  if (!isRestorePreviewAction
+    && ['attended', 'no_show'].includes(requestedMark)
+    && participant.participant_status !== requestedMark
+    && localDateKey(instance.datetime_start) > todayKey()) {
+    return respond(context, 409, withUserMessage({ message: 'אפשר לסמן מי הגיע רק מיום השיעור.', code: 'lesson_day_not_reached' }));
+  }
+
   if (isRestorePreviewAction) {
     try {
       const preview = await buildRestorePreview(client, orgId, body);
