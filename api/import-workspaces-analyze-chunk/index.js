@@ -92,11 +92,11 @@ function issueMessage(issue) {
     case 'duplicate_identity_in_file':
       return `אותה תעודת זהות מופיעה יותר מפעם אחת בקובץ או במרחב הייבוא${duplicateText}. יש לאחד, לתקן או לדלג על הכפילות לפני הייבוא.`;
     case 'duplicate_email':
-      return 'קיימת כבר רשומה עם אותו אימייל. בדוק/י אם מדובר באותו אדם.';
+      return 'קיימת כבר רשומה עם אותו אימייל. יש לבדוק אם מדובר באותו אדם.';
     case 'missing_contact_path':
       return 'לתלמיד/ה חייב להיות טלפון תקין, או אפוטרופוס מקושר עם טלפון תקין או אימייל.';
     case 'source_join_not_found':
-      return `לא נמצאה רשומה תואמת במקור הנוסף עבור ${label}. בדוק/י את עמודות הקישור שנבחרו.`;
+      return `לא נמצאה רשומה תואמת במקור הנוסף עבור ${label}. יש לבדוק את עמודות הקישור שנבחרו.`;
     case 'ambiguous_source_join':
       return `נמצאו כמה רשומות תואמות במקור הנוסף עבור ${label}. ערך הקישור חייב לזהות רשומה אחת בלבד.`;
     case 'cross_source_join_columns_required':

@@ -497,6 +497,7 @@ export default function FormBlocksPage() {
                   <span className="text-sm font-medium text-slate-800">שדה חובה</span>
                   <input
                     type="checkbox"
+                    className="h-5 w-5 accent-primary"
                     checked={Boolean(draft.content_schema?.required)}
                     onChange={(event) => updateContent({ required: event.target.checked })}
                   />

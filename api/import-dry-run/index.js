@@ -426,7 +426,7 @@ async function simulateCandidate(supabase, orgId, candidate) {
     return {
       outcome: 'blocked',
       is_blocked: true,
-      action_description: 'נבחר קישור לרשומה קיימת, אבל לא נבחרה רשומה קיימת במערכת. אם הרשומה עדיין לא קיימת, בחר/י יצירה כרשומה חדשה.',
+      action_description: 'נבחר קישור לרשומה קיימת, אבל לא נבחרה רשומה קיימת במערכת. אם הרשומה עדיין לא קיימת, יש לבחור "יצירה כרשומה חדשה".',
       target_table: null,
       matched_record_id: null,
       matched_record_summary: null,

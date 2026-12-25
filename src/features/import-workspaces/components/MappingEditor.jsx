@@ -355,7 +355,7 @@ function WorkspaceJoinSection({ sources, join, requiredSources, onChange }) {
         <div>
           <p className="text-sm font-medium">חיבור בין הקבצים</p>
           <p className="text-xs text-muted-foreground">
-            בחר בכל קובץ עמודה שמחזיקה את אותו מזהה משותף, למשל תעודת זהות תלמיד או מזהה תלמיד במערכת הקודמת.
+            יש לבחור בכל קובץ עמודה שמחזיקה את אותו מזהה משותף, למשל תעודת זהות תלמיד או מזהה תלמיד במערכת הקודמת.
           </p>
         </div>
         {requiresJoin && <Badge variant="secondary">נדרש</Badge>}
@@ -381,7 +381,7 @@ function WorkspaceJoinSection({ sources, join, requiredSources, onChange }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={SKIP_VALUE}>— בחר עמודת חיבור —</SelectItem>
+                  <SelectItem value={SKIP_VALUE}>— בחירת עמודת חיבור —</SelectItem>
                   {(source.headers || source.profile?.headers || []).map((column) => (
                     <SelectItem key={column} value={column}>{column}</SelectItem>
                   ))}

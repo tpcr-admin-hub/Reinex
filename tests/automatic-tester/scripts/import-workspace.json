@@ -171,13 +171,13 @@
           "id": "wait-for-new-button",
           "description": "Wait for the create-workspace button",
           "action": "waitForSelector",
-          "selector": "button:has-text('סביבה חדשה'), button:has-text('צור סביבה ראשונה')"
+          "selector": "button:has-text('סביבה חדשה'), button:has-text('יצירת סביבה ראשונה')"
         },
         {
           "id": "click-new-workspace",
           "description": "Click the 'New Workspace' / 'סביבה חדשה' button",
           "action": "click",
-          "selector": "button:has-text('סביבה חדשה'), button:has-text('צור סביבה ראשונה')",
+          "selector": "button:has-text('סביבה חדשה'), button:has-text('יצירת סביבה ראשונה')",
           "first": true
         },
         {

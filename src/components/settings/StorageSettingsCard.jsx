@@ -417,7 +417,7 @@ export default function StorageSettingsCard({ session, orgId }) {
                 <div className="flex-1">
                   <div className="font-semibold mb-1">BYOS - אחסון משלך</div>
                   <p className="text-sm text-slate-600">
-                    השתמש באחסון ענן משלך (S3, R2, Azure וכו')
+                    אחסון ענן של הארגון (S3, R2, Azure וכו')
                   </p>
                   {!canUseBYOS && (
                     <Badge variant="secondary" className="mt-2">לא זמין בחבילה שלך</Badge>

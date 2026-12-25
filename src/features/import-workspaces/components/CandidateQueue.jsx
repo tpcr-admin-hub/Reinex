@@ -172,7 +172,7 @@ export function CandidateQueue({ workspaceId, sourceReference = null, patchedByI
         </span>
 
         <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          רענן
+          רענון
         </Button>
       </div>
 

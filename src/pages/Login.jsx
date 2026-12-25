@@ -157,7 +157,7 @@ export default function Login() {
   };
   return (
     <AuthLayout cardClassName="max-w-xl ">
-      <div className="bg-gradient-to-l from-blue-500 to-indigo-500 p-6 text-white">
+      <div className="bg-gradient-to-l from-blue-500 to-indigo-500 p-4 text-white sm:p-6">
         <div className="flex items-center justify-center gap-3">
           <ShieldCheck className="w-10 h-10" />
           <div className="text-center">
@@ -167,7 +167,7 @@ export default function Login() {
         </div>
       </div>
 
-      <div className="p-8 space-y-6">
+      <div className="space-y-4 p-5 sm:space-y-6 sm:p-8">
           {redirectMessage ? (
             <div
               className="bg-blue-50 border border-blue-100 text-blue-900 rounded-2xl px-4 py-3 shadow-sm"

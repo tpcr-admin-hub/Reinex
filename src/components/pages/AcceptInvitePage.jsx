@@ -69,7 +69,7 @@ export default function AcceptInvitePage() {
           return;
         }
         console.error('Failed to load invitation by token', error);
-        const message = hebrewMessageOrFallback(error?.message, 'טעינת ההזמנה נכשלה. נסה שוב מאוחר יותר.');
+        const message = hebrewMessageOrFallback(error?.message, 'טעינת ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.');
         setLoadError(message);
         setStatus(STATUS_ERROR);
       });
@@ -119,7 +119,7 @@ export default function AcceptInvitePage() {
 
   const handleAccept = async () => {
     if (!session || !invitation || invitation.status !== 'pending') {
-      setActionError('ההזמנה אינה זמינה לאישור. רענן את הדף או בקש הזמנה חדשה.');
+      setActionError('ההזמנה אינה זמינה לאישור. יש לרענן את הדף או לבקש הזמנה חדשה.');
       return;
     }
 
@@ -139,7 +139,7 @@ export default function AcceptInvitePage() {
       setInvitation((previous) => (previous ? { ...previous, status: 'accepted' } : previous));
     } catch (error) {
       console.error('Failed to accept invitation', error);
-      setActionError(hebrewMessageOrFallback(error?.message, 'אישור ההזמנה נכשל. נסה שוב מאוחר יותר.'));
+      setActionError(hebrewMessageOrFallback(error?.message, 'אישור ההזמנה נכשל. כדאי לנסות שוב מאוחר יותר.'));
     } finally {
       setActionState('idle');
     }
@@ -147,7 +147,7 @@ export default function AcceptInvitePage() {
 
   const handleDecline = async () => {
     if (!session || !invitation || invitation.status !== 'pending') {
-      setActionError('ההזמנה אינה זמינה לדחייה. רענן את הדף או בקש הזמנה חדשה.');
+      setActionError('ההזמנה אינה זמינה לדחייה. יש לרענן את הדף או לבקש הזמנה חדשה.');
       return;
     }
 
@@ -158,7 +158,7 @@ export default function AcceptInvitePage() {
       setInvitation((previous) => (previous ? { ...previous, status: 'declined' } : previous));
     } catch (error) {
       console.error('Failed to decline invitation', error);
-      setActionError(hebrewMessageOrFallback(error?.message, 'דחיית ההזמנה נכשלה. נסה שוב מאוחר יותר.'));
+      setActionError(hebrewMessageOrFallback(error?.message, 'דחיית ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.'));
     } finally {
       setActionState('idle');
     }
@@ -212,7 +212,7 @@ export default function AcceptInvitePage() {
         {loadError}
       </div>
       <p className="text-sm text-slate-600 leading-relaxed">
-        אם הבעיה נמשכת, פנה למנהל הארגון כדי לקבל קישור הזמנה חדש.
+        אם הבעיה נמשכת, יש לפנות להנהלת הארגון לקבלת קישור חדש.
       </p>
     </div>
   );

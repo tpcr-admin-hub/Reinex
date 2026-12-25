@@ -73,7 +73,7 @@ export default function UpdatePassword() {
         if (error?.message?.toLowerCase().includes('expired')) {
           message = 'הקישור לאיפוס פג תוקף. נסו לשלוח בקשה חדשה דרך עמוד איפוס הסיסמה.';
         } else if (error?.message?.toLowerCase().includes('used') || error?.message?.toLowerCase().includes('already')) {
-          message = 'הקישור כבר שומש. אם סיימת לעדכן את הסיסמה, התחבר במסך הכניסה. אחרת, שלח בקשה חדשה לאיפוס.';
+          message = 'הקישור כבר שומש. אם סיימת לעדכן את הסיסמה, אפשר להתחבר במסך הכניסה. אחרת, יש לשלוח בקשה חדשה לאיפוס.';
         } else if (error?.message === 'Token has been expired or revoked') {
           message = 'הקישור לאיפוס אינו פעיל או שפג תוקפו. נסו לשלוח בקשה חדשה דרך עמוד איפוס הסיסמה.';
         }

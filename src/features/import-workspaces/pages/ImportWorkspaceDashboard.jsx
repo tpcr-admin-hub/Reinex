@@ -285,7 +285,7 @@ function UploadStep({ hook, workspace, onDone, onCreateNew }) {
           className="gap-2"
         >
           <UploadCloud className="h-4 w-4" />
-          {fileState.file ? fileState.file.name : savedSources.length > 0 ? 'בחר קובץ נוסף' : existingFileName || 'בחר קובץ'}
+          {fileState.file ? fileState.file.name : savedSources.length > 0 ? 'בחירת קובץ נוסף' : existingFileName || 'בחירת קובץ'}
         </Button>
 
         {fileState.file && !isUploaded && (
@@ -313,8 +313,8 @@ function UploadStep({ hook, workspace, onDone, onCreateNew }) {
 
       {(isParsed || savedSources.length > 0 || hook.parsedSources?.length > 0) && (
         <p className="text-xs text-muted-foreground">
-          מייבאים מכמה קבצים (למשל תלמידים והורים בנפרד)? בחר/י עכשיו קובץ נוסף — כל קובץ מנותח בנפרד
-          ומתווסף לרשימת המקורות למטה. כשסיימת להוסיף את כל הקבצים, לחצ/י &quot;המשך למיפוי&quot;.
+          מייבאים מכמה קבצים (למשל תלמידים והורים בנפרד)? אפשר לבחור עכשיו קובץ נוסף — כל קובץ מנותח בנפרד
+          ומתווסף לרשימת המקורות למטה. אחרי הקובץ האחרון, ממשיכים עם &quot;המשך למיפוי&quot;.
         </p>
       )}
 
@@ -404,7 +404,7 @@ function MapStep({ workspace, onSaved }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        הפעל את האזורים שברצונך לייבא ומפה אותם במקביל. כל שורה יכולה ליצור לקוח, הורה, חיבור להורה ושירות.
+        יש להפעיל את האזורים לייבוא ולמפות אותם במקביל. כל שורה יכולה ליצור לקוח, הורה, חיבור להורה ושירות.
       </p>
       {saveError && <p className="text-xs text-destructive">{saveError}</p>}
       <MappingEditor
@@ -485,7 +485,7 @@ function RowRecovery({ uploadHook, objectKey, fileName, remainingCount = 1 }) {
           הנתונים נקראים מהקובץ בדפדפן ולא נשמרים אחרי רענון הדף.
           {objectKey ? ' לא הצלחנו לשחזר את הקובץ מהגיבוי בשרת. ' : ' '}
           {fileName
-            ? `בחר/י שוב את הקובץ ${fileName} כדי להמשיך בקליטה. `
+            ? `יש לבחור שוב את הקובץ ${fileName} כדי להמשיך בקליטה. `
             : 'בחר/י שוב את אותו קובץ כדי להמשיך בקליטה. '}
           הגיבוי בשרת הוא עותק בטיחות בלבד ואינו משמש לייבוא.
         </p>
@@ -500,17 +500,17 @@ function RowRecovery({ uploadHook, objectKey, fileName, remainingCount = 1 }) {
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="gap-2" onClick={() => fileInputRef.current?.click()} disabled={isBusy}>
           <UploadCloud className="h-4 w-4" />
-          {pickedName || (fileName ? `בחר/י את ${fileName}` : 'בחר/י קובץ')}
+          {pickedName || (fileName ? `בחירת ${fileName}` : 'בחירת קובץ')}
         </Button>
         {objectKey && (
           <Button variant="ghost" size="sm" className="gap-2" onClick={attemptRecover} disabled={isBusy}>
             <RefreshCcw className="h-4 w-4" />
-            נסה לשחזר שוב מהשרת
+            ניסיון שחזור נוסף מהשרת
           </Button>
         )}
       </div>
       {recoverError && (
-        <p className="text-xs text-muted-foreground">{`לא ניתן לשחזר (${recoverError}). נסה/י לבחור את הקובץ שוב.`}</p>
+        <p className="text-xs text-muted-foreground">{`לא ניתן לשחזר (${recoverError}). כדאי לבחור את הקובץ שוב.`}</p>
       )}
     </div>
   );
@@ -869,7 +869,7 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
           )}
           <Button variant="outline" size="sm" onClick={() => runCommit('retry')} className="gap-2">
             <RefreshCcw className="h-4 w-4" />
-            נסה שנית על הנכשלים
+            ניסיון חוזר לשורות שנכשלו
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setPhase('done')}>
             סיים ממילא
@@ -886,7 +886,7 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
         <p className="text-sm font-medium text-destructive">שגיאה בביצוע הייבוא</p>
         <p className="text-xs text-muted-foreground">{errorMsg}</p>
         <Button variant="outline" size="sm" onClick={() => setPhase('idle')} className="mt-1">
-          נסה שוב
+          ניסיון חוזר
         </Button>
       </div>
     );
@@ -993,7 +993,7 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
         </Button>
         <Button variant="outline" onClick={loadPreview} disabled={preview.loading} className="gap-2">
           <RefreshCcw className="h-4 w-4" />
-          רענן רשימות
+          רענון הרשימות
         </Button>
         {onBackToReview && (
           <Button variant="ghost" onClick={onBackToReview} className="gap-2">
@@ -1356,7 +1356,7 @@ export default function ImportWorkspaceDashboard() {
       <PageLayout title="שגיאה">
         <p className="text-sm text-destructive">{error}</p>
         <Button variant="outline" onClick={load} className="mt-4 gap-2">
-          <RefreshCcw className="h-4 w-4" /> נסה שוב
+          <RefreshCcw className="h-4 w-4" /> ניסיון חוזר
         </Button>
       </PageLayout>
     );

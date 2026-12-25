@@ -139,7 +139,7 @@ export default function ImportWorkspacesListPage() {
           <p className="text-sm">אין סביבות ייבוא עדיין</p>
           <Button variant="outline" onClick={() => setDialogOpen(true)} className="gap-2">
             <Plus className="h-4 w-4" />
-            צור סביבה ראשונה
+            יצירת סביבה ראשונה
           </Button>
         </div>
       )}
@@ -154,7 +154,7 @@ export default function ImportWorkspacesListPage() {
               role="button"
               tabIndex={0}
               onKeyDown={e => e.key === 'Enter' && navigate(`/import-workspaces/${ws.id}`)}
-              aria-label={`פתח סביבת ייבוא: ${ws.name}`}
+              aria-label={`פתיחת סביבת ייבוא: ${ws.name}`}
             >
               <CardHeader className="pb-2 flex-row items-start justify-between">
                 <div>
@@ -173,7 +173,7 @@ export default function ImportWorkspacesListPage() {
                       size="icon"
                       className="h-7 w-7 text-muted-foreground hover:text-destructive"
                       onClick={(e) => { e.stopPropagation(); setDeleteError(null); setDeleteTarget(ws); }}
-                      aria-label={`מחק סביבת ייבוא: ${ws.name}`}
+                      aria-label={`מחיקת סביבת ייבוא: ${ws.name}`}
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

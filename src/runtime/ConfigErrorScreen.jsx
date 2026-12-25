@@ -389,7 +389,7 @@ function OwnerPanel({ diagnostics }) {
             <pre style={styles.pre}>{testState.output}</pre>
             {testState.lastConfig ? (
               <button type="button" style={styles.primaryButton} onClick={handleLaunchWithConfig}>
-                נסה לטעון את האתר עם התגובה הזאת
+                טעינת האתר עם התגובה הזאת
               </button>
             ) : (
               <span style={styles.noteText}>התגובה תקינה לבדיקה, אבל לא כללה מפתחות חיבור לשיגור טעינה אוטומטית.</span>
@@ -477,7 +477,7 @@ function ConfigErrorScreen({ error }) {
                 {isRetrying ? 'מרענן…' : 'נסה שוב'}
               </button>
               <button type="button" style={styles.secondaryButton} onClick={handleCopyCode}>
-                העתק פרטי תקלה
+                העתקת פרטי התקלה
               </button>
             </div>
 

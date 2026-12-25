@@ -58,7 +58,7 @@ export function ProgressOrchestrator({ processing, onRetry }) {
         <div className="space-y-2 rounded bg-destructive/10 px-3 py-2 text-xs text-destructive">
           <p>{processing.error}</p>
           <button type="button" className="font-medium underline underline-offset-2" onClick={onRetry}>
-            נסה שוב
+            ניסיון חוזר
           </button>
         </div>
       )}

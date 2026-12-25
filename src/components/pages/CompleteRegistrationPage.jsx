@@ -76,7 +76,7 @@ export default function CompleteRegistrationPage() {
           return;
         }
         console.error('Failed to load invitation before verification', error);
-        const message = error?.message || 'טעינת נתוני ההזמנה נכשלה. נסה שוב או בקש קישור חדש.';
+        const message = error?.message || 'טעינת נתוני ההזמנה נכשלה. כדאי לנסות שוב או לבקש קישור חדש.';
         setInviteError(message);
         setInviteStatus('error');
       });
@@ -112,7 +112,7 @@ export default function CompleteRegistrationPage() {
       return;
     }
     if (password !== confirmPassword) {
-      setPasswordError('הסיסמאות אינן תואמות. ודא שהקלדת את אותה סיסמה פעמיים.');
+      setPasswordError('הסיסמאות אינן תואמות. יש להקליד את אותה סיסמה פעמיים.');
       return;
     }
 
@@ -185,7 +185,7 @@ export default function CompleteRegistrationPage() {
             {inviteError}
           </div>
           <p className="text-sm text-slate-600 leading-relaxed">
-            אם ההזמנה אינה זמינה, פנה למנהל הארגון בבקשה לקבל קישור חדש.
+            אם ההזמנה אינה זמינה, יש לפנות להנהלת הארגון לקבלת קישור חדש.
           </p>
           <button
             type="button"

@@ -413,7 +413,7 @@ export function OrgProvider({ children }) {
         const { data: authUser, error: authError } = await client.auth.getUser();
         if (authError) {
           console.error('Failed to resolve authenticated user for organization creation', authError);
-          throw new Error('לא ניתן היה לאמת את המשתמש. נסה להתחבר מחדש.');
+          throw new Error('לא ניתן היה לאמת את המשתמש. כדאי להתחבר מחדש.');
         }
 
         if (!authUser?.user?.id) {

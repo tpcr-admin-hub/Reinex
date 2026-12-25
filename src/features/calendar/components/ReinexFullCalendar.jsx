@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { breakTypeLabel } from '../utils/breakOptions.js';
 import { useDragEdgeScroll } from '../hooks/useDragEdgeScroll.js';
+import { scrollToFirstEvent } from '@/features/calendar/utils/scrollToFirstEvent.js';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -993,21 +994,8 @@ export default function ReinexFullCalendar({
     if (isLoading || scrolledRangeRef.current === rangeKey) return undefined;
     const keepColumns = viewMode === 'day' && scrolledRangeRef.current.startsWith('day:');
     const frame = window.requestAnimationFrame(() => {
-      const grid = gridRef.current;
-      const scope = grid?.querySelectorAll('.fc-timegrid-col.fc-day-today .fc-timegrid-event');
-      const events = [...(scope?.length ? scope : grid?.querySelectorAll('.fc-timegrid-event') || [])];
       scrolledRangeRef.current = rangeKey;
-      if (!events.length) return;
-      const rects = events.map((event) => event.getBoundingClientRect());
-      const top = Math.min(...rects.map((rect) => rect.top));
-      // The first column in reading order: on the right.
-      const right = Math.max(...rects.map((rect) => rect.right));
-      const box = grid.getBoundingClientRect();
-      const headerHeight = grid.querySelector('.fc-scrollgrid-section-header')?.offsetHeight || 0;
-      grid.scrollTop += top - box.top - headerHeight - 12;
-      if (keepColumns) return;
-      const axisWidth = grid.querySelector('.fc-timegrid-axis')?.offsetWidth || 0;
-      grid.scrollLeft += right - (box.right - axisWidth) + 4;
+      scrollToFirstEvent(gridRef.current, { keepColumns });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [isLoading, mappedEvents, rangeKey, viewMode]);

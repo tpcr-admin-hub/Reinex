@@ -263,7 +263,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       
       if (url) {
         window.location.href = url; // Navigate to presigned URL to trigger download
-        toast.success('קובץ הורד בהצלחה', { id: toastId });
+        toast.success('ההורדה הושלמה', { id: toastId });
       } else {
         throw new Error('No download URL in response');
       }

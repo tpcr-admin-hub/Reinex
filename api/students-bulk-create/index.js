@@ -438,7 +438,7 @@ export default async function handler(context, req) {
     if (fields.is_active) {
       const isActiveResult = coerceBooleanFlag(fields.is_active, { defaultValue: true, allowUndefined: true });
       if (!isActiveResult.valid) {
-        failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_is_active', message: `ערך "${fields.is_active}" אינו חוקי לסטטוס. השתמש ב: כן, לא, true, false, 1, 0` }));
+        failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_is_active', message: `ערך "${fields.is_active}" אינו חוקי לסטטוס. הערכים האפשריים: כן, לא, true, false, 1, 0` }));
         continue;
       }
       isActiveValue = isActiveResult.value !== false;

@@ -771,7 +771,7 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
 
       const { url } = await response.json();
       window.location.href = url;
-      toast.success('קובץ הורד בהצלחה', { id: toastId });
+      toast.success('ההורדה הושלמה', { id: toastId });
     } catch (error) {
       console.error('File download failed:', error);
       toast.apiError(error, { fallback: 'הורדת הקובץ נכשלה.', id: toastId });

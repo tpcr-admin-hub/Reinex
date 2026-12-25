@@ -766,7 +766,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       const url = await getDownloadUrl(doc.id, false);
       window.location.href = url; // Navigate to presigned URL to trigger download
       
-      toast.success('מסמך הורד בהצלחה', { id: toastId });
+      toast.success('ההורדה הושלמה', { id: toastId });
     } catch (error) {
       console.error('Download failed:', error);
       toast.apiError(error, { fallback: 'הורדת המסמך נכשלה.', id: toastId });

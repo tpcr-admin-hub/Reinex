@@ -794,7 +794,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
           disabled={savingField !== null}
         >
           <SelectTrigger id={editorId} className="h-8 text-sm">
-            <SelectValue placeholder="— בחר —" />
+            <SelectValue placeholder="— בחירה —" />
           </SelectTrigger>
           <SelectContent>
             {SELECT_FIELD_OPTIONS[field].map((opt) => (
@@ -995,7 +995,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                           type="button"
                           onClick={() => startEdit(field)}
                           disabled={busy}
-                          aria-label={`ערוך ${FIELD_LABELS[field] || field}`}
+                          aria-label={`עריכת ${FIELD_LABELS[field] || field}`}
                           className="text-muted-foreground hover:text-foreground disabled:opacity-50"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -1049,7 +1049,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   className="flex items-center gap-1.5 text-xs text-primary hover:underline disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  הוסף שדה חסר
+                  הוספת שדה חסר
                 </button>
                 {addOpen && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1169,7 +1169,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                     <p className="text-xs text-muted-foreground">
                       {entity_type === 'instructor'
                         ? 'אפשר לקשר את המדריך/ה למדריך/ה שכבר קיים/ת, ליצור רשומה חדשה ללא חשבון משתמש, או לדלג.'
-                        : 'אם זו אותה רשומה שכבר קיימת במערכת, קשר אותה לרשומה הקיימת. אם זה אדם אחר עם פרט דומה, צור רשומה חדשה. אם לא רוצים לייבא את השורה, דלג עליה.'}
+                        : 'אם זו אותה רשומה שכבר קיימת במערכת, כדאי לקשר אותה לרשומה הקיימת. אם זה אדם אחר עם פרט דומה, יש ליצור רשומה חדשה. אם לא רוצים לייבא את השורה, אפשר לדלג עליה.'}
                     </p>
                     <Button
                       variant="outline"
@@ -1211,7 +1211,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   disabled={busy}
                 >
                   <XCircle className="h-4 w-4" />
-                  דלג על שורה זו
+                  דילוג על השורה
                 </Button>
               </>
             )}

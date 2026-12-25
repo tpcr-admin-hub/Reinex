@@ -13,6 +13,7 @@ import { getAvailabilityWindowsForDay, isWithinAvailabilityWindows, timeToMinute
 import { cn } from '@/lib/utils';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { useDragEdgeScroll } from '../../hooks/useDragEdgeScroll.js';
+import { scrollToFirstEvent } from '@/features/calendar/utils/scrollToFirstEvent.js';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { breakTypeLabel } from '../../utils/breakOptions.js';
 import { toast } from '@/lib/toast.jsx';
@@ -588,6 +589,18 @@ export function TemplateScheduleCalendar({
     if (!api) return;
     api.changeView(initialView, initialDate);
   }, [initialDate, initialView]);
+
+  const scrolledRangeRef = useRef('');
+  const rangeKey = `${viewMode}:${selectedDay}`;
+  useEffect(() => {
+    if (isLoading || scrolledRangeRef.current === rangeKey) return undefined;
+    const keepColumns = viewMode === 'day' && scrolledRangeRef.current.startsWith('day:');
+    const frame = window.requestAnimationFrame(() => {
+      scrolledRangeRef.current = rangeKey;
+      scrollToFirstEvent(gridRef.current, { keepColumns });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [events, isLoading, rangeKey, viewMode]);
 
   return (
     <div className="reinex-fullcalendar-shell reinex-template-calendar-shell">
