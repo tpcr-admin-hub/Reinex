@@ -1566,6 +1566,14 @@ export default function WaitingListPage() {
                         <div className="space-y-2 text-sm text-muted-foreground">
                           <div>טלפון: <span className="font-medium text-foreground">{person?.phone || '—'}</span></div>
                           <div>אימייל: <span className="font-medium text-foreground">{person?.email || '—'}</span></div>
+                          {intakeMeta.identity_number_conflict_client_profile_id ? (
+                            <div className="text-amber-800">
+                              תעודת הזהות שמולאה בטופס שייכת ללקוח אחר ולא נשמרה כאן.{' '}
+                              <Link className="font-medium underline" to={`/one-time-customers/${intakeMeta.identity_number_conflict_client_profile_id}`}>
+                                לכרטיס הלקוח
+                              </Link>
+                            </div>
+                          ) : null}
                           {intakeMeta.contact_relationship && intakeMeta.contact_relationship !== 'self' && intakeMeta.contact_name ? (
                             <div>איש קשר: <span className="font-medium text-foreground">{intakeMeta.contact_name}</span></div>
                           ) : null}

@@ -129,6 +129,37 @@ it('the intake form is audited by id and field names, from the invitation to the
   const changed = rows.filter((row) => row.resource_id === sent.body.client_profile_id).flatMap((row) => row.details?.changed_fields || []);
   assert.ok(changed.includes('identity_number') && changed.includes('phone'), JSON.stringify(changed));
   assert.ok(rows.some((row) => row.resource_type === 'guardian' && row.resource_id), 'the guardian is audited');
+
+  // In the next form the family writes a number that belongs to another client, who is not a student yet.
+  await admin.from('client_profiles').update({ identity_number: null }).eq('id', sent.body.client_profile_id);
+  const again = await call(waitingListIntake, org, 'POST', {
+    params: { action: 'send' },
+    body: {
+      form_id: form.id, desired_service_id: service.id, delivery_method: 'whatsapp', student_first_name: 'פלונית', student_last_name: 'אלמונית',
+      identity_number: IDENTITY, phone: PHONE,
+    },
+  });
+  assert.equal(again.status, 200, explain(again));
+  const applicant = again.body.client_profile_id;
+  await admin.from('client_profiles').update({ identity_number: null }).eq('id', applicant);
+  const [owner] = await insertRows('client_profiles', [{ org_id: org.orgId, first_name: 'אחר', last_name: 'בדיקה', identity_number: IDENTITY }]);
+  const saved = await call(waitingListIntake, org, 'POST', {
+    params: { action: 'submit' },
+    body: {
+      invite_token: again.body.invite_token,
+      intake: {
+        student_first_name: 'פלונית', student_last_name: 'אלמונית', contact_name: 'פלונית', contact_last_name: 'אלמונית',
+        contact_relationship: 'mother', phone: PHONE, email: EMAIL, identity_number: IDENTITY, payment_path_intent: 'private',
+        preferred_days: [1], preferred_times: [{ day: 1, ranges: [{ start: '08:00', end: '12:00' }] }],
+      },
+    },
+  });
+  assert.equal(saved.status, 200, explain(saved));
+  assert.ok(!JSON.stringify(saved.body).includes('conflict'), 'the family is not told that the number is known');
+  const [entry] = await rowsOf('waiting_list_entries', org.orgId, { client_profile_id: applicant });
+  assert.equal(entry.metadata.identity_number_conflict_client_profile_id, owner.id);
+  const [unchanged] = await rowsOf('client_profiles', org.orgId, { id: applicant });
+  assert.equal(unchanged.identity_number, null, 'the number stays with the other client');
 });
 
 it('an employee and a document are audited by id and field names', async () => {

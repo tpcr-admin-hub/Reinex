@@ -60,6 +60,11 @@ export default function OneTimeCustomersPage() {
         session,
         params: { org_id: activeOrgId },
       });
+      // The client is a student: their card is the student's.
+      if (profile?.student_id) {
+        navigate(`/students/${profile.student_id}`, { replace: true });
+        return;
+      }
       setDetailProfile(profile || null);
       setDetailState('idle');
     } catch (error) {
@@ -68,7 +73,7 @@ export default function OneTimeCustomersPage() {
       setDetailState('error');
       setDetailError(error?.message || 'טעינת כרטיס הלקוח/ה נכשלה.');
     }
-  }, [activeOrgId, canFetch, clientProfileId, session]);
+  }, [activeOrgId, canFetch, clientProfileId, navigate, session]);
 
   useEffect(() => {
     if (clientProfileId && canFetch) {

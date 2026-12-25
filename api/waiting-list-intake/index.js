@@ -1029,7 +1029,9 @@ async function submitPublicInvite(context, req, { controlClient }) {
   const nowIso = getNowIso();
   const correlationId = randomUUID();
 
-  let identityConflictStudentId = '';
+  // A number that belongs to another client, student or not, stays with that client; the office sees it
+  // on the entry.
+  let identityConflictProfileId = null;
   if (identityNumber) {
     const { data: conflictProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, {
       orgId,
@@ -1046,13 +1048,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
         client_profile_id: submission.client_profile_id,
       });
     }
-    if (conflictProfile?.id) {
-      const { data: conflictStudent } = await withOrgScope(client, 'students', orgId)
-        .select('id')
-        .eq('client_profile_id', conflictProfile.id)
-        .maybeSingle();
-      if (conflictStudent?.id) identityConflictStudentId = conflictStudent.id;
-    }
+    identityConflictProfileId = conflictProfile?.id || null;
   }
 
   const clientProfileUpdates = {
@@ -1062,7 +1058,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
     email: email || null,
     updated_at: nowIso,
   };
-  if (identityNumber && !identityConflictStudentId) {
+  if (identityNumber && !identityConflictProfileId) {
     clientProfileUpdates.identity_number = identityNumber;
   }
 
@@ -1093,7 +1089,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
     details: {
       changed_fields: Object.keys(clientProfileUpdates).filter((field) => field !== 'updated_at').sort(),
       origin: 'public_waiting_list_intake',
-      identity_number_conflict_student_id: identityConflictStudentId || null,
+      identity_number_conflict_client_profile_id: identityConflictProfileId,
       student_id: submission.student_id || null,
     },
   });
@@ -1201,7 +1197,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
         workflow_status: 'submitted',
         submitted_at: nowIso,
         workflow_kind: 'waiting_list_intake',
-        identity_number_conflict_student_id: identityConflictStudentId || null,
+        identity_number_conflict_client_profile_id: identityConflictProfileId,
         contact_name: effectiveContactName,
         contact_relationship: contactRelationship,
         guardian_id: guardianId || null,
@@ -1264,7 +1260,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
       contact_relationship: contactRelationship,
       guardian_id: guardianId || null,
       allow_additional_services: allowAdditionalServices,
-      identity_number_conflict_student_id: identityConflictStudentId || null,
+      identity_number_conflict_client_profile_id: identityConflictProfileId,
       submitted_at: nowIso,
     };
 
