@@ -1,14 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, AlertCircle, Phone, MessageCircle, Mail } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
+import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contact.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { describeUnmarkedIncluded } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
-import { addDays, todayKey } from '@/lib/local-time.js';
+import { addDays, diffDays, localDateKey, todayKey } from '@/lib/local-time.js';
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const DAY_NAME_TO_INDEX = {
@@ -61,8 +64,8 @@ function getRangeDates(daysForward) {
 }
 
 function resolvePreferredContact(student, guardian) {
-  const preference = String(student?.notification_method || '').trim().toLowerCase();
-  const guardianPhone = guardian?.phone ? guardian.phone.replace(/[\s\-()]/g, '') : '';
+  const preference = String(student?.default_notification_method || '').trim().toLowerCase();
+  const guardianPhone = normalizeFormDeliveryPhone(guardian?.phone);
   const emailValue = student?.email || guardian?.email || '';
 
   if (preference === 'email' && emailValue) {
@@ -118,9 +121,11 @@ function formatRelativeTime(isoString) {
   if (diffMs < 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   if (hours < 1) return 'בקרוב';
-  if (hours < 24) return `בעוד ${hours} שעות`;
-  const days = Math.floor(hours / 24);
+  // Calendar days, not blocks of 24 hours: a lesson in 47 hours is not tomorrow.
+  const days = diffDays(todayKey(), localDateKey(isoString));
   if (days === 1) return 'מחר';
+  if (days === 2) return 'בעוד יומיים';
+  if (days < 1) return hours === 1 ? 'בעוד שעה' : hours === 2 ? 'בעוד שעתיים' : `בעוד ${hours} שעות`;
   return `בעוד ${days} ימים`;
 }
 
@@ -135,10 +140,21 @@ function getGuardianName(guardian) {
   return [guardian.first_name, guardian.last_name].filter(Boolean).join(' ');
 }
 
+const NOTIFICATION_METHOD_HE = { whatsapp: 'WhatsApp', email: 'אימייל' };
+
 const RELATIONSHIP_HE = {
   father: 'אב', mother: 'אם', guardian: 'אפוטרופוס',
   grandparent: 'סב/סבתא', other: 'אחר',
 };
+
+function CardSpinner() {
+  return (
+    <div className="flex items-center justify-center py-6" role="status">
+      <Loader2 className="h-5 w-5 animate-spin text-neutral-400" aria-hidden="true" />
+      <span className="sr-only">טוענים...</span>
+    </div>
+  );
+}
 
 export default function StudentOverviewTab({ student }) {
   const { session } = useSupabase();
@@ -150,7 +166,10 @@ export default function StudentOverviewTab({ student }) {
   const [error, setError] = useState(null);
   const [billingSnapshot, setBillingSnapshot] = useState(null);
   const [isBillingLoading, setIsBillingLoading] = useState(false);
-  const [billingError, setBillingError] = useState('');
+  const [billingError, setBillingError] = useState(null);
+  const latestLessons = useLatestRequest();
+  const latestBilling = useLatestRequest();
+  const { tagOptions, loadTags } = useStudentTags();
 
   const activeOrgId = activeOrg?.id;
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
@@ -159,123 +178,79 @@ export default function StudentOverviewTab({ student }) {
   const guardian = student?.guardian;
   const preferredContact = useMemo(() => resolvePreferredContact(student, guardian), [student, guardian]);
 
-  useEffect(() => {
+  const loadLessons = useCallback(async () => {
     if (!studentId || !activeOrgId) return;
+    const isCurrent = latestLessons.begin();
+    setIsLoading(true);
+    setError(null);
+    try {
+      const { startDate, endDate } = getRangeDates(14);
+      const params = { org_id: activeOrgId, student_id: studentId };
+      const [templates, instances] = await Promise.all([
+        authenticatedFetch('lesson-templates', { session, params }),
+        // The same source as the calendar.
+        authenticatedFetch('calendar/instances', { session, params: { ...params, start_date: startDate, end_date: endDate } }),
+      ]);
+      if (!isCurrent()) return;
+      setLessonTemplates(Array.isArray(templates) ? templates.filter((template) => template?.is_active !== false) : []);
 
-    const fetchData = async () => {
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        const params = new URLSearchParams({ student_id: studentId, org_id: activeOrgId });
-        const templates = await authenticatedFetch(
-          `api/lesson-templates?${params}`,
-          { session }
-        );
-
-        const activeTemplates = Array.isArray(templates)
-          ? templates.filter((t) => t?.is_active !== false)
-          : [];
-        setLessonTemplates(activeTemplates);
-
-        // Use the same canonical source as the calendar feature.
-        const now = new Date();
-        const { startDate, endDate } = getRangeDates(14);
-        const allInstances = await authenticatedFetch('calendar/instances', {
-          session,
-          params: {
-            org_id: activeOrgId,
-            student_id: studentId,
-            start_date: startDate,
-            end_date: endDate,
-          },
-        });
-
-        const upcoming = (Array.isArray(allInstances) ? allInstances : [])
-          .filter((item) => {
-            const dateValue = new Date(item?.datetime_start);
-            return !Number.isNaN(dateValue.getTime()) && dateValue > now;
-          })
-          .sort((a, b) => new Date(a.datetime_start).getTime() - new Date(b.datetime_start).getTime());
-
-        setNextLesson(upcoming[0] || null);
-      } catch (err) {
-        console.error('Failed to load overview data', err);
-        setError(err?.message || 'טעינת נתוני הסקירה נכשלה');
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    void fetchData();
-  }, [studentId, activeOrgId, session]);
-
-  useEffect(() => {
-    if (!studentId || !activeOrgId || !canViewBilling) {
-      setBillingSnapshot(null);
-      setBillingError('');
-      setIsBillingLoading(false);
-      return;
+      const now = new Date();
+      const upcoming = (Array.isArray(instances) ? instances : [])
+        .filter((item) => {
+          const start = new Date(item?.datetime_start);
+          return !Number.isNaN(start.getTime()) && start > now;
+        })
+        .sort((a, b) => new Date(a.datetime_start).getTime() - new Date(b.datetime_start).getTime());
+      setNextLesson(upcoming[0] || null);
+    } catch (err) {
+      if (!isCurrent()) return;
+      console.error('Failed to load overview data', err);
+      setError(err);
+    } finally {
+      if (isCurrent()) setIsLoading(false);
     }
+  }, [activeOrgId, latestLessons, session, studentId]);
 
-    let isMounted = true;
+  const loadBilling = useCallback(async () => {
+    if (!studentId || !activeOrgId || !canViewBilling) return;
+    const isCurrent = latestBilling.begin();
+    setIsBillingLoading(true);
+    setBillingError(null);
+    try {
+      const payload = await authenticatedFetch('billing', {
+        session,
+        params: { org_id: activeOrgId, view: 'wallet', student_id: studentId },
+      });
+      if (!isCurrent()) return;
+      setBillingSnapshot(payload || null);
+    } catch (err) {
+      if (!isCurrent()) return;
+      console.error('Failed to load student financial summary', err);
+      setBillingSnapshot(null);
+      setBillingError(err);
+    } finally {
+      if (isCurrent()) setIsBillingLoading(false);
+    }
+  }, [activeOrgId, canViewBilling, latestBilling, session, studentId]);
 
-    const fetchBillingSummary = async () => {
-      setIsBillingLoading(true);
-      setBillingError('');
-
-      try {
-        const payload = await authenticatedFetch('billing', {
-          session,
-          params: {
-            org_id: activeOrgId,
-            view: 'wallet',
-            student_id: studentId,
-          },
-        });
-
-        if (!isMounted) return;
-        setBillingSnapshot(payload || null);
-      } catch (err) {
-        if (!isMounted) return;
-        console.error('Failed to load student financial summary', err);
-        setBillingSnapshot(null);
-        setBillingError(err?.message || 'טעינת הסיכום הכספי נכשלה');
-      } finally {
-        if (isMounted) {
-          setIsBillingLoading(false);
-        }
-      }
-    };
-
-    void fetchBillingSummary();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [activeOrgId, canViewBilling, session, studentId]);
+  const hasTags = Array.isArray(student?.tags) && student.tags.length > 0;
+  useEffect(() => { void loadLessons(); }, [loadLessons]);
+  useEffect(() => { void loadBilling(); }, [loadBilling]);
+  useEffect(() => { if (hasTags) void loadTags(); }, [hasTags, loadTags]);
 
   if (!student) {
     return (
       <div className="flex items-center justify-center py-8">
-        <p className="text-neutral-500">לא ניתן לטעון הנתונים</p>
+        <p className="text-neutral-500">אין פרטים להצגה.</p>
       </div>
     );
   }
 
-  if (error) {
-    return (
-      <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800 flex items-start gap-2">
-        <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
-        <div>
-          <ErrorMessageText error={error} className="text-sm text-amber-800" supportClassName="text-amber-800" />
-        </div>
-      </div>
-    );
-  }
-
-  const tags = Array.isArray(student?.tags) ? student.tags : [];
-  const internalNotes = student?.metadata?.internal_notes || '';
+  // A student holds tag ids; a tag shows when its name is known.
+  const tagNames = hasTags
+    ? tagOptions.filter((tag) => student.tags.includes(tag.id)).map((tag) => tag.name)
+    : [];
+  const internalNotes = student?.notes_internal || '';
   const PreferredContactIcon = preferredContact?.icon || MessageCircle;
   const financialSummary = billingSnapshot?.wallet || {};
   const balanceAgorot = coerceAgorot(financialSummary.balance);
@@ -328,9 +303,9 @@ export default function StudentOverviewTab({ student }) {
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-5 w-5 animate-spin text-neutral-400" />
-            </div>
+            <CardSpinner />
+          ) : error ? (
+            <LoadFailedNotice message="טעינת השיעורים נכשלה." error={error} onRetry={loadLessons} className="py-4" />
           ) : nextLesson ? (
             <div className="flex flex-col sm:flex-row sm:items-center gap-5">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-green-400 to-emerald-500 text-white flex items-center justify-center text-3xl shadow-md shadow-green-200/50 shrink-0">
@@ -340,12 +315,12 @@ export default function StudentOverviewTab({ student }) {
                 <p className="text-xl font-semibold">{getServiceName(nextLesson)}</p>
                 <p className="text-sm text-muted-foreground mt-1">{formatDateTime(nextLesson.datetime_start)}</p>
                 <p className="text-sm text-muted-foreground">
-                  מדריך/ה: {getInstructorFullName(nextLesson)}
+                  מדריך: {getInstructorFullName(nextLesson)}
                 </p>
               </div>
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground py-4">אין שיעורים קרובים</p>
+            <p className="text-sm text-muted-foreground py-4">אין שיעורים ב-14 הימים הקרובים</p>
           )}
         </div>
       </div>
@@ -394,7 +369,7 @@ export default function StudentOverviewTab({ student }) {
                         href={`tel:${guardian.phone}`}
                         className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-accent transition"
                       >
-                        <Phone className="h-3 w-3" /> התקשר
+                        <Phone className="h-3 w-3" /> שיחה
                       </a>
                     )}
                     {preferredContact && (
@@ -412,7 +387,7 @@ export default function StudentOverviewTab({ student }) {
               </div>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">לא משויך אפוטרופוס</p>
+            <p className="text-sm text-muted-foreground">אין אפוטרופוס</p>
           )}
         </div>
       </div>
@@ -427,9 +402,9 @@ export default function StudentOverviewTab({ student }) {
           </div>
 
           {isLoading ? (
-            <div className="flex items-center justify-center py-4">
-              <Loader2 className="h-5 w-5 animate-spin text-neutral-400" />
-            </div>
+            <CardSpinner />
+          ) : error ? (
+            <LoadFailedNotice message="טעינת הלוח הקבוע נכשלה." onRetry={loadLessons} className="py-4" />
           ) : lessonTemplates.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -438,7 +413,7 @@ export default function StudentOverviewTab({ student }) {
                     <th className="pb-2.5 pe-2 font-medium text-xs">יום</th>
                     <th className="pb-2.5 font-medium text-xs">שעה</th>
                     <th className="pb-2.5 font-medium text-xs">שירות</th>
-                    <th className="pb-2.5 font-medium text-xs">מדריך/ה</th>
+                    <th className="pb-2.5 font-medium text-xs">מדריך</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -459,7 +434,8 @@ export default function StudentOverviewTab({ student }) {
         </div>
       </div>
 
-      {/* ── CARD: Financial Summary ── */}
+      {/* ── CARD: Financial Summary (admin, owner and office only) ── */}
+      {canViewBilling ? (
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="h-1.5 bg-amber-500" />
         <div className="p-5 space-y-4">
@@ -467,19 +443,10 @@ export default function StudentOverviewTab({ student }) {
             <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-lg">💰</div>
             <h3 className="font-semibold text-zinc-800">סיכום כספי</h3>
           </div>
-          {!canViewBilling ? (
-            <div className="rounded-lg border border-dashed border-border bg-slate-50 p-4 text-sm text-muted-foreground">
-              אין הרשאה לצפייה בנתונים כספיים.
-            </div>
-          ) : isBillingLoading ? (
-            <div className="flex items-center justify-center py-6">
-              <Loader2 className="h-5 w-5 animate-spin text-neutral-400" />
-            </div>
-          ) : billingError ? (
-            <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800 flex items-start gap-2">
-              <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
-              <p>{billingError}</p>
-            </div>
+          {billingError ? (
+            <LoadFailedNotice message="טעינת היתרה נכשלה." error={billingError} onRetry={loadBilling} className="py-4" />
+          ) : isBillingLoading || !billingSnapshot ? (
+            <CardSpinner />
           ) : (
             <>
               <div className={`rounded-lg border p-3 ${balanceTone.cardClassName}`}>
@@ -498,6 +465,7 @@ export default function StudentOverviewTab({ student }) {
           )}
         </div>
       </div>
+      ) : null}
 
       {/* ── CARD: Internal Notes ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden md:col-span-2 xl:col-span-2">
@@ -536,13 +504,15 @@ export default function StudentOverviewTab({ student }) {
             )}
             {student.phone && <DetailRow label="טלפון" value={student.phone} dir="ltr" />}
             {student.email && <DetailRow label="אימייל" value={student.email} dir="ltr" small />}
-            {student.notification_method && <DetailRow label="שיטת התראה" value={student.notification_method} />}
+            {NOTIFICATION_METHOD_HE[student.default_notification_method] && (
+              <DetailRow label="שיטת התראה" value={NOTIFICATION_METHOD_HE[student.default_notification_method]} />
+            )}
           </dl>
         </div>
       </div>
 
       {/* ── CARD: Tags ── */}
-      {tags.length > 0 && (
+      {tagNames.length > 0 && (
         <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden xl:col-span-3 md:col-span-2">
           <div className="h-1.5 bg-teal-500" />
           <div className="p-5">
@@ -551,9 +521,9 @@ export default function StudentOverviewTab({ student }) {
               <h3 className="font-semibold text-zinc-800">תגיות</h3>
             </div>
             <div className="flex flex-wrap gap-2">
-              {tags.map((tag, idx) => (
+              {tagNames.map((tag) => (
                 <span
-                  key={idx}
+                  key={tag}
                   className="inline-flex items-center rounded-full bg-teal-50 text-teal-700 border border-teal-200 px-3 py-1.5 text-xs font-medium"
                 >
                   {tag}

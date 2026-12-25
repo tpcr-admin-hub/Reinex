@@ -48,17 +48,17 @@ export default function ResendOtpDialog({ open, onOpenChange, submission, delive
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{isWaitingListInvite ? 'שלח קישור מחדש' : 'שלח OTP מחדש'}</DialogTitle>
+          <DialogTitle>{isWaitingListInvite ? 'שליחת קישור חוזרת' : 'שליחת קוד חוזרת'}</DialogTitle>
           <DialogDescription>
-            {`בחר תוקף לקישור החדש עבור ${submission?.form_name || 'הטופס'} — שליחה ${channelLabel}.`}
+            {`${submission?.form_name || 'הטופס'} · שליחה ${channelLabel}.`}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label>תוקף הקישור</Label>
+            <Label htmlFor="resend-validity">תוקף הקישור</Label>
             <Select value={validityOption} onValueChange={setValidityOption} disabled={loading}>
-              <SelectTrigger>
+              <SelectTrigger id="resend-validity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -73,6 +73,7 @@ export default function ResendOtpDialog({ open, onOpenChange, submission, delive
             {validityOption === 'custom' && (
               <div className="flex items-center gap-2">
                 <Input
+                  aria-label="תוקף הקישור בימים"
                   type="number"
                   min={1}
                   max={14}
@@ -98,7 +99,7 @@ export default function ResendOtpDialog({ open, onOpenChange, submission, delive
             className="gap-2"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            שלח שוב
+            שליחה חוזרת
           </Button>
         </DialogFooter>
       </DialogContent>

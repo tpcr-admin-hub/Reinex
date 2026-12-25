@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -13,7 +13,10 @@ import { toast } from '@/lib/toast.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { extractSupportCode, resolveApiErrorMessage } from '@/lib/error-support.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { cn } from '@/lib/utils.js';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { useInstructors, useStudents } from '@/hooks/useOrgData.js';
 import AddStudentForm, { AddStudentFormFooter } from '@/features/admin/components/AddStudentForm.jsx';
 import EditStudentModal from '@/features/admin/components/EditStudentModal.jsx';
@@ -23,16 +26,31 @@ import BulkCreateModal from '@/features/admin/components/BulkCreateModal.jsx';
 import { StudentFilterSection } from '@/features/students/components/StudentFilterSection.jsx';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { DAY_NAMES, formatDefaultTime } from '@/features/students/utils/schedule.js';
-import DayOfWeekSelect from '@/components/ui/DayOfWeekSelect.jsx';
-import { updateStudentFromForm } from '@/features/students/api/students.js';
+import { fetchStudentById, updateStudentFromForm } from '@/features/students/api/students.js';
+import { studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
 import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
 import { STUDENT_SORT_OPTIONS } from '@/features/students/utils/sorting.js';
 import { saveFilterState, loadFilterState } from '@/features/students/utils/filter-state.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import ReturnFollowUpDialog from '@/features/students/components/ReturnFollowUpDialog.jsx';
 import MyPendingReportsCard from '@/features/sessions/components/MyPendingReportsCard.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { toAgorot } from '@/lib/currency.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
+
+// How long the typing rests before the list is asked again.
+const SEARCH_DELAY_MS = 300;
+const OFFLINE_MESSAGE = 'אין חיבור לשרת. יש לבדוק את החיבור לאינטרנט ולנסות שוב.';
+
+/** How many reports wait; "—" when the count could not be loaded, nothing when there are none. */
+function PendingReportsBadge({ count, className }) {
+  if (count === 0) return null;
+  return (
+    <Badge variant="secondary" className={className} title={count === null ? 'טעינת מספר הדיווחים נכשלה' : undefined}>
+      {count ?? '—'}
+    </Badge>
+  );
+}
 
 function getPaymentSourceBadge(source) {
   const type = String(source?.type || '').toLowerCase();
@@ -40,14 +58,14 @@ function getPaymentSourceBadge(source) {
     return {
       label: source?.provider_name || source?.label || 'גורם מממן',
       className: 'w-fit border-blue-200 bg-blue-50 text-blue-800',
-      title: 'לתלמיד/ה קיימת הרשאת גורם מממן פעילה.',
+      title: 'יש אישור פעיל של גורם מממן.',
     };
   }
 
   return {
     label: 'תשלום רגיל',
     className: 'w-fit border-neutral-200 bg-neutral-50 text-neutral-700',
-    title: 'לא נמצאה הרשאת גורם מממן פעילה. השיעורים יחויבו במסלול רגיל.',
+    title: 'אין אישור פעיל של גורם מממן. השיעורים מחויבים במחיר הרגיל.',
   };
 }
 
@@ -58,28 +76,34 @@ export default function StudentsPage() {
 
   // All hooks must be called before any conditional returns
   const { tagOptions, loadTags } = useStudentTags();
-  const [studentsError, setStudentsError] = useState('');
   const [complianceSummary, setComplianceSummary] = useState({}); // Map of student_id -> { expiredDocuments: number }
+  const [complianceFailed, setComplianceFailed] = useState(false);
+  const latestCompliance = useLatestRequest();
+  const latestPendingCount = useLatestRequest();
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isCreatingStudent, setIsCreatingStudent] = useState(false);
   const [createError, setCreateError] = useState('');
+  // One id for each opened form, so a retry after a lost answer cannot add the student twice.
+  const addRequestIdRef = useRef('');
+  const [isAddDirty, setIsAddDirty] = useState(false);
   const [studentForEdit, setStudentForEdit] = useState(null);
   const [isLoadingStudentForEdit, setIsLoadingStudentForEdit] = useState(false);
   const [isUpdatingStudent, setIsUpdatingStudent] = useState(false);
   const [updateError, setUpdateError] = useState('');
+  const [statusChange, setStatusChange] = useState(null); // What a status change did to the calendar
   const [addSubmitDisabled, setAddSubmitDisabled] = useState(false);
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
   const [isBulkCreateOpen, setIsBulkCreateOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(''); // What is typed
+  const [appliedSearch, setAppliedSearch] = useState(''); // What the list was asked for
   const [dayFilter, setDayFilter] = useState(null);
   const [tagFilter, setTagFilter] = useState('');
   const [sortBy, setSortBy] = useState(STUDENT_SORT_OPTIONS.SCHEDULE); // Default sort by schedule
   const [statusFilter, setStatusFilter] = useState('active'); // 'active' | 'inactive' | 'all'
   const [pageSize, setPageSize] = useState(25);
   const [currentPage, setCurrentPage] = useState(1);
-  const [filteredStudents, setFilteredStudents] = useState([]); // Local client-side filtered list
   const [filtersRestored, setFiltersRestored] = useState(false); // Track when filters have been restored from sessionStorage
-  const [pendingReportsCount, setPendingReportsCount] = useState(0); // Count of loose reports awaiting assignment
+  const [pendingReportsCount, setPendingReportsCount] = useState(0); // null when the count failed to load
   const [pendingReportsDialogOpen, setPendingReportsDialogOpen] = useState(false); // For instructor's pending reports dialog
   const [canViewInactive, setCanViewInactive] = useState(false); // For instructors - permission to view inactive students
   const sessionReportsEnabled = useSessionReportsEnabled();
@@ -116,7 +140,7 @@ export default function StudentsPage() {
 
   const pageOffset = useMemo(() => (Math.max(currentPage, 1) - 1) * pageSize, [currentPage, pageSize]);
 
-  const { students, studentsPagination, loadingStudents, studentsError: hookStudentsError, refetchStudents } = useStudents({
+  const { students, studentsPagination, loadingStudents, studentsError, refetchStudents } = useStudents({
     status: effectiveStatus,
     enabled: canFetch && filtersRestored,
     orgId: activeOrgId,
@@ -124,7 +148,7 @@ export default function StudentsPage() {
     pagination: true,
     limit: pageSize,
     offset: pageOffset,
-    search: searchQuery.trim(),
+    search: appliedSearch,
     tag: tagFilter,
     day: dayFilter ?? '',
     sortBy,
@@ -135,18 +159,23 @@ export default function StudentsPage() {
       return;
     }
 
+    const isCurrent = latestCompliance.begin();
     try {
       const searchParams = new URLSearchParams({ org_id: activeOrgId });
       const payload = await authenticatedFetch(`students/compliance-summary?${searchParams.toString()}`, { session });
+      if (!isCurrent()) return;
       setComplianceSummary(payload || {});
+      setComplianceFailed(false);
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load compliance summary', error);
-      // Don't show error toast - this is supplementary data
       setComplianceSummary({});
+      setComplianceFailed(true);
     }
-  }, [canFetch, isAdmin, activeOrgId, session]);
+  }, [canFetch, isAdmin, activeOrgId, latestCompliance, session]);
 
   const fetchPendingReportsCount = useCallback(async () => {
+    const isCurrent = latestPendingCount.begin();
     if (!canFetch || !sessionReportsEnabled) {
       setPendingReportsCount(0);
       return;
@@ -157,34 +186,20 @@ export default function StudentsPage() {
         session,
         params: { org_id: activeOrgId, mode: 'pending', scope: isAdmin ? 'all' : 'mine', page: 1 },
       });
+      if (!isCurrent()) return;
       const items = Array.isArray(payload?.items) ? payload.items : [];
       const total = Number(payload?.total);
       setPendingReportsCount(Number.isFinite(total) && total >= 0 ? total : items.length);
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load pending reports count', error);
-      // Don't show error toast - this is supplementary data
-      setPendingReportsCount(0);
+      setPendingReportsCount(null);
     }
-  }, [canFetch, activeOrgId, session, sessionReportsEnabled, isAdmin]);
+  }, [canFetch, activeOrgId, latestPendingCount, session, sessionReportsEnabled, isAdmin]);
 
   const refreshRoster = useCallback(async () => {
-    const promises = [
-      refetchStudents(),
-      // Compliance summary is optional - don't let it block the main data load
-      ...(isAdmin ? [fetchComplianceSummary().catch(() => {})] : []),
-    ];
-    
-    await Promise.all(promises);
-  }, [refetchStudents, fetchComplianceSummary, isAdmin]);
-
-  useEffect(() => {
-    if (hookStudentsError) {
-      setStudentsError(hookStudentsError || 'טעינת רשימת התלמידים נכשלה.');
-      toast.error('טעינת רשימת התלמידים נכשלה.');
-    } else {
-      setStudentsError('');
-    }
-  }, [hookStudentsError]);
+    await Promise.all([refetchStudents(), fetchComplianceSummary()]);
+  }, [refetchStudents, fetchComplianceSummary]);
 
   const handleMaintenanceCompleted = useCallback(async () => {
     await refreshRoster();
@@ -199,7 +214,10 @@ export default function StudentsPage() {
     
     const savedFilters = loadFilterState(activeOrgId, filterMode);
     if (savedFilters) {
-      if (savedFilters.searchQuery !== undefined) setSearchQuery(savedFilters.searchQuery);
+      if (savedFilters.searchQuery !== undefined) {
+        setSearchQuery(savedFilters.searchQuery);
+        setAppliedSearch(String(savedFilters.searchQuery).trim());
+      }
       if (savedFilters.dayFilter !== undefined) setDayFilter(savedFilters.dayFilter);
       if (savedFilters.tagFilter !== undefined) setTagFilter(savedFilters.tagFilter);
       if (savedFilters.sortBy !== undefined) setSortBy(savedFilters.sortBy);
@@ -278,30 +296,29 @@ export default function StudentsPage() {
     }
   }, [isAdmin, canViewInactive, statusFilter]);
 
-  // Fetch students and instructors only AFTER filters have been restored
-  useEffect(() => {
-    if (canFetch && filtersRestored) {
-      // Refetch when statusFilter changes to get the right subset from server
-      refreshRoster();
-      void loadTags();
-      void fetchPendingReportsCount();
-    } else {
-      setPendingReportsCount(0);
-    }
-  }, [canFetch, filtersRestored, refreshRoster, loadTags, fetchPendingReportsCount]);
+  // The list itself is loaded by useStudents on every change of its filters. What stands beside it
+  // does not depend on the filters and is loaded once.
+  useEffect(() => { void loadTags(); }, [loadTags]);
+  useEffect(() => { void fetchComplianceSummary(); }, [fetchComplianceSummary]);
+  useEffect(() => { void fetchPendingReportsCount(); }, [fetchPendingReportsCount]);
 
-  // Listen for session creation events to refetch pending reports count
+  // A saved session report is one report less to wait for.
   useEffect(() => {
-    const handleSessionCreated = () => {
-      void fetchPendingReportsCount();
-    };
-    
-    window.addEventListener('session-created', handleSessionCreated);
-    
-    return () => {
-      window.removeEventListener('session-created', handleSessionCreated);
-    };
+    const handleReportCreated = () => { void fetchPendingReportsCount(); };
+    window.addEventListener('session-report-created', handleReportCreated);
+    return () => window.removeEventListener('session-report-created', handleReportCreated);
   }, [fetchPendingReportsCount]);
+
+  // The list is asked again when the typing rests, from its first page.
+  useEffect(() => {
+    const nextSearch = searchQuery.trim();
+    if (nextSearch === appliedSearch) return undefined;
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(nextSearch);
+      setCurrentPage(1);
+    }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, appliedSearch]);
 
   // Save filter state whenever it changes
   useEffect(() => {
@@ -320,23 +337,13 @@ export default function StudentsPage() {
     }
   }, [activeOrgId, filterMode, isAdmin, searchQuery, dayFilter, tagFilter, sortBy, statusFilter, pageSize, currentPage]);
 
-  // Server handles search/tag/day/sort. Just mirror the response.
-  useEffect(() => {
-    setFilteredStudents([...students]);
-  }, [students]);
-
   const handleResetFilters = () => {
     setSearchQuery('');
+    setAppliedSearch('');
     setDayFilter(null);
     setTagFilter('');
     setSortBy(STUDENT_SORT_OPTIONS.SCHEDULE);
     setStatusFilter('active');
-    setCurrentPage(1);
-    
-  };
-
-  const handleSearchQueryChange = (value) => {
-    setSearchQuery(value);
     setCurrentPage(1);
   };
 
@@ -364,14 +371,16 @@ export default function StudentsPage() {
     setCurrentPage(1);
   };
 
-  const totalStudents = Number.isFinite(studentsPagination?.total) ? studentsPagination.total : filteredStudents.length;
+  const totalStudents = Number.isFinite(studentsPagination?.total) ? studentsPagination.total : students.length;
   const totalPages = Math.max(1, Math.ceil(totalStudents / Math.max(pageSize, 1)));
 
+  // Only a loaded list says how many pages there are.
+  const listIsKnown = Boolean(studentsPagination) && !loadingStudents && !studentsError;
   useEffect(() => {
-    if (currentPage > totalPages) {
+    if (listIsKnown && currentPage > totalPages) {
       setCurrentPage(totalPages);
     }
-  }, [currentPage, totalPages]);
+  }, [currentPage, listIsKnown, totalPages]);
 
   // Check if any filters are active
   const hasActiveFilters = useMemo(() => {
@@ -389,23 +398,25 @@ export default function StudentsPage() {
 
   const handleOpenAddDialog = () => {
     setCreateError('');
+    addRequestIdRef.current = crypto.randomUUID();
     setIsAddDialogOpen(true);
   };
 
-  const handleAddDialogOpenChange = (open) => {
-    if (!open) {
-      openSelectCountRef.current = 0;
-      isClosingSelectRef.current = false;
-      setIsAddDialogOpen(false);
-      setCreateError('');
-    } else {
-      setIsAddDialogOpen(true);
-    }
-  };
+  const closeAddDialog = useCallback(() => {
+    openSelectCountRef.current = 0;
+    isClosingSelectRef.current = false;
+    setIsAddDialogOpen(false);
+    setCreateError('');
+  }, []);
+  const { requestClose: requestCloseAdd, discardDialog: addDiscardDialog } = useDiscardGuard({
+    isDirty: isAddDirty,
+    busy: isCreatingStudent,
+    onClose: closeAddDialog,
+  });
 
   const handleAddSubmit = async (formData) => {
     if (!session || !activeOrgId) {
-      setCreateError('חיבור לא זמין. ודא את החיבור וניסיון מחדש.');
+      setCreateError(OFFLINE_MESSAGE);
       return;
     }
 
@@ -433,36 +444,26 @@ export default function StudentsPage() {
       notes_internal: formData.notesInternal,
       tags: formData.tags,
       is_active: formData.isActive,
+      idempotency_key: addRequestIdRef.current,
     };
 
     try {
-      await authenticatedFetch('students-list', {
+      const created = await authenticatedFetch('students-list', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         session,
       });
-      toast.success('התלמיד נוסף בהצלחה');
-      await refreshRoster();
-      setIsAddDialogOpen(false);
-    } catch (error) {
-      const apiMessage = resolveApiErrorMessage(error);
-      const apiCode = error?.data?.error || error?.data?.code || error?.code;
-      console.error('[students-list][POST] Failed to create student', {
-        status: error?.status,
-        code: apiCode,
-        message: apiMessage,
-      });
-      let message = extractSupportCode(apiMessage) ? apiMessage : 'הוספת תלמיד נכשלה.';
-      if (apiCode === 'identity_number_duplicate' || apiMessage === 'duplicate_identity_number') {
-        message = 'תעודת זהות קיימת כבר במערכת.';
-      } else if (apiMessage === 'missing national id') {
-        message = 'יש להזין מספר זהות.';
-      } else if (apiMessage === 'invalid national id') {
-        message = 'מספר זהות לא תקין. יש להזין 5–12 ספרות.';
-      } else if (apiCode === 'schema_upgrade_required') {
-        message = 'נדרשת שדרוג לסכמת מסד הנתונים.';
+      if (created?.already_created) {
+        toast.info('התלמיד כבר נוסף בניסיון הקודם. כדאי לבדוק שהפרטים נכונים.');
+      } else {
+        toast.success('התלמיד נוסף');
       }
+      closeAddDialog();
+      await refreshRoster();
+    } catch (error) {
+      console.error('Failed to create student', error);
+      const message = studentSaveErrorMessage(error) || resolveUserErrorMessage(error, 'הוספת התלמיד נכשלה.');
       setCreateError(message);
       toast.error(message);
     } finally {
@@ -471,27 +472,15 @@ export default function StudentsPage() {
   };
 
   const handleEditStudent = async (student) => {
-    if (!student?.id) {
-      return;
-    }
-
     setUpdateError('');
     setIsLoadingStudentForEdit(true);
 
+    // The list row does not hold every field, so without the full student there is nothing to edit.
     try {
-      const searchParams = new URLSearchParams();
-      if (activeOrgId) {
-        searchParams.set('org_id', activeOrgId);
-      }
-      const endpoint = `students-list/${student.id}${searchParams.toString() ? `?${searchParams}` : ''}`;
-      const fullStudent = await authenticatedFetch(endpoint, { session });
-
-      setStudentForEdit(fullStudent?.id ? fullStudent : student);
+      setStudentForEdit(await fetchStudentById(student.id, { orgId: activeOrgId, session }));
     } catch (error) {
-      console.error('Failed to load full student data for edit', error);
-      // Fallback to row data so editing remains available even if enrichment fails.
-      setStudentForEdit(student);
-      toast.error('טעינת פרטי תלמיד מלאים נכשלה. ניתן להמשיך לערוך, אך ייתכן שחלק מהשדות לא יוצגו.');
+      console.error('Failed to load student for edit', error);
+      toast.apiError(error, { action: 'פתיחת עריכת תלמיד', fallback: 'טעינת פרטי התלמיד נכשלה. אפשר לנסות שוב.' });
     } finally {
       setIsLoadingStudentForEdit(false);
     }
@@ -504,7 +493,7 @@ export default function StudentsPage() {
 
   const handleEditSubmit = async (payload) => {
     if (!payload?.id || !session || !activeOrgId) {
-      setUpdateError('חיבור לא זמין. ודא את החיבור וניסיון מחדש.');
+      setUpdateError(OFFLINE_MESSAGE);
       return;
     }
 
@@ -512,26 +501,15 @@ export default function StudentsPage() {
     setUpdateError('');
 
     try {
-      await updateStudentFromForm(payload, { orgId: activeOrgId, session });
-      toast.success('פרטי התלמיד עודכנו בהצלחה');
-      await refreshRoster();
+      const saved = await updateStudentFromForm(payload, { orgId: activeOrgId, session });
       handleEditModalClose();
+      if (!saved) return;
+      toast.success('פרטי התלמיד עודכנו');
+      setStatusChange(saved.status_change || null);
+      await refreshRoster();
     } catch (error) {
-      const apiMessage = resolveApiErrorMessage(error);
-      const apiCode = error?.data?.error || error?.data?.code || error?.code;
-      console.error('[students-list][PUT] Failed to update student', {
-        status: error?.status,
-        code: apiCode,
-        message: apiMessage,
-      });
-      let message = extractSupportCode(apiMessage) ? apiMessage : 'עדכון פרטי התלמיד נכשל.';
-      if (apiCode === 'identity_number_duplicate' || apiMessage === 'duplicate_identity_number') {
-        message = 'תעודת זהות קיימת כבר במערכת.';
-      } else if (apiMessage === 'invalid national id') {
-        message = 'מספר זהות לא תקין. יש להזין 5–12 ספרות.';
-      } else if (apiCode === 'schema_upgrade_required') {
-        message = 'נדרשת שדרוג לסכמת מסד הנתונים.';
-      }
+      console.error('Failed to update student', error);
+      const message = studentSaveErrorMessage(error) || resolveUserErrorMessage(error, 'עדכון פרטי התלמיד נכשל.');
       setUpdateError(message);
       toast.error(message);
     } finally {
@@ -539,11 +517,7 @@ export default function StudentsPage() {
     }
   };
 
-  const isLoading = loadingStudents && canFetch && filtersRestored;
-  const isError = Boolean(studentsError);
-  const isSuccess = !isLoading && !isError && canFetch && filtersRestored;
-  const errorMessage = studentsError || 'טעינת רשימת התלמידים נכשלה.';
-  const hasNoResults = isSuccess && filteredStudents.length === 0;
+  const hasNoResults = listIsKnown && students.length === 0;
 
   // Page title and description based on role
   const pageTitle = isAdmin ? 'ניהול תלמידים' : 'התלמידים שלי';
@@ -564,20 +538,16 @@ export default function StudentsPage() {
         </div>
       ) : !activeOrg ? (
         <div className="rounded-xl bg-neutral-50 p-lg text-center text-neutral-600" role="status">
-          בחרו ארגון כדי להציג את רשימת התלמידים.
-        </div>
-      ) : isError ? (
-        <div className="rounded-xl bg-red-50 p-lg text-center text-red-700" role="alert">
-          {errorMessage || 'טעינת רשימת התלמידים נכשלה. נסו שוב מאוחר יותר.'}
+          יש לבחור ארגון כדי להציג את רשימת התלמידים.
         </div>
       ) : (canFetch && filtersRestored) ? (
         <Card className="w-full">
           <CardHeader className="space-y-sm">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base font-semibold text-foreground">
                 {isAdmin ? 'רשימת תלמידים' : 'רשימת התלמידים שלי'}
               </CardTitle>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {isAdmin && sessionReportsEnabled && (
                   <Button
                     type="button"
@@ -587,11 +557,7 @@ export default function StudentsPage() {
                   >
                     <AlertCircle className="h-4 w-4" aria-hidden="true" />
                     <span>דיווחים ממתינים</span>
-                    {pendingReportsCount > 0 && (
-                      <Badge variant="secondary" className="bg-amber-500 text-white hover:bg-amber-600">
-                        {pendingReportsCount}
-                      </Badge>
-                    )}
+                    <PendingReportsBadge count={pendingReportsCount} className="bg-amber-500 text-white hover:bg-amber-600" />
                   </Button>
                 )}
                 {!isAdmin && sessionReportsEnabled && (
@@ -603,11 +569,7 @@ export default function StudentsPage() {
                   >
                     <FileWarning className="h-4 w-4" />
                     <span>דיווחים ממתינים</span>
-                    {pendingReportsCount > 0 && (
-                      <Badge variant="secondary" className="bg-amber-100 text-amber-800">
-                        {pendingReportsCount}
-                      </Badge>
-                    )}
+                    <PendingReportsBadge count={pendingReportsCount} className="bg-amber-100 text-amber-800" />
                   </Button>
                 )}
                 {isAdmin && (
@@ -630,7 +592,7 @@ export default function StudentsPage() {
 
             <StudentFilterSection
               searchQuery={searchQuery}
-              onSearchChange={handleSearchQueryChange}
+              onSearchChange={setSearchQuery}
               dayFilter={dayFilter}
               onDayFilterChange={handleDayFilterChange}
               tagFilter={tagFilter}
@@ -648,30 +610,38 @@ export default function StudentsPage() {
           </CardHeader>
 
           <CardContent className="p-0">
-            {isLoading ? (
+            {complianceFailed ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b bg-amber-50 px-4 py-2 text-sm text-amber-800">
+                <span>לא הצלחנו לבדוק למי יש מסמכים שפג תוקפם.</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => void fetchComplianceSummary()}>ניסיון חוזר</Button>
+              </div>
+            ) : null}
+            {studentsError ? (
+              <LoadFailedNotice message="טעינת רשימת התלמידים נכשלה." onRetry={refetchStudents} />
+            ) : students.length === 0 && !listIsKnown ? (
               <div className="flex items-center justify-center gap-sm p-lg text-neutral-600" role="status">
                 <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                <span>טוען את רשימת התלמידים...</span>
+                <span>טוענים את רשימת התלמידים...</span>
               </div>
             ) : hasNoResults ? (
               <div className="p-lg text-center text-neutral-600">
                 לא נמצאו תלמידים התואמים את הסינון.
               </div>
             ) : (
-              <div>
+              <div className={cn('transition-opacity', loadingStudents && 'opacity-50')} aria-busy={loadingStudents}>
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="max-sm:[&_td]:px-3 max-sm:[&_th]:px-3">
                     <TableHeader>
                       <TableRow>
                         <TableHead>שם</TableHead>
                         <TableHead>יום מפגש</TableHead>
-                        <TableHead>שעת מפגש</TableHead>
-                        <TableHead>סטטוס</TableHead>
-                        <TableHead>פעולות</TableHead>
+                        <TableHead className="hidden sm:table-cell">שעת מפגש</TableHead>
+                        <TableHead className="hidden sm:table-cell">סטטוס</TableHead>
+                        <TableHead><span className="max-sm:sr-only">פעולות</span></TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredStudents.map((student) => {
+                      {students.map((student) => {
                         const isInactive = student.is_active === false;
                         const missingIdentityNumber = !(student.identity_number || student.national_id)?.trim();
                         const summary = complianceSummary[student.id] || {};
@@ -700,7 +670,7 @@ export default function StudentsPage() {
                               <div className="flex flex-col gap-1">
                                 <Link
                                   to={`/students/${student.id}`}
-                                  className="font-medium text-primary hover:underline"
+                                  className="font-medium text-primary hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center"
                                 >
                                   {formatStudentName(student)}
                                 </Link>
@@ -736,6 +706,9 @@ export default function StudentsPage() {
                                   {student.default_day_of_week
                                     ? DAY_NAMES[student.default_day_of_week] || '—'
                                     : '—'}
+                                  {student.default_session_time ? (
+                                    <span className="block text-neutral-600 sm:hidden">{formatDefaultTime(student.default_session_time)}</span>
+                                  ) : null}
                                 </span>
                                 {extraTemplateCount > 0 ? (
                                   <Popover>
@@ -744,8 +717,9 @@ export default function StudentsPage() {
                                         type="button"
                                         variant="outline"
                                         size="sm"
-                                        className="h-6 min-w-6 rounded-full px-2 text-[10px]"
-                                        title={additionalTemplatesTitle || 'תבניות נוספות'}
+                                        className="h-6 min-w-6 rounded-full px-2 text-xs"
+                                        title={additionalTemplatesTitle || 'שיעורים קבועים נוספים'}
+                                        aria-label={`עוד ${extraTemplateCount} שיעורים קבועים`}
                                       >
                                         +{extraTemplateCount}
                                       </Button>
@@ -753,7 +727,7 @@ export default function StudentsPage() {
                                     <PopoverContent align="end" className="w-64">
                                       <div className="space-y-2">
                                         <p className="text-xs font-semibold text-neutral-700">
-                                          תבניות נוספות לתלמיד
+                                          שיעורים קבועים נוספים
                                         </p>
                                         {additionalTemplates.length ? (
                                           <ul className="space-y-1 text-xs text-neutral-600">
@@ -775,7 +749,7 @@ export default function StudentsPage() {
                                             })}
                                           </ul>
                                         ) : (
-                                          <p className="text-xs text-neutral-500">לא נמצאו תבניות נוספות.</p>
+                                          <p className="text-xs text-neutral-500">אין שיעורים קבועים נוספים.</p>
                                         )}
                                       </div>
                                     </PopoverContent>
@@ -783,12 +757,12 @@ export default function StudentsPage() {
                                 ) : null}
                               </div>
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="hidden sm:table-cell">
                               {student.default_session_time
                                 ? formatDefaultTime(student.default_session_time)
                                 : '—'}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="hidden sm:table-cell">
                               {isInactive ? (
                                 <Badge variant="secondary">לא פעיל</Badge>
                               ) : (
@@ -797,19 +771,20 @@ export default function StudentsPage() {
                             </TableCell>
                             <TableCell>
                               <div className="flex items-center gap-2">
-                                <Link to={`/students/${student.id}`}>
-                                  <Button variant="ghost" size="icon">
-                                    <User className="h-4 w-4" />
-                                  </Button>
-                                </Link>
+                                <Button asChild variant="ghost" size="icon" className="max-sm:hidden">
+                                  <Link to={`/students/${student.id}`} aria-label={`פתיחת הכרטיס של ${formatStudentName(student)}`}>
+                                    <User className="h-4 w-4" aria-hidden="true" />
+                                  </Link>
+                                </Button>
                                 {isAdmin && (
                                   <Button
                                     variant="ghost"
                                     size="icon"
                                     disabled={isLoadingStudentForEdit || isUpdatingStudent}
                                     onClick={() => handleEditStudent(student)}
+                                    aria-label={`עריכת ${formatStudentName(student)}`}
                                   >
-                                    <Pencil className="h-4 w-4" />
+                                    <Pencil className="h-4 w-4" aria-hidden="true" />
                                   </Button>
                                 )}
                               </div>
@@ -829,7 +804,7 @@ export default function StudentsPage() {
                     {' '}
                     -
                     {' '}
-                    {Math.min(pageOffset + filteredStudents.length, totalStudents)}
+                    {Math.min(pageOffset + students.length, totalStudents)}
                     {' '}
                     מתוך
                     {' '}
@@ -838,7 +813,7 @@ export default function StudentsPage() {
 
                   <div className="flex items-center gap-2">
                     <Select value={String(pageSize)} onValueChange={handlePageSizeChange}>
-                      <SelectTrigger className="w-[110px]">
+                      <SelectTrigger className="w-[110px]" aria-label="מספר תלמידים בעמוד">
                         <SelectValue placeholder="כמות" />
                       </SelectTrigger>
                       <SelectContent>
@@ -877,7 +852,7 @@ export default function StudentsPage() {
 
       {/* Admin-only: Add Student Dialog */}
       {isAdmin && (
-        <Dialog open={isAddDialogOpen} onOpenChange={handleAddDialogOpenChange}>
+        <Dialog open={isAddDialogOpen} onOpenChange={(next) => { if (!next) requestCloseAdd(); }}>
           <DialogContent
             className="sm:max-w-2xl"
             onInteractOutside={(e) => {
@@ -889,7 +864,7 @@ export default function StudentsPage() {
               <AddStudentFormFooter
                 isSubmitting={isCreatingStudent}
                 disableSubmit={addSubmitDisabled}
-                onCancel={() => setIsAddDialogOpen(false)}
+                onCancel={requestCloseAdd}
                 onSubmit={() => {
                   document.getElementById('add-student-form')?.requestSubmit();
                 }}
@@ -899,15 +874,16 @@ export default function StudentsPage() {
             <DialogHeader>
               <DialogTitle>הוספת תלמיד חדש</DialogTitle>
               <DialogDescription>
-                הזן את פרטי התלמיד. מספר זהות וטלפון (או אפוטרופוס) הם שדות חובה.
+                פרטי התלמיד. חובה למלא מספר זהות, וטלפון או אפוטרופוס.
               </DialogDescription>
             </DialogHeader>
             <AddStudentForm
               onSubmit={handleAddSubmit}
-              onCancel={() => setIsAddDialogOpen(false)}
+              onCancel={requestCloseAdd}
               isSubmitting={isCreatingStudent}
               error={createError}
               onSubmitDisabledChange={setAddSubmitDisabled}
+              onDirtyChange={setIsAddDirty}
               renderFooterOutside
               onSelectOpenChange={(open) => {
                 if (open) {
@@ -924,6 +900,7 @@ export default function StudentsPage() {
           </DialogContent>
         </Dialog>
       )}
+      {addDiscardDialog}
 
       {/* Admin-only: Edit Student Modal */}
       {isAdmin && studentForEdit && (
@@ -936,9 +913,13 @@ export default function StudentsPage() {
           onSubmit={handleEditSubmit}
           orgId={activeOrgId}
           session={session}
-          onSuspendSuccess={handleMaintenanceCompleted}
+          onSuspendSuccess={async (change) => {
+            setStatusChange(change);
+            await refreshRoster();
+          }}
         />
       )}
+      <ReturnFollowUpDialog statusChange={statusChange} onClose={() => setStatusChange(null)} />
 
       {/* Admin-only: Data Maintenance Modal */}
       {isAdmin && (
@@ -963,7 +944,7 @@ export default function StudentsPage() {
       {/* Instructor-only: Pending Reports Dialog */}
       {!isAdmin && sessionReportsEnabled && (
         <Dialog open={pendingReportsDialogOpen} onOpenChange={setPendingReportsDialogOpen}>
-          <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogContent className="sm:max-w-4xl">
             <DialogHeader>
               <DialogTitle>דיווחים ממתינים</DialogTitle>
             </DialogHeader>

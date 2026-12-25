@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Clock, AlertCircle, Loader2, FileEdit } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Loader2, FileEdit } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -130,23 +130,24 @@ export default function MyPendingReportsCard({ onCountChange } = {}) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-end">הדיווחים הממתינים שלי</CardTitle>
+        <CardTitle>הדיווחים הממתינים שלי</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-neutral-600">
-            <Loader2 className="h-5 w-5 animate-spin" />
-            <span>טוען דיווחים...</span>
+          <div className="flex items-center justify-center gap-2 py-8 text-neutral-600" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <span>טוענים דיווחים...</span>
           </div>
         ) : hasError ? (
-          <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">
+          <div role="alert" className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-4 text-sm text-red-700">
             <ErrorMessageText as="span" error={error} fallback="טעינת הדיווחים נכשלה." showDetails supportClassName="text-red-700" />
+            <Button type="button" variant="outline" size="sm" onClick={() => void loadPending()}>ניסיון חוזר</Button>
           </div>
         ) : items.length === 0 ? (
           <div className="text-center py-8 text-neutral-500">
-            <AlertCircle className="h-10 w-10 mx-auto mb-3 text-neutral-400" />
+            <CheckCircle2 className="h-10 w-10 mx-auto mb-3 text-emerald-600" aria-hidden="true" />
             <p className="text-sm font-medium">אין דיווחים ממתינים</p>
-            <p className="text-xs mt-1">כל המפגשים שלכם מתועדים.</p>
+            <p className="text-xs mt-1">כל המפגשים מתועדים.</p>
           </div>
         ) : (
           <>

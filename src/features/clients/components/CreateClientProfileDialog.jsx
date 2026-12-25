@@ -29,7 +29,7 @@ export default function CreateClientProfileDialog({
   clientProfileId = '',
   initialValues = null,
   createdFrom = 'ui',
-  title = 'יצירת לקוח/ה חד-פעמי/ת',
+  title = 'הוספת לקוח/ה חד-פעמי/ת',
   description = 'יוצרים כרטיס לקוח/ה שניתן לשייך לשיעורים חד-פעמיים, לטפסים ולהיסטוריה, בלי לפתוח כרטיס תלמיד/ה.',
 }) {
   const [formData, setFormData] = useState(INITIAL_FORM);
@@ -224,10 +224,10 @@ export default function CreateClientProfileDialog({
           </div>
 
           <DialogFooter className="sm:justify-start">
-            <div className="flex w-full flex-row-reverse gap-2">
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end">
               <Button type="submit" disabled={isSubmitting} className="gap-2">
                 {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                {isEditMode ? 'שמור שינויים' : 'צור לקוח/ה'}
+                {isEditMode ? 'שמירת השינויים' : 'הוספת לקוח/ה'}
               </Button>
               <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
                 ביטול

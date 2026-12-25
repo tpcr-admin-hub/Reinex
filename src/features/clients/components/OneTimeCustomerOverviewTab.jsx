@@ -2,6 +2,9 @@ import React from 'react';
 import { Mail, Phone, UserRound } from 'lucide-react';
 import { Badge } from '@/components/ui/badge.jsx';
 
+const NOTIFICATION_METHOD_LABELS = { whatsapp: 'וואטסאפ', email: 'אימייל' };
+const ONBOARDING_STATUS_LABELS = { not_started: 'טרם התחיל', pending_forms: 'ממתין לטפסים', approved: 'אושר' };
+
 function renderDisplayName(profile) {
   return profile?.full_name || [profile?.first_name, profile?.middle_name, profile?.last_name].filter(Boolean).join(' ').trim() || 'ללא שם';
 }
@@ -25,8 +28,8 @@ export default function OneTimeCustomerOverviewTab({ clientProfile }) {
             <DetailRow label="תעודת זהות" value={clientProfile.identity_number} />
             <DetailRow label="טלפון" value={clientProfile.phone} dir="ltr" />
             <DetailRow label="אימייל" value={clientProfile.email} dir="ltr" small />
-            <DetailRow label="שיטת התראה" value={clientProfile.default_notification_method} />
-            <DetailRow label="סטטוס תהליך" value={clientProfile.onboarding_status || 'not_started'} />
+            <DetailRow label="שיטת התראה" value={NOTIFICATION_METHOD_LABELS[clientProfile.default_notification_method]} />
+            <DetailRow label="סטטוס תהליך" value={ONBOARDING_STATUS_LABELS[clientProfile.onboarding_status || 'not_started']} />
           </dl>
         </div>
       </div>
@@ -41,7 +44,7 @@ export default function OneTimeCustomerOverviewTab({ clientProfile }) {
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-2">
               <Phone className="h-4 w-4 text-muted-foreground" />
-              <span>{clientProfile.phone || 'ללא טלפון'}</span>
+              <span dir="auto">{clientProfile.phone || 'ללא טלפון'}</span>
             </div>
             <div className="flex items-center gap-2">
               <Mail className="h-4 w-4 text-muted-foreground" />

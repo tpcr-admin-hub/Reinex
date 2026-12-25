@@ -19,6 +19,7 @@ import {
   resolveSchemaWithSharedBlocks,
   buildSharedBlockMap,
 } from '@/features/forms/lib/form-schema.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 export default function FormPreviewPage() {
   const navigate = useNavigate();
@@ -62,7 +63,7 @@ export default function FormPreviewPage() {
       setAnswers(buildInitialAnswers(resolved));
     } catch (loadError) {
       console.error('Failed to load form preview', loadError);
-      setError(loadError?.message || 'טעינת התצוגה נכשלה');
+      setError(resolveUserErrorMessage(loadError, 'טעינת התצוגה נכשלה'));
     } finally {
       setLoading(false);
     }
@@ -113,7 +114,7 @@ export default function FormPreviewPage() {
           <AlertDescription>הגישה לתצוגה המקדימה של טיוטות טופס מותרת רק למנהלים בארגון.</AlertDescription>
         </Alert>
       ) : null}
-      {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוען תצוגה...</span></CardContent></Card> : null}
+      {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוענים תצוגה...</span></CardContent></Card> : null}
       {!loading && isAdmin && error ? <Alert><AlertDescription>{error}</AlertDescription></Alert> : null}
       {!loading && isAdmin && !error ? (
         <div className="mx-auto max-w-5xl space-y-4">
@@ -166,7 +167,7 @@ export default function FormPreviewPage() {
                   </div>
                   <Button variant="outline" size="sm" className="gap-2" onClick={() => navigate(`/forms/shared-blocks/${selectedSharedBlockDetail.id}`)}>
                     <Link2 className="h-4 w-4" />
-                    פתח בספרייה
+                    פתיחה בספרייה
                   </Button>
                 </div>
                 {selectedSharedBlockDetail.usage?.length ? (

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -18,6 +18,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { toast } from '@/lib/toast.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -52,6 +53,7 @@ import {
   TEXT_BLOCK_VARIANTS,
 } from '@/features/forms/lib/form-schema.js';
 import { cn } from '@/lib/utils';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 const RULE_OPERATORS = [
   { value: 'equals', label: 'שווה ל' },
@@ -104,9 +106,9 @@ function WaitingListBuiltInPreview({ answers, onAnswersChange, readOnly = false 
         <div className="rounded-3xl border border-slate-200 bg-slate-50/70 p-4">
           <h4 className="mb-3 text-sm font-semibold text-slate-900">פרטי תלמיד/ה</h4>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Input disabled={readOnly} value={answers?.wl_student_first_name || ''} onChange={(event) => update('wl_student_first_name', event.target.value)} placeholder="שם פרטי של התלמיד/ה" />
-            <Input disabled={readOnly} value={answers?.wl_student_last_name || ''} onChange={(event) => update('wl_student_last_name', event.target.value)} placeholder="שם משפחה של התלמיד/ה" />
-            <Input disabled={readOnly} value={answers?.wl_identity_number || ''} onChange={(event) => update('wl_identity_number', event.target.value)} placeholder="מספר זהות" />
+            <Input aria-label="שם פרטי של התלמיד/ה" disabled={readOnly} value={answers?.wl_student_first_name || ''} onChange={(event) => update('wl_student_first_name', event.target.value)} placeholder="שם פרטי של התלמיד/ה" />
+            <Input aria-label="שם משפחה של התלמיד/ה" disabled={readOnly} value={answers?.wl_student_last_name || ''} onChange={(event) => update('wl_student_last_name', event.target.value)} placeholder="שם משפחה של התלמיד/ה" />
+            <Input aria-label="מספר זהות" disabled={readOnly} value={answers?.wl_identity_number || ''} onChange={(event) => update('wl_identity_number', event.target.value)} placeholder="מספר זהות" />
           </div>
         </div>
         <div className="rounded-3xl border border-slate-200 bg-slate-50/70 p-4">
@@ -117,10 +119,10 @@ function WaitingListBuiltInPreview({ answers, onAnswersChange, readOnly = false 
               <SelectContent>{(relationshipQuestion?.options || []).map((option) => <SelectItem key={String(option.value)} value={String(option.value)}>{option.label}</SelectItem>)}</SelectContent>
             </Select>
             {selectedRelationship && selectedRelationship !== 'self' ? (
-              <Input disabled={readOnly} value={answers?.wl_contact_name || ''} onChange={(event) => update('wl_contact_name', event.target.value)} placeholder="שם איש הקשר / האפוטרופוס" />
-            ) : <div className="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-4 py-3 text-sm text-slate-400">שם איש קשר יוצג אם נבחרת קרבה שאינה התלמיד/ה עצמו/ה</div>}
-            <Input disabled={readOnly} value={answers?.wl_phone || ''} onChange={(event) => update('wl_phone', event.target.value)} placeholder="טלפון" />
-            <Input disabled={readOnly} value={answers?.wl_email || ''} onChange={(event) => update('wl_email', event.target.value)} placeholder="אימייל" />
+              <Input aria-label="שם איש הקשר / האפוטרופוס" disabled={readOnly} value={answers?.wl_contact_name || ''} onChange={(event) => update('wl_contact_name', event.target.value)} placeholder="שם איש הקשר / האפוטרופוס" />
+            ) : <div className="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-4 py-3 text-sm text-slate-500">שם איש קשר יוצג אם נבחרת קרבה שאינה התלמיד/ה עצמו/ה</div>}
+            <Input aria-label="טלפון" disabled={readOnly} value={answers?.wl_phone || ''} onChange={(event) => update('wl_phone', event.target.value)} placeholder="טלפון" />
+            <Input aria-label="אימייל" disabled={readOnly} value={answers?.wl_email || ''} onChange={(event) => update('wl_email', event.target.value)} placeholder="אימייל" />
           </div>
         </div>
         <div className="rounded-3xl border border-slate-200 bg-slate-50/70 p-4">
@@ -132,16 +134,16 @@ function WaitingListBuiltInPreview({ answers, onAnswersChange, readOnly = false 
             </Select>
             {selectedPaymentPath === 'hmo' ? (
               <>
-                <Input disabled={readOnly} value={answers?.wl_hmo_provider_name || ''} onChange={(event) => update('wl_hmo_provider_name', event.target.value)} placeholder="שם קופת חולים / גורם מממן" />
+                <Input aria-label="שם קופת חולים / גורם מממן" disabled={readOnly} value={answers?.wl_hmo_provider_name || ''} onChange={(event) => update('wl_hmo_provider_name', event.target.value)} placeholder="שם קופת חולים / גורם מממן" />
                 <Select value={answers?.wl_hmo_approval_status || ''} onValueChange={(value) => update('wl_hmo_approval_status', value)} disabled={readOnly}>
                   <SelectTrigger><SelectValue placeholder={approvalQuestion?.label || 'סטטוס אישור'} /></SelectTrigger>
                   <SelectContent>{(approvalQuestion?.options || []).map((option) => <SelectItem key={String(option.value)} value={String(option.value)}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
               </>
             ) : (
-              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-4 py-3 text-sm text-slate-400 md:col-span-2">שדות קופת חולים יוצגו רק כאשר מסלול המימון הוא דרך קופת חולים / גורם מממן</div>
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-4 py-3 text-sm text-slate-500 md:col-span-2">שדות קופת חולים יוצגו רק כאשר מסלול המימון הוא דרך קופת חולים / גורם מממן</div>
             )}
-            <Textarea disabled={readOnly} rows={3} value={answers?.wl_notes || ''} onChange={(event) => update('wl_notes', event.target.value)} placeholder="הערות נוספות" className="md:col-span-2" />
+            <Textarea aria-label="הערות נוספות" disabled={readOnly} rows={3} value={answers?.wl_notes || ''} onChange={(event) => update('wl_notes', event.target.value)} placeholder="הערות נוספות" className="md:col-span-2" />
           </div>
         </div>
       </CardContent>
@@ -292,21 +294,21 @@ function ItemEditor({
     <>
       {!isSharedItem(selectedItem) && isQuestionItem(selectedItem) ? (
         <>
-          <div className="space-y-2"><Label>כותרת שאלה</Label><Input value={selectedQuestion?.label || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, label: event.target.value }))} /></div>
-          <div className="space-y-2"><Label>תיאור / הסבר</Label><Textarea rows={3} value={selectedQuestion?.description || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, description: event.target.value }))} /></div>
-          <div className="space-y-2"><Label>סוג שאלה</Label><Select value={selectedQuestion?.question_type || 'short_text'} onValueChange={(value) => updateSelectedItem((item) => ({ ...item, question_type: value, options: createQuestion(value).options }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{QUESTION_TYPE_DEFINITIONS.map((definition) => <SelectItem key={definition.type} value={definition.type}>{definition.label}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-2"><Label>Placeholder</Label><Input value={selectedQuestion?.placeholder || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, placeholder: event.target.value }))} /></div>
-          <div className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3"><div><p className="text-sm font-medium">שדה חובה</p><p className="text-xs text-slate-500">הלקוח לא יוכל לשלוח בלי לענות</p></div><Switch checked={Boolean(selectedQuestion?.required)} onCheckedChange={(checked) => updateSelectedItem((item) => ({ ...item, required: checked }))} /></div>
+          <div className="space-y-2"><Label>כותרת שאלה</Label><Input aria-label="כותרת שאלה" value={selectedQuestion?.label || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, label: event.target.value }))} /></div>
+          <div className="space-y-2"><Label>תיאור / הסבר</Label><Textarea aria-label="תיאור / הסבר" rows={3} value={selectedQuestion?.description || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, description: event.target.value }))} /></div>
+          <div className="space-y-2"><Label>סוג שאלה</Label><Select value={selectedQuestion?.question_type || 'short_text'} onValueChange={(value) => updateSelectedItem((item) => ({ ...item, question_type: value, options: createQuestion(value).options }))}><SelectTrigger aria-label="סוג שאלה"><SelectValue /></SelectTrigger><SelectContent>{QUESTION_TYPE_DEFINITIONS.map((definition) => <SelectItem key={definition.type} value={definition.type}>{definition.label}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-2"><Label>דוגמה בתוך השדה</Label><Input aria-label="דוגמה בתוך השדה" value={selectedQuestion?.placeholder || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, placeholder: event.target.value }))} /></div>
+          <div className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3"><div><p className="text-sm font-medium">שדה חובה</p><p className="text-xs text-slate-500">הלקוח לא יוכל לשלוח בלי לענות</p></div><Switch aria-label="שדה חובה" checked={Boolean(selectedQuestion?.required)} onCheckedChange={(checked) => updateSelectedItem((item) => ({ ...item, required: checked }))} /></div>
           {['single_select', 'multi_select', 'approval'].includes(selectedQuestion?.question_type) ? (
             <div className="space-y-2">
               <Label>אפשרויות</Label>
               {getQuestionOptions(selectedQuestion).map((option, index) => (
                 <div key={`${selectedQuestion.id}_${index}`} className="flex items-center gap-2">
-                  <Input value={option.label} onChange={(event) => updateSelectedItem((item) => ({ ...item, options: getQuestionOptions(item).map((currentOption, optionIndex) => optionIndex === index ? { ...currentOption, label: event.target.value, value: item.question_type === 'approval' ? true : event.target.value } : currentOption) }))} />
-                  <Button variant="outline" size="icon" onClick={() => updateSelectedItem((item) => ({ ...item, options: getQuestionOptions(item).filter((_, optionIndex) => optionIndex !== index) }))}><Trash2 className="h-4 w-4" /></Button>
+                  <Input aria-label={`אפשרות ${index + 1}`} value={option.label} onChange={(event) => updateSelectedItem((item) => ({ ...item, options: getQuestionOptions(item).map((currentOption, optionIndex) => optionIndex === index ? { ...currentOption, label: event.target.value, value: item.question_type === 'approval' ? true : event.target.value } : currentOption) }))} />
+                  <Button variant="outline" size="icon" onClick={() => updateSelectedItem((item) => ({ ...item, options: getQuestionOptions(item).filter((_, optionIndex) => optionIndex !== index) }))} aria-label={`מחיקת האפשרות ${option.label || index + 1}`}><Trash2 className="h-4 w-4" /></Button>
                 </div>
               ))}
-              {selectedQuestion?.question_type !== 'approval' ? <Button variant="outline" className="w-full" onClick={() => updateSelectedItem((item) => ({ ...item, options: [...getQuestionOptions(item), { value: `אפשרות ${getQuestionOptions(item).length + 1}`, label: `אפשרות ${getQuestionOptions(item).length + 1}` }] }))}>הוסף אפשרות</Button> : null}
+              {selectedQuestion?.question_type !== 'approval' ? <Button variant="outline" className="w-full" onClick={() => updateSelectedItem((item) => ({ ...item, options: [...getQuestionOptions(item), { value: `אפשרות ${getQuestionOptions(item).length + 1}`, label: `אפשרות ${getQuestionOptions(item).length + 1}` }] }))}>הוספת אפשרות</Button> : null}
             </div>
           ) : null}
         </>
@@ -314,9 +316,9 @@ function ItemEditor({
 
       {!isSharedItem(selectedItem) && !isQuestionItem(selectedItem) ? (
         <>
-          <div className="space-y-2"><Label>כותרת</Label><Input value={selectedItem.title || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, title: event.target.value }))} /></div>
-          <div className="space-y-2"><Label>טקסט הסבר</Label><Textarea rows={6} value={selectedItem.content || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, content: event.target.value }))} /></div>
-          <div className="space-y-2"><Label>סגנון</Label><Select value={selectedItem.variant || 'info'} onValueChange={(value) => updateSelectedItem((item) => ({ ...item, variant: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TEXT_BLOCK_VARIANTS.map((variant) => <SelectItem key={variant.value} value={variant.value}>{variant.label}</SelectItem>)}</SelectContent></Select></div>
+          <div className="space-y-2"><Label>כותרת</Label><Input aria-label="כותרת" value={selectedItem.title || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, title: event.target.value }))} /></div>
+          <div className="space-y-2"><Label>טקסט הסבר</Label><Textarea aria-label="טקסט הסבר" rows={6} value={selectedItem.content || ''} onChange={(event) => updateSelectedItem((item) => ({ ...item, content: event.target.value }))} /></div>
+          <div className="space-y-2"><Label>סגנון</Label><Select value={selectedItem.variant || 'info'} onValueChange={(value) => updateSelectedItem((item) => ({ ...item, variant: value }))}><SelectTrigger aria-label="סגנון"><SelectValue /></SelectTrigger><SelectContent>{TEXT_BLOCK_VARIANTS.map((variant) => <SelectItem key={variant.value} value={variant.value}>{variant.label}</SelectItem>)}</SelectContent></Select></div>
         </>
       ) : null}
 
@@ -331,11 +333,11 @@ function ItemEditor({
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" className="gap-2" onClick={() => navigate(`/forms/shared-blocks/${selectedItem.shared_block_id}`)}><Link2 className="h-4 w-4" />ערוך מקור משותף</Button>
-            <Button variant="outline" onClick={detachSharedItem}>הפוך למקומי</Button>
+            <Button variant="outline" className="gap-2" onClick={() => navigate(`/forms/shared-blocks/${selectedItem.shared_block_id}`)}><Link2 className="h-4 w-4" />עריכת המקור המשותף</Button>
+            <Button variant="outline" onClick={detachSharedItem}>הפיכה למקומי</Button>
           </div>
         </div>
-      ) : <Button variant="destructive" className="w-full gap-2" onClick={deleteSelectedItem}><Trash2 className="h-4 w-4" />מחק פריט</Button>}
+      ) : <Button variant="destructive" className="w-full gap-2" onClick={deleteSelectedItem}><Trash2 className="h-4 w-4" />מחיקת הפריט</Button>}
     </>
   );
 }
@@ -343,8 +345,8 @@ function ItemEditor({
 function VisibilityEditor({ selected, selectedGroups, setVisibilityRules, updateVisibilityGroup, availableSources }) {
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between"><div><h4 className="text-sm font-semibold text-slate-900">תנאי חשיפה</h4><p className="text-xs text-slate-500">הצג פריט זה רק כאשר תשובות קודמות עומדות בתנאים.</p></div><Button variant="outline" size="sm" onClick={() => setVisibilityRules((prev) => [...prev, createRuleGroup(selected.type, selected.id)])}>הוסף קבוצה</Button></div>
-      {selectedGroups.length === 0 ? <p className="text-xs text-slate-500">אין תנאי חשיפה. הפריט יוצג תמיד.</p> : selectedGroups.map((group) => <div key={group.id} className="rounded-2xl border border-slate-200 p-3"><div className="mb-2 flex items-center justify-between"><Select value={group.mode} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, mode: value }))}><SelectTrigger className="w-40"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">כל התנאים</SelectItem><SelectItem value="any">לפחות תנאי אחד</SelectItem></SelectContent></Select><Button variant="ghost" size="icon" onClick={() => setVisibilityRules((prev) => prev.filter((item) => item.id !== group.id))}><Trash2 className="h-4 w-4" /></Button></div><div className="space-y-2">{group.rules.map((rule) => { const sourceQuestion = availableSources.find((question) => question.id === rule.source_question_id); const options = sourceQuestion ? getQuestionOptions(sourceQuestion) : []; const operatorNeedsValue = !['is_true', 'is_false', 'is_empty', 'is_not_empty'].includes(rule.operator); return <div key={rule.id} className="space-y-2 rounded-2xl bg-slate-50 p-3"><Select value={rule.source_question_id} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, source_question_id: value } : item) }))}><SelectTrigger><SelectValue placeholder="שאלת מקור" /></SelectTrigger><SelectContent>{availableSources.map((question) => <SelectItem key={question.id} value={question.id}>{question.label}</SelectItem>)}</SelectContent></Select><Select value={rule.operator} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, operator: value } : item) }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{RULE_OPERATORS.map((operator) => <SelectItem key={operator.value} value={operator.value}>{operator.label}</SelectItem>)}</SelectContent></Select>{operatorNeedsValue ? options.length > 0 ? <Select value={String(rule.value ?? '')} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, value: sourceQuestion?.type === 'yes_no' ? value === 'true' : value } : item) }))}><SelectTrigger><SelectValue placeholder="ערך" /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={String(option.value)} value={String(option.value)}>{option.label}</SelectItem>)}</SelectContent></Select> : <Input value={String(rule.value ?? '')} onChange={(event) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item) }))} placeholder="ערך להשוואה" /> : null}<div className="flex justify-end"><Button variant="ghost" size="sm" onClick={() => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.filter((item) => item.id !== rule.id) }))}>מחק תנאי</Button></div></div>; })}</div><Button variant="outline" className="mt-2 w-full" onClick={() => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: [...current.rules, createRule(availableSources[0]?.id || '')] }))}>הוסף תנאי</Button></div>)}
+      <div className="flex items-center justify-between"><div><h4 className="text-sm font-semibold text-slate-900">תנאי חשיפה</h4><p className="text-xs text-slate-500">הפריט יוצג רק כאשר תשובות קודמות עומדות בתנאים.</p></div><Button variant="outline" size="sm" onClick={() => setVisibilityRules((prev) => [...prev, createRuleGroup(selected.type, selected.id)])}>הוספת קבוצה</Button></div>
+      {selectedGroups.length === 0 ? <p className="text-xs text-slate-500">אין תנאי חשיפה. הפריט יוצג תמיד.</p> : selectedGroups.map((group) => <div key={group.id} className="rounded-2xl border border-slate-200 p-3"><div className="mb-2 flex items-center justify-between"><Select value={group.mode} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, mode: value }))}><SelectTrigger className="w-40" aria-label="אופן בדיקת התנאים"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">כל התנאים</SelectItem><SelectItem value="any">לפחות תנאי אחד</SelectItem></SelectContent></Select><Button variant="ghost" size="icon" aria-label="מחיקת קבוצת התנאים" onClick={() => setVisibilityRules((prev) => prev.filter((item) => item.id !== group.id))}><Trash2 className="h-4 w-4" /></Button></div><div className="space-y-2">{group.rules.map((rule) => { const sourceQuestion = availableSources.find((question) => question.id === rule.source_question_id); const options = sourceQuestion ? getQuestionOptions(sourceQuestion) : []; const operatorNeedsValue = !['is_true', 'is_false', 'is_empty', 'is_not_empty'].includes(rule.operator); return <div key={rule.id} className="space-y-2 rounded-2xl bg-slate-50 p-3"><Select value={rule.source_question_id} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, source_question_id: value } : item) }))}><SelectTrigger aria-label="שאלת מקור"><SelectValue placeholder="שאלת מקור" /></SelectTrigger><SelectContent>{availableSources.map((question) => <SelectItem key={question.id} value={question.id}>{question.label}</SelectItem>)}</SelectContent></Select><Select value={rule.operator} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, operator: value } : item) }))}><SelectTrigger aria-label="סוג ההשוואה"><SelectValue /></SelectTrigger><SelectContent>{RULE_OPERATORS.map((operator) => <SelectItem key={operator.value} value={operator.value}>{operator.label}</SelectItem>)}</SelectContent></Select>{operatorNeedsValue ? options.length > 0 ? <Select value={String(rule.value ?? '')} onValueChange={(value) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, value: sourceQuestion?.type === 'yes_no' ? value === 'true' : value } : item) }))}><SelectTrigger aria-label="ערך להשוואה"><SelectValue placeholder="ערך" /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={String(option.value)} value={String(option.value)}>{option.label}</SelectItem>)}</SelectContent></Select> : <Input aria-label="ערך להשוואה" value={String(rule.value ?? '')} onChange={(event) => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.map((item) => item.id === rule.id ? { ...item, value: event.target.value } : item) }))} placeholder="ערך להשוואה" /> : null}<div className="flex justify-end"><Button variant="ghost" size="sm" onClick={() => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: current.rules.filter((item) => item.id !== rule.id) }))}>מחיקת התנאי</Button></div></div>; })}</div><Button variant="outline" className="mt-2 w-full" onClick={() => updateVisibilityGroup(group.id, (current) => ({ ...current, rules: [...current.rules, createRule(availableSources[0]?.id || '')] }))}>הוספת תנאי</Button></div>)}
     </div>
   );
 }
@@ -357,7 +359,7 @@ function AlertRulesEditor({ selectedQuestion, alertRules, updateAlertRule }) {
         <h4 className="text-sm font-semibold text-slate-900">דגלים אדומים</h4>
         {getQuestionOptions(selectedQuestion).map((option) => {
           const existingRule = alertRules.find((rule) => rule.question_id === selectedQuestion.id && String(rule.value) === String(option.value));
-          return <div key={`${selectedQuestion.id}_${String(option.value)}`} className="space-y-2 rounded-2xl border border-slate-200 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-medium">{option.label}</p><p className="text-xs text-slate-500">סימון תשובה זו כרגישה קלינית / תפעולית.</p></div><Checkbox checked={Boolean(existingRule)} onCheckedChange={(checked) => updateAlertRule(selectedQuestion.id, option, checked === true, existingRule?.severity || 'medium', existingRule?.note || '')} /></div>{existingRule ? <div className="space-y-2"><Select value={existingRule.severity} onValueChange={(value) => updateAlertRule(selectedQuestion.id, option, true, value, existingRule.note || '')}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{ALERT_SEVERITIES.map((severity) => <SelectItem key={severity} value={severity}>{severity}</SelectItem>)}</SelectContent></Select><Textarea rows={2} placeholder="הערה לצוות" value={existingRule.note || ''} onChange={(event) => updateAlertRule(selectedQuestion.id, option, true, existingRule.severity, event.target.value)} /></div> : null}</div>;
+          return <div key={`${selectedQuestion.id}_${String(option.value)}`} className="space-y-2 rounded-2xl border border-slate-200 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-medium">{option.label}</p><p className="text-xs text-slate-500">סימון תשובה זו כרגישה קלינית / תפעולית.</p></div><Checkbox aria-label={`דגל אדום לתשובה "${option.label}"`} checked={Boolean(existingRule)} onCheckedChange={(checked) => updateAlertRule(selectedQuestion.id, option, checked === true, existingRule?.severity || 'medium', existingRule?.note || '')} /></div>{existingRule ? <div className="space-y-2"><Select value={existingRule.severity} onValueChange={(value) => updateAlertRule(selectedQuestion.id, option, true, value, existingRule.note || '')}><SelectTrigger aria-label="רמת חומרה"><SelectValue /></SelectTrigger><SelectContent>{ALERT_SEVERITIES.map((severity) => <SelectItem key={severity} value={severity}>{severity}</SelectItem>)}</SelectContent></Select><Textarea aria-label="הערה לצוות" rows={2} placeholder="הערה לצוות" value={existingRule.note || ''} onChange={(event) => updateAlertRule(selectedQuestion.id, option, true, existingRule.severity, event.target.value)} /></div> : null}</div>;
         })}
       </div>
     </>
@@ -397,8 +399,6 @@ export default function FormBuilderPage() {
   const [savedSnapshot, setSavedSnapshot] = useState('');
   const [navigationGuardOpen, setNavigationGuardOpen] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState(null);
-  const currentHashRef = useRef(typeof window !== 'undefined' ? window.location.hash : '');
-  const ignoreHashSyncRef = useRef(false);
 
   const canLoad = Boolean(session && activeOrgId && formId && isAdmin);
   const sharedBlockMap = useMemo(() => buildSharedBlockMap(sharedBlocks), [sharedBlocks]);
@@ -480,7 +480,7 @@ export default function FormBuilderPage() {
       }));
     } catch (loadError) {
       console.error('Failed to load form', loadError);
-      setError(loadError?.message || 'טעינת הטופס נכשלה');
+      setError(resolveUserErrorMessage(loadError, 'טעינת הטופס נכשלה'));
     } finally {
       setLoading(false);
     }
@@ -502,45 +502,10 @@ export default function FormBuilderPage() {
     }
   }, [hasUnsavedChanges]);
 
+  // The menu links, the refresh prompt and an ended session ask the shared list of unsaved forms.
   useEffect(() => {
-    if (!hasUnsavedChanges) return undefined;
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasUnsavedChanges]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    currentHashRef.current = window.location.hash;
-    const handleHashChange = () => {
-      const nextHash = window.location.hash;
-      if (ignoreHashSyncRef.current) {
-        ignoreHashSyncRef.current = false;
-        currentHashRef.current = nextHash;
-        return;
-      }
-      const previousHash = currentHashRef.current;
-      if (!hasUnsavedChanges || !previousHash || nextHash === previousHash) {
-        currentHashRef.current = nextHash;
-        return;
-      }
-
-      setPendingNavigation(() => () => {
-        ignoreHashSyncRef.current = true;
-        currentHashRef.current = nextHash;
-        window.location.hash = nextHash;
-        setNavigationGuardOpen(false);
-        setPendingNavigation(null);
-      });
-      ignoreHashSyncRef.current = true;
-      window.location.hash = previousHash;
-      setNavigationGuardOpen(true);
-    };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    setUnsavedChanges('form-builder', hasUnsavedChanges);
+    return () => setUnsavedChanges('form-builder', false);
   }, [hasUnsavedChanges]);
 
   const previewEvaluationAnswers = useMemo(
@@ -703,7 +668,7 @@ export default function FormBuilderPage() {
       return true;
     } catch (saveError) {
       console.error('Failed to persist form', saveError);
-      toast.error(saveError?.message || (publish ? 'פרסום הטופס נכשל' : 'שמירת הטיוטה נכשלה'));
+      toast.apiError(saveError, { fallback: publish ? 'פרסום הטופס נכשל' : 'שמירת הטיוטה נכשלה' });
       return false;
     } finally {
       if (publish) setPublishing(false); else setSaving(false);
@@ -785,7 +750,7 @@ export default function FormBuilderPage() {
   });
 
   if (loading) {
-    return <PageLayout title="בונה הטפסים"><Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוען טופס...</span></CardContent></Card></PageLayout>;
+    return <PageLayout title="בונה הטפסים"><Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוענים טופס...</span></CardContent></Card></PageLayout>;
   }
 
   if (!isAdmin) {
@@ -806,7 +771,7 @@ export default function FormBuilderPage() {
     <PageLayout
       title="בונה הטפסים"
       description="עריכת סעיפים, שאלות, טקסטים, תנאי חשיפה, דגלים אדומים ופרסום טופס"
-      actions={<div className="flex items-center gap-2"><Button variant="outline" className="gap-2" onClick={() => guardedNavigate('/forms')}><ArrowRight className="h-4 w-4" />חזרה לרשימה</Button><Button variant="outline" className="gap-2" onClick={() => guardedNavigate(`/forms/${formId}/preview`)}><Eye className="h-4 w-4" />תצוגה מלאה</Button><Button className="gap-2" variant="outline" disabled={saving || publishing} onClick={() => void persistForm(false)}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}שמור טיוטה</Button><Button className="gap-2" disabled={saving || publishing} onClick={() => void persistForm(true)}>{publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}פרסם</Button></div>}
+      actions={<div className="flex flex-wrap items-center gap-2"><Button variant="outline" className="gap-2" onClick={() => guardedNavigate('/forms')}><ArrowRight className="h-4 w-4" />חזרה לרשימה</Button><Button variant="outline" className="gap-2" onClick={() => guardedNavigate(`/forms/${formId}/preview`)}><Eye className="h-4 w-4" />תצוגה מלאה</Button><Button className="gap-2" variant="outline" disabled={saving || publishing} onClick={() => void persistForm(false)}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}שמירת טיוטה</Button><Button className="gap-2" disabled={saving || publishing} onClick={() => void persistForm(true)}>{publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}פרסום</Button></div>}
     >
       <Dialog open={navigationGuardOpen} onOpenChange={(open) => { if (!open) stayOnBuilder(); }}>
         <DialogContent
@@ -815,11 +780,11 @@ export default function FormBuilderPage() {
             <div className="space-y-3">
               <Button className="w-full" disabled={saving || publishing} onClick={() => void saveDraftAndContinue()}>
                 {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Save className="me-2 h-4 w-4" />}
-                שמור/י טיוטה והמשך
+                שמירת הטיוטה והמשך
               </Button>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Button variant="outline" className="w-full" onClick={stayOnBuilder}>הישאר/י בעריכה</Button>
-                <Button variant="outline" className="w-full" disabled={saving || publishing} onClick={discardAndContinue}>צא/י בלי לשמור</Button>
+                <Button variant="outline" className="w-full" onClick={stayOnBuilder}>המשך עריכה</Button>
+                <Button variant="outline" className="w-full" disabled={saving || publishing} onClick={discardAndContinue}>יציאה בלי לשמור</Button>
               </div>
             </div>
           )}
@@ -827,7 +792,7 @@ export default function FormBuilderPage() {
           <DialogHeader>
             <DialogTitle>יש שינויים שלא נשמרו</DialogTitle>
             <DialogDescription>
-              יש בטופס שינויים שעדיין לא נשמרו כטיוטה. אם תצא/י עכשיו, ההתקדמות האחרונה תאבד.
+              יש בטופס שינויים שעדיין לא נשמרו כטיוטה. ביציאה עכשיו השינויים האחרונים יאבדו.
             </DialogDescription>
           </DialogHeader>
           <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -841,11 +806,11 @@ export default function FormBuilderPage() {
           <CardContent className="space-y-4 p-4">
             <div className="space-y-2"><Label>מצב</Label><Tabs value={mode} onValueChange={setMode}><TabsList className="grid w-full grid-cols-2"><TabsTrigger value="edit">עריכה</TabsTrigger><TabsTrigger value="preview">תצוגה</TabsTrigger></TabsList></Tabs></div>
             <Separator />
-            <div className="space-y-2"><Label>פרטי טופס</Label><Input value={formName} onChange={(event) => setFormName(event.target.value)} placeholder="שם הטופס" /><Textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="תיאור קצר" rows={3} /><Select value={formUsage} onValueChange={setFormUsage}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="general">טופס כללי</SelectItem><SelectItem value="waiting_list_intake">טופס רשימת המתנה</SelectItem><SelectItem value="required_form">טופס חובה</SelectItem></SelectContent></Select><div className="flex flex-wrap gap-2 text-xs text-slate-500"><Badge variant="outline">טיוטה v{version}</Badge><Badge variant="outline">{publishedVersion ? `פורסם v${publishedVersion}` : 'לא פורסם'}</Badge>{lastSavedAt ? <Badge variant="outline">נשמר {new Date(lastSavedAt).toLocaleString('he-IL')}</Badge> : null}{publishedAt ? <Badge variant="outline">פורסם {new Date(publishedAt).toLocaleDateString('he-IL')}</Badge> : null}</div></div>
+            <div className="space-y-2"><Label>פרטי טופס</Label><Input aria-label="שם הטופס" value={formName} onChange={(event) => setFormName(event.target.value)} placeholder="שם הטופס" /><Textarea aria-label="תיאור קצר" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="תיאור קצר" rows={3} /><Select value={formUsage} onValueChange={setFormUsage}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="general">טופס כללי</SelectItem><SelectItem value="waiting_list_intake">טופס רשימת המתנה</SelectItem><SelectItem value="required_form">טופס חובה</SelectItem></SelectContent></Select><div className="flex flex-wrap gap-2 text-xs text-slate-500"><Badge variant="outline">טיוטה v{version}</Badge><Badge variant="outline">{publishedVersion ? `פורסם v${publishedVersion}` : 'לא פורסם'}</Badge>{lastSavedAt ? <Badge variant="outline">נשמר {new Date(lastSavedAt).toLocaleString('he-IL')}</Badge> : null}{publishedAt ? <Badge variant="outline">פורסם {new Date(publishedAt).toLocaleDateString('he-IL')}</Badge> : null}</div></div>
             <Separator />
-            <div className="space-y-2"><Button className="w-full gap-2" variant="outline" onClick={addSection}><Layers3 className="h-4 w-4" />הוסף סעיף</Button><Button className="w-full gap-2" variant="outline" onClick={addText}><Plus className="h-4 w-4" />טקסט מקומי</Button><div className="grid grid-cols-1 gap-2">{QUESTION_TYPE_DEFINITIONS.map((definition) => <Button key={definition.type} variant="ghost" className="justify-start rounded-xl border border-slate-200" onClick={() => addQuestion(definition.type)}><Plus className="me-2 h-4 w-4" />{definition.label}</Button>)}</div>{formUsage === 'required_form' ? <><Separator /><div className="space-y-1"><Label className="text-xs text-violet-700">שדות מערכת לטופס חובה</Label>{getRequiredFormBuiltInQuestions().filter((def) => !usedBuiltInRfIds.has(def.id)).map((def) => <Button key={def.id} variant="ghost" className="w-full justify-start rounded-xl border border-violet-200 bg-violet-50/50 text-violet-800 hover:bg-violet-100" onClick={() => addBuiltInQuestion(def)}><Plus className="me-2 h-4 w-4" />{def.label}</Button>)}{getRequiredFormBuiltInQuestions().every((def) => usedBuiltInRfIds.has(def.id)) ? <p className="py-1 text-xs text-slate-400">כל שדות המערכת נוספו לטופס</p> : null}</div></> : null}</div>
+            <div className="space-y-2"><Button className="w-full gap-2" variant="outline" onClick={addSection}><Layers3 className="h-4 w-4" />הוספת סעיף</Button><Button className="w-full gap-2" variant="outline" onClick={addText}><Plus className="h-4 w-4" />טקסט מקומי</Button><div className="grid grid-cols-1 gap-2">{QUESTION_TYPE_DEFINITIONS.map((definition) => <Button key={definition.type} variant="ghost" className="justify-start rounded-xl border border-slate-200" onClick={() => addQuestion(definition.type)}><Plus className="me-2 h-4 w-4" />{definition.label}</Button>)}</div>{formUsage === 'required_form' ? <><Separator /><div className="space-y-1"><Label className="text-xs text-violet-700">שדות מערכת לטופס חובה</Label>{getRequiredFormBuiltInQuestions().filter((def) => !usedBuiltInRfIds.has(def.id)).map((def) => <Button key={def.id} variant="ghost" className="w-full justify-start rounded-xl border border-violet-200 bg-violet-50/50 text-violet-800 hover:bg-violet-100" onClick={() => addBuiltInQuestion(def)}><Plus className="me-2 h-4 w-4" />{def.label}</Button>)}{getRequiredFormBuiltInQuestions().every((def) => usedBuiltInRfIds.has(def.id)) ? <p className="py-1 text-xs text-slate-500">כל שדות המערכת נוספו לטופס</p> : null}</div></> : null}</div>
             <Separator />
-            <div className="space-y-3"><div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Blocks className="h-4 w-4" />בלוקים משותפים</div><Button variant="outline" className="w-full" onClick={() => guardedNavigate('/forms/shared-blocks')}>נהל ספריית בלוקים משותפים</Button><div className="space-y-2"><Label>הוסף שאלה משותפת</Label><Select value={selectedSharedQuestionId} onValueChange={setSelectedSharedQuestionId}><SelectTrigger><SelectValue placeholder="בחר/י שאלה משותפת" /></SelectTrigger><SelectContent>{sharedQuestionBlocks.map((block) => <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>)}</SelectContent></Select><Button className="w-full" variant="outline" disabled={!selectedSharedQuestionId} onClick={() => insertSharedBlock(selectedSharedQuestionId)}>הוסף לטופס</Button></div><div className="space-y-2"><Label>הוסף טקסט משותף</Label><Select value={selectedSharedTextId} onValueChange={setSelectedSharedTextId}><SelectTrigger><SelectValue placeholder="בחר/י טקסט משותף" /></SelectTrigger><SelectContent>{sharedTextBlocks.map((block) => <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>)}</SelectContent></Select><Button className="w-full" variant="outline" disabled={!selectedSharedTextId} onClick={() => insertSharedBlock(selectedSharedTextId)}>הוסף לטופס</Button></div></div>
+            <div className="space-y-3"><div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Blocks className="h-4 w-4" />בלוקים משותפים</div><Button variant="outline" className="w-full" onClick={() => guardedNavigate('/forms/shared-blocks')}>ניהול ספריית הבלוקים המשותפים</Button><div className="space-y-2"><Label>הוספת שאלה משותפת</Label><Select value={selectedSharedQuestionId} onValueChange={setSelectedSharedQuestionId}><SelectTrigger aria-label="הוספת שאלה משותפת"><SelectValue placeholder="בחירת שאלה משותפת" /></SelectTrigger><SelectContent>{sharedQuestionBlocks.map((block) => <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>)}</SelectContent></Select><Button className="w-full" variant="outline" disabled={!selectedSharedQuestionId} onClick={() => insertSharedBlock(selectedSharedQuestionId)}>הוספה לטופס</Button></div><div className="space-y-2"><Label>הוספת טקסט משותף</Label><Select value={selectedSharedTextId} onValueChange={setSelectedSharedTextId}><SelectTrigger aria-label="הוספת טקסט משותף"><SelectValue placeholder="בחירת טקסט משותף" /></SelectTrigger><SelectContent>{sharedTextBlocks.map((block) => <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>)}</SelectContent></Select><Button className="w-full" variant="outline" disabled={!selectedSharedTextId} onClick={() => insertSharedBlock(selectedSharedTextId)}>הוספה לטופס</Button></div></div>
           </CardContent>
         </Card>
 
@@ -856,7 +821,7 @@ export default function FormBuilderPage() {
 
         <Card className="xl:sticky xl:top-4 xl:h-fit">
           <CardContent className="space-y-4 p-4">
-            {selected.type === 'section' && selectedSection ? <><div className="space-y-2"><Label>שם הסעיף</Label><Input value={selectedSection.title} onChange={(event) => updateSchema((prev) => ({ ...prev, sections: prev.sections.map((section) => section.id === selectedSection.id ? { ...section, title: event.target.value } : section) }))} /></div><div className="space-y-2"><Label>תיאור</Label><Textarea rows={3} value={selectedSection.description} onChange={(event) => updateSchema((prev) => ({ ...prev, sections: prev.sections.map((section) => section.id === selectedSection.id ? { ...section, description: event.target.value } : section) }))} /></div><Button variant="destructive" className="w-full gap-2" disabled={schema.sections.length === 1 || isBuiltInRequiredFormSection(selectedSection)} onClick={() => updateSchema((prev) => ({ ...prev, sections: prev.sections.filter((section) => section.id !== selectedSection.id) }))}><Trash2 className="h-4 w-4" />מחק סעיף</Button></> : null}
+            {selected.type === 'section' && selectedSection ? <><div className="space-y-2"><Label>שם הסעיף</Label><Input aria-label="שם הסעיף" value={selectedSection.title} onChange={(event) => updateSchema((prev) => ({ ...prev, sections: prev.sections.map((section) => section.id === selectedSection.id ? { ...section, title: event.target.value } : section) }))} /></div><div className="space-y-2"><Label>תיאור</Label><Textarea aria-label="תיאור" rows={3} value={selectedSection.description} onChange={(event) => updateSchema((prev) => ({ ...prev, sections: prev.sections.map((section) => section.id === selectedSection.id ? { ...section, description: event.target.value } : section) }))} /></div><Button variant="destructive" className="w-full gap-2" disabled={schema.sections.length === 1 || isBuiltInRequiredFormSection(selectedSection)} onClick={() => updateSchema((prev) => ({ ...prev, sections: prev.sections.filter((section) => section.id !== selectedSection.id) }))}><Trash2 className="h-4 w-4" />מחיקת הסעיף</Button></> : null}
             {selected.type === 'item' && selectedItem && isBuiltInRequiredFormQuestion(selectedItem) ? <Alert className="border-violet-200 bg-violet-50"><AlertDescription className="text-xs text-violet-700">שדה מערכת — בעת הגשת הטופס, שדה זה ישמש לעדכון <strong>{getRequiredFormBuiltInQuestions().find((def) => def.id === selectedItem.id)?.fill_hint || selectedItem.label}</strong>.</AlertDescription></Alert> : null}{selected.type === 'item' && selectedItem ? <ItemEditor selectedItem={selectedItem} selectedQuestion={selectedQuestion} selectedSharedBlockDetail={selectedSharedBlockDetail} updateSelectedItem={updateSelectedItem} deleteSelectedItem={deleteSelectedItem} detachSharedItem={detachSharedItem} navigate={guardedNavigate} /> : null}
             <Separator />
             {selected.id ? <VisibilityEditor selected={selected} selectedGroups={selectedGroups} setVisibilityRules={setVisibilityRules} updateVisibilityGroup={updateVisibilityGroup} availableSources={availableSources} /> : null}

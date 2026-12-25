@@ -1,7 +1,17 @@
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { ensureMembership, readEnv, respond, withOrgScope } from '../_shared/org-bff.js';
+import {
+  UUID_PATTERN,
+  ensureMembership,
+  isAdminOrOffice,
+  parseRequestBody,
+  readEnv,
+  resolveOrgId,
+  respond,
+  withOrgScope,
+} from '../_shared/org-bff.js';
 import { validateIsraeliPhone, coerceOptionalString, coerceOptionalEmail } from '../_shared/student-validation.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import { attachErrorTracking, respondTracked, respondWithTracking } from '../_shared/error-events.js';
 
 function respondGuardiansError(context, status, message, error, metadata = {}) {
@@ -21,9 +31,20 @@ function normalizeStoredText(value) {
   return value ?? null;
 }
 
+const PAGE_SIZE = 1000;
+
+/** A guardian row as callers get it: without the internal encryption bucket column. */
+function toGuardianResponse(row) {
+  const guardian = { ...row };
+  delete guardian.pii_encrypted_data;
+  return guardian;
+}
+
 /**
- * Guardians API - Manage legal guardians/parents
- * 
+ * Guardians API - Manage legal guardians/parents.
+ * Admin, owner and office only: the student forms of the office are the one user of this list. An
+ * instructor sees the guardian of their own student on the student itself (api/students-list).
+ *
  * GET    /api/guardians          - List all guardians for organization
  * POST   /api/guardians          - Create new guardian
  * PUT    /api/guardians/:id      - Update guardian
@@ -67,7 +88,9 @@ export default async function handler(context, req) {
   const userId = authResult.data.user.id;
 
   // Get org_id from query or body
-  const orgId = req.query.org_id || req.body?.org_id;
+  const method = String(req.method || 'GET').toUpperCase();
+  const body = method === 'GET' ? {} : parseRequestBody(req);
+  const orgId = resolveOrgId(req, body);
   if (!orgId) {
     return respond(context, 400, { error: 'missing_org_id' });
   }
@@ -97,17 +120,22 @@ export default async function handler(context, req) {
     context.log.warn('[guardians] User not a member of organization', { userId, orgId });
     return respond(context, 403, { error: 'not_a_member' });
   }
+  if (!isAdminOrOffice(role)) {
+    return respond(context, 403, { error: 'forbidden' });
+  }
 
-  const method = req.method;
   const guardianId = context.bindingData?.id;
+  if (guardianId && !UUID_PATTERN.test(String(guardianId))) {
+    return respond(context, 400, { error: 'invalid_guardian_id' });
+  }
 
   try {
     if (method === 'GET') {
       return await handleGet(context, supabase, orgId);
     } else if (method === 'POST') {
-      return await handlePost(context, req, supabase, orgId, userId);
+      return await handlePost(context, body, supabase, orgId, userId);
     } else if (method === 'PUT' && guardianId) {
-      return await handlePut(context, req, supabase, orgId, guardianId, userId);
+      return await handlePut(context, body, supabase, orgId, guardianId, userId);
     } else if (method === 'DELETE' && guardianId) {
       return await handleDelete(context, supabase, orgId, guardianId);
     } else {
@@ -127,22 +155,26 @@ export default async function handler(context, req) {
  * GET /api/guardians - List all guardians
  */
 async function handleGet(context, client, orgId) {
-  const { data, error } = await withOrgScope(client, 'guardians', orgId)
-    .select('*')
-    .order('last_name', { ascending: true })
-    .order('first_name', { ascending: true });
+  const rows = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await withOrgScope(client, 'guardians', orgId)
+      .select('*')
+      .order('last_name', { ascending: true })
+      .order('first_name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
 
-  if (error) {
-    context.log.error('[guardians/GET] Query error:', error);
-    return respondGuardiansError(context, 500, 'database_error', error, {
-      action: 'list_guardians',
-    });
+    if (error) {
+      context.log.error('[guardians/GET] Query error:', error);
+      return respondGuardiansError(context, 500, 'database_error', error, {
+        action: 'list_guardians',
+      });
+    }
+    rows.push(...(data || []));
+    if (!data || data.length < PAGE_SIZE) break;
   }
 
-  // Destructure out the internal encryption bucket column so it is never
-  // returned to callers, regardless of whether the guardian has been anonymized.
-  // eslint-disable-next-line no-unused-vars
-  const guardians = (data || []).map(({ pii_encrypted_data: _bucket, ...guardian }) => ({
+  const guardians = rows.map(toGuardianResponse).map((guardian) => ({
     ...guardian,
     first_name: normalizeStoredText(guardian.first_name),
     middle_name: normalizeStoredText(guardian.middle_name),
@@ -155,30 +187,35 @@ async function handleGet(context, client, orgId) {
   }
 
   const guardianIds = guardians.map(guardian => guardian.id);
-  const { data: links, error: linksError } = await withOrgScope(client, 'client_guardians', orgId)
-    .select('guardian_id, client_profile_id, relationship, is_primary, client_profile:client_profiles(id, first_name, middle_name, last_name)')
-    .in('guardian_id', guardianIds);
+  const { data: links, error: linksError } = await selectInChunks(
+    () => withOrgScope(client, 'client_guardians', orgId)
+      .select('guardian_id, client_profile_id, relationship, is_primary, client_profile:client_profiles(id, first_name, middle_name, last_name)')
+      .order('id', { ascending: true }),
+    'guardian_id',
+    guardianIds,
+    { pageSize: PAGE_SIZE },
+  );
 
   if (linksError) {
     context.log.error('[guardians/GET] client_guardians query error:', linksError);
     return respondGuardiansError(context, 500, 'database_error', linksError, {
       action: 'load_guardian_links',
-      guardian_ids: guardianIds,
+      guardian_count: guardianIds.length,
     });
   }
 
   const linkedProfileIds = Array.from(new Set((links || []).map((link) => link?.client_profile_id).filter(Boolean)));
-  const { data: students, error: studentsError } = linkedProfileIds.length > 0
-    ? await withOrgScope(client, 'students', orgId)
-      .select('id, client_profile_id')
-      .in('client_profile_id', linkedProfileIds)
-    : { data: [], error: null };
+  const { data: students, error: studentsError } = await selectInChunks(
+    () => withOrgScope(client, 'students', orgId).select('id, client_profile_id'),
+    'client_profile_id',
+    linkedProfileIds,
+  );
 
   if (studentsError) {
     context.log.error('[guardians/GET] students query error:', studentsError);
     return respondGuardiansError(context, 500, 'database_error', studentsError, {
       action: 'load_linked_students',
-      client_profile_ids: linkedProfileIds,
+      client_profile_count: linkedProfileIds.length,
     });
   }
 
@@ -214,8 +251,7 @@ async function handleGet(context, client, orgId) {
 /**
  * POST /api/guardians - Create new guardian
  */
-async function handlePost(context, req, client, orgId, userId) {
-  const body = req.body || {};
+async function handlePost(context, body, client, orgId, userId) {
 
   // Required fields
   const firstNameResult = coerceOptionalString(body.first_name);
@@ -229,8 +265,9 @@ async function handlePost(context, req, client, orgId, userId) {
     return respond(context, 400, { error: 'missing_phone', message: 'phone_number_is_required_for_guardians' });
   }
 
-  // Validate phone
-  if (!validateIsraeliPhone(phoneResult.value)) {
+  // The validated value is stored: guardians are matched by it on import and on forms.
+  const phone = validateIsraeliPhone(phoneResult.value);
+  if (!phone.valid || !phone.value) {
     return respond(context, 400, { error: 'invalid_phone', message: 'invalid_israeli_phone_number' });
   }
 
@@ -254,7 +291,7 @@ async function handlePost(context, req, client, orgId, userId) {
     first_name: firstNameResult.value,
     middle_name: middleNameResult.value,
     last_name: lastNameResult.value,
-    phone: phoneResult.value,
+    phone: phone.value,
     email: emailResult.value,
     metadata: {
       created_by: userId,
@@ -275,14 +312,13 @@ async function handlePost(context, req, client, orgId, userId) {
   }
 
   context.log.info('[guardians/POST] Guardian created:', data.id);
-  return respond(context, 201, { guardian: data });
+  return respond(context, 201, { guardian: toGuardianResponse(data) });
 }
 
 /**
  * PUT /api/guardians/:id - Update guardian
  */
-async function handlePut(context, req, client, orgId, guardianId, userId) {
-  const body = req.body || {};
+async function handlePut(context, body, client, orgId, guardianId, userId) {
   const updates = {};
 
   // Allow updating name, phone, email
@@ -315,10 +351,11 @@ async function handlePut(context, req, client, orgId, guardianId, userId) {
     if (!phoneResult.valid || !phoneResult.value) {
       return respond(context, 400, { error: 'phone_required', message: 'phone_number_cannot_be_empty' });
     }
-    if (!validateIsraeliPhone(phoneResult.value)) {
+    const phone = validateIsraeliPhone(phoneResult.value);
+    if (!phone.valid || !phone.value) {
       return respond(context, 400, { error: 'invalid_phone' });
     }
-    updates.phone = phoneResult.value;
+    updates.phone = phone.value;
   }
 
   if (body.email !== undefined) {
@@ -362,7 +399,7 @@ async function handlePut(context, req, client, orgId, guardianId, userId) {
     .update(updates)
     .eq('id', guardianId)
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) {
     context.log.error('[guardians/PUT] Update error:', error);
@@ -378,7 +415,7 @@ async function handlePut(context, req, client, orgId, guardianId, userId) {
   }
 
   context.log.info('[guardians/PUT] Guardian updated:', guardianId);
-  return respond(context, 200, { guardian: data });
+  return respond(context, 200, { guardian: toGuardianResponse(data) });
 }
 
 /**
@@ -411,7 +448,7 @@ async function handleDelete(context, client, orgId, guardianId) {
     .delete()
     .eq('id', guardianId)
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) {
     context.log.error('[guardians/DELETE] Delete error:', error);

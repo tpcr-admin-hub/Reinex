@@ -16,6 +16,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
 import { QUESTION_TYPE_DEFINITIONS, SHARED_BLOCK_TYPES, TEXT_BLOCK_VARIANTS } from '@/features/forms/lib/form-schema.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 function createDraft(blockType = SHARED_BLOCK_TYPES.QUESTION) {
   if (blockType === SHARED_BLOCK_TYPES.TEXT) {
@@ -120,7 +121,7 @@ export default function FormBlocksPage() {
       setBlocks(Array.isArray(data) ? data : []);
     } catch (loadError) {
       console.error('Failed to load form blocks', loadError);
-      setError(loadError?.message || 'טעינת הבלוקים המשותפים נכשלה');
+      setError(resolveUserErrorMessage(loadError, 'טעינת הבלוקים המשותפים נכשלה'));
     } finally {
       setLoading(false);
     }
@@ -137,7 +138,7 @@ export default function FormBlocksPage() {
       setDraft(data);
     } catch (loadError) {
       console.error('Failed to load form block detail', loadError);
-      toast.error(loadError?.message || 'טעינת פרטי הבלוק נכשלה');
+      toast.apiError(loadError, { fallback: 'טעינת פרטי הבלוק נכשלה' });
     }
   }, [activeOrgId, canLoad, session]);
 
@@ -276,7 +277,7 @@ export default function FormBlocksPage() {
       await loadBlocks();
     } catch (saveError) {
       console.error('Failed to save form block', saveError);
-      toast.error(saveError?.message || 'שמירת הבלוק נכשלה');
+      toast.apiError(saveError, { fallback: 'שמירת הבלוק נכשלה' });
     } finally {
       setSaving(false);
     }
@@ -299,7 +300,7 @@ export default function FormBlocksPage() {
       if (deleteError?.message === 'shared_block_in_use') {
         toast.error('לא ניתן להשבית בלוק משותף שעדיין נמצא בשימוש בטפסים.');
       } else {
-        toast.error(deleteError?.message || 'השבתת הבלוק נכשלה');
+        toast.apiError(deleteError, { fallback: 'השבתת הבלוק נכשלה' });
       }
     } finally {
       setSaving(false);
@@ -328,14 +329,14 @@ export default function FormBlocksPage() {
       title="ספריית בלוקים משותפים"
       description="ניהול שאלות וטקסטים משותפים שמתעדכנים אוטומטית בכל הטפסים המשתמשים בהם"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" className="gap-2" onClick={() => navigate('/forms')}>
             <ArrowRight className="h-4 w-4" />
             חזרה לטפסים
           </Button>
           <Button className="gap-2" onClick={handleCreate}>
             <Plus className="h-4 w-4" />
-            צור בלוק משותף
+            יצירת בלוק משותף
           </Button>
         </div>
       }
@@ -354,9 +355,9 @@ export default function FormBlocksPage() {
               בלוקים קיימים
             </div>
             <div className="space-y-2">
-              <Input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="חיפוש לפי שם או תוכן" />
+              <Input aria-label="חיפוש לפי שם או תוכן" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="חיפוש לפי שם או תוכן" />
               <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="סינון לפי סוג בלוק">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -369,7 +370,7 @@ export default function FormBlocksPage() {
             {loading ? (
               <div className="flex items-center gap-2 text-sm text-slate-500">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                טוען ספרייה...
+                טוענים ספרייה...
               </div>
             ) : null}
             {!loading && filteredBlocks.length === 0 ? (
@@ -414,7 +415,7 @@ export default function FormBlocksPage() {
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label>שם פנימי</Label>
-                <Input value={draft.name || ''} onChange={(event) => updateDraft((prev) => ({ ...prev, name: event.target.value }))} />
+                <Input aria-label="שם פנימי" value={draft.name || ''} onChange={(event) => updateDraft((prev) => ({ ...prev, name: event.target.value }))} />
               </div>
               <div className="space-y-2">
                 <Label>סוג בלוק</Label>
@@ -423,7 +424,7 @@ export default function FormBlocksPage() {
                   disabled={Boolean(draft.id)}
                   onValueChange={handleDraftTypeChange}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="סוג בלוק">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -443,16 +444,16 @@ export default function FormBlocksPage() {
               <div className="space-y-4">
                 <div className="space-y-2">
                   <Label>כותרת</Label>
-                  <Input value={draft.content_schema?.title || ''} onChange={(event) => updateContent({ title: event.target.value })} />
+                  <Input aria-label="כותרת" value={draft.content_schema?.title || ''} onChange={(event) => updateContent({ title: event.target.value })} />
                 </div>
                 <div className="space-y-2">
                   <Label>טקסט הסבר</Label>
-                  <Textarea rows={6} value={draft.content_schema?.content || ''} onChange={(event) => updateContent({ content: event.target.value })} />
+                  <Textarea aria-label="טקסט הסבר" rows={6} value={draft.content_schema?.content || ''} onChange={(event) => updateContent({ content: event.target.value })} />
                 </div>
                 <div className="space-y-2">
                   <Label>סגנון</Label>
                   <Select value={draft.content_schema?.variant || 'info'} onValueChange={(value) => updateContent({ variant: value })}>
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="סגנון">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -467,17 +468,17 @@ export default function FormBlocksPage() {
               <div className="space-y-4">
                 <div className="space-y-2">
                   <Label>טקסט שאלה</Label>
-                  <Input value={draft.content_schema?.label || ''} onChange={(event) => updateContent({ label: event.target.value })} />
+                  <Input aria-label="טקסט שאלה" value={draft.content_schema?.label || ''} onChange={(event) => updateContent({ label: event.target.value })} />
                 </div>
                 <div className="space-y-2">
                   <Label>הסבר</Label>
-                  <Textarea rows={3} value={draft.content_schema?.description || ''} onChange={(event) => updateContent({ description: event.target.value })} />
+                  <Textarea aria-label="הסבר" rows={3} value={draft.content_schema?.description || ''} onChange={(event) => updateContent({ description: event.target.value })} />
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label>סוג שאלה</Label>
                     <Select value={draft.content_schema?.question_type || 'short_text'} onValueChange={(value) => updateContent({ question_type: value, options: ['single_select', 'multi_select', 'approval', 'yes_no'].includes(value) ? questionOptions : [] })}>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="סוג שאלה">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -488,8 +489,8 @@ export default function FormBlocksPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Placeholder</Label>
-                    <Input value={draft.content_schema?.placeholder || ''} onChange={(event) => updateContent({ placeholder: event.target.value })} />
+                    <Label>דוגמה בתוך השדה</Label>
+                    <Input aria-label="דוגמה בתוך השדה" value={draft.content_schema?.placeholder || ''} onChange={(event) => updateContent({ placeholder: event.target.value })} />
                   </div>
                 </div>
                 <label className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3">
@@ -505,7 +506,7 @@ export default function FormBlocksPage() {
                     <Label>אפשרויות</Label>
                     {questionOptions.map((option, index) => (
                       <div key={`${draft.id || 'draft'}_option_${index}`} className="flex items-center gap-2">
-                        <Input
+                        <Input aria-label={`אפשרות ${index + 1}`}
                           value={option.label || ''}
                           onChange={(event) => {
                             const nextOptions = questionOptions.map((currentOption, optionIndex) => (
@@ -521,6 +522,7 @@ export default function FormBlocksPage() {
                             type="button"
                             variant="outline"
                             size="icon"
+                            aria-label={`מחיקת האפשרות ${option.label || index + 1}`}
                             onClick={() => updateContent({ options: questionOptions.filter((_, optionIndex) => optionIndex !== index) })}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -535,7 +537,7 @@ export default function FormBlocksPage() {
                         className="w-full"
                         onClick={() => updateContent({ options: [...questionOptions, { value: `אפשרות ${questionOptions.length + 1}`, label: `אפשרות ${questionOptions.length + 1}` }] })}
                       >
-                        הוסף אפשרות
+                        הוספת אפשרות
                       </Button>
                     ) : null}
                   </div>
@@ -546,12 +548,12 @@ export default function FormBlocksPage() {
             <div className="flex flex-wrap gap-2">
               <Button className="gap-2" onClick={saveDraft} disabled={saving}>
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {draft.id ? 'שמור שינויים' : 'צור בלוק משותף'}
+                {draft.id ? 'שמירת השינויים' : 'יצירת בלוק משותף'}
               </Button>
               {draft.id ? (
                 <Button variant="outline" className="gap-2" onClick={deactivateDraft} disabled={saving || !draft.is_active || blockIsInUse}>
                   <Trash2 className="h-4 w-4" />
-                  השבת בלוק
+                  השבתת הבלוק
                 </Button>
               ) : null}
             </div>

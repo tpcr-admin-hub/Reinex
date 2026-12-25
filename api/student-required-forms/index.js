@@ -26,6 +26,7 @@ import {
   resolveSchemaWithSharedBlocks,
 } from '../_shared/forms-runtime.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import {
   getNowIso,
   buildInviteLink,
@@ -219,6 +220,18 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
     return respond(context, 404, { message: 'client_profile_not_found' });
   }
 
+  if (studentId) {
+    const { data: student, error: studentError } = await withOrgScope(client, 'students', orgId)
+      .select('id')
+      .eq('id', studentId)
+      .eq('client_profile_id', clientProfileId)
+      .maybeSingle();
+    if (studentError) {
+      return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_student', error: studentError, orgId, userId });
+    }
+    if (!student) return respond(context, 404, { message: 'student_not_found' });
+  }
+
   let phone = '';
   let email = '';
   try {
@@ -347,14 +360,16 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
   submissionId = submission.id;
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: userId,
     eventType: 'form_submission.required_form.prepared',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    afterState: {
-      id: submissionId,
+    details: {
+      origin: 'api/student-required-forms',
+      delivery_method: deliveryMethod,
       client_profile_id: clientProfileId,
       student_id: studentId,
       form_id: formId,
@@ -362,7 +377,6 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
       workflow_status: 'pending',
       workflow_kind: WORKFLOW_KIND,
     },
-    details: { origin: 'api/student-required-forms', delivery_method: deliveryMethod },
   });
 
   let routingId;
@@ -452,7 +466,7 @@ async function sendRequiredForm(context, req, { controlClient, env, orgId, userI
     actionType: 'required_form.invite_sent',
     actionCategory: AUDIT_CATEGORIES.FORMS,
     resourceType: 'required_form_invite',
-    resourceId: routingId,
+    resourceId: submissionId,
     details: {
       submission_id: submissionId,
       client_profile_id: clientProfileId,
@@ -604,7 +618,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
   });
 
   const { data: submission, error: submissionError } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('id, client_profile_id, student_id, form_id, service_id, answers, metadata')
+    .select('id, client_profile_id, student_id, form_id, service_id, answers, metadata, otp_metadata')
     .eq('id', submissionId)
     .maybeSingle();
 
@@ -659,7 +673,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
   });
 
   const nowIso = getNowIso();
-  const { error: updateError } = await withOrgScope(client, 'form_submissions', orgId)
+  const { data: finalized, error: updateError } = await withOrgScope(client, 'form_submissions', orgId)
     .update({
       answers: preparedAnswers,
       alert_flags: alertFlags,
@@ -676,12 +690,17 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
         consumed_at: nowIso,
       },
     })
-    .eq('id', submissionId);
+    .eq('id', submissionId)
+    .or('metadata->>workflow_status.is.null,metadata->>workflow_status.neq.submitted')
+    .select('id');
 
   if (updateError) {
     context.log?.error?.('student-required-forms failed to update submission on submit', { message: updateError?.message, submissionId });
     return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error: updateError, orgId });
   }
+
+  // Two submits at once: the first one is kept.
+  if (!finalized?.length) return respond(context, 409, { message: 'invite_already_completed' });
 
   // Apply required-form built-in field updates.
   // Any rf_* answer keys map 1:1 to client_profiles columns or guardian fields.
@@ -713,14 +732,18 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
       });
     } else {
       await writeTenantAudit(context, client, {
+        orgId,
         correlationId: randomUUID(),
         actorUserId: null,
         eventType: 'client_profile.required_form_field_update',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'client_profile',
         resourceId: submission.client_profile_id,
-        afterState: rfClientProfilePatch,
-        details: { origin: 'api/student-required-forms', submission_id: submissionId },
+        details: {
+          origin: 'api/student-required-forms',
+          submission_id: submissionId,
+          updated_fields: Object.keys(rfClientProfilePatch).filter((field) => field !== 'updated_at'),
+        },
       });
     }
   }
@@ -763,14 +786,14 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
   await controlClient.from('active_routing').delete().eq('id', inviteToken);
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId: randomUUID(),
     actorUserId: null,
     eventType: 'form_submission.required_form.submitted',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    afterState: { id: submissionId, workflow_status: 'submitted', workflow_kind: WORKFLOW_KIND },
-    details: { origin: 'api/student-required-forms', invite_token: inviteToken },
+    details: { origin: 'api/student-required-forms', workflow_status: 'submitted', workflow_kind: WORKFLOW_KIND },
   });
 
   return respond(context, 200, {
@@ -782,153 +805,138 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Action: compliance (GET, authenticated)
+// Which required forms are missing: shared by the two compliance actions
+// ─────────────────────────────────────────────────────────────
+
+/** Rows of a query, or a throw: a list with a failed read must not look like "nothing is missing". */
+async function readRows(query) {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data || [];
+}
+
+const requiredFormsOf = (service) => (
+  Array.isArray(service?.required_forms) ? service.required_forms : []
+).filter((requiredForm) => requiredForm?.form_id);
+
+const submissionKey = (clientProfileId, formId, serviceId) => `${clientProfileId}|${formId}|${serviceId}`;
+
+/** The latest required-form submission of each client, form and service. */
+async function loadLatestSubmissions(client, orgId, clientProfileIds) {
+  const rows = await readRows(selectInChunks(
+    () => withOrgScope(client, 'form_submissions', orgId)
+      .select('id, client_profile_id, form_id, service_id, submitted_at, metadata')
+      .contains('metadata', { workflow_kind: WORKFLOW_KIND })
+      .order('submitted_at', { ascending: false })
+      .order('id', { ascending: true }),
+    'client_profile_id',
+    Array.from(new Set(clientProfileIds)),
+    { pageSize: 1000 },
+  ));
+  const latest = new Map();
+  for (const row of rows) {
+    const key = submissionKey(row.client_profile_id, row.form_id, row.service_id);
+    if (!latest.has(key)) latest.set(key, row);
+  }
+  return latest;
+}
+
+async function loadFormNames(client, orgId, services) {
+  const formIds = Array.from(new Set(services.flatMap((service) => requiredFormsOf(service).map((rf) => rf.form_id))));
+  const forms = await readRows(selectInChunks(
+    () => withOrgScope(client, 'forms', orgId).select('id, name'),
+    'id',
+    formIds.filter((id) => UUID_PATTERN.test(id)),
+  ));
+  return new Map(forms.map((form) => [form.id, form.name]));
+}
+
+/** One required form of a client in a service: 'missing', 'pending' (sent) or 'submitted'. */
+function describeRequiredForm({ service, requiredForm, submission, formNames }) {
+  const metadata = submission?.metadata && typeof submission.metadata === 'object' ? submission.metadata : {};
+  const submitted = metadata.workflow_status === 'submitted';
+  return {
+    service_id: service.id,
+    service_name: service.name,
+    form_id: requiredForm.form_id,
+    form_name: formNames.get(requiredForm.form_id) || requiredForm.form_id,
+    required_form_label: requiredForm.label,
+    enforcement: requiredForm.enforcement || 'warn',
+    allow_resubmit: requiredForm.allow_resubmit !== false,
+    status: submitted ? 'submitted' : submission ? 'pending' : 'missing',
+    submission_id: submission?.id || null,
+    last_submitted_at: submitted ? submission.submitted_at : null,
+    delivery_method: metadata.delivery_method || null,
+    delivery_to: metadata.delivery_to || null,
+    last_sent_at: metadata.initiated_at || null,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Action: compliance (GET, authenticated): the required forms of one client
 // ─────────────────────────────────────────────────────────────
 
 async function getCompliance(context, req, { controlClient, orgId }) {
   const client = controlClient;
-  const studentId = normalizeUuid(req?.query?.student_id || req?.query?.studentId);
-  let clientProfileId = normalizeUuid(req?.query?.client_profile_id || req?.query?.clientProfileId);
+  const requestedStudentId = normalizeUuid(req?.query?.student_id || req?.query?.studentId);
+  const requestedProfileId = normalizeUuid(req?.query?.client_profile_id || req?.query?.clientProfileId);
+  if (!requestedStudentId && !requestedProfileId) {
+    return respond(context, 400, { message: 'missing_client_profile_id_or_student_id' });
+  }
 
-  if (!clientProfileId && studentId) {
-    const { data: studentRow, error: studentError } = await withOrgScope(client, 'students', orgId)
-      .select('client_profile_id')
-      .eq('id', studentId)
-      .maybeSingle();
-    if (studentError || !studentRow) {
-      return respond(context, 404, { message: 'student_not_found' });
+  try {
+    const [student] = await readRows(
+      withOrgScope(client, 'students', orgId)
+        .select('id, client_profile_id')
+        .eq(requestedStudentId ? 'id' : 'client_profile_id', requestedStudentId || requestedProfileId)
+        .limit(1),
+    );
+    // A client who is not a student has no lesson templates, so no service requires a form of them.
+    if (!student) {
+      return requestedStudentId
+        ? respond(context, 404, { message: 'student_not_found' })
+        : respond(context, 200, []);
     }
-    clientProfileId = normalizeUuid(studentRow.client_profile_id);
+
+    // The student is on a template through lesson_template_participants, or through
+    // lesson_templates.student_id on a template with one student.
+    const [ownTemplates, participations] = await Promise.all([
+      readRows(withOrgScope(client, 'lesson_templates', orgId)
+        .select('service_id')
+        .eq('is_active', true)
+        .eq('student_id', student.id)),
+      readRows(withOrgScope(client, 'lesson_template_participants', orgId)
+        .select('template:lesson_templates!inner(service_id, is_active)')
+        .eq('student_id', student.id)
+        .eq('template.is_active', true)),
+    ]);
+    const serviceIds = Array.from(new Set([
+      ...ownTemplates.map((template) => template.service_id),
+      ...participations.map((participation) => participation.template.service_id),
+    ].filter(Boolean)));
+
+    const services = await readRows(selectInChunks(
+      () => withOrgScope(client, 'Services', orgId).select('id, name, required_forms'),
+      'id',
+      serviceIds,
+    ));
+    const servicesWithForms = services.filter((service) => requiredFormsOf(service).length > 0);
+    if (!servicesWithForms.length) return respond(context, 200, []);
+
+    const formNames = await loadFormNames(client, orgId, servicesWithForms);
+    const submissions = await loadLatestSubmissions(client, orgId, [student.client_profile_id]);
+    return respond(context, 200, servicesWithForms.flatMap((service) => (
+      requiredFormsOf(service).map((requiredForm) => describeRequiredForm({
+        service,
+        requiredForm,
+        formNames,
+        submission: submissions.get(submissionKey(student.client_profile_id, requiredForm.form_id, service.id)),
+      }))
+    )));
+  } catch (error) {
+    context.log?.error?.('student-required-forms compliance failed', { message: error?.message });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_required_forms', error, orgId });
   }
-
-  if (!clientProfileId) return respond(context, 400, { message: 'missing_client_profile_id_or_student_id' });
-
-  // Load active lesson templates to discover enrolled service_ids
-  // Legacy path: lesson_templates.student_id (old single-student templates)
-  let enrolledServiceIds = new Set();
-  if (studentId) {
-    const { data: legacyTemplates } = await withOrgScope(client, 'lesson_templates', orgId)
-      .select('service_id')
-      .eq('is_active', true)
-      .eq('student_id', studentId);
-    if (Array.isArray(legacyTemplates)) {
-      legacyTemplates.forEach((t) => { if (t.service_id) enrolledServiceIds.add(t.service_id); });
-    }
-    // New path: lesson_template_participants (current SSOT)
-    const { data: participantRows } = await withOrgScope(client, 'lesson_template_participants', orgId)
-      .select('template:lesson_templates(service_id, is_active)')
-      .eq('student_id', studentId);
-    if (Array.isArray(participantRows)) {
-      participantRows.forEach((p) => {
-        if (p.template?.is_active !== false && p.template?.service_id) {
-          enrolledServiceIds.add(p.template.service_id);
-        }
-      });
-    }
-  }
-
-  if (enrolledServiceIds.size === 0 && clientProfileId) {
-    // Try to find via student record
-    const { data: studentRows } = await withOrgScope(client, 'students', orgId)
-      .select('id')
-      .eq('client_profile_id', clientProfileId)
-      .eq('is_active', true)
-      .limit(5);
-    if (Array.isArray(studentRows) && studentRows.length > 0) {
-      for (const sr of studentRows) {
-        // Legacy: lesson_templates.student_id (old single-student style)
-        const { data: tRows } = await withOrgScope(client, 'lesson_templates', orgId)
-          .select('service_id')
-          .eq('is_active', true)
-          .eq('student_id', sr.id);
-        if (Array.isArray(tRows)) {
-          tRows.forEach((t) => { if (t.service_id) enrolledServiceIds.add(t.service_id); });
-        }
-        // New: lesson_template_participants (current SSOT)
-        const { data: pRows } = await withOrgScope(client, 'lesson_template_participants', orgId)
-          .select('template:lesson_templates(service_id, is_active)')
-          .eq('student_id', sr.id);
-        if (Array.isArray(pRows)) {
-          pRows.forEach((p) => {
-            if (p.template?.is_active !== false && p.template?.service_id) {
-              enrolledServiceIds.add(p.template.service_id);
-            }
-          });
-        }
-      }
-    }
-  }
-
-  if (enrolledServiceIds.size === 0) {
-    return respond(context, 200, []);
-  }
-
-  // Load services that have required_forms configured
-  const { data: services, error: servicesError } = await withOrgScope(client, 'Services', orgId)
-    .select('id, name, required_forms')
-    .in('id', Array.from(enrolledServiceIds));
-
-  if (servicesError) {
-    context.log?.error?.('student-required-forms compliance failed to load services', { message: servicesError?.message });
-    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_services', error: servicesError, orgId });
-  }
-
-  const result = [];
-  for (const service of (services || [])) {
-    const requiredForms = Array.isArray(service.required_forms) ? service.required_forms : [];
-    for (const rf of requiredForms) {
-      if (!rf?.form_id) continue;
-
-      // Find the most recent submission for this client + form + service
-      const { data: latestSubmission } = await withOrgScope(client, 'form_submissions', orgId)
-        .select('id, submitted_at, metadata')
-        .eq('client_profile_id', clientProfileId)
-        .eq('form_id', rf.form_id)
-        .eq('service_id', service.id)
-        .contains('metadata', { workflow_kind: WORKFLOW_KIND })
-        .order('submitted_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      const submissionMeta = latestSubmission?.metadata && typeof latestSubmission.metadata === 'object'
-        ? latestSubmission.metadata
-        : {};
-      const submissionStatus = String(submissionMeta.workflow_status || '');
-
-      let status;
-      if (!latestSubmission) {
-        status = 'missing';
-      } else if (submissionStatus === 'submitted') {
-        status = 'submitted';
-      } else {
-        status = 'pending';
-      }
-
-      // Load form name
-      const { data: formRow } = await withOrgScope(client, 'forms', orgId)
-        .select('name')
-        .eq('id', rf.form_id)
-        .maybeSingle();
-
-      result.push({
-        service_id: service.id,
-        service_name: service.name,
-        form_id: rf.form_id,
-        form_name: formRow?.name || rf.form_id,
-        required_form_label: rf.label,
-        enforcement: rf.enforcement || 'warn',
-        allow_resubmit: rf.allow_resubmit !== false,
-        status,
-        submission_id: latestSubmission?.id || null,
-        last_submitted_at: submissionStatus === 'submitted' ? latestSubmission.submitted_at : null,
-        delivery_method: submissionMeta.delivery_method || null,
-        delivery_to: submissionMeta.delivery_to || null,
-        last_sent_at: submissionMeta.initiated_at || null,
-      });
-    }
-  }
-
-  return respond(context, 200, result);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -939,115 +947,63 @@ async function getCompliance(context, req, { controlClient, orgId }) {
 
 async function getComplianceBulk(context, req, { controlClient, orgId }) {
   const client = controlClient;
+  try {
+    const services = (await readRows(withOrgScope(client, 'Services', orgId).select('id, name, required_forms')))
+      .filter((service) => requiredFormsOf(service).length > 0);
+    if (!services.length) return respond(context, 200, {});
+    const serviceById = new Map(services.map((service) => [service.id, service]));
 
-  // 1. Load all services that have required_forms configured
-  const { data: services, error: servicesError } = await withOrgScope(client, 'Services', orgId)
-    .select('id, name, required_forms');
+    const templates = await readRows(selectInChunks(
+      () => withOrgScope(client, 'lesson_templates', orgId)
+        .select('id, service_id')
+        .eq('is_active', true)
+        .order('id', { ascending: true }),
+      'service_id',
+      Array.from(serviceById.keys()),
+      { pageSize: 1000 },
+    ));
+    const serviceIdByTemplate = new Map(templates.map((template) => [template.id, template.service_id]));
 
-  if (servicesError) {
-    context.log?.error?.('compliance-bulk failed to load services', { message: servicesError?.message });
-    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_services', error: servicesError, orgId });
-  }
+    const participants = (await readRows(selectInChunks(
+      () => withOrgScope(client, 'lesson_template_participants', orgId)
+        .select('id, template_id, student_id, student:students(id, client_profile_id)')
+        .order('id', { ascending: true }),
+      'template_id',
+      Array.from(serviceIdByTemplate.keys()),
+      { pageSize: 1000 },
+    ))).filter((participant) => participant.student?.client_profile_id);
+    if (!participants.length) return respond(context, 200, {});
 
-  const servicesWithForms = (services || []).filter(
-    (s) => Array.isArray(s.required_forms) && s.required_forms.length > 0,
-  );
-  if (!servicesWithForms.length) return respond(context, 200, {});
+    const formNames = await loadFormNames(client, orgId, services);
+    const submissions = await loadLatestSubmissions(
+      client, orgId, participants.map((participant) => participant.student.client_profile_id),
+    );
 
-  const serviceIds = servicesWithForms.map((s) => s.id);
-  const serviceMap = Object.fromEntries(servicesWithForms.map((s) => [s.id, s]));
-
-  // 2. Load active templates for those services
-  const { data: templates } = await withOrgScope(client, 'lesson_templates', orgId)
-    .select('id, service_id')
-    .in('service_id', serviceIds)
-    .eq('is_active', true);
-
-  if (!templates?.length) return respond(context, 200, {});
-
-  const templateIds = templates.map((t) => t.id);
-  const templateServiceMap = Object.fromEntries(templates.map((t) => [t.id, t.service_id]));
-
-  // 3. Load participants for those templates (current SSOT)
-  const { data: participants } = await withOrgScope(client, 'lesson_template_participants', orgId)
-    .select('template_id, student_id, student:students(id, client_profile_id)')
-    .in('template_id', templateIds);
-
-  if (!participants?.length) return respond(context, 200, {});
-
-  // 4. Build (templateId, serviceId, clientProfileId, studentId, rf) check list
-  const checks = [];
-  for (const p of participants) {
-    const templateId = p.template_id;
-    const serviceId = templateServiceMap[templateId];
-    const clientProfileId = p.student?.client_profile_id;
-    const studentId = p.student_id;
-    if (!serviceId || !clientProfileId) continue;
-    const service = serviceMap[serviceId];
-    for (const rf of (service.required_forms || [])) {
-      if (!rf?.form_id) continue;
-      checks.push({ templateId, serviceId, clientProfileId, studentId, rf, service });
+    const result = {};
+    for (const participant of participants) {
+      const service = serviceById.get(serviceIdByTemplate.get(participant.template_id));
+      const clientProfileId = participant.student.client_profile_id;
+      for (const requiredForm of requiredFormsOf(service)) {
+        const described = describeRequiredForm({
+          service,
+          requiredForm,
+          formNames,
+          submission: submissions.get(submissionKey(clientProfileId, requiredForm.form_id, service.id)),
+        });
+        if (described.status === 'submitted') continue;
+        result[participant.template_id] ??= [];
+        result[participant.template_id].push({
+          ...described,
+          client_profile_id: clientProfileId,
+          student_id: participant.student_id,
+        });
+      }
     }
+    return respond(context, 200, result);
+  } catch (error) {
+    context.log?.error?.('student-required-forms compliance-bulk failed', { message: error?.message });
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_load_required_forms', error, orgId });
   }
-
-  if (!checks.length) return respond(context, 200, {});
-
-  // 5. Batch-load all relevant form submissions in one query
-  const uniqueClientIds = [...new Set(checks.map((c) => c.clientProfileId))];
-  const uniqueFormIds = [...new Set(checks.map((c) => c.rf.form_id))];
-  const uniqueServiceIds = [...new Set(checks.map((c) => c.serviceId))];
-
-  const { data: submissions } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('id, client_profile_id, form_id, service_id, submitted_at, metadata')
-    .in('client_profile_id', uniqueClientIds)
-    .in('form_id', uniqueFormIds)
-    .in('service_id', uniqueServiceIds)
-    .contains('metadata', { workflow_kind: WORKFLOW_KIND })
-    .order('submitted_at', { ascending: false });
-
-  // Latest submission per (client_profile_id, form_id, service_id)
-  const submissionMap = {};
-  for (const sub of (submissions || [])) {
-    const key = `${sub.client_profile_id}|${sub.form_id}|${sub.service_id}`;
-    if (!submissionMap[key]) submissionMap[key] = sub; // first = latest (ordered desc)
-  }
-
-  // 6. Load form names
-  const { data: forms } = await withOrgScope(client, 'forms', orgId)
-    .select('id, name')
-    .in('id', uniqueFormIds);
-  const formNameMap = Object.fromEntries((forms || []).map((f) => [f.id, f.name]));
-
-  // 7. Build result: { [templateId]: [...non-submitted entries] }
-  const result = {};
-  for (const { templateId, serviceId, clientProfileId, studentId, rf, service } of checks) {
-    const subKey = `${clientProfileId}|${rf.form_id}|${serviceId}`;
-    const sub = submissionMap[subKey];
-    const submissionMeta = sub?.metadata && typeof sub.metadata === 'object' ? sub.metadata : {};
-    const workflowStatus = String(submissionMeta.workflow_status || '');
-    if (workflowStatus === 'submitted') continue; // already done — skip
-
-    const status = !sub ? 'missing' : 'pending';
-    if (!result[templateId]) result[templateId] = [];
-    result[templateId].push({
-      service_id: serviceId,
-      service_name: service.name,
-      form_id: rf.form_id,
-      form_name: formNameMap[rf.form_id] || rf.form_id,
-      required_form_label: rf.label,
-      enforcement: rf.enforcement || 'warn',
-      allow_resubmit: rf.allow_resubmit !== false,
-      status,
-      client_profile_id: clientProfileId,
-      student_id: studentId,
-      submission_id: sub?.id || null,
-      delivery_method: submissionMeta.delivery_method || null,
-      delivery_to: submissionMeta.delivery_to || null,
-      last_sent_at: submissionMeta.initiated_at || null,
-    });
-  }
-
-  return respond(context, 200, result);
 }
 
 // ─────────────────────────────────────────────────────────────

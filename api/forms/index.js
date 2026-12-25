@@ -482,7 +482,6 @@ export default async function forms(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'form',
       resourceId: data.id,
-      details: { name },
     });
     await writeTenantFormAudit(supabase, context, {
       orgId,
@@ -491,7 +490,7 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: data.id,
-      afterState: { name: data.name, version: data.version, form_usage: data.form_usage, is_active: data.is_active },
+      details: { version: data.version, form_usage: data.form_usage, is_active: data.is_active },
     });
 
     try {
@@ -644,13 +643,11 @@ export default async function forms(context, req) {
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'form',
         resourceId: formId,
-        beforeState: {
-          published_at: existing.published_at,
-          had_published_form_schema: isPublishedMetadata(existing.metadata),
-        },
-        afterState: {
+        details: {
+          previous_published_at: existing.published_at,
           published_at: migrated.published_at,
-          has_published_form_schema: isPublishedMetadata(migrated.metadata),
+          had_published_structure: isPublishedMetadata(existing.metadata),
+          has_published_structure: isPublishedMetadata(migrated.metadata),
         },
       });
 
@@ -843,17 +840,11 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: formId,
-      beforeState: {
-        version: existing.version,
-        published_at: existing.published_at,
-        is_active: existing.is_active,
-      },
-      afterState: {
-        version: data.version,
+      details: {
+        previous_version: existing.version,
+        new_version: data.version,
         published_at: data.published_at,
         is_active: data.is_active,
-      },
-      details: {
         updated_fields: Object.keys(updates).filter((k) => k !== 'updated_at'),
         published: publishRequested,
       },
@@ -924,7 +915,6 @@ export default async function forms(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'form',
       resourceId: formId,
-      details: { name: data.name },
     });
     await writeTenantFormAudit(supabase, context, {
       orgId,
@@ -933,7 +923,7 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: formId,
-      afterState: { is_active: data.is_active, name: data.name },
+      details: { is_active: data.is_active },
     });
 
     return respond(context, 200, data);

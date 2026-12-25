@@ -5,6 +5,7 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
@@ -13,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
+import { studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
 import { validateSuspensionDates } from '@/features/students/utils/student-status.js';
 import { changeStudentStatus, updateStudentFromForm } from '@/features/students/api/students.js';
 import { todayKey } from '@/lib/local-time.js';
@@ -22,6 +24,9 @@ import { todayKey } from '@/lib/local-time.js';
  * dated status and removes the scheduled lessons of the suspension that were not documented
  * (a lesson with a report, a cancellation request or a lock stays). The student stays in their
  * templates; lesson generation skips them while they are suspended.
+ *
+ * `onSuccess(statusChange)` gets what the change did to the calendar, or null when only the edit
+ * form's other fields were saved. `studentUpdatePayload` is the edit form's payload when the suspension started there.
  */
 export default function SuspendStudentDialog({
   open,
@@ -54,6 +59,7 @@ export default function SuspendStudentDialog({
     }
 
     setIsProcessing(true);
+    let detailsSaved = false;
     try {
       // From the edit form: save its other changes first, without the status (the status goes
       // through the dated change below).
@@ -61,8 +67,9 @@ export default function SuspendStudentDialog({
         await updateStudentFromForm(studentUpdatePayload, {
           orgId,
           session,
-          overrides: { isActive: student.is_active !== false },
+          withoutStatus: true,
         });
+        detailsSaved = true;
       }
 
       const result = await changeStudentStatus(student, {
@@ -78,10 +85,18 @@ export default function SuspendStudentDialog({
 
       reset();
       onOpenChange(false);
-      onSuccess?.();
+      onSuccess?.(result?.status_change || null);
     } catch (error) {
       console.error('Failed to suspend student', error);
-      toast.error(error?.message || 'שגיאה בהשהיית התלמיד');
+      if (detailsSaved) {
+        // The form was opened with a version that is now old: close it and show the saved student.
+        toast.apiError(error, { action: 'השהיית תלמיד', fallback: 'הפרטים נשמרו, אבל ההשהיה נכשלה. אפשר להשהות שוב מכרטיס התלמיד.' });
+        reset();
+        onOpenChange(false);
+        onSuccess?.(null);
+      } else {
+        toast.apiError(error, { action: 'השהיית תלמיד', message: studentSaveErrorMessage(error), fallback: 'השהיית התלמיד נכשלה.' });
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -96,7 +111,7 @@ export default function SuspendStudentDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={handleClose}>
-      <AlertDialogContent className="text-end max-w-md">
+      <AlertDialogContent className="text-start max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>השהיית תלמיד</AlertDialogTitle>
           <AlertDialogDescription>
@@ -137,7 +152,7 @@ export default function SuspendStudentDialog({
           ) : null}
         </div>
 
-        <div className="flex gap-2 sm:flex-row">
+        <AlertDialogFooter>
           <AlertDialogCancel disabled={isProcessing}>ביטול</AlertDialogCancel>
           <Button
             onClick={handleConfirm}
@@ -147,13 +162,13 @@ export default function SuspendStudentDialog({
             {isProcessing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin ms-2" />
-                מעבד...
+                שומרים...
               </>
             ) : (
-              'השהה תלמיד'
+              'השהיית התלמיד'
             )}
           </Button>
-        </div>
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   );

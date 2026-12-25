@@ -1,50 +1,18 @@
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { toAgorot } from '@/lib/currency.js';
-import { normalizeTagIdsForWrite } from '@/features/students/utils/tags.js';
+import { buildStudentUpdateBody } from '@/features/students/utils/student-update.js';
 
-function normalizeSpecialRate(value) {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value === null || value === '') {
-    return null;
-  }
-  return toAgorot(value);
-}
-
-export function buildStudentUpdateBody(payload, orgId, overrides = {}) {
-  return {
-    org_id: orgId,
-    firstName: payload.firstName,
-    middleName: payload.middleName,
-    lastName: payload.lastName,
-    identityNumber: payload.identityNumber,
-    dateOfBirth: payload.dateOfBirth,
-    phone: payload.phone,
-    email: payload.email,
-    medicalProvider: payload.medicalProvider,
-    notificationMethod: payload.notificationMethod,
-    specialRate: normalizeSpecialRate(payload.specialRate),
-    specialRateEffectiveDate: payload.specialRateEffectiveDate || undefined,
-    notesInternal: payload.notesInternal,
-    tags: normalizeTagIdsForWrite(payload.tags),
-    isActive: payload.isActive,
-    guardianId: payload.guardianId,
-    guardianRelationship: payload.guardianRelationship,
-    ...overrides,
-  };
-}
-
-export async function updateStudentFromForm(payload, { orgId, session, overrides = {} } = {}) {
+/**
+ * Saves the edit form's payload: `{ id, changes, loadedStudent }` (student-update.js). Only the
+ * changed fields are sent; returns null without a request when nothing changed.
+ */
+export async function updateStudentFromForm(payload, { orgId, session, withoutStatus = false } = {}) {
   if (!payload?.id || !orgId) {
     throw new Error('missing_student_update_context');
   }
 
-  return authenticatedFetch(`students-list/${payload.id}`, {
-    method: 'PUT',
-    body: buildStudentUpdateBody(payload, orgId, overrides),
-    session,
-  });
+  const body = buildStudentUpdateBody(payload, { orgId, withoutStatus });
+  if (!body) return null;
+  return authenticatedFetch(`students-list/${payload.id}`, { method: 'PUT', body, session });
 }
 
 /**

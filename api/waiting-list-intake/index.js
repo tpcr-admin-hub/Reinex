@@ -2,8 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   UUID_PATTERN,
   ensureMembership,
@@ -289,8 +290,7 @@ async function createOrReuseProspectStudent(client, orgId, payload) {
     clientProfileId: result.clientProfileId,
     studentId: studentRow?.id || '',
     action: result.action,
-    beforeState: result.beforeState,
-    afterState: result.afterState,
+    changedFields: changedFieldNames(result.beforeState, result.afterState),
   };
 }
 
@@ -441,6 +441,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
 
   if (studentResult?.action === 'created' || studentResult?.action === 'updated_existing') {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: userId,
       eventType: studentResult.action === 'created'
@@ -449,9 +450,8 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'client_profile',
       resourceId: clientProfileId,
-      beforeState: studentResult.beforeState,
-      afterState: studentResult.afterState,
       details: {
+        changed_fields: studentResult.changedFields,
         origin: 'api/waiting-list-intake',
         onboarding_status: 'pending_forms',
         student_id: studentId || null,
@@ -519,7 +519,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
           actionType: AUDIT_ACTIONS.WAITING_LIST_INTAKE_INVITE_SENT,
           actionCategory: AUDIT_CATEGORIES.FORMS,
           resourceType: 'waiting_list_intake_invite',
-          resourceId: existingRouting.id,
+          resourceId: existingSubmission.id,
           details: {
             submission_id: existingSubmission.id,
             student_id: studentId,
@@ -597,21 +597,17 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
   submissionId = submission.id;
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: userId,
     eventType: 'form_submission.waiting_list_intake.prepared',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    afterState: {
-      id: submissionId,
+    details: {
       client_profile_id: clientProfileId,
       student_id: studentId,
       form_id: formId,
-      workflow_status: 'pending',
-      workflow_kind: 'waiting_list_intake',
-    },
-    details: {
       origin: 'api/waiting-list-intake',
       desired_service_id: desiredServiceId,
       delivery_method: deliveryMethod,
@@ -715,7 +711,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
     actionType: AUDIT_ACTIONS.WAITING_LIST_INTAKE_INVITE_SENT,
     actionCategory: AUDIT_CATEGORIES.FORMS,
     resourceType: 'waiting_list_intake_invite',
-    resourceId: routingRow.id,
+    resourceId: submissionId,
     details: {
       submission_id: submissionId,
       student_id: studentId,
@@ -1087,14 +1083,15 @@ async function submitPublicInvite(context, req, { controlClient }) {
   }
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: null,
     eventType: 'client_profile.waiting_list_intake_profile_updated',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'client_profile',
     resourceId: submission.client_profile_id,
-    afterState: clientProfileUpdates,
     details: {
+      changed_fields: Object.keys(clientProfileUpdates).filter((field) => field !== 'updated_at').sort(),
       origin: 'public_waiting_list_intake',
       identity_number_conflict_student_id: identityConflictStudentId || null,
       student_id: submission.student_id || null,
@@ -1137,6 +1134,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
 
   if (guardianResult?.action === 'created' || guardianResult?.action === 'updated_existing') {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: null,
       eventType: guardianResult.action === 'created'
@@ -1145,8 +1143,6 @@ async function submitPublicInvite(context, req, { controlClient }) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'guardian',
       resourceId: guardianId,
-      beforeState: guardianResult.beforeState,
-      afterState: guardianResult.afterState,
       details: {
         origin: 'public_waiting_list_intake',
         client_profile_id: submission.client_profile_id,
@@ -1157,26 +1153,23 @@ async function submitPublicInvite(context, req, { controlClient }) {
 
   if (guardianId) {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: null,
       eventType: 'client_profile.guardian_linked_from_waiting_list_intake',
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'client_guardian',
       resourceId: `${submission.client_profile_id}:${guardianId}`,
-      afterState: {
+      details: {
         client_profile_id: submission.client_profile_id,
         student_id: submission.student_id || null,
         guardian_id: guardianId,
-        relationship: contactRelationship,
-        is_primary: true,
-      },
-      details: {
         origin: 'public_waiting_list_intake',
       },
     });
   }
 
-  const { error: updateSubmissionError } = await withOrgScope(client, 'form_submissions', orgId)
+  const { data: finalized, error: updateSubmissionError } = await withOrgScope(client, 'form_submissions', orgId)
     .update({
       answers: {
         intake: {
@@ -1227,7 +1220,9 @@ async function submitPublicInvite(context, req, { controlClient }) {
         submitted_at: nowIso,
       },
     })
-    .eq('id', submissionId);
+    .eq('id', submissionId)
+    .or('metadata->>workflow_status.is.null,metadata->>workflow_status.neq.submitted')
+    .select('id');
 
   if (updateSubmissionError) {
     context.log?.error?.('waiting-list-intake failed to finalize submission', {
@@ -1240,20 +1235,17 @@ async function submitPublicInvite(context, req, { controlClient }) {
     });
   }
 
+  // Two submits at once: the first one is kept.
+  if (!finalized?.length) return respond(context, 409, { message: 'invite_already_completed' });
+
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: null,
     eventType: 'form_submission.waiting_list_intake.completed',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    beforeState: {
-      workflow_status: currentSubmissionMetadata.workflow_status || 'pending',
-    },
-    afterState: {
-      workflow_status: 'submitted',
-      submitted_at: nowIso,
-    },
     details: {
       origin: 'public_waiting_list_intake',
       requested_service_ids: requestedServiceIds,
@@ -1328,22 +1320,15 @@ async function submitPublicInvite(context, req, { controlClient }) {
       }
 
       await writeTenantAudit(context, client, {
+        orgId,
         correlationId,
         actorUserId: null,
         eventType: 'waiting_list.entry.updated_from_intake',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'waiting_list_entry',
         resourceId: existingEntry.id,
-        beforeState: existingEntry,
-        afterState: {
-          id: existingEntry.id,
-          preferred_days: preferredDays,
-          preferred_times: preferredTimes,
-          notes: prospectNotes || null,
-          status: 'new',
-          metadata: mergedMetadata,
-        },
         details: {
+          changed_fields: ['latest_submission_id', 'metadata', 'notes', 'preferred_days', 'preferred_times', 'status'],
           origin: 'public_waiting_list_intake',
           desired_service_id: serviceId,
         },
@@ -1379,14 +1364,16 @@ async function submitPublicInvite(context, req, { controlClient }) {
       }
 
       await writeTenantAudit(context, client, {
+        orgId,
         correlationId,
         actorUserId: null,
         eventType: 'waiting_list.entry.created_from_intake',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'waiting_list_entry',
         resourceId: insertedEntry.id,
-        afterState: insertedEntry,
         details: {
+          client_profile_id: submission.client_profile_id,
+          desired_service_id: serviceId,
           origin: 'public_waiting_list_intake',
         },
       });
@@ -1416,7 +1403,6 @@ async function submitPublicInvite(context, req, { controlClient }) {
     client_profile_id: submission.client_profile_id,
     student_id: submission.student_id,
     requested_service_ids: requestedServiceIds,
-    identity_number_conflict_student_id: identityConflictStudentId || null,
   });
 }
 
@@ -1499,5 +1485,7 @@ export default async function waitingListIntake(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  return sendInvite(context, req, { controlClient, env, orgId, userId, userEmail, role });
+  // A new client starts as inactive, a dated status, so the write carries the user to history_log.
+  const actorClient = createActorClient(adminConfig, { userId, requestId: context.invocationId });
+  return sendInvite(context, req, { controlClient: actorClient, env, orgId, userId, userEmail, role });
 }

@@ -108,13 +108,13 @@ export default function OneTimeCustomerHeader({
       onClick: () => setEditDialogOpen(true),
     },
     {
-      label: 'שלח טופס',
+      label: 'שליחת טופס',
       icon: <Send className="h-4 w-4" />,
       onClick: () => setSendFormDialogOpen(true),
     },
   ] : [
     {
-      label: 'שלח טופס',
+      label: 'שליחת טופס',
       icon: <Send className="h-4 w-4" />,
       onClick: () => setSendFormDialogOpen(true),
     },

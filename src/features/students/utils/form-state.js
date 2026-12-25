@@ -6,8 +6,8 @@
  * @param {Object|null|undefined} student - Optional student object to populate the form
  * @returns {Object} Complete form state with all required fields
  */
-import { toShekel } from '@/lib/currency.js';
-import { todayKey } from '@/lib/local-time.js';
+import { toShekel } from '../../../lib/currency.js';
+import { todayKey } from '../../../lib/local-time.js';
 
 export function createStudentFormState(student) {
   return {

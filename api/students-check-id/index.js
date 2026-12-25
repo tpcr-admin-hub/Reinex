@@ -3,6 +3,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -89,32 +90,21 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'not_a_member' });
   }
 
-  // All org members can check for duplicate national IDs to prevent data quality issues
-  // Non-admin members cannot create students, so this is a read-only validation check
+  // The answer names a client by their identity number, so only who may add or edit clients asks.
+  if (!isAdminOrOffice(role)) {
+    return respond(context, 403, { message: 'forbidden' });
+  }
 
   const identityNumber = normalizeString(
     req?.query?.identity_number || req?.query?.identityNumber || req?.query?.national_id || req?.query?.nationalId || '',
   );
-  context.log?.info?.('[students-check-id] Request received', {
-    identityNumber,
-    hasIdentityNumber: !!identityNumber,
-    orgId,
-    userId,
-  });
 
   if (!identityNumber) {
-    context.log?.info?.('[students-check-id] Empty identity number, returning exists=false');
     return respond(context, 200, { exists: false });
   }
 
   const excludeIdRaw = normalizeString(req?.query?.exclude_id || req?.query?.excludeId || '');
   const excludeId = excludeIdRaw && UUID_PATTERN.test(excludeIdRaw) ? excludeIdRaw : '';
-
-  context.log?.info?.('[students-check-id] Query params', {
-    identityNumber,
-    excludeId: excludeId || 'none',
-    hasExcludeId: !!excludeId,
-  });
 
   let profileQuery = withOrgScope(supabase, 'client_profiles', orgId)
     .select('id, first_name, last_name, identity_number')
@@ -141,7 +131,6 @@ export default async function (context, req) {
     if (excludedStudent?.client_profile_id) {
       profileQuery = profileQuery.neq('id', excludedStudent.client_profile_id);
     }
-    context.log?.info?.('[students-check-id] Excluding student ID from search', { excludeId });
   }
 
   const { data: foundProfile, error } = await profileQuery.maybeSingle();
@@ -150,9 +139,7 @@ export default async function (context, req) {
     context.log?.error?.('[students-check-id] Database query failed', {
       message: error.message,
       code: error.code,
-      details: error.details,
       orgId,
-      identityNumber,
     });
     return respondStudentsCheckIdError(context, 500, 'failed_to_validate_identity_number', error, {
       action: 'query_identity_number',
@@ -161,11 +148,6 @@ export default async function (context, req) {
   }
 
   if (!foundProfile) {
-    context.log?.info?.('[students-check-id] No duplicate found', {
-      identityNumber,
-      excludeId: excludeId || 'none',
-      result: 'exists=false',
-    });
     return respond(context, 200, { exists: false });
   }
 
@@ -195,18 +177,6 @@ export default async function (context, req) {
       client_profile_id: profile.id,
     });
   }
-
-  context.log?.info?.('[students-check-id] Duplicate found', {
-    identityNumber,
-    excludeId: excludeId || 'none',
-    duplicateStudent: {
-      id: student?.id || null,
-      first_name: profile.first_name,
-      last_name: profile.last_name,
-      is_active: profile.is_active,
-    },
-    result: 'exists=true',
-  });
 
   return respond(context, 200, {
     exists: true,

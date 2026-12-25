@@ -67,6 +67,7 @@ export async function loadClientStatusRows(client, orgId) {
       .select(STATUS_COLUMNS)
       .eq('setting_key', CLIENT_STATUS_KEY)
       .order('effective_date', { ascending: true })
+      .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw error;
     rows.push(...(data || []));
@@ -104,9 +105,11 @@ export function validateStatusChange({ status, effectiveDate, returnDate = null 
 /**
  * Changes a client's status from a date, through the atomic RPC. A suspension ("inactive") also
  * removes the client from unmarked, undocumented lessons from that date (until the return date, if
- * any) and deletes a lesson left with no participants; a documented or marked lesson is never
- * touched. Returning ("active") adds the client back to the already generated lessons of their
- * templates from that date. Returns the RPC's summary or throws.
+ * any) and deletes a lesson left with no participants; a lesson that is documented, marked or was
+ * sent to a fund is never touched. A return adds the client back to the already generated lessons of their templates on the
+ * dates that became active; `conflicts` lists the lessons they could not rejoin (full, or
+ * overlapping) and `missing_template_dates` the dates left with no lesson of the template. Returns
+ * the RPC's summary or throws.
  */
 export async function setClientProfileStatus(client, {
   orgId,

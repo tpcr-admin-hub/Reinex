@@ -54,7 +54,7 @@ function IntakeFinanceNotice({ notice, onDismiss }) {
           onClick={onDismiss}
         >
           <X className="h-4 w-4" />
-          <span className="sr-only">הסתר מסלול מימון מטופס ההמתנה</span>
+          <span className="sr-only">הסתרת מסלול המימון מטופס ההמתנה</span>
         </Button>
       </div>
     </section>
@@ -124,7 +124,6 @@ export default function StudentBillingWorkspace({ studentId, onDataChanged = nul
           services={services}
           canMutateBilling={canMutateBilling}
           onChanged={handleAuthorizationsChanged}
-          embedded={false}
         />
       </section>
     </div>

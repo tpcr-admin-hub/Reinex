@@ -14,16 +14,16 @@ import {
   withOrgScope,
   withUserMessage,
 } from '../_shared/org-bff.js';
-import { applyStatusToday, takeStatusFromPayload, withEmbeddedStatusToday } from '../_shared/client-status.js';
+import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 import {
   coerceBooleanFlag,
-  coerceDayOfWeek,
   coerceNationalId,
   coerceOptionalText,
-  coerceSessionTime,
   coerceTags,
 } from '../_shared/student-validation.js';
 import { parseCsv } from '../_shared/csv.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 
 const ID_COLUMN_CANDIDATES = ['system_uuid', 'student_id', 'id', 'מזהה מערכת (uuid)', 'מזהה מערכת'];
@@ -38,38 +38,8 @@ function normalizeTagsForCsv(raw) {
   return raw.replace(/[;|]/g, ',');
 }
 
-function normalizeTimeForComparison(time) {
-  if (!time) return null;
-  if (typeof time !== 'string') return time;
-  
-  // Normalize time format for comparison: extract HH:MM without timezone
-  // Handles: "16:30:00", "16:30:00+00", "16:30:00Z", "16:30", etc.
-  const timeOnly = time.split('+')[0].split('Z')[0];
-  const parts = timeOnly.split(':');
-  
-  // Return HH:MM format (with leading zeros)
-  if (parts.length >= 2) {
-    const hours = parts[0].padStart(2, '0');
-    const minutes = parts[1].padStart(2, '0');
-    return `${hours}:${minutes}`;
-  }
-  
-  return time;
-}
-
 function addIfChanged(updates, key, newValue, existingValue) {
-  const current = existingValue === undefined || existingValue === null ? null : existingValue;
-  const desired = newValue === undefined || newValue === null ? null : newValue;
-  
-  // For time fields, normalize both sides before comparison
-  let currentCompare = current;
-  let desiredCompare = desired;
-  if (key === 'default_session_time') {
-    currentCompare = normalizeTimeForComparison(current);
-    desiredCompare = normalizeTimeForComparison(desired);
-  }
-  
-  if (JSON.stringify(currentCompare) !== JSON.stringify(desiredCompare)) {
+  if (JSON.stringify(existingValue ?? null) !== JSON.stringify(newValue ?? null)) {
     updates[key] = newValue;
   }
 }
@@ -103,14 +73,14 @@ export default async function handler(context, req) {
     return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
-  const supabase = createSupabaseAdminClient(supabaseAdminConfig);
+  const authClient = createSupabaseAdminClient(supabaseAdminConfig);
 
   const authorization = resolveBearerAuthorization(req);
   if (!authorization?.token) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const authResult = await supabase.auth.getUser(authorization.token).catch((authError) => {
+  const authResult = await authClient.auth.getUser(authorization.token).catch((authError) => {
     context.log?.error?.('students-maintenance-import failed to validate token', { message: authError?.message });
     return { error: authError, data: null };
   });
@@ -119,6 +89,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(supabaseAdminConfig, { userId, requestId: context.invocationId });
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 
@@ -270,39 +242,14 @@ export default async function handler(context, req) {
     .map((entry) => entry.studentId)
     .filter((id) => id && UUID_PATTERN.test(id))));
 
-  // Fetch all instructors for name matching
-  const { data: instructors, error: instructorsError } = await withOrgScope(supabase, 'Employees', orgId)
-    .select('id, first_name, last_name, email, is_active, employee_type')
-    .or('employee_type.is.null,employee_type.eq.instructor');
-
-  if (instructorsError) {
-    context.log?.error?.('students-maintenance-import failed to fetch instructors', { message: instructorsError.message, orgId });
-    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_instructors', error: instructorsError, orgId, userId });
-  }
-
-  // Create instructor lookup maps (by name and by ID)
-  const instructorByName = new Map();
-  const instructorById = new Map();
-  const activeInstructorNames = [];
-
-  for (const instructor of instructors || []) {
-    if (!instructor?.id) continue;
-    instructorById.set(instructor.id, instructor);
-    
-    const name = [normalizeString(instructor.first_name), normalizeString(instructor.last_name)].filter(Boolean).join(' ') || normalizeString(instructor.email);
-    if (name) {
-      instructorByName.set(name.toLowerCase(), instructor);
-      if (instructor.is_active !== false) {
-        activeInstructorNames.push(name);
-      }
-    }
-  }
-
   // Fetch student tags for name-to-ID lookup
-  const { data: tagsSettings } = await withOrgScope(supabase, 'Settings', orgId)
+  const { data: tagsSettings, error: tagsError } = await withOrgScope(supabase, 'Settings', orgId)
     .select('settings_value')
     .eq('key', 'student_tags')
     .maybeSingle();
+  if (tagsError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_tags', error: tagsError, orgId, userId });
+  }
 
   const tagByName = new Map();
   const tagById = new Map();
@@ -336,9 +283,12 @@ export default async function handler(context, req) {
 
   let existingStudents = [];
   if (validIds.length > 0) {
-    const { data, error: fetchError } = await withOrgScope(supabase, 'students', orgId)
-      .select('id, client_profile_id, notes_internal, client_profiles!client_profile_id(id, identity_number, tags)')
-      .in('id', validIds);
+    const { data, error: fetchError } = await selectInChunks(
+      () => withOrgScope(supabase, 'students', orgId)
+        .select('id, client_profile_id, notes_internal, client_profiles!client_profile_id(id, first_name, last_name, identity_number, tags)'),
+      'id',
+      validIds,
+    );
 
     if (fetchError) {
       context.log?.error?.('students-maintenance-import failed to fetch students', { message: fetchError.message, orgId });
@@ -360,6 +310,7 @@ export default async function handler(context, req) {
       const profile = student.client_profiles || {};
       existingMap.set(student.id, {
         ...student,
+        name: [profile.first_name, profile.last_name].filter(Boolean).join(' '),
         identity_number: profile.identity_number,
         is_active: profile.is_active,
         tags: profile.tags,
@@ -375,8 +326,8 @@ export default async function handler(context, req) {
     const tags = coerceTags(tagsInput);
     if (tags.valid && tags.value) {
       for (const tagName of tags.value) {
-        const tagId = tagByName.get(normalizeString(tagName).toLowerCase());
-        if (!tagId) {
+        const nameKey = normalizeString(tagName).toLowerCase();
+        if (!tagByName.has(nameKey) && !tagMappings.has(nameKey)) {
           unmatchedTags.add(tagName);
         }
       }
@@ -442,96 +393,8 @@ export default async function handler(context, req) {
       addIfChanged(updates, 'identity_number', national.value, existing.identity_number);
     }
 
-    // contact_name and contact_phone are deprecated in Reinex (moved to guardians table) — skip writes
-
-    // Support both instructor UUID and instructor name
-    const instructorInput = normalizeString(raw?.assigned_instructor_name ?? raw?.assigned_instructor_id ?? raw?.instructor_id ?? raw?.assignedInstructorId ?? raw?.instructor_name ?? raw?.instructorName ?? raw?.['שם מדריך']);
-    
-    if (instructorInput) {
-      let instructorId = null;
-      
-      // Try UUID first
-      if (UUID_PATTERN.test(instructorInput)) {
-        const instructor = instructorById.get(instructorInput);
-        if (instructor) {
-          instructorId = instructorInput;
-        } else {
-          failures.push(formatFailure({
-            lineNumber,
-            studentId,
-            name: displayName,
-            code: 'instructor_not_found',
-            message: `מדריך עם מזהה "${instructorInput}" לא נמצא במערכת.`,
-          }));
-          continue;
-        }
-      } else {
-        // Try name matching
-        const instructor = instructorByName.get(instructorInput.toLowerCase());
-        if (instructor) {
-          instructorId = instructor.id;
-          if (instructor.is_active === false) {
-            failures.push(formatFailure({
-              lineNumber,
-              studentId,
-              name: displayName,
-              code: 'instructor_inactive',
-              message: `המדריך "${instructorInput}" אינו פעיל. מדריכים פעילים: ${activeInstructorNames.slice(0, 5).join(', ')}${activeInstructorNames.length > 5 ? '...' : ''}`,
-            }));
-            continue;
-          }
-        } else {
-          // Name not found - provide helpful error with available names
-          const availableNames = activeInstructorNames.slice(0, 5).join(', ');
-          failures.push(formatFailure({
-            lineNumber,
-            studentId,
-            name: displayName,
-            code: 'instructor_name_not_found',
-            message: `מדריך בשם "${instructorInput}" לא נמצא. מדריכים זמינים: ${availableNames}${activeInstructorNames.length > 5 ? ' ועוד...' : ''}`,
-          }));
-          continue;
-        }
-      }
-      
-      if (instructorId !== undefined) {
-        addIfChanged(updates, 'assigned_instructor_id', instructorId, existing.assigned_instructor_id);
-      }
-    }
-
-    // default_service is deprecated in Reinex (moved to lesson_templates) — skip write
-
-    const dayRaw = raw?.default_day_of_week ?? raw?.day ?? raw?.['יום ברירת מחדל'];
-    const defaultDay = coerceDayOfWeek(dayRaw);
-    if (!defaultDay.valid) {
-      failures.push(formatFailure({
-        lineNumber,
-        studentId,
-        name: displayName,
-        code: 'invalid_default_day',
-        message: `ערך "${dayRaw}" אינו חוקי עבור יום. ערכים חוקיים: ראשון, שני, שלישי, רביעי, חמישי, שישי, שבת (או 1-7)`,
-      }));
-      continue;
-    }
-    if (defaultDay.value !== undefined && defaultDay.value !== null) {
-      addIfChanged(updates, 'default_day_of_week', defaultDay.value, existing.default_day_of_week);
-    }
-
-    const timeRaw = raw?.default_session_time ?? raw?.session_time ?? raw?.sessionTime ?? raw?.['שעת מפגש ברירת מחדל'];
-    const defaultTime = coerceSessionTime(timeRaw);
-    if (!defaultTime.valid) {
-      failures.push(formatFailure({
-        lineNumber,
-        studentId,
-        name: displayName,
-        code: 'invalid_default_session_time',
-        message: `ערך "${timeRaw}" אינו חוקי עבור שעה. דוגמה: 15:30 או 09:00`,
-      }));
-      continue;
-    }
-    if (defaultTime.value !== undefined && defaultTime.value !== null) {
-      addIfChanged(updates, 'default_session_time', defaultTime.value, existing.default_session_time);
-    }
+    // The contact, the instructor, the service, the day and the time are exported for information:
+    // they belong to the guardians and to the lesson templates, and are not changed from this file.
 
     const notesRaw = raw?.notes ?? raw?.Notes ?? raw?.['הערות'];
     if (!isEmptyCell(notesRaw)) {
@@ -647,9 +510,11 @@ export default async function handler(context, req) {
   ));
 
   if (nationalIdsToCheck.length) {
-    const { data: conflicts, error: nationalLookupError } = await withOrgScope(supabase, 'students', orgId)
-      .select('id, first_name, last_name, identity_number')
-      .in('identity_number', nationalIdsToCheck);
+    const { data: conflicts, error: nationalLookupError } = await selectInChunks(
+      () => withOrgScope(supabase, 'client_profiles', orgId).select('id, identity_number'),
+      'identity_number',
+      nationalIdsToCheck,
+    );
 
     if (nationalLookupError) {
       context.log?.error?.('students-maintenance-import failed to validate national ids', { message: nationalLookupError.message, orgId });
@@ -666,7 +531,7 @@ export default async function handler(context, req) {
     for (const candidate of filteredCandidates) {
       if (!candidate.desiredNationalId) continue;
       const conflict = conflictMap.get(candidate.desiredNationalId);
-      if (conflict && conflict.id !== candidate.studentId) {
+      if (conflict && conflict.id !== candidate.existing.client_profile_id) {
         failures.push(formatFailure({
           lineNumber: candidate.lineNumber,
           studentId: candidate.studentId,
@@ -719,85 +584,42 @@ export default async function handler(context, req) {
     actionableCandidates = actionableCandidates.filter((candidate) => !excludedSet.has(candidate.studentId));
   }
 
-  // Fields that live in client_profiles, not students
-  const PROFILE_FIELDS = new Set(['identity_number', 'is_active', 'tags']);
-
   const successes = [];
   for (const candidate of actionableCandidates) {
-    const { updates, studentId, displayName, existing } = candidate;
+    const { updates, studentId, displayName } = candidate;
     if (!updates || Object.keys(updates).length === 0) {
       // Skip students with no actual changes (don't count as success)
       continue;
     }
 
-    // Split updates by target table
-    const studentUpdates = {};
-    const profileUpdates = {};
-    for (const [key, val] of Object.entries(updates)) {
-      if (PROFILE_FIELDS.has(key)) profileUpdates[key] = val;
-      else studentUpdates[key] = val;
-    }
+    // One student is saved whole or not at all; a status change applies from today (update_student).
+    const { notes_internal: notesInternal, is_active: isActive, ...profile } = updates;
+    const { error: updateError } = await supabase.rpc('update_student', {
+      p_org_id: orgId,
+      p_student_id: studentId,
+      p_changes: {
+        profile,
+        student: notesInternal === undefined ? {} : { notes_internal: notesInternal },
+        metadata: { updated_by: userId, updated_at: new Date().toISOString(), updated_role: role },
+        ...(isActive === undefined ? {} : { is_active: isActive, status_notes: 'עודכן מקובץ תחזוקת תלמידים' }),
+      },
+      p_expected_updated_at: null,
+      p_actor_user_id: userId,
+    });
 
-    const updatedMetadata = {
-      ...(existing.metadata || {}),
-      updated_by: userId,
-      updated_at: new Date().toISOString(),
-      updated_role: role,
-    };
-
-    // Update students table (notes_internal, assigned_instructor_id, etc.)
-    if (Object.keys(studentUpdates).length > 0) {
-      const { error: updateError } = await withOrgScope(supabase, 'students', orgId)
-        .update({ ...studentUpdates, metadata: updatedMetadata })
-        .eq('id', studentId);
-
-      if (updateError) {
-        failures.push(formatFailure({
-          lineNumber: candidate.lineNumber,
-          studentId,
-          name: displayName,
-          code: 'update_failed',
-          message: 'עדכון התלמיד נכשל.',
-        }));
-        continue;
+    if (updateError) {
+      const duplicate = updateError.message === 'duplicate_identity_number';
+      if (!duplicate) {
+        context.log?.error?.('students-maintenance-import failed to update a student', { studentId, orgId, message: updateError.message });
       }
-    }
-
-    // Update client_profiles table (identity_number, tags); a status change applies from today
-    // through the status RPC.
-    const { columns: profileColumns, isActive: requestedIsActive } = takeStatusFromPayload(profileUpdates);
-    if (Object.keys(profileUpdates).length > 0 && existing.client_profile_id) {
-      let profileUpdateError = null;
-      try {
-        if (Object.keys(profileColumns).length > 0) {
-          const updated = await withOrgScope(supabase, 'client_profiles', orgId)
-            .update({ ...profileColumns, updated_at: new Date().toISOString() })
-            .eq('id', existing.client_profile_id);
-          profileUpdateError = updated.error;
-        }
-        if (!profileUpdateError && requestedIsActive !== undefined) {
-          await applyStatusToday(supabase, {
-            orgId,
-            clientProfileId: existing.client_profile_id,
-            isActive: requestedIsActive,
-            actorUserId: userId,
-            notes: 'עודכן מקובץ תחזוקת תלמידים',
-          });
-        }
-      } catch (statusError) {
-        profileUpdateError = statusError;
-      }
-
-      if (profileUpdateError) {
-        failures.push(formatFailure({
-          lineNumber: candidate.lineNumber,
-          studentId,
-          name: displayName,
-          code: 'profile_update_failed',
-          message: 'עדכון פרופיל הלקוח נכשל.',
-        }));
-        continue;
-      }
+      failures.push(formatFailure({
+        lineNumber: candidate.lineNumber,
+        studentId,
+        name: displayName,
+        code: duplicate ? 'duplicate_national_id' : 'update_failed',
+        message: duplicate ? 'תעודת הזהות כבר קיימת אצל תלמיד אחר.' : 'עדכון התלמיד נכשל. שום פרט מהשורה לא נשמר.',
+      }));
+      continue;
     }
 
     successes.push({
@@ -822,7 +644,7 @@ export default async function handler(context, req) {
         total_rows: stagedRows.length,
         updated_count: successes.length,
         failed_count: failures.length,
-        updated_students: successes.map(s => ({ id: s.student_id, name: s.name, fields: s.changed_fields })),
+        updated_students: successes.map((s) => ({ id: s.student_id, fields: s.changed_fields })),
       },
     });
   }

@@ -45,13 +45,13 @@ function buildWhatsAppInviteLink(phone, inviteUrl, formLabel, organizationName) 
 
 function mapSendErrorMessage(code) {
   switch (String(code || '').trim()) {
-    case 'service_not_found': return 'השירות לא נמצא. נסו לרענן את הדף ולנסות שוב.';
-    case 'form_not_found': return 'הטופס לא נמצא. ודאו שהטופס פעיל ופורסם.';
-    case 'form_not_published': return 'הטופס קיים אך לא פורסם למילוי. יש לפרסם אותו ואז לנסות שוב.';
+    case 'service_not_found': return 'השירות לא נמצא.';
+    case 'form_not_found': return 'הטופס לא נמצא. יש לבדוק שהוא פעיל ופורסם.';
+    case 'form_not_published': return 'הטופס עדיין לא פורסם. יש לפרסם אותו במסך הטפסים.';
     case 'form_not_required_for_service': return 'הטופס אינו מוגדר כטופס חובה לשירות זה.';
-    case 'client_profile_not_found': return 'פרופיל הלקוח לא נמצא. נסו לרענן את הדף.';
+    case 'client_profile_not_found': return 'הלקוח לא נמצא.';
     case 'email_send_failed_manual_fallback': return 'שליחת האימייל נכשלה. אפשר לשלוח ידנית דרך וואטסאפ.';
-    default: return String(code || '').trim() || 'שליחת הטופס נכשלה. נסו שוב.';
+    default: return '';
   }
 }
 
@@ -155,9 +155,9 @@ export default function SendRequiredFormDialog({
 
       if (deliveryMethod === 'email') {
         if (deliveryStatus === 'email_failed') {
-          toast.error('שליחת האימייל נכשלה — הקישור מוכן לשליחה ידנית');
+          toast.error('שליחת האימייל נכשלה. הקישור מוכן לשליחה ידנית.');
         } else {
-          toast.success('נשלח בהצלחה למייל');
+          toast.success('הטופס נשלח במייל');
         }
         setResult({ mode: 'email', inviteUrl, expiresAt, deliveryStatus });
         onSent?.({ mode: 'email', response });
@@ -174,11 +174,10 @@ export default function SendRequiredFormDialog({
         waLink: wa.url,
       });
       onSent?.({ mode: 'whatsapp', response, whatsapp: wa });
-      toast.success('קישור הוכן. אפשר לשלוח בוואטסאפ.');
+      toast.success('הקישור מוכן. אפשר לשלוח בוואטסאפ.');
     } catch (error) {
       console.error('Failed to send required form', error);
-      const errorCode = resolveApiErrorMessage(error);
-      toast.error(mapSendErrorMessage(errorCode));
+      toast.apiError(error, { action: 'שליחת טופס חובה', message: mapSendErrorMessage(resolveApiErrorMessage(error)), fallback: 'שליחת הטופס נכשלה.' });
     } finally {
       setSubmitting(false);
     }
@@ -190,7 +189,7 @@ export default function SendRequiredFormDialog({
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose?.(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>שלח טופס חובה</DialogTitle>
+          <DialogTitle>שליחת טופס חובה</DialogTitle>
           <DialogDescription>
             שליחת <strong>{requiredFormLabel}</strong>
             {serviceName ? <> עבור שירות <strong>{serviceName}</strong></> : null}
@@ -205,9 +204,9 @@ export default function SendRequiredFormDialog({
           </div>
 
           <div className="space-y-2">
-            <Label>שיטת שליחה</Label>
+            <Label htmlFor="required-form-method">שיטת שליחה</Label>
             <Select value={deliveryMethod} onValueChange={setDeliveryMethod} disabled={submitting}>
-              <SelectTrigger>
+              <SelectTrigger id="required-form-method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -216,17 +215,17 @@ export default function SendRequiredFormDialog({
               </SelectContent>
             </Select>
             {deliveryMethod === 'whatsapp' && !phone && (
-              <p className="text-xs text-red-600">לא נמצא מספר טלפון — לא ניתן לשלוח בוואטסאפ</p>
+              <p className="text-xs text-red-600">אין מספר טלפון לשליחה בוואטסאפ.</p>
             )}
             {deliveryMethod === 'email' && !email && (
-              <p className="text-xs text-red-600">לא נמצאה כתובת אימייל — לא ניתן לשלוח למייל</p>
+              <p className="text-xs text-red-600">אין כתובת אימייל לשליחה.</p>
             )}
           </div>
 
           <div className="space-y-2">
-            <Label>תוקף הקישור</Label>
+            <Label htmlFor="required-form-validity">תוקף הקישור</Label>
             <Select value={validityOption} onValueChange={setValidityOption} disabled={submitting}>
-              <SelectTrigger>
+              <SelectTrigger id="required-form-validity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -239,6 +238,7 @@ export default function SendRequiredFormDialog({
             {validityOption === 'custom' && (
               <div className="flex items-center gap-2">
                 <Input
+                  aria-label="תוקף הקישור בימים"
                   type="number"
                   min={1}
                   max={14}
@@ -258,7 +258,7 @@ export default function SendRequiredFormDialog({
                 {result.deliveryStatus === 'email_failed' ? (
                   <p className="text-amber-700">שליחת האימייל נכשלה. הקישור מוכן לשליחה ידנית:</p>
                 ) : (
-                  <p className="text-emerald-700">נשלח בהצלחה למייל</p>
+                  <p className="text-emerald-700">הטופס נשלח במייל</p>
                 )}
                 <p>תוקף הקישור עד: <strong>{formatDateTime(result.expiresAt)}</strong></p>
                 {result.deliveryStatus === 'email_failed' && result.inviteUrl && (
@@ -286,7 +286,7 @@ export default function SendRequiredFormDialog({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95"
               >
                 <MessageCircle className="h-4 w-4" />
-                שלח הודעת וואטסאפ
+                פתיחת הודעת וואטסאפ
                 <ExternalLink className="h-4 w-4" />
               </a>
             </div>
@@ -295,7 +295,7 @@ export default function SendRequiredFormDialog({
 
         <DialogFooter className="gap-2 sm:justify-start">
           <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-            סגור
+            סגירה
           </Button>
           {!result && (
             <Button
@@ -305,7 +305,7 @@ export default function SendRequiredFormDialog({
               className="gap-2"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : deliveryMethod === 'email' ? <Mail className="h-4 w-4" /> : <MessageCircle className="h-4 w-4" />}
-              שלח טופס
+              שליחת הטופס
             </Button>
           )}
         </DialogFooter>

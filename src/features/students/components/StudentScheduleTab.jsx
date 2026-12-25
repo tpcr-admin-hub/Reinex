@@ -10,7 +10,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -90,8 +93,8 @@ function getInstanceStatusConfig(status) {
 
 function getParticipantStatusConfig(status) {
   switch (status) {
-    case 'attended': return { label: '✓ נכח', className: 'bg-green-100 text-green-800 border-green-200' };
-    case 'no_show': return { label: '✗ לא הגיע', className: 'bg-red-100 text-red-800 border-red-200' };
+    case 'attended': return { label: '✓ נוכחות', className: 'bg-green-100 text-green-800 border-green-200' };
+    case 'no_show': return { label: '✗ אי הגעה', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'cancelled_student': return { label: 'בוטל ע"י תלמיד', className: 'bg-orange-100 text-orange-800 border-orange-200' };
     case 'cancelled_clinic': return { label: 'בוטל ע"י המכון', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'scheduled': return { label: 'מתוכנן', className: 'bg-blue-100 text-blue-800 border-blue-200' };
@@ -124,10 +127,13 @@ export default function StudentScheduleTab({ studentId }) {
   const [historyHasMore, setHistoryHasMore] = useState(false);
 
   const activeOrgId = activeOrg?.id;
+  const latestTemplates = useLatestRequest();
+  const latestInstances = useLatestRequest();
+  const latestHistory = useLatestRequest();
 
-  useEffect(() => {
+  const loadTemplates = useCallback(async () => {
     if (!studentId || !activeOrgId) return;
-    const fetchTemplates = async () => {
+      const isCurrent = latestTemplates.begin();
       setIsLoadingTemplates(true);
       setTemplateError(null);
       try {
@@ -135,20 +141,20 @@ export default function StudentScheduleTab({ studentId }) {
           session,
           params: { student_id: studentId, org_id: activeOrgId },
         });
+        if (!isCurrent()) return;
         setTemplates(Array.isArray(data) ? data.filter((t) => t?.is_active !== false) : []);
       } catch (err) {
+        if (!isCurrent()) return;
         console.error('Failed to load lesson templates', err);
-        setTemplateError(err?.message || 'טעינת קורסים נכשלה');
+        setTemplateError(err);
       } finally {
-        setIsLoadingTemplates(false);
+        if (isCurrent()) setIsLoadingTemplates(false);
       }
-    };
-    void fetchTemplates();
-  }, [studentId, activeOrgId, session]);
+  }, [studentId, activeOrgId, latestTemplates, session]);
 
-  useEffect(() => {
+  const loadInstances = useCallback(async () => {
     if (!studentId || !activeOrgId) return;
-    const fetchInstances = async () => {
+      const isCurrent = latestInstances.begin();
       setIsLoadingInstances(true);
       setInstanceError(null);
       try {
@@ -163,6 +169,7 @@ export default function StudentScheduleTab({ studentId }) {
             end_date: endStr,
           },
         });
+        if (!isCurrent()) return;
         const allInstances = Array.isArray(data) ? data : [];
         const sortedInstances = allInstances.sort((a, b) =>
           new Date(a.datetime_start || 0).getTime() - new Date(b.datetime_start || 0).getTime()
@@ -172,17 +179,21 @@ export default function StudentScheduleTab({ studentId }) {
         );
         setInstances(deduped);
       } catch (err) {
+        if (!isCurrent()) return;
         console.error('Failed to load lesson instances', err);
-        setInstanceError(err?.message || 'טעינת שיעורים נכשלה');
+        setInstanceError(err);
       } finally {
-        setIsLoadingInstances(false);
+        if (isCurrent()) setIsLoadingInstances(false);
       }
-    };
-    void fetchInstances();
-  }, [studentId, activeOrgId, session]);
+  }, [studentId, activeOrgId, latestInstances, session]);
 
+  useEffect(() => { void loadTemplates(); }, [loadTemplates]);
+  useEffect(() => { void loadInstances(); }, [loadInstances]);
+
+  // Loads one window of the past; true when it was added to the list.
   const fetchHistoryWindow = useCallback(async (windowIndex, append) => {
-    if (!studentId || !activeOrgId) return;
+    if (!studentId || !activeOrgId) return false;
+    const isCurrent = latestHistory.begin();
     const endStr = addDays(todayKey(), -(windowIndex * HISTORY_WINDOW_DAYS) - 1);
     const startStr = addDays(endStr, -(HISTORY_WINDOW_DAYS - 1));
     try {
@@ -190,6 +201,7 @@ export default function StudentScheduleTab({ studentId }) {
         session,
         params: { org_id: activeOrgId, student_id: studentId, start_date: startStr, end_date: endStr },
       });
+      if (!isCurrent()) return false;
       const results = Array.isArray(data) ? data : [];
       results.sort((a, b) => new Date(b.datetime_start).getTime() - new Date(a.datetime_start).getTime());
       if (append) {
@@ -198,28 +210,34 @@ export default function StudentScheduleTab({ studentId }) {
         setHistoryItems(results);
       }
       setHistoryHasMore(results.length >= 1);
+      return true;
     } catch (err) {
+      if (!isCurrent()) return false;
       console.error('Failed to load lesson history', err);
-      setHistoryError(err?.message || 'טעינת היסטוריה נכשלה');
+      if (append) toast.apiError(err, { action: 'טעינת היסטוריית שיעורים', fallback: 'טעינת המשך ההיסטוריה נכשלה.' });
+      else setHistoryError(err);
+      return false;
+    } finally {
+      if (isCurrent()) setIsLoadingHistory(false);
     }
-  }, [studentId, activeOrgId, session]);
+  }, [studentId, activeOrgId, latestHistory, session]);
 
-  useEffect(() => {
-    if (!studentId || !activeOrgId) return;
+  const loadHistory = useCallback(() => {
     setHistoryItems([]);
     setHistoryWindowCount(1);
     setHistoryError(null);
     setHistoryHasMore(false);
     setIsLoadingHistory(true);
-    fetchHistoryWindow(0, false).finally(() => setIsLoadingHistory(false));
-  }, [studentId, activeOrgId, fetchHistoryWindow]);
+    void fetchHistoryWindow(0, false);
+  }, [fetchHistoryWindow]);
+
+  useEffect(() => { loadHistory(); }, [loadHistory]);
 
   async function handleLoadMoreHistory() {
     if (isLoadingMoreHistory) return;
     setIsLoadingMoreHistory(true);
     const nextWindow = historyWindowCount;
-    await fetchHistoryWindow(nextWindow, true);
-    setHistoryWindowCount((c) => c + 1);
+    if (await fetchHistoryWindow(nextWindow, true)) setHistoryWindowCount((c) => c + 1);
     setIsLoadingMoreHistory(false);
   }
 
@@ -231,9 +249,9 @@ export default function StudentScheduleTab({ studentId }) {
         <div className="p-5">
           <div className="flex items-center gap-2 mb-4">
             <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center text-lg">📚</div>
-            <h3 className="font-semibold text-zinc-800">תבניות קבועות</h3>
+            <h3 className="font-semibold text-zinc-800">שיעורים קבועים</h3>
             <span className="me-auto text-sm text-muted-foreground">
-              {isLoadingTemplates ? 'טוען...' : `${templates.length} תבניות קבועות פעילות`}
+              {isLoadingTemplates ? 'טוענים...' : templateError ? '' : (templates.length === 1 ? 'שיעור קבוע אחד' : `${templates.length} שיעורים קבועים`)}
             </span>
           </div>
           {isLoadingTemplates ? (
@@ -242,9 +260,7 @@ export default function StudentScheduleTab({ studentId }) {
               <Skeleton className="h-14 w-full" />
             </div>
           ) : templateError ? (
-            <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {templateError}
-            </div>
+            <LoadFailedNotice message="טעינת השיעורים הקבועים נכשלה." error={templateError} onRetry={loadTemplates} />
           ) : templates.length > 0 ? (
             <div className="space-y-2">
               {templates.map((template) => (
@@ -254,7 +270,7 @@ export default function StudentScheduleTab({ studentId }) {
                 >
                   <div className="flex-1 space-y-1">
                     <p className="font-semibold text-sm">
-                      {template.service?.name || template.lesson_name || 'קורס'}
+                      {template.service?.name || template.lesson_name || 'שיעור'}
                     </p>
                     <div className="flex flex-wrap gap-2 items-center text-xs text-neutral-600">
                       {getTemplateInstructorName(template) !== '—' && (
@@ -269,7 +285,7 @@ export default function StudentScheduleTab({ studentId }) {
                       {template.time_of_day && (
                         <>
                           <span className="text-neutral-300">|</span>
-                          <span>{template.time_of_day}</span>
+                          <span>{String(template.time_of_day).slice(0, 5)}</span>
                         </>
                       )}
                     </div>
@@ -281,7 +297,7 @@ export default function StudentScheduleTab({ studentId }) {
           ) : (
             <div className="flex flex-col items-center justify-center py-8 text-neutral-500">
               <BookOpen className="h-10 w-10 mb-2 text-neutral-300" />
-              <p className="text-sm">אין תבניות קבועות פעילות</p>
+              <p className="text-sm">אין שיעורים קבועים</p>
             </div>
           )}
         </div>
@@ -293,9 +309,9 @@ export default function StudentScheduleTab({ studentId }) {
         <div className="p-5">
           <div className="flex items-center gap-2 mb-4">
             <div className="w-9 h-9 rounded-lg bg-green-100 text-green-600 flex items-center justify-center text-lg">📅</div>
-            <h3 className="font-semibold text-zinc-800">שיעורים ב-14 ימים הקרובים</h3>
+            <h3 className="font-semibold text-zinc-800">שיעורים ב-14 הימים הקרובים</h3>
             <span className="me-auto text-sm text-muted-foreground">
-              {isLoadingInstances ? 'טוען...' : `${instances.length} שיעורים מתוכננים`}
+              {isLoadingInstances ? 'טוענים...' : instanceError ? '' : (instances.length === 1 ? 'שיעור מתוכנן אחד' : `${instances.length} שיעורים מתוכננים`)}
             </span>
           </div>
           {isLoadingInstances ? (
@@ -305,9 +321,7 @@ export default function StudentScheduleTab({ studentId }) {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : instanceError ? (
-            <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {instanceError}
-            </div>
+            <LoadFailedNotice message="טעינת השיעורים הקרובים נכשלה." error={instanceError} onRetry={loadInstances} />
           ) : instances.length > 0 ? (
             <div className="overflow-x-auto">
               <Table>
@@ -368,7 +382,7 @@ export default function StudentScheduleTab({ studentId }) {
               <span className="me-auto text-sm text-muted-foreground">
                 {historyItems.length === 0
                   ? 'אין היסטוריה'
-                  : `${historyItems.length} שיעורים (${historyWindowCount * HISTORY_WINDOW_DAYS} ימים אחרונים)`}
+                  : `${historyItems.length} שיעורים ב-${historyWindowCount * HISTORY_WINDOW_DAYS} הימים האחרונים`}
               </span>
             )}
           </div>
@@ -379,9 +393,7 @@ export default function StudentScheduleTab({ studentId }) {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : historyError ? (
-            <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {historyError}
-            </div>
+            <LoadFailedNotice message="טעינת היסטוריית השיעורים נכשלה." error={historyError} onRetry={loadHistory} />
           ) : historyItems.length > 0 ? (
             <>
               <div className="overflow-x-auto">
@@ -453,7 +465,7 @@ export default function StudentScheduleTab({ studentId }) {
                     ) : (
                       <ChevronDown className="h-4 w-4 me-2" />
                     )}
-                    הצג 90 ימים נוספים
+                    90 ימים נוספים
                   </Button>
                 </div>
               )}

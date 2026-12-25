@@ -1,18 +1,21 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import React, { useMemo, useState } from 'react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { Search, CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { toast } from '@/lib/toast.jsx';
 import { cn } from '@/lib/utils.js';
 
 const TAB_ORG = 'org';
 const TAB_PERSONAL = 'personal';
 
 /**
- * PreanswersPickerDialog - Dialog for searching and selecting preconfigured answers
+ * Search and choose a ready answer for one question. The parent mounts it while it is open, so
+ * every opening starts clean. The personal answers shown are the saved ones: an addition or a
+ * deletion appears when the server confirmed it.
  */
 export default function PreanswersPickerDialog({
-  open,
   onClose,
   answers = [],
   personalAnswers = [],
@@ -22,160 +25,94 @@ export default function PreanswersPickerDialog({
   questionLabel = 'שאלה',
   preanswersCapLimit,
 }) {
+  const showPersonalTab = personalAnswers.length > 0 || canEditPersonal;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAnswer, setSelectedAnswer] = useState(null);
-  const [activeTab, setActiveTab] = useState(TAB_ORG);
-  const [draftPersonal, setDraftPersonal] = useState([]);
+  const [activeTab, setActiveTab] = useState(showPersonalTab ? TAB_PERSONAL : TAB_ORG);
   const [newEntry, setNewEntry] = useState('');
   const [saving, setSaving] = useState(false);
+  const [answerToDelete, setAnswerToDelete] = useState(null);
 
-  useEffect(() => {
-    if (open) {
-      setSelectedAnswer(null);
-      setSearchQuery('');
-      setNewEntry('');
-      setDraftPersonal(Array.isArray(personalAnswers) ? personalAnswers : []);
-      const shouldShowPersonal = (personalAnswers && personalAnswers.length > 0) || canEditPersonal;
-      setActiveTab(shouldShowPersonal ? TAB_PERSONAL : TAB_ORG);
-    }
-  }, [open, personalAnswers, canEditPersonal]);
-
+  const shownAnswers = activeTab === TAB_PERSONAL ? personalAnswers : answers;
   const filteredAnswers = useMemo(() => {
-    const source = activeTab === TAB_PERSONAL ? draftPersonal : answers;
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return source;
-    return source.filter((ans) => String(ans).toLowerCase().includes(q));
-  }, [activeTab, answers, draftPersonal, searchQuery]);
+    if (!q) return shownAnswers;
+    return shownAnswers.filter((answer) => String(answer).toLowerCase().includes(q));
+  }, [shownAnswers, searchQuery]);
+  const isFull = Boolean(preanswersCapLimit) && personalAnswers.length >= preanswersCapLimit;
 
-  const handleInsert = () => {
-    if (selectedAnswer) {
-      onSelect?.(selectedAnswer);
-      onClose?.();
+  const insert = (answer) => {
+    onSelect?.(answer);
+    onClose?.();
+  };
+
+  const savePersonal = async (nextList, action) => {
+    setSaving(true);
+    try {
+      await onSavePersonal?.(nextList);
+      return true;
+    } catch (error) {
+      console.error('Failed to save personal answers', error);
+      toast.apiError(error, { action, fallback: `${action} נכשלה.` });
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleAddPersonal = async () => {
     const trimmed = newEntry.trim();
-    if (!trimmed) return;
-    
-    // If no cap defined, still allow adding (but log warning)
-    if (!preanswersCapLimit) {
-      console.warn('preanswersCapLimit not defined - adding without limit enforcement');
-    }
-    
-    const nextList = draftPersonal.includes(trimmed) 
-      ? draftPersonal 
-      : preanswersCapLimit 
-        ? [...draftPersonal, trimmed].slice(0, preanswersCapLimit)
-        : [...draftPersonal, trimmed];
-    if (nextList === draftPersonal) return;
-    
-    setDraftPersonal(nextList);
-    setNewEntry('');
-    
-    if (canEditPersonal && onSavePersonal) {
-      try {
-        setSaving(true);
-        await onSavePersonal(nextList);
-      } finally {
-        setSaving(false);
-      }
+    if (!trimmed || isFull) return;
+    if (personalAnswers.includes(trimmed) || await savePersonal([...personalAnswers, trimmed], 'שמירת תשובה אישית')) {
+      setNewEntry('');
     }
   };
 
   const handleRemovePersonal = async (value) => {
-    const nextList = draftPersonal.filter((item) => item !== value);
-    setDraftPersonal(nextList);
-    if (selectedAnswer === value) {
-      setSelectedAnswer(null);
-    }
-    
-    if (canEditPersonal && onSavePersonal) {
-      try {
-        setSaving(true);
-        await onSavePersonal(nextList);
-      } finally {
-        setSaving(false);
-      }
-    }
+    setAnswerToDelete(null);
+    const removed = await savePersonal(personalAnswers.filter((item) => item !== value), 'מחיקת תשובה אישית');
+    if (removed) setSelectedAnswer((selected) => (selected === value ? null : selected));
   };
 
-  const showPersonalTab = (personalAnswers && personalAnswers.length > 0) || canEditPersonal;
-
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose?.(); }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-end">בחירת תשובה מוכנה</DialogTitle>
-          <p className="text-sm text-neutral-600 text-end mt-2">
-            {questionLabel}
-          </p>
+          <DialogTitle>בחירת תשובה מוכנה</DialogTitle>
+          <DialogDescription>{questionLabel}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
           {showPersonalTab ? (
-            <div className="space-y-2">
-              <div className="flex gap-2">
+            <div className="flex gap-2">
+              {[[TAB_ORG, 'תשובות ארגוניות'], [TAB_PERSONAL, 'תשובות אישיות']].map(([tab, label]) => (
                 <Button
+                  key={tab}
                   type="button"
-                  variant={activeTab === TAB_ORG ? 'default' : 'outline'}
+                  variant={activeTab === tab ? 'default' : 'outline'}
                   size="sm"
                   className="flex-1"
-                  onClick={() => setActiveTab(TAB_ORG)}
+                  aria-pressed={activeTab === tab}
+                  onClick={() => setActiveTab(tab)}
                 >
-                  תשובות ארגוניות
+                  {label}
                 </Button>
-                <Button
-                  type="button"
-                  variant={activeTab === TAB_PERSONAL ? 'default' : 'outline'}
-                  size="sm"
-                  className="flex-1"
-                  onClick={() => setActiveTab(TAB_PERSONAL)}
-                >
-                  תשובות אישיות
-                </Button>
-              </div>
-              <div className="text-center">
-                <span className="text-sm font-medium text-neutral-600">
-                  {activeTab === TAB_PERSONAL ? draftPersonal.length : answers.length}
-                  {preanswersCapLimit ? (
-                    <>
-                      <span className="mx-1 text-neutral-400">/</span>
-                      <span className={cn(
-                        activeTab === TAB_PERSONAL && draftPersonal.length >= preanswersCapLimit 
-                          ? 'text-amber-600 font-semibold' 
-                          : 'text-neutral-500'
-                      )}>
-                        {preanswersCapLimit}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="me-2 text-xs text-red-600">(מגבלה לא נטענה)</span>
-                  )}
-                </span>
-              </div>
+              ))}
             </div>
-          ) : (
-            <div className="text-center pb-2">
-              <span className="text-sm font-medium text-neutral-600">
-                {answers.length}
-                {preanswersCapLimit ? (
-                  <>
-                    <span className="mx-1 text-neutral-400">/</span>
-                    <span className="text-neutral-500">{preanswersCapLimit}</span>
-                  </>
-                ) : (
-                  <span className="me-2 text-xs text-red-600">(מגבלה לא נטענה)</span>
-                )}
-              </span>
-            </div>
-          )}
+          ) : null}
+          {preanswersCapLimit ? (
+            <p className={cn('text-center text-sm', activeTab === TAB_PERSONAL && isFull ? 'font-semibold text-amber-700' : 'text-neutral-600')}>
+              {shownAnswers.length} מתוך {preanswersCapLimit}
+            </p>
+          ) : null}
 
           <div className="relative">
-            <Search className="absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+            <Search className="absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" aria-hidden="true" />
             <Input
               type="text"
               placeholder="חיפוש תשובות..."
+              aria-label="חיפוש תשובות"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pe-10"
@@ -187,20 +124,27 @@ export default function PreanswersPickerDialog({
             <div className="flex gap-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
               <Input
                 type="text"
-                placeholder="הוסיפו תשובה אישית"
+                placeholder="תשובה אישית חדשה"
+                aria-label="תשובה אישית חדשה"
                 value={newEntry}
                 onChange={(e) => setNewEntry(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleAddPersonal();
+                    void handleAddPersonal();
                   }
                 }}
-                disabled={saving}
+                disabled={saving || isFull}
               />
-              <Button type="button" onClick={handleAddPersonal} className="whitespace-nowrap" disabled={!newEntry.trim() || saving}>
-                <Plus className="h-4 w-4" />
-                <span className="hidden sm:inline">{saving ? 'שומר...' : 'הוספה'}</span>
+              <Button
+                type="button"
+                onClick={handleAddPersonal}
+                className="whitespace-nowrap"
+                disabled={!newEntry.trim() || saving || isFull}
+                aria-label="הוספת תשובה אישית"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">{saving ? 'שומרים...' : 'הוספה'}</span>
               </Button>
             </div>
           ) : null}
@@ -208,73 +152,63 @@ export default function PreanswersPickerDialog({
           <div className="border rounded-lg max-h-[320px] overflow-y-auto">
             {filteredAnswers.length === 0 ? (
               <div className="p-8 text-center text-sm text-neutral-500">
-                {(activeTab === TAB_ORG ? answers.length === 0 : draftPersonal.length === 0)
-                  ? 'אין תשובות מוכנות זמינות.'
-                  : 'לא נמצאו תשובות התואמות את החיפוש.'}
+                {shownAnswers.length === 0 ? 'אין תשובות מוכנות.' : 'אין תשובות שמתאימות לחיפוש.'}
               </div>
             ) : (
-              <ul className="divide-y" role="listbox">
-                {filteredAnswers.map((answer, index) => (
-                  <li
-                    key={`${activeTab}-${index}-${answer}`}
-                    role="option"
-                    aria-selected={selectedAnswer === answer}
-                    className={cn(
-                      'p-3 cursor-pointer transition-colors hover:bg-primary/5 flex items-start gap-2 text-end',
-                      selectedAnswer === answer ? 'bg-primary/10 border-e-4 border-primary' : ''
-                    )}
-                    onClick={() => setSelectedAnswer(answer)}
-                    onDoubleClick={() => {
-                      onSelect?.(answer);
-                      onClose?.();
-                    }}
-                  >
-                    <span className="text-xs text-neutral-500 leading-6 w-6 text-start">{index + 1}.</span>
-                    {selectedAnswer === answer && (
-                      <CheckCircle2 className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-                    )}
-                    <span className="text-sm flex-1">{answer}</span>
-                    {activeTab === TAB_PERSONAL && canEditPersonal ? (
-                      <Button
+              <ul className="divide-y">
+                {filteredAnswers.map((answer, index) => {
+                  const isSelected = selectedAnswer === answer;
+                  return (
+                    <li key={`${activeTab}-${index}-${answer}`} className={cn('flex items-start', isSelected && 'border-e-4 border-primary bg-primary/10')}>
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 px-2 text-red-600"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemovePersonal(answer);
-                        }}
-                        disabled={saving}
+                        aria-pressed={isSelected}
+                        className="flex min-w-0 flex-1 items-start gap-2 p-3 text-start transition-colors hover:bg-primary/5"
+                        onClick={() => setSelectedAnswer(answer)}
+                        onDoubleClick={() => insert(answer)}
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    ) : null}
-                  </li>
-                ))}
+                        <span className="w-6 text-xs leading-6 text-neutral-500">{index + 1}.</span>
+                        {isSelected ? <CheckCircle2 className="mt-0.5 h-5 w-5 flex-shrink-0 text-primary" aria-hidden="true" /> : null}
+                        <span className="flex-1 text-sm">{answer}</span>
+                      </button>
+                      {activeTab === TAB_PERSONAL && canEditPersonal ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="m-2 h-8 px-2 text-red-600"
+                          aria-label="מחיקת התשובה"
+                          onClick={() => setAnswerToDelete(answer)}
+                          disabled={saving}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
-          <div className="flex flex-col-reverse gap-2 sm:flex-row-reverse sm:justify-start">
-            <Button
-              onClick={handleInsert}
-              disabled={!selectedAnswer}
-              className="gap-2"
-            >
-              הכנס תשובה
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" onClick={() => insert(selectedAnswer)} disabled={!selectedAnswer} className="gap-2">
+              הוספת התשובה לדיווח
             </Button>
-            <Button variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={onClose}>
               ביטול
             </Button>
           </div>
-
-          {filteredAnswers.length > 0 && (
-            <p className="text-xs text-neutral-500 text-center hidden sm:block">
-              לחצו פעמיים על תשובה להכנסה מהירה
-            </p>
-          )}
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={answerToDelete !== null}
+      onOpenChange={(next) => { if (!next) setAnswerToDelete(null); }}
+      title="למחוק את התשובה?"
+      description={answerToDelete || ''}
+      onConfirm={() => void handleRemovePersonal(answerToDelete)}
+    />
+    </>
   );
 }

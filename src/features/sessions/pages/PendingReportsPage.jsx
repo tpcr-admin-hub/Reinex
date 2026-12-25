@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate } from 'react-router-dom';
-import { Loader2, AlertCircle, Calendar, Clock, FileEdit, ChevronRight, ChevronLeft, Info } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { Loader2, AlertCircle, Calendar, CheckCircle2, Clock, FileEdit, ChevronRight, ChevronLeft, Info } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { localDateKey } from '@/lib/local-time.js';
 import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import { withErrorContext } from '@/lib/error-support.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
@@ -60,6 +61,7 @@ export default function PendingReportsPage() {
   const [error, setError] = useState('');
   const [items, setItems] = useState([]);
   const [documentedUnconfirmed, setDocumentedUnconfirmed] = useState([]);
+  const [unconfirmedTotal, setUnconfirmedTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
 
@@ -85,6 +87,7 @@ export default function PendingReportsPage() {
       });
       setItems(Array.isArray(payload?.items) ? payload.items : []);
       setDocumentedUnconfirmed(Array.isArray(payload?.documented_unconfirmed) ? payload.documented_unconfirmed : []);
+      setUnconfirmedTotal(Number(payload?.documented_unconfirmed_total) || 0);
       setHasMore(Boolean(payload?.has_more));
       setPage(targetPage);
       setState(REQUEST_STATE.idle);
@@ -158,9 +161,7 @@ export default function PendingReportsPage() {
           <div>
             <CardTitle className="text-2xl font-bold">דיווחים ממתינים</CardTitle>
             <p className="text-sm text-neutral-500 mt-1">
-              {isAdminOrOfficeMember
-                ? 'מפגשים שהתקיימו וטרם תועדו על ידי המדריך.'
-                : 'המפגשים שלכם שטרם תיעדתם.'}
+              מפגשים שהתקיימו ועדיין אין להם דיווח.
             </p>
           </div>
           {items.length > 0 && (
@@ -172,17 +173,18 @@ export default function PendingReportsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-neutral-600">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              <span>טוען דיווחים...</span>
+            <div className="flex items-center justify-center gap-2 py-12 text-neutral-600" role="status">
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              <span>טוענים דיווחים...</span>
             </div>
           ) : hasError ? (
-            <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">
+            <div role="alert" className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-4 text-sm text-red-700">
               <ErrorMessageText as="span" error={error} fallback="טעינת הדיווחים נכשלה." showDetails supportClassName="text-red-700" />
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadPending(page)}>ניסיון חוזר</Button>
             </div>
           ) : items.length === 0 ? (
             <div className="text-center py-12 text-neutral-500">
-              <AlertCircle className="h-12 w-12 mx-auto mb-4 text-neutral-400" />
+              <CheckCircle2 className="h-12 w-12 mx-auto mb-4 text-emerald-600" aria-hidden="true" />
               <p className="text-lg font-medium">אין דיווחים ממתינים</p>
               <p className="text-sm mt-1">כל המפגשים תועדו.</p>
             </div>
@@ -264,10 +266,11 @@ export default function PendingReportsPage() {
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base font-semibold text-amber-800">
               <Info className="h-4 w-4" />
-              מתועד אך נוכחות לא אושרה
+              יש דיווח, אין סימון נוכחות
             </CardTitle>
             <p className="text-xs text-amber-700">
-              קיים דיווח למפגשים הבאים, אך הנוכחות עדיין מסומנת כ"ממתין" ביומן — כדאי לוודא ולעדכן את הנוכחות.
+              קיים דיווח למפגשים הבאים, אך הנוכחות ביומן טרם סומנה. כדאי לסמן אותה.
+              {unconfirmedTotal > documentedUnconfirmed.length ? ` מוצגים ${documentedUnconfirmed.length} האחרונים מתוך ${unconfirmedTotal}.` : ''}
             </p>
           </CardHeader>
           <CardContent className="space-y-2">
@@ -277,6 +280,12 @@ export default function PendingReportsPage() {
                 <span className="text-neutral-500">{formatLessonDateTime(item.lesson_datetime_start)}</span>
                 {item.service_name && <span className="text-neutral-500">{item.service_name}</span>}
                 {item.instructor_name && <span className="text-neutral-500">מדריך: {item.instructor_name}</span>}
+                <Link
+                  to={`/calendar?date=${localDateKey(item.lesson_datetime_start)}&lesson=${item.lesson_instance_id}`}
+                  className="text-primary underline-offset-4 hover:underline"
+                >
+                  פתיחה ביומן
+                </Link>
               </div>
             ))}
           </CardContent>

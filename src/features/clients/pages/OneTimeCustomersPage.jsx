@@ -169,14 +169,14 @@ export default function OneTimeCustomersPage() {
       subtitle="לקוחות עם היסטוריה של טפסים או מפגשים חד-פעמיים, בלי להפוך אותם אוטומטית לתלמידים."
       actions={(
         <Button type="button" onClick={() => setCreateOpen(true)}>
-          צור לקוח/ה חד-פעמי/ת
+          הוספת לקוח/ה
         </Button>
       )}
     >
       <div className="space-y-6">
         <Card className="border-border/70 shadow-sm">
           <CardHeader className="pb-3">
-            <CardTitle className="text-lg">חיפוש וגילוי</CardTitle>
+            <CardTitle className="text-lg">חיפוש</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="relative max-w-xl">
@@ -189,7 +189,7 @@ export default function OneTimeCustomersPage() {
               />
             </div>
             <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
-              <div>{sortedProfiles.length} פרופילים זמינים בתצוגה זו</div>
+              <div>{sortedProfiles.length === 1 ? 'לקוח אחד' : `${sortedProfiles.length} לקוחות`}</div>
               <Button type="button" variant="outline" size="sm" onClick={() => refetchClientProfiles()}>
                 רענון
               </Button>
@@ -217,7 +217,9 @@ export default function OneTimeCustomersPage() {
           {!loadingClientProfiles && !clientProfilesError && sortedProfiles.length === 0 ? (
             <Card className="md:col-span-2 xl:col-span-3">
               <CardContent className="py-12 text-center text-muted-foreground">
-                לא נמצאו לקוחות חד-פעמיים לפי הסינון הנוכחי.
+                {search.trim()
+                  ? 'לא נמצאו לקוחות חד-פעמיים לפי החיפוש.'
+                  : 'אין עדיין לקוחות חד-פעמיים.'}
               </CardContent>
             </Card>
           ) : null}
@@ -255,7 +257,7 @@ export default function OneTimeCustomersPage() {
                 ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <Button asChild variant="outline" size="sm">
-                    <Link to={`/one-time-customers/${profile.id}/overview`}>פתח כרטיס</Link>
+                    <Link to={`/one-time-customers/${profile.id}/overview`}>פתיחת הכרטיס</Link>
                   </Button>
                   {Array.isArray(profile.tags) && profile.tags.length > 0 ? (
                     <div className="flex flex-wrap justify-end gap-2">

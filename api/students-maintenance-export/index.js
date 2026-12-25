@@ -111,6 +111,7 @@ export default async function handler(context, req) {
   }
 
   if (!role || !isAdminRole(role)) {
+    await logRecordAccess(supabase, { orgId, userId, resourceType: 'students', action: 'exported', refusedReason: 'forbidden' });
     return respond(context, 403, { message: 'forbidden' });
   }
 

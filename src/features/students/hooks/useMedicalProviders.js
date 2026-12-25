@@ -47,15 +47,15 @@ export function useMedicalProviders() {
       if (normalized.length === 0) {
         setProvidersNotice(
           canManageProviders
-            ? 'עדיין לא הוגדרו גורמים מממנים בארגון. כדי להתחיל, הוסיפו גורם מממן חדש ואז צרו לו מסלול.'
-            : 'עדיין לא הוגדרו גורמים מממנים בארגון. כדי להמשיך, בקשו ממנהל להוסיף גורם מממן ומסלול.'
+            ? 'עדיין לא הוגדרו גורמים מממנים בארגון. קודם מוסיפים גורם מממן, ואז מסלול.'
+            : 'עדיין לא הוגדרו גורמים מממנים בארגון. הוספת גורם מממן ומסלול נעשית על ידי הנהלת הארגון.'
         );
       }
       return normalized;
     } catch (error) {
       console.error('Failed to load medical providers', error);
       setProviders([]);
-      setProvidersError('טעינת רשימת הגורמים המממנים נכשלה כרגע. נסו לרענן, ואם זה נמשך בדקו שהטבלאות החדשות של HMO נוצרו בהתקנת ה-SQL.');
+      setProvidersError('טעינת הגורמים המממנים נכשלה.');
       return [];
     } finally {
       setLoadingProviders(false);

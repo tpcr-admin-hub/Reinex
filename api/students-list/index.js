@@ -40,25 +40,18 @@ import {
   coerceOnboardingStatus,
 } from '../_shared/student-validation.js';
 import {
-  createOrReuseClientProfile,
   findClientProfileByIdentityNumber,
   fetchPrimaryGuardianForClientProfile,
-  upsertClientGuardianLink,
+  fetchPrimaryGuardiansByClientProfileIds,
   buildClientProfileDisplayName,
   maskIfAnonymized,
 } from '../_shared/client-profiles.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import {
-  applyStatusToday,
   setClientProfileStatus,
-  takeStatusFromPayload,
   withStatusToday,
 } from '../_shared/client-status.js';
 import {
-  SINCE_THE_BEGINNING as CLIENT_PRICE_SINCE_THE_BEGINNING,
-  clientPriceChanges,
-  loadClientPriceRows,
-  saveClientPriceVersion,
   validateClientPriceVersion,
   withClientPriceToday,
 } from '../_shared/client-price.js';
@@ -76,8 +69,31 @@ const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'default_notification_method',
   'tags',
   'onboarding_status',
-  'is_active',
 ]);
+
+/** The text the client reads for each refused field. A code that is not listed is returned as it is. */
+const VALIDATION_MESSAGES = {
+  missing_first_name: 'missing first name',
+  missing_last_name: 'missing last name',
+  missing_identity_number: 'missing identity number',
+  invalid_identity_number: 'invalid identity number',
+  phone_required_without_guardian: 'phone required when no guardian is connected',
+  invalid_phone: 'invalid phone',
+  invalid_email: 'invalid email',
+  invalid_guardian_id: 'invalid guardian id',
+  guardian_relationship_required: 'guardian relationship is required when linking a guardian',
+  invalid_guardian_relationship: 'invalid guardian relationship',
+  invalid_date_of_birth: 'invalid date of birth',
+  invalid_notification_method: 'invalid notification method',
+  invalid_special_rate: 'invalid special rate',
+  invalid_medical_flags: 'invalid medical flags',
+  invalid_onboarding_status: 'invalid onboarding status',
+  invalid_notes: 'invalid notes',
+  invalid_notes_internal: 'invalid internal notes',
+  invalid_tags: 'invalid tags',
+  invalid_is_active: 'invalid is_active flag',
+  missing_updates: 'no updatable fields provided',
+};
 
 function respondStudentsListError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -86,12 +102,26 @@ function respondStudentsListError(context, status, message, error, metadata = {}
   });
 }
 
+/** The later of two database timestamps, as the database wrote it (Date would drop the microseconds). */
+function laterTimestamp(left, right) {
+  if (!left || !right) return left || right || null;
+  const key = (value) => {
+    const [, seconds, fraction = ''] = /^(.{19})(?:\.(\d+))?/.exec(String(value)) || [];
+    return `${seconds}.${fraction.padEnd(6, '0')}`;
+  };
+  return key(left) >= key(right) ? left : right;
+}
+
 function mergeStudentWithClientProfile(studentRow, clientProfileRow, guardian = null) {
-  const student = studentRow || {};
+  const student = { ...studentRow };
+  delete student.pii_encrypted_data;
+  delete student.create_request_id;
   const profile = maskIfAnonymized(clientProfileRow) || {};
 
   return {
     ...student,
+    // The version of everything the edit form shows: update_student compares with the same value.
+    updated_at: laterTimestamp(student.updated_at, profile.updated_at),
     client_profile_id: profile.id || student.client_profile_id || null,
     first_name: profile.first_name ?? student.first_name ?? '',
     middle_name: profile.middle_name ?? student.middle_name ?? null,
@@ -274,67 +304,6 @@ async function fetchClientProfilesByIds(client, orgId, clientProfileIds) {
   };
 }
 
-async function fetchPrimaryGuardiansByClientProfileIds(client, orgId, clientProfileIds) {
-  const ids = Array.from(new Set((clientProfileIds || []).filter(Boolean)));
-  if (!ids.length) {
-    return { data: new Map(), error: null };
-  }
-
-  const { data: links, error: linksError } = await selectInChunks(
-    () => withOrgScope(client, 'client_guardians', orgId)
-      .select('client_profile_id, guardian_id, relationship, is_primary')
-      .order('is_primary', { ascending: false }),
-    'client_profile_id',
-    ids,
-  );
-
-  if (linksError) {
-    return { data: new Map(), error: linksError };
-  }
-
-  const chosenLinks = new Map();
-  for (const link of links || []) {
-    const clientProfileId = normalizeString(link?.client_profile_id);
-    if (!clientProfileId || chosenLinks.has(clientProfileId)) continue;
-    chosenLinks.set(clientProfileId, link);
-  }
-
-  const guardianIds = Array.from(new Set(Array.from(chosenLinks.values()).map((link) => normalizeString(link?.guardian_id)).filter(Boolean)));
-  if (!guardianIds.length) {
-    return { data: new Map(), error: null };
-  }
-
-  const { data: guardians, error: guardiansError } = await selectInChunks(
-    () => withOrgScope(client, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
-    'id',
-    guardianIds,
-  );
-
-  if (guardiansError) {
-    return { data: new Map(), error: guardiansError };
-  }
-
-  const guardianMap = new Map((guardians || []).map((row) => [row.id, row]));
-  const result = new Map();
-
-  for (const [clientProfileId, link] of chosenLinks.entries()) {
-    const guardian = guardianMap.get(link.guardian_id);
-    if (!guardian) continue;
-    result.set(clientProfileId, {
-      id: guardian.id,
-      first_name: guardian.first_name,
-      middle_name: guardian.middle_name || null,
-      last_name: guardian.last_name,
-      phone: guardian.phone || null,
-      email: guardian.email || null,
-      relationship: link.relationship,
-      is_primary: link.is_primary ?? true,
-    });
-  }
-
-  return { data: result, error: null };
-}
-
 function partitionStudentAndProfileUpdates(updates = {}) {
   const studentUpdates = {};
   const clientProfileUpdates = {};
@@ -362,23 +331,18 @@ function extractStudentId(context, req, body) {
   return '';
 }
 
-async function findStudentByIdentityNumber(client, orgId, identityNumber, { excludeId } = {}) {
+async function findStudentByIdentityNumber(client, orgId, identityNumber) {
   const { data: foundProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, { orgId });
   if (error || !foundProfile?.id) {
     return { data: null, error };
   }
   const [clientProfile] = await withStatusToday(client, orgId, [foundProfile]);
 
-  let query = withOrgScope(client, 'students', orgId)
+  const { data: student, error: studentError } = await withOrgScope(client, 'students', orgId)
     .select('id, client_profile_id')
     .eq('client_profile_id', clientProfile.id)
-    .limit(1);
-
-  if (excludeId) {
-    query = query.neq('id', excludeId);
-  }
-
-  const { data: student, error: studentError } = await query.maybeSingle();
+    .limit(1)
+    .maybeSingle();
   if (studentError) {
     return { data: null, error: studentError };
   }
@@ -399,19 +363,34 @@ async function findStudentByIdentityNumber(client, orgId, identityNumber, { excl
   };
 }
 
-/**
- * Fetch the primary guardian for a student by joining student_guardians → guardians.
- * Returns { guardian: {...} | null, error }.
- */
-async function fetchPrimaryGuardian(client, orgId, studentId) {
-  if (!studentId) return { guardian: null, error: null };
-  const { data: student, error: studentError } = await withOrgScope(client, 'students', orgId)
-    .select('client_profile_id')
+/** One student as the API returns it: with the profile, today's status and price, and the guardian. */
+async function loadStudentForResponse(client, orgId, studentId) {
+  const { data: student, error } = await withOrgScope(client, 'students', orgId)
+    .select('*')
     .eq('id', studentId)
     .maybeSingle();
-  if (studentError) return { guardian: null, error: studentError };
-  if (!student?.client_profile_id) return { guardian: null, error: null };
-  return fetchPrimaryGuardianForClientProfile(client, orgId, student.client_profile_id);
+  if (error || !student) return { student: null, error: error || null };
+
+  const { data: profiles, error: profileError } = await fetchClientProfilesByIds(client, orgId, [student.client_profile_id]);
+  if (profileError) return { student: null, error: profileError };
+  const { guardian, error: guardianError } = await fetchPrimaryGuardianForClientProfile(client, orgId, student.client_profile_id);
+  if (guardianError) return { student: null, error: guardianError };
+
+  return {
+    student: mergeStudentWithClientProfile(student, profiles.get(student.client_profile_id) || null, guardian),
+    error: null,
+  };
+}
+
+/** 409 with the client who already has the identity number, so the form can name them. */
+async function respondDuplicateIdentity(context, client, orgId, identityNumber) {
+  const { data: student, error } = await findStudentByIdentityNumber(client, orgId, identityNumber);
+  if (error) {
+    return respondStudentsListError(context, 500, 'failed_to_validate_identity_number', error, {
+      action: 'load_client_with_same_identity_number',
+    });
+  }
+  return respond(context, 409, { message: 'duplicate_identity_number', student });
 }
 
 function parseTimeToMinutes(value) {
@@ -488,6 +467,10 @@ function mergeStudentSchedules(students, scheduleMap) {
 }
 
 // Removed splitFullName - users now provide first_name, middle_name, last_name directly
+
+function areTagIds(tags) {
+  return (tags || []).every((tag) => UUID_PATTERN.test(tag));
+}
 
 function buildStudentPayload(body) {
   const firstName = normalizeString(body?.first_name ?? body?.firstName);
@@ -584,7 +567,7 @@ function buildStudentPayload(body) {
   }
 
   const tagsResult = coerceTags(body?.tags);
-  if (!tagsResult.valid) {
+  if (!tagsResult.valid || !areTagIds(tagsResult.value)) {
     return { error: 'invalid_tags' };
   }
 
@@ -644,16 +627,6 @@ function buildStudentUpdates(body) {
     }
     updates['last_name'] = lastName;
     hasAny = true;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, 'contact_name') || Object.prototype.hasOwnProperty.call(body, 'contactName')) {
-    // DEPRECATED: contact_name removed in Reinex - use guardians table instead
-    void 0; // No logging in helper function - warn in handler if needed
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, 'contact_phone') || Object.prototype.hasOwnProperty.call(body, 'contactPhone')) {
-    // DEPRECATED: contact_phone removed in Reinex - use guardians table instead
-    void 0; // No logging in helper function - warn in handler if needed
   }
 
   if (Object.prototype.hasOwnProperty.call(body, 'phone')) {
@@ -757,24 +730,9 @@ function buildStudentUpdates(body) {
     hasAny = true;
   }
 
-  if (Object.prototype.hasOwnProperty.call(body, 'default_service') || Object.prototype.hasOwnProperty.call(body, 'defaultService')) {
-    // DEPRECATED: default_service moved to lesson_templates in Reinex
-    void 0; // No logging in helper function - warn in handler if needed
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, 'default_day_of_week') || Object.prototype.hasOwnProperty.call(body, 'defaultDayOfWeek')) {
-    // DEPRECATED: default_day_of_week moved to lesson_templates in Reinex
-    void 0; // No logging in helper function - warn in handler if needed
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, 'default_session_time') || Object.prototype.hasOwnProperty.call(body, 'defaultSessionTime')) {
-    // DEPRECATED: default_session_time moved to lesson_templates in Reinex
-    void 0; // No logging in helper function - warn in handler if needed
-  }
-
   if (Object.prototype.hasOwnProperty.call(body, 'tags')) {
     const { value, valid } = coerceTags(body.tags);
-    if (!valid) {
+    if (!valid || !areTagIds(value)) {
       return { error: 'invalid_tags' };
     }
     updates.tags = value;
@@ -791,15 +749,6 @@ function buildStudentUpdates(body) {
       return { error: 'invalid_is_active' };
     }
     updates.is_active = Boolean(value);
-    hasAny = true;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(body, 'notes')) {
-    const { value, valid } = coerceOptionalText(body.notes);
-    if (!valid) {
-      return { error: 'invalid_notes' };
-    }
-    updates.notes = value;
     hasAny = true;
   }
 
@@ -1004,7 +953,14 @@ export default async function handler(context, req) {
     });
   }
 
+  const singleStudentId = normalizeString(context?.bindingData?.studentId);
+  const opensOneStudent = method === 'GET' && UUID_PATTERN.test(singleStudentId);
+  const logRefusedView = () => logRecordAccess(supabase, {
+    orgId, userId, resourceType: 'student', resourceId: singleStudentId, action: 'viewed', refusedReason: 'forbidden',
+  });
+
   if (!role) {
+    if (opensOneStudent) await logRefusedView();
     return respond(context, 403, { message: 'forbidden' });
   }
 
@@ -1013,29 +969,7 @@ export default async function handler(context, req) {
   // GET: Fetch students list with role-based filtering
   if (method === 'GET') {
     // ── Single-student GET with guardian join ──
-    const singleStudentId = normalizeString(context?.bindingData?.studentId);
-    if (singleStudentId && UUID_PATTERN.test(singleStudentId)) {
-      // Fetch the single student
-      const { data: singleStudent, error: singleError } = await withOrgScope(supabase, 'students', orgId)
-        .select('*')
-        .eq('id', singleStudentId)
-        .maybeSingle();
-
-      if (singleError) {
-        context.log?.error?.('students-list failed to fetch single student', {
-          message: singleError.message,
-          studentId: singleStudentId,
-        });
-        return respondStudentsListError(context, 500, 'failed_to_load_student', singleError, {
-          action: 'load_single_student',
-          student_id: singleStudentId,
-        });
-      }
-
-      if (!singleStudent) {
-        return respond(context, 404, { message: 'student_not_found' });
-      }
-
+    if (opensOneStudent) {
       // Non-admin instructors can only view their own students
       if (!canManageRoster) {
         const { studentIds: instructorStudentIds, error: accessError } =
@@ -1052,44 +986,25 @@ export default async function handler(context, req) {
           });
         }
         if (!instructorStudentIds.includes(singleStudentId)) {
+          await logRefusedView();
           return respond(context, 403, { message: 'forbidden' });
         }
       }
 
-      const { data: clientProfiles, error: clientProfileError } = await fetchClientProfilesByIds(
-        supabase, orgId,
-        [singleStudent.client_profile_id],
-      );
-
-      if (clientProfileError) {
-        context.log?.error?.('students-list failed to load single student client profile', {
-          message: clientProfileError.message,
-          studentId: singleStudentId,
-        });
-        return respondStudentsListError(context, 500, 'failed_to_load_student', clientProfileError, {
-          action: 'load_single_student_client_profile',
+      const { student: singleStudent, error: singleError } = await loadStudentForResponse(supabase, orgId, singleStudentId);
+      if (singleError) {
+        context.log?.error?.('students-list failed to load a student', { message: singleError.message, studentId: singleStudentId });
+        return respondStudentsListError(context, 500, 'failed_to_load_student', singleError, {
+          action: 'load_single_student',
           student_id: singleStudentId,
-          client_profile_id: singleStudent.client_profile_id || null,
         });
       }
-
-      // Join primary guardian
-      const { guardian, error: guardianError } = await fetchPrimaryGuardian(supabase, orgId, singleStudentId);
-
-      if (guardianError) {
-        context.log?.warn?.('students-list failed to load guardian for single student', {
-          message: guardianError.message,
-          studentId: singleStudentId,
-        });
-        // Non-fatal: return student without guardian data
+      if (!singleStudent) {
+        return respond(context, 404, { message: 'student_not_found' });
       }
 
       await logRecordAccess(supabase, { orgId, userId, resourceType: 'student', resourceId: singleStudentId, action: 'viewed' });
-      return respond(context, 200, mergeStudentWithClientProfile(
-        singleStudent,
-        clientProfiles.get(singleStudent.client_profile_id) || null,
-        guardian || null,
-      ));
+      return respond(context, 200, singleStudent);
     }
 
     // ── List GET: filtered, sorted and paged in Postgres (public.list_students_roster) ──
@@ -1296,188 +1211,59 @@ export default async function handler(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  // POST: Create new student
+  // POST: a new student. Everything the form holds is written in one transaction (create_student).
   if (method === 'POST') {
     const normalized = buildStudentPayload(body);
     if (normalized.error) {
-      // Log the actual error code for debugging
-      context.log?.warn?.('students-list validation failed', { 
-        errorCode: normalized.error,
-        body: {
-          firstName: body?.firstName,
-          lastName: body?.lastName,
-          identityNumber: body?.identityNumber,
-          defaultDayOfWeek: body?.defaultDayOfWeek,
-          defaultSessionTime: body?.defaultSessionTime,
-        }
-      });
-      
-      const message =
-        normalized.error === 'missing_first_name'
-          ? 'missing first name'
-          : normalized.error === 'missing_last_name'
-            ? 'missing last name'
-          : normalized.error === 'missing_name'
-            ? 'missing student name'
-            : normalized.error === 'missing_identity_number'
-              ? 'missing identity number'
-              : normalized.error === 'invalid_identity_number'
-                ? 'invalid identity number'
-                : normalized.error === 'phone_required_without_guardian'
-                  ? 'phone required when no guardian is connected'
-                  : normalized.error === 'invalid_phone'
-                    ? 'invalid phone'
-                    : normalized.error === 'invalid_email'
-                      ? 'invalid email'
-                      : normalized.error === 'invalid_guardian_id'
-                        ? 'invalid guardian id'
-                          : normalized.error === 'invalid_date_of_birth'
-                            ? 'invalid date of birth'
-                            : normalized.error === 'invalid_notification_method'
-                              ? 'invalid notification method'
-                              : normalized.error === 'invalid_special_rate'
-                                ? 'invalid special rate'
-                                : normalized.error === 'invalid_medical_flags'
-                                  ? 'invalid medical flags'
-                                  : normalized.error === 'invalid_onboarding_status'
-                                    ? 'invalid onboarding status'
-                                    : normalized.error === 'invalid_notes_internal'
-                                      ? 'invalid internal notes'
-                                      : normalized.error === 'invalid_tags'
-                                        ? 'invalid tags'
-                                        : normalized.error === 'invalid_is_active'
-                                          ? 'invalid is_active flag'
-                                          : 'invalid payload';
-      return respond(context, 400, { message });
+      context.log?.warn?.('students-list validation failed', { errorCode: normalized.error });
+      return respond(context, 400, { message: VALIDATION_MESSAGES[normalized.error] || normalized.error });
+    }
+    // The form sends one key while it is open: a repeated request returns the student it created.
+    const requestId = normalizeString(body?.idempotency_key ?? body?.idempotencyKey) || null;
+    if (requestId && !UUID_PATTERN.test(requestId)) {
+      return respond(context, 400, { message: 'invalid_idempotency_key' });
     }
 
-    if (normalized.payload.identity_number) {
-      const { data: existingByIdentityNumber, error: identityLookupError } = await findStudentByIdentityNumber(
-        supabase, orgId,
-        normalized.payload.identity_number,
-      );
-
-      if (identityLookupError) {
-        context.log?.error?.('students-list failed to check identity number uniqueness', { message: identityLookupError.message });
-        return respondStudentsListError(context, 500, 'failed_to_validate_identity_number', identityLookupError, {
-          action: 'validate_identity_number_before_create',
-        });
-      }
-
-      if (existingByIdentityNumber) {
-        return respond(context, 409, { message: 'duplicate_identity_number', student: existingByIdentityNumber });
-      }
-    }
-
-    // Build metadata with creator information
-    const studentMetadata = {
-      created_by: userId,
-      created_at: new Date().toISOString(),
-      created_role: role,
-    };
-
-    let clientProfileResult;
-    try {
-      clientProfileResult = await createOrReuseClientProfile(supabase, {
-        org_id: orgId,
-        ...normalized.payload,
-        actor_user_id: userId,
-        metadata: {
-          created_by: userId,
-          created_at: new Date().toISOString(),
-          created_role: role,
-          source: 'students_list',
-        },
-      });
-    } catch (profileError) {
-      context.log?.error?.('students-list failed to create or reuse client profile', { message: profileError.message });
-      return respondStudentsListError(context, 500, 'failed_to_create_student', profileError, {
-        action: 'create_or_reuse_client_profile',
-      });
-    }
-
-    const recordToInsert = {
-      client_profile_id: clientProfileResult.clientProfileId,
-      medical_provider: normalized.payload.medical_provider,
-      medical_flags: normalized.payload.medical_flags,
-      notes_internal: normalized.payload.notes_internal,
-      metadata: studentMetadata,
-    };
-
-    const { data, error } = await withOrgScope(supabase, 'students', orgId)
-      .insert([recordToInsert])
-      .select()
-      .single();
+    const { is_active: isActive, special_rate: specialRate, ...columns } = normalized.payload;
+    const { studentUpdates: student, clientProfileUpdates: profile } = partitionStudentAndProfileUpdates(columns);
+    const createdBy = { created_by: userId, created_at: new Date().toISOString(), created_role: role };
+    const { data: result, error } = await supabase.rpc('create_student', {
+      p_org_id: orgId,
+      p_actor_user_id: userId,
+      p_request_id: requestId,
+      p_student: {
+        profile: { ...profile, metadata: { ...createdBy, source: 'students_list' } },
+        student: { ...student, metadata: createdBy },
+        is_active: isActive,
+        special_rate: specialRate ?? null,
+        guardian: normalized.guardianId
+          ? { id: normalized.guardianId, relationship: normalized.guardianRelationship }
+          : null,
+      },
+    });
 
     if (error) {
+      if (error.message === 'guardian_not_found') {
+        return respond(context, 400, { message: 'guardian_not_found' });
+      }
+      if (error.message === 'duplicate_identity_number') {
+        return respondDuplicateIdentity(context, supabase, orgId, normalized.payload.identity_number);
+      }
       context.log?.error?.('students-list failed to create student', { message: error.message });
-      return respondStudentsListError(context, 500, 'failed_to_create_student', error, {
-        action: 'create_student',
-        client_profile_id: clientProfileResult.clientProfileId,
+      return respondStudentsListError(context, 500, 'failed_to_create_student', error, { action: 'create_student' });
+    }
+
+    const { student: created, error: reloadError } = await loadStudentForResponse(supabase, orgId, result.student.id);
+    if (reloadError) {
+      return respondStudentsListError(context, 500, 'failed_to_load_student', reloadError, {
+        action: 'load_created_student',
+        student_id: result.student.id,
       });
     }
-
-    // A personal price given at creation is in force since the beginning: the student has had no
-    // lessons yet (client-price.js).
-    if (normalized.payload.special_rate !== null && normalized.payload.special_rate !== undefined) {
-      const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
-        clientProfileId: clientProfileResult.clientProfileId,
-        amount: normalized.payload.special_rate,
-        effectiveDate: CLIENT_PRICE_SINCE_THE_BEGINNING,
-        actorUserId: userId,
-      });
-      if (priceError) {
-        context.log?.error?.('students-list failed to save the personal price', { message: priceError.message, studentId: data.id });
-        return respondStudentsListError(context, 500, 'failed_to_create_student', priceError, {
-          action: 'save_special_rate',
-          student_id: data.id,
-        });
-      }
+    if (!result.created) {
+      return respond(context, 200, { ...created, already_created: true });
     }
 
-    // If guardian provided, create the relationship in client_guardians table
-    let guardianLinkAudit = null;
-    if (normalized.guardianId) {
-      try {
-        await upsertClientGuardianLink(supabase, {
-          orgId,
-          clientProfileId: clientProfileResult.clientProfileId,
-          guardianId: normalized.guardianId,
-          relationship: normalized.guardianRelationship,
-        });
-        guardianLinkAudit = {
-          requested: true,
-          action: 'linked',
-          success: true,
-          guardian_id: normalized.guardianId,
-          relationship: normalized.guardianRelationship,
-        };
-      } catch (relationError) {
-        context.log?.error?.('students-list failed to create guardian relationship', {
-          message: relationError?.message,
-          studentId: data.id,
-          guardianId: normalized.guardianId,
-        });
-        guardianLinkAudit = {
-          requested: true,
-          action: 'linked',
-          success: false,
-          guardian_id: normalized.guardianId,
-          relationship: normalized.guardianRelationship,
-          error: relationError?.message || 'unknown_error',
-        };
-      }
-    }
-
-    const { data: clientProfilesAfterCreate } = await fetchClientProfilesByIds(supabase, orgId, [clientProfileResult.clientProfileId]);
-    const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileResult.clientProfileId);
-    const responsePayload = mergeStudentWithClientProfile(
-      data,
-      clientProfilesAfterCreate.get(clientProfileResult.clientProfileId) || null,
-      guardian || null,
-    );
-
-    // Audit log: student created
     await logAuditEvent(supabase, {
       orgId,
       userId,
@@ -1486,494 +1272,123 @@ export default async function handler(context, req) {
       actionType: AUDIT_ACTIONS.STUDENT_CREATED,
       actionCategory: AUDIT_CATEGORIES.STUDENTS,
       resourceType: 'student',
-      resourceId: data.id,
+      resourceId: created.id,
       details: {
-        student_name: responsePayload.full_name,
-        client_profile_id: clientProfileResult.clientProfileId,
-        guardian_link: guardianLinkAudit,
+        client_profile_id: created.client_profile_id,
+        guardian_id: normalized.guardianId || null,
       },
     });
 
-    return respond(context, 201, responsePayload);
+    return respond(context, 201, created);
   }
 
-  // PUT: Update existing student
-  if (method === 'PUT') {
   const studentId = extractStudentId(context, req, body);
   if (!studentId) {
     return respond(context, 400, { message: 'invalid_student_id' });
   }
 
-  const normalizedUpdates = buildStudentUpdates(body);
-  if (normalizedUpdates.error) {
-    const updateMessage =
-      normalizedUpdates.error === 'missing_updates'
-        ? 'no updatable fields provided'
-        : normalizedUpdates.error === 'invalid_identity_number'
-          ? 'invalid identity number'
-        : normalizedUpdates.error === 'invalid_phone'
-          ? 'invalid phone'
-        : normalizedUpdates.error === 'invalid_email'
-          ? 'invalid email'
-        : normalizedUpdates.error === 'invalid_name'
-          ? 'invalid name'
-          : normalizedUpdates.error === 'invalid_contact_name'
-            ? 'invalid contact name'
-            : normalizedUpdates.error === 'invalid_contact_phone'
-              ? 'invalid contact phone'
-              : normalizedUpdates.error === 'invalid_default_service'
-                ? 'invalid default service'
-                : normalizedUpdates.error === 'invalid_default_day'
-                  ? 'invalid default day of week'
-          : normalizedUpdates.error === 'invalid_default_session_time'
-            ? 'invalid default session time'
-            : normalizedUpdates.error === 'invalid_notes'
-              ? 'invalid notes'
-              : normalizedUpdates.error === 'invalid_tags'
-                ? 'invalid tags'
-                : normalizedUpdates.error === 'invalid_is_active'
-                  ? 'invalid is_active flag'
-                  : normalizedUpdates.error === 'invalid_guardian_id'
-                    ? 'invalid guardian id'
-                    : normalizedUpdates.error === 'guardian_relationship_required'
-                      ? 'guardian relationship is required when linking a guardian'
-                      : normalizedUpdates.error === 'invalid_guardian_relationship'
-                        ? 'invalid guardian relationship'
-                        : 'invalid payload';
-    return respond(context, 400, { message: updateMessage });
-  }
-
-  // Fetch existing student to compare changes and preserve metadata
-  const { data: existingStudent, error: fetchError } = await withOrgScope(supabase, 'students', orgId)
-    .select('*')
-    .eq('id', studentId)
-    .maybeSingle();
-
-  if (fetchError) {
-    context.log?.error?.('students-list failed to fetch existing student', { message: fetchError.message, studentId });
-    return respondStudentsListError(context, 500, 'failed_to_fetch_student', fetchError, {
-      action: 'fetch_student_for_update',
-      student_id: studentId,
-    });
-  }
-
-  if (!existingStudent) {
-    return respond(context, 404, { message: 'student_not_found' });
-  }
-
-  const { data: existingClientProfile, error: existingClientProfileError } = await withOrgScope(supabase, 'client_profiles', orgId)
-    .select('*')
-    .eq('id', existingStudent.client_profile_id)
-    .maybeSingle();
-
-  if (existingClientProfileError) {
-    context.log?.error?.('students-list failed to fetch existing client profile', {
-      message: existingClientProfileError.message,
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_fetch_student', existingClientProfileError, {
-      action: 'fetch_client_profile_for_update',
-      student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-    });
-  }
-
-  if (!existingClientProfile) {
-    context.log?.error?.('students-list student points at missing client profile', {
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_fetch_student', new Error('student points at missing client profile'), {
-      action: 'fetch_client_profile_for_update',
-      student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-    });
-  }
-
-  if (Object.prototype.hasOwnProperty.call(normalizedUpdates.updates, 'identity_number')) {
-    const desiredIdentityNumber = normalizedUpdates.updates.identity_number;
-
-    if (desiredIdentityNumber) {
-      const { data: conflict, error: lookupError } = await findClientProfileByIdentityNumber(supabase, desiredIdentityNumber, {
-        orgId,
-        excludeId: existingStudent.client_profile_id,
-      });
-
-      if (lookupError) {
-        context.log?.error?.('students-list failed to validate identity number on update', {
-          message: lookupError.message,
-          studentId,
-        });
-        return respondStudentsListError(context, 500, 'failed_to_validate_identity_number', lookupError, {
-          action: 'validate_identity_number_before_update',
-          student_id: studentId,
-        });
-      }
-
-      if (conflict) {
-        return respond(context, 409, { message: 'duplicate_identity_number', student: conflict });
-      }
+  // PUT: only the fields in the body, in one transaction (update_student).
+  if (method === 'PUT') {
+    const normalizedUpdates = buildStudentUpdates(body);
+    if (normalizedUpdates.error) {
+      return respond(context, 400, { message: VALIDATION_MESSAGES[normalizedUpdates.error] || normalizedUpdates.error });
     }
-  }
-
-  // The personal price is dated (client-price.js): a change applies from special_rate_effective_date
-  // (today when the form sends none), and only when it differs from the price in force on that date.
-  let priceVersion = null;
-  if (Object.prototype.hasOwnProperty.call(normalizedUpdates.updates, 'special_rate')) {
-    const { special_rate: requestedSpecialRate, ...updatesWithoutPrice } = normalizedUpdates.updates;
-    normalizedUpdates.updates = updatesWithoutPrice;
-    const effectiveDate = normalizeString(body?.special_rate_effective_date ?? body?.specialRateEffectiveDate) || todayKey();
-    const checked = validateClientPriceVersion({ amount: requestedSpecialRate, effectiveDate });
-    if (checked.error) {
-      return respond(context, 400, { message: checked.error });
+    const expectedUpdatedAt = normalizeString(body?.expected_updated_at ?? body?.expectedUpdatedAt) || null;
+    if (expectedUpdatedAt && Number.isNaN(Date.parse(expectedUpdatedAt))) {
+      return respond(context, 400, { message: 'invalid_expected_updated_at' });
     }
-    let priceRows;
-    try {
-      priceRows = await loadClientPriceRows(supabase, orgId, [existingStudent.client_profile_id]);
-    } catch (priceError) {
-      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
-        action: 'load_special_rate',
-        student_id: studentId,
-      });
-    }
-    if (clientPriceChanges(priceRows, existingStudent.client_profile_id, checked.value)) {
-      priceVersion = checked.value;
-    }
-  }
 
-  const { studentUpdates, clientProfileUpdates: profileUpdatesWithStatus } = partitionStudentAndProfileUpdates(normalizedUpdates.updates);
-  // The status is dated: a change from the edit form applies from today, through the atomic RPC.
-  const { columns: clientProfileUpdates, isActive: requestedIsActive } = takeStatusFromPayload(profileUpdatesWithStatus);
-
-  // Determine which fields actually changed
-  const changedFields = [];
-  for (const [key, newValue] of Object.entries(normalizedUpdates.updates)) {
-    const oldValue = CLIENT_PROFILE_FIELD_NAMES.has(key)
-      ? existingClientProfile?.[key]
-      : existingStudent[key];
-    // Handle null/undefined as equivalent
-    const normalizedOld = oldValue === null || oldValue === undefined ? null : oldValue;
-    const normalizedNew = newValue === null || newValue === undefined ? null : newValue;
-    
-    // Deep comparison for objects/arrays, simple comparison for primitives
-    if (JSON.stringify(normalizedOld) !== JSON.stringify(normalizedNew)) {
-      changedFields.push(key);
-    }
-  }
-
-  // Build updated metadata preserving existing fields
-  const existingMetadata = existingStudent.metadata || {};
-  const updatedMetadata = {
-    ...existingMetadata,
-    updated_by: userId,
-    updated_at: new Date().toISOString(),
-    updated_role: role,
-  };
-
-  const updatesWithMetadata = {
-    ...studentUpdates,
-    metadata: updatedMetadata,
-  };
-
-  if (Object.prototype.hasOwnProperty.call(normalizedUpdates, 'intakeNotes')) {
-    updatesWithMetadata.metadata = {
-      ...updatedMetadata,
-      intake_notes: normalizedUpdates.intakeNotes,
-      intake_notes_updated_at: new Date().toISOString(),
-      intake_notes_updated_by: userId,
+    const { is_active: isActive, special_rate: specialRate, ...columns } = normalizedUpdates.updates;
+    const { studentUpdates, clientProfileUpdates } = partitionStudentAndProfileUpdates(columns);
+    const now = new Date().toISOString();
+    const changes = {
+      profile: clientProfileUpdates,
+      student: studentUpdates,
+      metadata: { updated_by: userId, updated_at: now, updated_role: role },
     };
-  }
-
-  let clientProfileAfterUpdate = null;
-  if (Object.keys(clientProfileUpdates).length > 0) {
-    const { data: updatedClientProfile, error: clientProfileUpdateError } = await withOrgScope(supabase, 'client_profiles', orgId)
-      .update({
-        ...clientProfileUpdates,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', existingStudent.client_profile_id)
-      .select('*')
-      .maybeSingle();
-
-    if (clientProfileUpdateError) {
-      context.log?.error?.('students-list failed to update client profile', {
-        message: clientProfileUpdateError.message,
-        studentId,
-        clientProfileId: existingStudent.client_profile_id,
-      });
-      return respondStudentsListError(context, 500, 'failed_to_update_student', clientProfileUpdateError, {
-        action: 'update_client_profile',
-        student_id: studentId,
-        client_profile_id: existingStudent.client_profile_id,
-        updated_fields: Object.keys(clientProfileUpdates),
+    if (normalizedUpdates.intakeNotes !== undefined) {
+      Object.assign(changes.metadata, {
+        intake_notes: normalizedUpdates.intakeNotes,
+        intake_notes_updated_at: now,
+        intake_notes_updated_by: userId,
       });
     }
-
-    if (!updatedClientProfile) {
-      context.log?.error?.('students-list client profile update returned no row', {
-        studentId,
-        clientProfileId: existingStudent.client_profile_id,
-        updatedFields: Object.keys(clientProfileUpdates),
+    if (isActive !== undefined) changes.is_active = isActive;
+    if (specialRate !== undefined) {
+      // The personal price is dated (client-price.js): from today when the form sends no date.
+      const checked = validateClientPriceVersion({
+        amount: specialRate,
+        effectiveDate: normalizeString(body?.special_rate_effective_date ?? body?.specialRateEffectiveDate) || todayKey(),
       });
-      return respondStudentsListError(context, 500, 'failed_to_update_student', new Error('client profile update returned no row'), {
-        action: 'update_client_profile',
-        student_id: studentId,
-        client_profile_id: existingStudent.client_profile_id,
-        updated_fields: Object.keys(clientProfileUpdates),
-      });
+      if (checked.error) {
+        return respond(context, 400, { message: checked.error });
+      }
+      changes.price = { amount: checked.value.amount, effective_date: checked.value.effectiveDate };
+    }
+    if (normalizedUpdates.guardianProvided) {
+      changes.guardian = { id: normalizedUpdates.guardianId, relationship: normalizedUpdates.guardianRelationship };
     }
 
-    clientProfileAfterUpdate = updatedClientProfile;
-  }
-
-  if (requestedIsActive !== undefined) {
-    try {
-      await applyStatusToday(supabase, {
-        orgId,
-        clientProfileId: existingStudent.client_profile_id,
-        isActive: requestedIsActive,
-        actorUserId: userId,
-      });
-    } catch (statusError) {
-      return respondStudentsListError(context, 500, 'failed_to_update_student_status', statusError, {
-        action: 'update_student_status',
-        student_id: studentId,
-        client_profile_id: existingStudent.client_profile_id,
-      });
-    }
-    clientProfileAfterUpdate = null;
-  }
-
-  if (priceVersion) {
-    const { error: priceError } = await saveClientPriceVersion(supabase, orgId, {
-      clientProfileId: existingStudent.client_profile_id,
-      amount: priceVersion.amount,
-      effectiveDate: priceVersion.effectiveDate,
-      actorUserId: userId,
+    const { data: result, error } = await supabase.rpc('update_student', {
+      p_org_id: orgId,
+      p_student_id: studentId,
+      p_changes: changes,
+      p_expected_updated_at: expectedUpdatedAt,
+      p_actor_user_id: userId,
     });
-    if (priceError) {
-      return respondStudentsListError(context, 500, 'failed_to_update_student', priceError, {
-        action: 'save_special_rate',
-        student_id: studentId,
-        client_profile_id: existingStudent.client_profile_id,
-      });
-    }
-    changedFields.push('special_rate');
-    clientProfileAfterUpdate = null;
-  }
-
-  let data = existingStudent;
-  if (Object.keys(updatesWithMetadata).length > 1 || Object.prototype.hasOwnProperty.call(updatesWithMetadata, 'metadata')) {
-    const { data: updatedStudent, error } = await withOrgScope(supabase, 'students', orgId)
-      .update(updatesWithMetadata)
-      .eq('id', studentId)
-      .select()
-      .maybeSingle();
-
     if (error) {
+      if (error.message === 'student_not_found') {
+        return respond(context, 404, { message: 'student_not_found' });
+      }
+      if (error.message === 'guardian_not_found') {
+        return respond(context, 400, { message: 'guardian_not_found' });
+      }
+      if (error.message === 'duplicate_identity_number') {
+        return respondDuplicateIdentity(context, supabase, orgId, columns.identity_number);
+      }
       context.log?.error?.('students-list failed to update student', { message: error.message, studentId });
       return respondStudentsListError(context, 500, 'failed_to_update_student', error, {
         action: 'update_student',
         student_id: studentId,
-        updated_fields: Object.keys(studentUpdates),
+        requested_fields: Object.keys(normalizedUpdates.updates),
+      });
+    }
+    if (result.outcome === 'version_conflict') {
+      return respond(context, 409, { message: 'version_conflict', updated_at: result.updated_at });
+    }
+
+    const { student: updated, error: reloadError } = await loadStudentForResponse(supabase, orgId, studentId);
+    if (reloadError) {
+      return respondStudentsListError(context, 500, 'failed_to_load_student', reloadError, {
+        action: 'load_updated_student',
+        student_id: studentId,
       });
     }
 
-    if (!updatedStudent) {
-      return respond(context, 404, { message: 'student_not_found' });
-    }
-    data = updatedStudent;
-  }
-
-  // ── Guardian upsert / delete in student_guardians ──
-  let guardianAudit = null;
-  if (normalizedUpdates.guardianProvided) {
-    guardianAudit = {
-      requested: true,
-      previous: null,
-      next: normalizedUpdates.guardianId
-        ? {
-            guardian_id: normalizedUpdates.guardianId,
-            relationship: normalizedUpdates.guardianRelationship,
-          }
-        : null,
-      action: 'unchanged',
-      success: true,
-      error: null,
-    };
-
-    // First check if a row already exists for this student.
-    const { data: existingLink, error: linkLookupError } = await withOrgScope(supabase, 'client_guardians', orgId)
-      .select('id, guardian_id, relationship')
-      .eq('client_profile_id', existingStudent.client_profile_id)
-      .order('is_primary', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (linkLookupError) {
-      context.log?.warn?.('students-list failed to look up existing guardian link', {
-        message: linkLookupError.message,
-        studentId,
+    if (result.changed_fields.length > 0) {
+      await logAuditEvent(supabase, {
+        orgId,
+        userId,
+        userEmail: authResult.data.user.email || '',
+        userRole: role,
+        actionType: AUDIT_ACTIONS.STUDENT_UPDATED,
+        actionCategory: AUDIT_CATEGORIES.STUDENTS,
+        resourceType: 'student',
+        resourceId: studentId,
+        details: {
+          updated_fields: result.changed_fields,
+          client_profile_id: updated.client_profile_id,
+          ...(result.changed_fields.includes('guardian')
+            ? { guardian_change: { before: result.guardian_before, after: changes.guardian } }
+            : {}),
+        },
       });
-      guardianAudit.success = false;
-      guardianAudit.error = `lookup_failed:${linkLookupError.message}`;
     }
 
-    if (existingLink) {
-      guardianAudit.previous = {
-        guardian_id: existingLink.guardian_id,
-        relationship: existingLink.relationship,
-      };
-    }
-
-    if (normalizedUpdates.guardianId) {
-      if (existingLink) {
-        // Update existing link (guardian or relationship may have changed)
-        const linkUpdates = {};
-        if (existingLink.guardian_id !== normalizedUpdates.guardianId) {
-          linkUpdates.guardian_id = normalizedUpdates.guardianId;
-        }
-        if (existingLink.relationship !== normalizedUpdates.guardianRelationship) {
-          linkUpdates.relationship = normalizedUpdates.guardianRelationship;
-        }
-
-        if (Object.keys(linkUpdates).length > 0) {
-          const { error: linkUpdateError } = await withOrgScope(supabase, 'client_guardians', orgId)
-            .update(linkUpdates)
-            .eq('id', existingLink.id);
-
-          if (linkUpdateError) {
-            context.log?.error?.('students-list failed to update guardian link', {
-              message: linkUpdateError.message,
-              studentId,
-              guardianId: normalizedUpdates.guardianId,
-            });
-            guardianAudit.action = 'update_failed';
-            guardianAudit.success = false;
-            guardianAudit.error = linkUpdateError.message;
-          } else {
-            changedFields.push('guardian');
-            guardianAudit.action = 'updated';
-          }
-        }
-      } else {
-        // Insert new link
-        const { error: linkInsertError } = await withOrgScope(supabase, 'client_guardians', orgId)
-          .insert({
-            client_profile_id: existingStudent.client_profile_id,
-            guardian_id: normalizedUpdates.guardianId,
-            relationship: normalizedUpdates.guardianRelationship,
-            is_primary: true,
-          });
-
-        if (linkInsertError) {
-          context.log?.error?.('students-list failed to create guardian link', {
-            message: linkInsertError.message,
-            studentId,
-            guardianId: normalizedUpdates.guardianId,
-          });
-          guardianAudit.action = 'insert_failed';
-          guardianAudit.success = false;
-          guardianAudit.error = linkInsertError.message;
-        } else {
-          changedFields.push('guardian');
-          guardianAudit.action = 'linked';
-        }
-      }
-    } else if (existingLink) {
-      // guardianId is null -> clear the guardian link
-      const { error: deleteError } = await withOrgScope(supabase, 'client_guardians', orgId)
-        .delete()
-        .eq('client_profile_id', existingStudent.client_profile_id);
-
-      if (deleteError) {
-        context.log?.error?.('students-list failed to delete guardian link', {
-          message: deleteError.message,
-          studentId,
-        });
-        guardianAudit.action = 'delete_failed';
-        guardianAudit.success = false;
-        guardianAudit.error = deleteError.message;
-      } else {
-        changedFields.push('guardian');
-        guardianAudit.action = 'cleared';
-      }
-    }
+    return respond(context, 200, { ...updated, status_change: result.status_change });
   }
 
-  const { data: clientProfilesAfterUpdate, error: clientProfileReloadError } = await fetchClientProfilesByIds(
-    supabase, orgId,
-    [existingStudent.client_profile_id],
-  );
-
-  if (clientProfileReloadError) {
-    context.log?.error?.('students-list failed to reload updated client profile', {
-      message: clientProfileReloadError.message,
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_update_student', clientProfileReloadError, {
-      action: 'reload_client_profile_after_update',
-      student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-    });
-  }
-
-  const mergedResponse = mergeStudentWithClientProfile(
-    data,
-    clientProfilesAfterUpdate.get(existingStudent.client_profile_id) || clientProfileAfterUpdate || null,
-    (await fetchPrimaryGuardianForClientProfile(supabase, orgId, existingStudent.client_profile_id)).guardian || null,
-  );
-
-  if (
-    Object.prototype.hasOwnProperty.call(normalizedUpdates.updates, 'is_active') &&
-    mergedResponse.is_active !== normalizedUpdates.updates.is_active
-  ) {
-    context.log?.error?.('students-list PUT status update verification failed', {
-      studentId,
-      clientProfileId: existingStudent.client_profile_id,
-      expected: normalizedUpdates.updates.is_active,
-      actual: mergedResponse.is_active,
-    });
-    return respondStudentsListError(context, 500, 'failed_to_update_student_status', new Error('PUT status update verification failed'), {
-      action: 'verify_put_status_update',
-      student_id: studentId,
-      client_profile_id: existingStudent.client_profile_id,
-      expected: normalizedUpdates.updates.is_active,
-      actual: mergedResponse.is_active,
-    });
-  }
-
-  // Audit log: student updated
-  await logAuditEvent(supabase, {
-    orgId,
-    userId,
-    userEmail: authResult.data.user.email || '',
-    userRole: role,
-    actionType: AUDIT_ACTIONS.STUDENT_UPDATED,
-    actionCategory: AUDIT_CATEGORIES.STUDENTS,
-    resourceType: 'student',
-    resourceId: studentId,
-    details: {
-      updated_fields: Array.from(new Set(changedFields)),
-      student_name: mergedResponse.full_name,
-      client_profile_id: existingStudent.client_profile_id,
-      guardian_change: guardianAudit,
-    },
-  });
-
-  return respond(context, 200, mergedResponse);
-  }
-
-  // PATCH: Update student status (soft-delete, suspend/activate)
-  if (method === 'PATCH') {
-  const studentId = extractStudentId(context, req, body);
-  if (!studentId) {
-    return respond(context, 400, { message: 'invalid_student_id' });
-  }
-
-  // Fetch existing student
+  // PATCH: the status from a date (suspend, return)
   const { data: existingStudent, error: fetchError } = await withOrgScope(supabase, 'students', orgId)
     .select('id, client_profile_id')
     .eq('id', studentId)
@@ -2034,7 +1449,14 @@ export default async function handler(context, req) {
 
   // Nothing to do: the same status from today, with no return date and no change scheduled.
   if (oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate && !existingClientProfile.status_next) {
-    return respond(context, 200, mergeStudentWithClientProfile(existingStudent, existingClientProfile));
+    const { student: unchanged, error: loadError } = await loadStudentForResponse(supabase, orgId, studentId);
+    if (loadError) {
+      return respondStudentsListError(context, 500, 'failed_to_load_student', loadError, {
+        action: 'load_student_without_status_change',
+        student_id: studentId,
+      });
+    }
+    return respond(context, 200, { ...unchanged, status_change: null });
   }
 
   let statusChange;
@@ -2062,19 +1484,14 @@ export default async function handler(context, req) {
     });
   }
 
-  const { data: profilesAfter, error: reloadError } = await fetchClientProfilesByIds(
-    supabase, orgId, [existingStudent.client_profile_id],
-  );
+  const { student: savedStudent, error: reloadError } = await loadStudentForResponse(supabase, orgId, studentId);
   if (reloadError) {
-    return respondStudentsListError(context, 500, 'failed_to_fetch_student', reloadError, {
-      action: 'reload_client_profile_after_status_update',
+    return respondStudentsListError(context, 500, 'failed_to_load_student', reloadError, {
+      action: 'load_student_after_status_update',
       student_id: studentId,
     });
   }
-  const updated = {
-    ...mergeStudentWithClientProfile(existingStudent, profilesAfter.get(existingStudent.client_profile_id) || null),
-    status_change: statusChange || null,
-  };
+  const updated = { ...savedStudent, status_change: statusChange };
 
   // Audit: status changed
   await logAuditEvent(supabase, {
@@ -2087,7 +1504,6 @@ export default async function handler(context, req) {
     resourceType: 'student',
     resourceId: studentId,
     details: {
-      student_name: `${updated.first_name} ${updated.last_name}`.trim(),
       client_profile_id: existingStudent.client_profile_id,
       status_change: newIsActive ? 'reactivated' : 'suspended',
       status_before: oldIsActive,
@@ -2098,5 +1514,4 @@ export default async function handler(context, req) {
   });
 
   return respond(context, 200, updated);
-  }
 }
