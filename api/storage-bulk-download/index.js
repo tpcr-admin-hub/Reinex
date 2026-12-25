@@ -22,7 +22,24 @@ import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { decryptStorageProfile } from '../_shared/storage-encryption.js';
 import { respondTrackedError } from '../_shared/error-events.js';
+import { readAllPages } from '../_shared/query-chunks.js';
 import archiver from 'archiver';
+
+/** The part of a file name that can be one name in a ZIP: no folders, and nothing Windows refuses. */
+function safeName(value) {
+  const name = String(value || '').replace(/[/\\?%*:|"<>]/g, '-').replace(/^\.+/, '').trim();
+  return name || 'file';
+}
+
+/** The name in the ZIP; a second file with a name that is taken gets " (2)". */
+function uniqueArchivePath(folder, fileName, taken) {
+  const dot = fileName.lastIndexOf('.');
+  const [base, extension] = dot > 0 ? [fileName.slice(0, dot), fileName.slice(dot)] : [fileName, ''];
+  let path = `${folder}/${fileName}`;
+  for (let copy = 2; taken.has(path); copy += 1) path = `${folder}/${base} (${copy})${extension}`;
+  taken.add(path);
+  return path;
+}
 
 export default async function (context, req) {
   context.log('storage-bulk-download: function started');
@@ -121,8 +138,9 @@ export default async function (context, req) {
   // BYOS bulk download always allowed (user owns storage)
 
   // Fetch all students
-  const { data: students, error: studentsError } = await withOrgScope(controlClient, 'students', orgId)
-    .select('id, client_profile:client_profiles(first_name, middle_name, last_name)');
+  const { data: students, error: studentsError } = await readAllPages(() => withOrgScope(controlClient, 'students', orgId)
+    .select('id, privacy_status, client_profile:client_profiles(first_name, middle_name, last_name)')
+    .order('id'));
 
   if (studentsError) {
     context.log.error('Failed to fetch students', { message: studentsError.message });
@@ -130,9 +148,10 @@ export default async function (context, req) {
   }
 
   // Fetch all student documents from Documents table
-  const { data: documents, error: documentsError } = await withOrgScope(controlClient, 'Documents', orgId)
+  const { data: documents, error: documentsError } = await readAllPages(() => withOrgScope(controlClient, 'Documents', orgId)
     .select('*')
-    .eq('entity_type', 'student');
+    .eq('entity_type', 'student')
+    .order('id'));
 
   if (documentsError) {
     context.log.error('Failed to fetch documents', { message: documentsError.message });
@@ -141,8 +160,11 @@ export default async function (context, req) {
 
   // Collect all files with student names
   const allFiles = [];
-  for (const doc of documents || []) {
-    const student = students.find(s => s.id === doc.entity_id);
+  const studentById = new Map(students.map((student) => [student.id, student]));
+  for (const doc of documents) {
+    const student = studentById.get(doc.entity_id);
+    // The files of a sealed client open only through a recovery (api/_shared/document-access.js).
+    if (student?.privacy_status === 'anonymized') continue;
     allFiles.push({
       ...doc,
       student_id: doc.entity_id,
@@ -195,6 +217,7 @@ export default async function (context, req) {
   // Download each file and add to ZIP
   let successCount = 0;
   let failureCount = 0;
+  const takenPaths = new Set();
 
   for (const file of allFiles) {
     try {
@@ -202,12 +225,10 @@ export default async function (context, req) {
       const fileBuffer = await driver.getFile(file.path);
       
       // Add file to archive with student name in path
-      const safeStudentName = file.student_name.replace(/[/\\?%*:|"<>]/g, '-');
-      const archivePath = `${safeStudentName}/${file.original_name || file.name}`;
+      const archivePath = uniqueArchivePath(safeName(file.student_name), safeName(file.original_name || file.name), takenPaths);
       
       archive.append(fileBuffer, { name: archivePath });
       
-      context.log(`Added file to archive: ${archivePath} (${file.size || fileBuffer.length} bytes)`);
       successCount++;
     } catch (fileError) {
       context.log.error('Failed to download file', {

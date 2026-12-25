@@ -78,14 +78,14 @@ export async function seedMember(org, role, label) {
 }
 
 /** Calls a handler as a member. Returns { status, body, errors }. */
-export async function call(handler, as, method, { body, query = {}, params = {}, supabaseUrl = SUPABASE_URL } = {}) {
+export async function call(handler, as, method, { body, query = {}, params = {}, env = {}, supabaseUrl = SUPABASE_URL } = {}) {
   const errors = [];
   const log = Object.assign(() => {}, {
     error: (message, details) => errors.push(`${message} ${JSON.stringify(details || {})}`),
     warn: () => {},
     info: () => {},
   });
-  const context = { env: { SUPABASE_URL: supabaseUrl, SUPABASE_SERVICE_ROLE_KEY }, log, res: null, bindingData: params };
+  const context = { env: { ...env, SUPABASE_URL: supabaseUrl, SUPABASE_SERVICE_ROLE_KEY }, log, res: null, bindingData: params };
   await handler(context, {
     method,
     headers: { authorization: `Bearer ${as.token}`, 'x-org-id': as.orgId },
