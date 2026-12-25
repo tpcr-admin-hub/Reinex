@@ -43,6 +43,14 @@ function formatTemplateTime(template) {
   return duration > 0 ? `${day}, ${time} (${duration} דק׳)` : `${day}, ${time}`;
 }
 
+function participantNames(template) {
+  return (template?.participants || [])
+    .map((participant) => participant.student?.client_profile)
+    .filter(Boolean)
+    .map((profile) => [profile.first_name, profile.last_name].filter(Boolean).join(' '))
+    .join(', ');
+}
+
 export default function ServiceProfilePage() {
   const { id } = useParams();
   const serviceId = typeof id === 'string' ? id : '';
@@ -141,7 +149,7 @@ export default function ServiceProfilePage() {
   const activeStudentCount = useMemo(() => {
     const ids = new Set(
       serviceTemplates
-        .map((template) => template?.student_id)
+        .flatMap((template) => (template?.participants || []).map((participant) => participant.student_id))
         .filter(Boolean),
     );
     return ids.size;
@@ -176,7 +184,7 @@ export default function ServiceProfilePage() {
 
   return (
     <PageLayout title="שירות" description={headerDescription}>
-      <div className="space-y-lg">
+      <div className="space-y-sm sm:space-y-lg">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">מידע בסיסי</CardTitle>
@@ -192,7 +200,6 @@ export default function ServiceProfilePage() {
               <div className="flex flex-col gap-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-foreground">{service.name}</span>
-                  <Badge variant="secondary">מזהה: {service.id}</Badge>
                 </div>
                 <div>משך: {service.duration_minutes ? `${service.duration_minutes} דק׳` : 'לא הוגדר'}</div>
                 <div>מודל תשלום: {getPaymentModelLabel(service.payment_model)}</div>
@@ -216,10 +223,10 @@ export default function ServiceProfilePage() {
           </CardContent>
         </Card>
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-3 gap-2 md:gap-3">
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <Users className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
@@ -229,8 +236,8 @@ export default function ServiceProfilePage() {
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <CalendarClock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
@@ -240,8 +247,8 @@ export default function ServiceProfilePage() {
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <Clock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
@@ -317,9 +324,7 @@ export default function ServiceProfilePage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-medium text-foreground">{formatTemplateTime(template)}</div>
                         <Badge variant="secondary">
-                          {template.student?.first_name || template.student?.last_name
-                            ? [template.student.first_name, template.student.last_name].filter(Boolean).join(' ')
-                            : 'ללא תלמיד'}
+                          {participantNames(template) || 'ללא תלמיד'}
                         </Badge>
                       </div>
                       <div className="mt-2 text-xs text-neutral-600">
@@ -338,7 +343,7 @@ export default function ServiceProfilePage() {
           </Card>
         </div>
 
-        <Link to="/services" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+        <Link to="/services" className="inline-flex min-h-10 items-center gap-1 text-sm text-primary hover:underline">
           חזרה לשירותים
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>

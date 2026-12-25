@@ -34,7 +34,7 @@ import {
   createOrReuseGuardianByParts,
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
-import { validateIsraeliPhone, coerceEmail, coerceOptionalDate } from '../_shared/student-validation.js';
+import { validateIsraeliPhone, coerceEmail, coerceBirthDate } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 import { mergeMetadata } from '../_shared/metadata-utils.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -97,7 +97,7 @@ async function commitCustomer(supabase, orgId, candidate) {
   // are already valid by the time a candidate is committable.
   const cleanPhone = validateIsraeliPhone(data.phone);
   const cleanEmail = coerceEmail(data.email);
-  const cleanDob = coerceOptionalDate(data.date_of_birth);
+  const cleanDob = coerceBirthDate(data.date_of_birth);
   const phone = cleanPhone.valid ? cleanPhone.value : null;
   const email = cleanEmail.valid ? cleanEmail.value : null;
   const dateOfBirth = cleanDob.valid ? cleanDob.value : null;

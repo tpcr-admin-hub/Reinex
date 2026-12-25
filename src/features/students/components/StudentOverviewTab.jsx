@@ -11,6 +11,8 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { describeUnmarkedIncluded } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { ageOn } from '@/lib/birth-date.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import { addDays, diffDays, localDateKey, todayKey } from '@/lib/local-time.js';
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -279,21 +281,19 @@ export default function StudentOverviewTab({ student }) {
       };
 
   // Compute age
-  const age = student?.date_of_birth
-    ? Math.floor((Date.now() - new Date(student.date_of_birth).getTime()) / (365.25 * 24 * 60 * 60 * 1000))
-    : null;
+  const age = ageOn(student?.date_of_birth, todayKey());
 
   const relativeTime = nextLesson ? formatRelativeTime(nextLesson.datetime_start) : null;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+    <div className="grid grid-cols-1 gap-3 max-sm:[&_h3]:text-sm md:grid-cols-2 md:gap-5 xl:grid-cols-3">
 
       {/* ── CARD: Next Lesson (Hero) ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden md:col-span-2 xl:col-span-2">
         <div className="h-1.5 bg-green-500" />
-        <div className="p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="w-9 h-9 rounded-lg bg-green-100 text-green-600 flex items-center justify-center text-lg">📅</div>
+        <div className="p-3 sm:p-6">
+          <div className="mb-2 flex items-center gap-2 sm:mb-4">
+            <div className="w-9 h-9 rounded-lg bg-green-100 text-green-600 hidden sm:flex items-center justify-center text-lg">📅</div>
             <h3 className="font-semibold text-zinc-800">השיעור הבא</h3>
             {relativeTime && (
               <span className="me-auto inline-flex items-center rounded-full bg-green-50 text-green-700 border border-green-200 px-2.5 py-0.5 text-xs font-medium">
@@ -308,11 +308,11 @@ export default function StudentOverviewTab({ student }) {
             <LoadFailedNotice message="טעינת השיעורים נכשלה." error={error} onRetry={loadLessons} className="py-4" />
           ) : nextLesson ? (
             <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-green-400 to-emerald-500 text-white flex items-center justify-center text-3xl shadow-md shadow-green-200/50 shrink-0">
+              <div className="hidden w-16 h-16 rounded-2xl bg-gradient-to-br from-green-400 to-emerald-500 text-white sm:flex items-center justify-center text-3xl shadow-md shadow-green-200/50 shrink-0">
                 📋
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xl font-semibold">{getServiceName(nextLesson)}</p>
+                <p className="font-semibold sm:text-xl">{getServiceName(nextLesson)}</p>
                 <p className="text-sm text-muted-foreground mt-1">{formatDateTime(nextLesson.datetime_start)}</p>
                 <p className="text-sm text-muted-foreground">
                   מדריך: {getInstructorFullName(nextLesson)}
@@ -328,9 +328,9 @@ export default function StudentOverviewTab({ student }) {
       {/* ── CARD: Guardian ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="h-1.5 bg-violet-500" />
-        <div className="p-5 space-y-4">
+        <div className="space-y-3 p-3 sm:space-y-4 sm:p-5">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-lg bg-violet-100 text-violet-600 flex items-center justify-center text-lg">👨‍👩‍👦</div>
+            <div className="w-9 h-9 rounded-lg bg-violet-100 text-violet-600 hidden sm:flex items-center justify-center text-lg">👨‍👩‍👦</div>
             <h3 className="font-semibold text-zinc-800">אפוטרופוס ראשי</h3>
           </div>
 
@@ -367,7 +367,7 @@ export default function StudentOverviewTab({ student }) {
                     {guardian.phone && (
                       <a
                         href={`tel:${guardian.phone}`}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-accent transition"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-accent transition max-sm:min-h-10"
                       >
                         <Phone className="h-3 w-3" /> שיחה
                       </a>
@@ -377,7 +377,7 @@ export default function StudentOverviewTab({ student }) {
                         href={preferredContact.href}
                         target={preferredContact.external ? '_blank' : undefined}
                         rel={preferredContact.external ? 'noopener noreferrer' : undefined}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-accent transition"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-accent transition max-sm:min-h-10"
                       >
                         <PreferredContactIcon className="h-3 w-3" /> {preferredContact.label}
                       </a>
@@ -395,9 +395,9 @@ export default function StudentOverviewTab({ student }) {
       {/* ── CARD: Weekly Schedule ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden md:col-span-2">
         <div className="h-1.5 bg-blue-500" />
-        <div className="p-5">
+        <div className="p-3 sm:p-5">
           <div className="flex items-center gap-2 mb-4">
-            <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center text-lg">🗓</div>
+            <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-600 hidden sm:flex items-center justify-center text-lg">🗓</div>
             <h3 className="font-semibold text-zinc-800">לוח שבועי קבוע</h3>
           </div>
 
@@ -438,9 +438,9 @@ export default function StudentOverviewTab({ student }) {
       {canViewBilling ? (
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="h-1.5 bg-amber-500" />
-        <div className="p-5 space-y-4">
+        <div className="space-y-3 p-3 sm:space-y-4 sm:p-5">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center text-lg">💰</div>
+            <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-600 hidden sm:flex items-center justify-center text-lg">💰</div>
             <h3 className="font-semibold text-zinc-800">סיכום כספי</h3>
           </div>
           {billingError ? (
@@ -470,9 +470,9 @@ export default function StudentOverviewTab({ student }) {
       {/* ── CARD: Internal Notes ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden md:col-span-2 xl:col-span-2">
         <div className="h-1.5 bg-yellow-400" />
-        <div className="p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-9 h-9 rounded-lg bg-yellow-100 text-yellow-600 flex items-center justify-center text-lg">📝</div>
+        <div className="p-3 sm:p-5">
+          <div className="mb-2 flex items-center gap-2 sm:mb-3">
+            <div className="w-9 h-9 rounded-lg bg-yellow-100 text-yellow-600 hidden sm:flex items-center justify-center text-lg">📝</div>
             <h3 className="font-semibold text-zinc-800">הערות פנימיות</h3>
           </div>
           {internalNotes ? (
@@ -488,20 +488,20 @@ export default function StudentOverviewTab({ student }) {
       {/* ── CARD: Personal Details ── */}
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="h-1.5 bg-gray-400" />
-        <div className="p-5 space-y-4">
+        <div className="space-y-3 p-3 sm:space-y-4 sm:p-5">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-lg bg-gray-100 text-gray-500 flex items-center justify-center text-lg">👤</div>
+            <div className="w-9 h-9 rounded-lg bg-gray-100 text-gray-500 hidden sm:flex items-center justify-center text-lg">👤</div>
             <h3 className="font-semibold text-zinc-800">פרטים אישיים</h3>
           </div>
           <dl className="text-sm space-y-3">
             <DetailRow label="שם מלא" value={[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')} />
             {student.identity_number && <DetailRow label="תעודת זהות" value={student.identity_number} />}
-            {student.date_of_birth && (
-              <DetailRow
-                label="תאריך לידה"
-                value={`${new Date(student.date_of_birth).toLocaleDateString('he-IL')}${age != null ? ` (גיל ${age})` : ''}`}
-              />
-            )}
+            <DetailRow
+              label="תאריך לידה"
+              value={student.date_of_birth
+                ? `${formatDateKey(student.date_of_birth)}${age != null ? ` (גיל ${age})` : ''}`
+                : <span className="text-amber-700">חסר</span>}
+            />
             {student.phone && <DetailRow label="טלפון" value={student.phone} dir="ltr" />}
             {student.email && <DetailRow label="אימייל" value={student.email} dir="ltr" small />}
             {NOTIFICATION_METHOD_HE[student.default_notification_method] && (
@@ -515,9 +515,9 @@ export default function StudentOverviewTab({ student }) {
       {tagNames.length > 0 && (
         <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden xl:col-span-3 md:col-span-2">
           <div className="h-1.5 bg-teal-500" />
-          <div className="p-5">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-teal-100 text-teal-600 flex items-center justify-center text-lg">🏷</div>
+          <div className="p-3 sm:p-5">
+            <div className="mb-2 flex items-center gap-2 sm:mb-3">
+              <div className="w-9 h-9 rounded-lg bg-teal-100 text-teal-600 hidden sm:flex items-center justify-center text-lg">🏷</div>
               <h3 className="font-semibold text-zinc-800">תגיות</h3>
             </div>
             <div className="flex flex-wrap gap-2">

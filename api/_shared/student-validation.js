@@ -6,7 +6,8 @@
  * Note: These functions return {value, valid, provided?} objects for consistency
  * with the maintenance import CSV processing flow.
  */
-
+import { isPlausibleBirthDate } from './birth-date.js';
+import { addDays, utcDateKey } from './local-time.js';
 
 const ISRAELI_PHONE_PATTERN = /^(?:0(?:5[0-9]|[2-4|8-9][0-9])-?\d{7}|(?:\+?972-?)?5[0-9]-?\d{7})$/;
 const NATIONAL_ID_PATTERN = /^\d{5,12}$/;
@@ -173,11 +174,12 @@ export function coerceTags(value) {
 }
 
 /**
- * Coerce optional date string (YYYY-MM-DD format)
+ * Coerce an optional birth date (YYYY-MM-DD): a real date, not in the future and not before 1900.
+ * A day ahead of UTC is allowed, for a birth that is entered on its local day.
  * @param {*} raw 
  * @returns {{ value: string | null, valid: boolean }}
  */
-export function coerceOptionalDate(raw) {
+export function coerceBirthDate(raw) {
   if (raw === null || raw === undefined || raw === '') {
     return { value: null, valid: true };
   }
@@ -202,6 +204,10 @@ export function coerceOptionalDate(raw) {
     || date.getUTCMonth() !== month - 1
     || date.getUTCDate() !== day
   ) {
+    return { value: null, valid: false };
+  }
+  const tomorrow = addDays(utcDateKey(), 1);
+  if (!isPlausibleBirthDate(trimmed, tomorrow)) {
     return { value: null, valid: false };
   }
   return { value: trimmed, valid: true };

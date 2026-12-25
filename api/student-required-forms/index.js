@@ -27,6 +27,7 @@ import {
 } from '../_shared/forms-runtime.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { coerceBirthDate } from '../_shared/student-validation.js';
 import {
   getNowIso,
   buildInviteLink,
@@ -711,7 +712,8 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
   const rfIdentityNumber = String(preparedAnswers?.rf_identity_number || '').replace(/\D/g, '').trim();
   const rfPhone = String(preparedAnswers?.rf_phone || '').replace(/[^\d]/g, '').trim();
   const rfEmail = normalizeString(preparedAnswers?.rf_email).toLowerCase();
-  const rfDateOfBirth = normalizeString(preparedAnswers?.rf_date_of_birth);
+  // An impossible date stays in the answers and does not replace the profile's.
+  const rfDateOfBirth = coerceBirthDate(preparedAnswers?.rf_date_of_birth).value;
 
   if (rfFirstName) rfClientProfilePatch.first_name = rfFirstName;
   if (rfLastName) rfClientProfilePatch.last_name = rfLastName;

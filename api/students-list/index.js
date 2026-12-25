@@ -33,7 +33,7 @@ import {
   coerceTags,
   coerceEmail,
   validateIsraeliPhone,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceNotificationMethod,
   coerceOptionalNumeric,
   coerceOptionalJsonb,
@@ -531,7 +531,7 @@ function buildStudentPayload(body) {
   }
 
   // New Reinex fields
-  const dateOfBirthResult = coerceOptionalDate(body?.date_of_birth ?? body?.dateOfBirth);
+  const dateOfBirthResult = coerceBirthDate(body?.date_of_birth ?? body?.dateOfBirth);
   if (!dateOfBirthResult.valid) {
     return { error: 'invalid_date_of_birth' };
   }
@@ -649,7 +649,7 @@ function buildStudentUpdates(body) {
 
   // Date of birth
   if (Object.prototype.hasOwnProperty.call(body, 'date_of_birth') || Object.prototype.hasOwnProperty.call(body, 'dateOfBirth')) {
-    const { value, valid } = coerceOptionalDate(
+    const { value, valid } = coerceBirthDate(
       Object.prototype.hasOwnProperty.call(body, 'date_of_birth') ? body.date_of_birth : body.dateOfBirth
     );
     if (!valid) {

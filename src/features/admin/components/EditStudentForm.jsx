@@ -13,6 +13,9 @@ import { Label } from '@/components/ui/label';
 import StudentTagsField from './StudentTagsField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 import GuardianSelector from './GuardianSelector.jsx';
+import BirthDateField from './BirthDateField.jsx';
+import { birthDateError } from '@/features/students/utils/birth-date-error.js';
+import { focusFirstInvalidField } from '@/features/forms/lib/focus-invalid.js';
 import { useGuardians } from '@/hooks/useGuardians.js';
 import { createStudentFormState } from '@/features/students/utils/form-state.js';
 import { studentFormChanges } from '@/features/students/utils/student-update.js';
@@ -138,6 +141,7 @@ export default function EditStudentForm({
       firstName: true,
       lastName: true,
       identityNumber: true,
+      dateOfBirth: true,
       phone: true,
       email: true,
       notificationMethod: true,
@@ -158,6 +162,12 @@ export default function EditStudentForm({
     }
 
     if (!IDENTITY_NUMBER_PATTERN.test(trimmedIdentityNumberInner)) {
+      return;
+    }
+
+    if (birthDateError(values.dateOfBirth)) {
+      const form = event.currentTarget;
+      window.requestAnimationFrame(() => focusFirstInvalidField(form));
       return;
     }
 
@@ -261,17 +271,12 @@ export default function EditStudentForm({
             </div>
           )}
 
-          <TextField
-            id="date-of-birth"
-            name="dateOfBirth"
-            label="תאריך לידה"
-            type="date"
+          <BirthDateField
             value={values.dateOfBirth}
             onChange={handleChange}
             onBlur={handleBlur}
-            required={false}
             disabled={isSubmitting}
-            description="לא חובה"
+            error={touched.dateOfBirth ? birthDateError(values.dateOfBirth) : ''}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -455,7 +460,7 @@ export default function EditStudentForm({
 
       {!renderFooterOutside && (
         <div className="border-t -mx-4 sm:-mx-6 mt-6 pt-3 sm:pt-4 px-4 sm:px-6">
-          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+          <div className="flex gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
             <Button
               type="submit"
               disabled={isSubmitting || Boolean(preventSubmitReason)}
@@ -477,7 +482,7 @@ export default function EditStudentForm({
 
 export function EditStudentFormFooter({ onSubmit, onCancel, isSubmitting = false, disableSubmit = false }) {
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+    <div className="flex gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
       <Button type="button" onClick={onSubmit} disabled={isSubmitting || disableSubmit} className="gap-2 shadow-md hover:shadow-lg transition-shadow">
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
         שמירת שינויים

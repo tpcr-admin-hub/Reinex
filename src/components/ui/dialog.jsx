@@ -63,8 +63,8 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
         aria-describedby={describedBy}
         className={cn(
           "fixed left-[50%] z-50 flex flex-col w-[calc(100%-1rem)] border bg-background shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=open]:slide-in-from-left-1/2 sm:w-full sm:rounded-lg",
-          // Mobile: position from top with spacing, calculate max-height to leave room for the browser UI
-          "top-[2rem] translate-x-[-50%] max-h-[calc(100dvh-4rem)]",
+          // Mobile: almost the whole height (dvh follows the browser's own bars)
+          "top-2 translate-x-[-50%] max-h-[calc(100dvh-1rem)] rounded-lg",
           // Desktop: center vertically with 90vh max-height
           "sm:top-[50%] sm:translate-y-[-50%] sm:max-h-[90vh]",
           wide ? "max-w-none" : "max-w-lg",
@@ -81,7 +81,7 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
           </div>
         )}
         {footer && (
-          <div className="border-t bg-background p-3 sm:p-4 sm:rounded-b-lg">
+          <div className="border-t bg-background p-3 sm:p-4 rounded-b-lg">
             {footer}
           </div>
         )}
@@ -104,7 +104,7 @@ const DialogHeader = ({
 }) => (
   // The end padding keeps the title clear of the close button.
   <div
-    className={cn("flex flex-col space-y-1.5 text-start mb-6 pe-8", className)}
+    className={cn("mb-4 flex flex-col space-y-1.5 pe-8 text-start sm:mb-6", className)}
     {...props} />
 )
 DialogHeader.displayName = "DialogHeader"
@@ -114,7 +114,7 @@ const DialogFooter = ({
   ...props
 }) => (
   <div
-    className={cn("flex flex-col-reverse sm:flex-row-reverse sm:justify-start gap-2", className)}
+    className={cn("flex flex-row-reverse flex-wrap justify-start gap-2 max-sm:[&>button]:flex-1", className)}
     {...props} />
 )
 DialogFooter.displayName = "DialogFooter"

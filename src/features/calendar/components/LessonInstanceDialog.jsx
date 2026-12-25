@@ -1962,7 +1962,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         <DialogContent
           bare
           hideDefaultClose
-          className="max-w-[860px] overflow-visible rounded-[22px] border-slate-200 bg-background p-0 shadow-2xl sm:rounded-[22px]"
+          className="max-w-[860px] overflow-visible rounded-[22px] max-sm:top-7 max-sm:max-h-[calc(100dvh-2.25rem)] border-slate-200 bg-background p-0 shadow-2xl sm:rounded-[22px]"
         >
           <LessonDialogHeader
             serviceName={displayInstance.service?.service_name || 'שירות לא ידוע'}

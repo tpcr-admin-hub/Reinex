@@ -98,21 +98,6 @@
       "description": "Link an employee row to the signed-in instructor (setup.js creates the test instructor as a member without one) and give it an active template with one existing student, so the next workflow can check that the instructor sees that student. The template names the instructor by their employee id, which is not their user id.",
       "steps": [
         {
-          "id": "unlink-leftovers",
-          "description": "Detach the fixture employee rows of earlier runs from the user, so the app resolves this run's row (service key)",
-          "action": "apiCall",
-          "method": "PATCH",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?org_id=eq.{{TEST_ORG_ID}}&employee_id=eq.TEST-INSTRUCTOR-SCOPE",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
-          },
-          "body": {
-            "user_id": null
-          }
-        },
-        {
           "id": "resolve-own-user",
           "description": "The signed-in instructor's user id (GoTrue, with their own session)",
           "action": "apiCall",
@@ -123,6 +108,21 @@
           },
           "store": "MY_USER_ID",
           "storeField": "id"
+        },
+        {
+          "id": "unlink-leftovers",
+          "description": "Detach every employee row that an earlier run or another scenario linked to this user, so the app resolves this run's row (service key)",
+          "action": "apiCall",
+          "method": "PATCH",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?org_id=eq.{{TEST_ORG_ID}}&user_id=eq.{{MY_USER_ID}}",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "user_id": null
+          }
         },
         {
           "id": "create-employee",
@@ -291,11 +291,38 @@
       "name": "Instructor Views Their Own Employee Card",
       "description": "The employees page shows an instructor their own card to read, without the office's actions.",
       "steps": [
-        { "id": "navigate-employees", "action": "navigate", "url": "{{BASE_URL}}/#/employees", "description": "Open the employees page" },
-        { "id": "open-attendance", "action": "click", "selector": "[role='tab']:has-text('נוכחות')", "description": "The own card is loaded; open its attendance" },
-        { "id": "month-shown", "action": "waitForSelector", "selector": "button[data-date] >> nth=0", "description": "The month is shown" },
-        { "id": "no-day-editor", "action": "assert", "type": "hidden", "selector": "[data-day-editor]", "description": "The day cannot be edited" },
-        { "id": "no-new-employee", "action": "assert", "type": "hidden", "selector": "button:has-text('עובד חדש')", "description": "Only an admin adds an employee" }
+        {
+          "id": "navigate-employees",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/employees",
+          "description": "Open the employees page"
+        },
+        {
+          "id": "open-attendance",
+          "action": "click",
+          "selector": "[role='tab']:has-text('נוכחות')",
+          "description": "The own card is loaded; open its attendance"
+        },
+        {
+          "id": "month-shown",
+          "action": "waitForSelector",
+          "selector": "button[data-date] >> nth=0",
+          "description": "The month is shown"
+        },
+        {
+          "id": "no-day-editor",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[data-day-editor]",
+          "description": "The day cannot be edited"
+        },
+        {
+          "id": "no-new-employee",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('עובד חדש')",
+          "description": "Only an admin adds an employee"
+        }
       ]
     },
     {

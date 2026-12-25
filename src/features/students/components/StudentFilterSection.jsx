@@ -1,5 +1,5 @@
 import React, { useId, useState, useMemo } from 'react';
-import { ChevronDown, Search, RotateCcw } from 'lucide-react';
+import { ChevronDown, Search, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils.js';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -46,31 +46,32 @@ export function StudentFilterSection({
   return (
     <div className="space-y-sm">
       {/* Search Box with Collapsible Advanced Filters - matching NewSessionForm design */}
-      <div className="space-y-2 p-3 bg-neutral-50 rounded-lg border border-neutral-200">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <label htmlFor={`${idPrefix}-search`} className="text-xs font-medium text-neutral-600 text-start">חיפוש</label>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:block sm:space-y-2 sm:rounded-lg sm:border sm:border-neutral-200 sm:bg-neutral-50 sm:p-3">
+        <div className="col-start-2 row-start-1 flex items-center justify-between gap-2 sm:mb-2">
+          <label htmlFor={`${idPrefix}-search`} className="text-xs font-medium text-neutral-600 text-start max-sm:sr-only">חיפוש</label>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
             aria-expanded={showAdvancedFilters}
-            className="gap-2 text-sm"
+            className="relative gap-2 text-sm max-sm:h-10 max-sm:w-10 max-sm:px-0"
           >
-            <span>מסננים נוספים</span>
+            <SlidersHorizontal className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="max-sm:sr-only">מסננים נוספים</span>
             <ChevronDown
               aria-hidden="true"
               className={cn(
-                "h-4 w-4 transition-transform duration-200",
+                "hidden h-4 w-4 sm:block transition-transform duration-200",
                 showAdvancedFilters && "rotate-180"
               )}
             />
             {hasAdvancedFilters && !showAdvancedFilters && (
-              <span className="inline-flex h-2 w-2 rounded-full bg-primary" title="יש מסננים פעילים" />
+              <span className="inline-flex h-2 w-2 rounded-full bg-primary max-sm:absolute max-sm:end-1.5 max-sm:top-1.5" title="יש מסננים פעילים" />
             )}
           </Button>
         </div>
-        <div className="relative">
+        <div className="relative col-start-1 row-start-1">
           <Search className="absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden="true" />
           <Input
             id={`${idPrefix}-search`}
@@ -84,7 +85,7 @@ export function StudentFilterSection({
 
         {/* Advanced Filters - Collapsible within search box */}
         {showAdvancedFilters && (
-          <div className="pt-2 border-t border-neutral-200 animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="col-span-2 pt-2 sm:border-t border-neutral-200 animate-in fade-in slide-in-from-top-2 duration-200">
             <div className="grid gap-sm sm:grid-cols-2 lg:grid-cols-4">
           {/* Status filter - only shown if showStatusFilter is true */}
           {showStatusFilter && (

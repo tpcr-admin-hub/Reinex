@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
+import { birthDateError } from '@/features/students/utils/birth-date-error.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
 
@@ -14,6 +15,7 @@ const INITIAL_FORM = {
   middleName: '',
   lastName: '',
   identityNumber: '',
+  dateOfBirth: '',
   phone: '',
   email: '',
   defaultNotificationMethod: 'whatsapp',
@@ -50,6 +52,7 @@ export default function CreateClientProfileDialog({
         middleName: initialValues.middle_name || '',
         lastName: initialValues.last_name || '',
         identityNumber: initialValues.identity_number || '',
+        dateOfBirth: initialValues.date_of_birth || '',
         phone: initialValues.phone || '',
         email: initialValues.email || '',
         defaultNotificationMethod: initialValues.default_notification_method || 'whatsapp',
@@ -81,6 +84,11 @@ export default function CreateClientProfileDialog({
       setError('יש להזין שם משפחה.');
       return;
     }
+    const birthDateProblem = birthDateError(formData.dateOfBirth);
+    if (birthDateProblem) {
+      setError(birthDateProblem);
+      return;
+    }
     if (!formData.phone.trim() && !formData.email.trim()) {
       setError('יש להזין טלפון או אימייל.');
       return;
@@ -94,6 +102,7 @@ export default function CreateClientProfileDialog({
         middle_name: formData.middleName.trim() || null,
         last_name: formData.lastName.trim(),
         identity_number: formData.identityNumber.trim() || null,
+        date_of_birth: formData.dateOfBirth || null,
         phone: formData.phone.trim() || null,
         email: formData.email.trim() || null,
         default_notification_method: formData.defaultNotificationMethod,
@@ -185,6 +194,16 @@ export default function CreateClientProfileDialog({
               />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="client-birth-date">תאריך לידה</Label>
+              <Input
+                id="client-birth-date"
+                type="date"
+                value={formData.dateOfBirth}
+                onChange={handleChange('dateOfBirth')}
+                disabled={isSubmitting}
+              />
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="client-phone">טלפון (או אימייל)</Label>
               <Input
                 id="client-phone"
@@ -205,7 +224,7 @@ export default function CreateClientProfileDialog({
                 dir="ltr"
               />
             </div>
-            <div className="space-y-2 md:col-span-2">
+            <div className="space-y-2">
               <Label htmlFor="client-notification-method">אמצעי קשר מועדף</Label>
               <Select
                 value={formData.defaultNotificationMethod}
@@ -224,7 +243,7 @@ export default function CreateClientProfileDialog({
           </div>
 
           <DialogFooter className="sm:justify-start">
-            <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end">
+            <div className="flex w-full gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
               <Button type="submit" disabled={isSubmitting} className="gap-2">
                 {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
                 {isEditMode ? 'שמירת השינויים' : 'הוספת לקוח/ה'}

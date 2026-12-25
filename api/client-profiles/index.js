@@ -19,7 +19,7 @@ import {
   coerceIdentityNumber,
   coerceNotificationMethod,
   coerceOnboardingStatus,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceTags,
   validateIsraeliPhone,
 } from '../_shared/student-validation.js';
@@ -142,7 +142,7 @@ function buildUpdatePayload(body) {
     hasAny = true;
   }
   if (Object.prototype.hasOwnProperty.call(body, 'date_of_birth') || Object.prototype.hasOwnProperty.call(body, 'dateOfBirth')) {
-    const result = coerceOptionalDate(body.date_of_birth ?? body.dateOfBirth);
+    const result = coerceBirthDate(body.date_of_birth ?? body.dateOfBirth);
     if (!result.valid) return { error: 'invalid_date_of_birth' };
     updates.date_of_birth = result.value;
     hasAny = true;
@@ -328,7 +328,7 @@ export default async function handler(context, req) {
       return respond(context, 400, { message: 'missing_contact' });
     }
 
-    const dateOfBirthResult = coerceOptionalDate(body?.date_of_birth ?? body?.dateOfBirth);
+    const dateOfBirthResult = coerceBirthDate(body?.date_of_birth ?? body?.dateOfBirth);
     if (!dateOfBirthResult.valid) {
       return respond(context, 400, { message: 'invalid_date_of_birth' });
     }

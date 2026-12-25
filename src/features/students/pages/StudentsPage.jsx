@@ -64,7 +64,8 @@ function getPaymentSourceBadge(source) {
 
   return {
     label: 'תשלום רגיל',
-    className: 'w-fit border-neutral-200 bg-neutral-50 text-neutral-700',
+    // The usual case takes no line of its own on a phone.
+    className: 'w-fit max-sm:hidden border-neutral-200 bg-neutral-50 text-neutral-700',
     title: 'אין אישור פעיל של גורם מממן. השיעורים מחויבים במחיר הרגיל.',
   };
 }
@@ -633,7 +634,7 @@ export default function StudentsPage() {
             ) : (
               <div className={cn('transition-opacity', loadingStudents && 'opacity-50')} aria-busy={loadingStudents}>
                 <div className="overflow-x-auto">
-                  <Table className="max-sm:[&_td]:px-3 max-sm:[&_th]:px-3">
+                  <Table className="max-sm:[&_td]:px-3 max-sm:[&_td]:py-1.5 max-sm:[&_th]:h-9 max-sm:[&_th]:px-3">
                     <TableHeader>
                       <TableRow>
                         <TableHead>שם</TableHead>
@@ -670,7 +671,7 @@ export default function StudentsPage() {
                         return (
                           <TableRow key={student.id}>
                             <TableCell>
-                              <div className="flex flex-col gap-1">
+                              <div className="flex flex-col gap-1 max-sm:gap-0">
                                 <Link
                                   to={`/students/${student.id}`}
                                   className="font-medium text-primary hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center"

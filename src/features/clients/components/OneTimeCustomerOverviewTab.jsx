@@ -1,6 +1,9 @@
 import React from 'react';
 import { Mail, Phone, UserRound } from 'lucide-react';
 import { Badge } from '@/components/ui/badge.jsx';
+import { ageOn } from '@/lib/birth-date.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
+import { todayKey } from '@/lib/local-time.js';
 
 const NOTIFICATION_METHOD_LABELS = { whatsapp: 'וואטסאפ', email: 'אימייל' };
 const ONBOARDING_STATUS_LABELS = { not_started: 'טרם התחיל', pending_forms: 'ממתין לטפסים', approved: 'אושר' };
@@ -26,6 +29,12 @@ export default function OneTimeCustomerOverviewTab({ clientProfile }) {
           <dl className="text-sm space-y-3">
             <DetailRow label="שם מלא" value={renderDisplayName(clientProfile)} />
             <DetailRow label="תעודת זהות" value={clientProfile.identity_number} />
+            <DetailRow
+              label="תאריך לידה"
+              value={clientProfile.date_of_birth
+                ? `${formatDateKey(clientProfile.date_of_birth)} (גיל ${ageOn(clientProfile.date_of_birth, todayKey())})`
+                : <span className="text-amber-700">חסר</span>}
+            />
             <DetailRow label="טלפון" value={clientProfile.phone} dir="ltr" />
             <DetailRow label="אימייל" value={clientProfile.email} dir="ltr" small />
             <DetailRow label="שיטת התראה" value={NOTIFICATION_METHOD_LABELS[clientProfile.default_notification_method]} />

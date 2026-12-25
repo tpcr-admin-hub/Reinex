@@ -679,9 +679,9 @@ function TemplateManager() {
             <Coffee className="h-4 w-4" />
             הפסקה חדשה
           </Button>
-          <Button variant="outline" onClick={() => navigate('/calendar')} className="gap-1">
+          <Button variant="outline" onClick={() => navigate('/calendar')} className="gap-1 max-sm:w-10 max-sm:px-0">
             <ArrowRight className="h-4 w-4" />
-            חזרה ליומן
+            <span className="max-sm:sr-only">חזרה ליומן</span>
           </Button>
         </div>
       }
@@ -727,9 +727,9 @@ function TemplateManager() {
       ) : null}
 
       {!isLoading && !errorMsg ? (
-        <div className="rounded-lg border border-border bg-background px-3 py-2">
-          <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-between">
-            <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto">
+        <div className="rounded-lg border-border bg-background sm:border sm:px-3 sm:py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-center lg:justify-between">
+            <div className="contents sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2">
               <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
                 <Button
                   type="button"
@@ -753,7 +753,7 @@ function TemplateManager() {
                 </Button>
               </div>
               {templateViewMode === 'day' ? (
-                <div className="flex w-full items-center justify-center gap-0.5 rounded-lg bg-muted p-1 sm:w-auto sm:gap-1">
+                <div className="order-last flex w-full items-center justify-center gap-0.5 rounded-lg bg-muted p-1 sm:order-none sm:w-auto sm:gap-1">
                   {DAY_OPTIONS.map((day) => (
                     <Button
                       key={day.value}
@@ -779,13 +779,13 @@ function TemplateManager() {
               <Button
                 type="button"
                 variant={showWaitingMatches ? 'default' : 'outline'}
-                className="h-12 min-w-[10.5rem] flex-col gap-0 rounded-lg px-3 leading-tight"
+                className="h-12 flex-col gap-0 rounded-lg px-3 leading-tight sm:min-w-[10.5rem]"
                 onClick={handleWaitingMatchesVisibilityChange}
                 aria-pressed={showWaitingMatches}
               >
                 <span className="flex items-center gap-1 text-sm font-semibold">
                   <UsersRound className="h-4 w-4" />
-                  {showWaitingMatches ? 'הסתרת ממתינים' : 'הצגת ממתינים'} ({combinedWaitingSummary.matchableEntries})
+                  <span><span className="max-sm:sr-only">{showWaitingMatches ? 'הסתרת' : 'הצגת'} </span>ממתינים</span> ({combinedWaitingSummary.matchableEntries})
                   {waitingMatchesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                 </span>
                 <span className={showWaitingMatches ? 'text-xs text-primary-foreground/80' : 'text-xs text-muted-foreground'}>
@@ -797,9 +797,9 @@ function TemplateManager() {
               ) : null}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-12 gap-1 rounded-lg">
+                  <Button variant="outline" size="sm" className="h-12 gap-1 rounded-lg max-sm:w-12 max-sm:px-0">
                     <SlidersHorizontal className="h-4 w-4" />
-                    אפשרויות תצוגה
+                    <span className="max-sm:sr-only">אפשרויות תצוגה</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">

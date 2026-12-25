@@ -44,6 +44,8 @@ import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { useListDetail } from '@/hooks/useListDetail.js';
+import BackToListButton from '@/components/ui/BackToListButton.jsx';
 import {
   buildEntryForm,
   buildStudentName,
@@ -389,6 +391,8 @@ export default function WaitingListPage() {
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const [inviteMigrating, setInviteMigrating] = useState(false);
   const [inviteResult, setInviteResult] = useState(null);
+  const detail = useListDetail('entry', '(max-width: 1279px)');
+  const { openId: openEntryId } = detail;
   const [selectedEntryId, setSelectedEntryId] = useState('');
   const [autoReviewEligibleEntryId, setAutoReviewEligibleEntryId] = useState('');
   const [autoReviewPendingEntryId, setAutoReviewPendingEntryId] = useState('');
@@ -410,7 +414,6 @@ export default function WaitingListPage() {
   const openSelectCountRef = useRef(0);
   const isClosingSelectRef = useRef(false);
   const answersSectionRef = useRef(null);
-  const detailCardRef = useRef(null);
 
   const canFetch = Boolean(session && activeOrgId && canManage);
   const canCreateStudent = isAdminRole(membershipRole);
@@ -570,12 +573,12 @@ export default function WaitingListPage() {
       return;
     }
 
+    // The entry in the address is chosen first, so a reload stays on it.
     setSelectedEntryId((current) => (
-      current && sortedEntries.some((entry) => entry.id === current)
-        ? current
-        : sortedEntries[0].id
+      [current, openEntryId].find((id) => id && sortedEntries.some((entry) => entry.id === id))
+        ?? sortedEntries[0].id
     ));
-  }, [sortedEntries]);
+  }, [sortedEntries, openEntryId]);
 
   useEffect(() => {
     if (!canFetch || !selectedEntry?.id) {
@@ -655,16 +658,15 @@ export default function WaitingListPage() {
     onClose: () => setDialogOpen(false),
   });
 
-  // Below the wide layout the details sit under the whole list, so choosing an entry goes to them.
-  const showDetails = useCallback(() => {
-    if (window.matchMedia('(min-width: 1280px)').matches) return;
-    window.requestAnimationFrame(() => detailCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  }, []);
+  // Below the wide layout the list and the details of an entry take turns. An entry that left the
+  // list (closed, or filtered out) returns to it.
+  const shown = detail.shown(selectedEntryId === detail.openId);
+  const { open: openDetails } = detail;
 
   const selectEntry = (entry) => {
     setSelectedEntryId(entry.id);
     setAutoReviewEligibleEntryId(entry.status === 'pending_form' ? '' : entry.id);
-    showDetails();
+    openDetails(entry.id);
   };
 
   const jumpToAdditionalAnswers = useCallback((entry) => {
@@ -672,7 +674,8 @@ export default function WaitingListPage() {
     setSelectedEntryId(entry.id);
     setAutoReviewEligibleEntryId(entry.id);
     setPendingAnswersScrollEntryId(entry.id);
-  }, []);
+    openDetails(entry.id);
+  }, [openDetails]);
 
   const handleStudentChange = (value) => {
     const normalized = String(value || '').trim();
@@ -1249,11 +1252,11 @@ export default function WaitingListPage() {
   }
 
   return (
-    <PageLayout title="רשימת המתנה" description="מרחב עבודה לשיבוץ וניהול מתעניינים" actions={pageActions}>
-      <Card className="mb-4">
-        <CardContent className="p-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div className="grid w-full gap-3 md:grid-cols-[minmax(220px,280px)_minmax(240px,360px)]">
+    <PageLayout title="רשימת המתנה" description="מרחב עבודה לשיבוץ וניהול מתעניינים" actions={shown.back ? null : pageActions}>
+      {shown.list ? <Card className="mb-4">
+        <CardContent className="p-3 sm:p-4">
+          <div className="flex flex-col gap-2 sm:gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="grid w-full gap-2 sm:gap-3 md:grid-cols-[minmax(220px,280px)_minmax(240px,360px)]">
               <SelectField
                 id="waiting-list-status-filter"
                 label="תצוגת תור"
@@ -1262,7 +1265,7 @@ export default function WaitingListPage() {
                 options={STATUS_FILTER_OPTIONS}
               />
               <div className="space-y-2">
-                <Label htmlFor="waiting-list-search">חיפוש בתור</Label>
+                <Label htmlFor="waiting-list-search" className="max-md:sr-only">חיפוש בתור</Label>
                 <div className="relative">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -1270,7 +1273,7 @@ export default function WaitingListPage() {
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    className="h-10 w-full rounded-md border border-input bg-background px-9 py-2 text-sm"
+                    className="h-10 w-full rounded-md border border-input bg-background px-9 py-2 text-base sm:text-sm"
                     placeholder="שם, טלפון, שירות או הערה"
                   />
                 </div>
@@ -1292,7 +1295,7 @@ export default function WaitingListPage() {
             </div>
           </div>
         </CardContent>
-      </Card>
+      </Card> : null}
 
       {referenceError || formsError ? (
         <LoadFailedNotice
@@ -1308,11 +1311,11 @@ export default function WaitingListPage() {
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)_380px]">
-        <Card className="xl:min-h-[70vh]">
-          <CardHeader className="pb-3">
+        {shown.list ? <Card className="max-sm:[--card-space:0.625rem] xl:min-h-[70vh]">
+          <CardHeader className="pb-3 max-sm:sr-only">
             <CardTitle className="text-base">{statusFilter === 'pending_form' ? 'טפסים ממתינים למילוי' : 'תור טיפול'}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-2 max-sm:pt-[--card-space] sm:space-y-3">
             {loading ? (
               <div role="status" className="text-sm text-neutral-500">טוענים את הרשימה...</div>
             ) : listError ? (
@@ -1335,7 +1338,7 @@ export default function WaitingListPage() {
                     key={entry.id}
                     data-testid="waiting-list-entry"
                     className={cn(
-                      'w-full rounded-2xl border p-4 text-start transition-colors',
+                      'w-full rounded-2xl border p-3 text-start transition-colors sm:p-4',
                       isSelected
                         ? 'border-primary bg-primary/5 shadow-sm'
                         : 'border-border/70 bg-background hover:border-primary/30 hover:bg-muted/30',
@@ -1348,7 +1351,7 @@ export default function WaitingListPage() {
                       onClick={() => selectEntry(entry)}
                       className="block w-full rounded-lg text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                    <span className="mb-2 flex items-start justify-between gap-3">
+                    <span className="flex items-start justify-between gap-3 sm:mb-2">
                       <span className="block space-y-1">
                         <span className="block font-medium text-foreground">{buildStudentName(person)}</span>
                         <span className="block text-sm text-muted-foreground">{entry.service?.name || 'ללא שירות'}</span>
@@ -1364,16 +1367,16 @@ export default function WaitingListPage() {
                       </span>
                     </span>
 
-                    <span className="block space-y-1 text-xs text-muted-foreground">
+                    <span className="hidden space-y-1 text-xs text-muted-foreground sm:block">
                       <span className="block">{entry.status === 'pending_form' ? 'נשלח' : 'נוצר'}: {formatEntryCreatedAt(entry.created_at)}</span>
                       <span className="block">ימי זמינות: {formatPreferredDays(entry.preferred_days)}</span>
                       <span className="block">טווחים: {formatPreferredTimes(entry.preferred_times)}</span>
                     </span>
                     </button>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 [&>*]:mt-2 sm:[&>*]:mt-3">
                       {!entry?.student_id ? (
-                        <Badge variant="outline">
+                        <Badge variant="outline" className="max-sm:hidden">
                           {entry.status === 'pending_form' ? 'לקוח/ה חד-פעמי/ת' : 'טרם הומר/ה לתלמיד/ה'}
                         </Badge>
                       ) : null}
@@ -1395,7 +1398,7 @@ export default function WaitingListPage() {
                       ) : null}
                       {alertAnswerCount > 0 ? <Badge variant="destructive">דורש תשומת לב</Badge> : null}
                     </div>
-                    {entry.status !== 'pending_form' ? <div className="mt-3 flex flex-wrap gap-2">
+                    {entry.status !== 'pending_form' ? <div className="mt-3 hidden flex-wrap gap-2 sm:flex">
                       {entry.status === 'new' ? (
                         <button
                           type="button"
@@ -1427,10 +1430,11 @@ export default function WaitingListPage() {
               })
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
 
-        <Card ref={detailCardRef} className="scroll-mt-4 xl:min-h-[70vh]">
-          <CardHeader className="pb-3">
+        {shown.back ? <BackToListButton onClick={detail.close}>חזרה לרשימה</BackToListButton> : null}
+        {shown.details ? <Card className="xl:min-h-[70vh]">
+          <CardHeader className="pb-3 max-xl:sr-only">
             <CardTitle className="text-base">פרטי רשומה</CardTitle>
           </CardHeader>
           <CardContent>
@@ -1620,9 +1624,9 @@ export default function WaitingListPage() {
               })()
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
 
-        <Card className="xl:min-h-[70vh]">
+        {shown.details ? <Card className="xl:min-h-[70vh]">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base">הצעות שיבוץ</CardTitle>
@@ -1724,7 +1728,7 @@ export default function WaitingListPage() {
               ))
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
       </div>
 
       <Dialog open={inviteDialogOpen} onOpenChange={(open) => { if (!open) requestCloseInviteDialog(); }}>

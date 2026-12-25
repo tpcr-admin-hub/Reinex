@@ -102,13 +102,13 @@ export default function FinancialsPage() {
             <TabsTrigger value="billing" className="min-h-10 rounded-xl px-4 py-2 sm:min-h-0">חיובי לקוחות</TabsTrigger>
             <TabsTrigger value="claims" className="min-h-10 rounded-xl px-4 py-2 sm:min-h-0">גורמים מממנים</TabsTrigger>
           </TabsList>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
             <Button type="button" size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, -1))}>הקודם</Button>
-            <div className="min-w-[140px] text-center text-sm font-semibold text-zinc-700" aria-live="polite">{formatMonth(monthDate)}</div>
+            <div className="min-w-[7.5rem] text-center sm:min-w-[140px] text-sm font-semibold text-zinc-700" aria-live="polite">{formatMonth(monthDate)}</div>
             <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, 1))}>הבא</Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => setIsBillingPolicyOpen(true)}>
-              <Settings2 className="me-2 h-4 w-4" />
-              הגדרות חיוב
+            <Button type="button" size="sm" variant="outline" className="max-sm:w-10 max-sm:px-0" onClick={() => setIsBillingPolicyOpen(true)}>
+              <Settings2 className="h-4 w-4 sm:me-2" />
+              <span className="max-sm:sr-only">הגדרות חיוב</span>
             </Button>
           </div>
         </div>

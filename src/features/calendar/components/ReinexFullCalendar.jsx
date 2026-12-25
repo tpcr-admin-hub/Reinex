@@ -446,9 +446,9 @@ function EventContent({ arg }) {
     }
 
     const element = rootRef.current;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      const nextWidth = entry?.contentRect?.width;
+    const observer = new ResizeObserver(() => {
+      // The outer width: the padding differs between the layouts this width chooses from.
+      const nextWidth = element.offsetWidth;
       setContentWidth((currentWidth) => {
         const roundedCurrent = currentWidth == null ? null : Math.round(currentWidth);
         const roundedNext = nextWidth == null ? null : Math.round(nextWidth);
@@ -470,7 +470,7 @@ function EventContent({ arg }) {
   if (isBreak) {
     const b = arg.event.extendedProps?.break;
     const label = breakTypeLabel(b?.break_type);
-    const narrow = contentWidth != null && contentWidth < 80;
+    const narrow = contentWidth != null && contentWidth < 90;
     return (
       <div
         ref={rootRef}
@@ -517,10 +517,9 @@ function EventContent({ arg }) {
   const workflowStyles = getEventWorkflowStyles(instance);
   const durationMinutes = Number(instance.duration_minutes) || 0;
   const densityClass = getEventDensityClass(durationMinutes);
-  const isVeryNarrow = contentWidth != null && contentWidth < 115;
-  const isNarrow = contentWidth != null && contentWidth < 175;
+  const isVeryNarrow = contentWidth != null && contentWidth < 130;
   const isStudentOnlySummary = durationMinutes <= 20 || isVeryNarrow;
-  const isInlineSummary = !isStudentOnlySummary && (durationMinutes <= 30 || isNarrow);
+  const isInlineSummary = !isStudentOnlySummary && durationMinutes <= 30;
   // A narrow column: the name gets the full width, and the status and reminders go below it.
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;

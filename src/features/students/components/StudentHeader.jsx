@@ -14,6 +14,8 @@ import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
+import { ageOn } from '@/lib/birth-date.js';
+import { todayKey } from '@/lib/local-time.js';
 
 function getInitials(student) {
   const first = student?.first_name?.[0] || '';
@@ -179,13 +181,12 @@ export default function StudentHeader({
     }
   };
 
-  const age = displayStudent?.date_of_birth
-    ? Math.floor((Date.now() - new Date(displayStudent.date_of_birth).getTime()) / (365.25 * 24 * 60 * 60 * 1000))
-    : null;
+  const age = ageOn(displayStudent?.date_of_birth, todayKey());
 
   const subtitleParts = [];
   if (displayStudent?.identity_number) subtitleParts.push(`ת.ז. ${displayStudent.identity_number}`);
-  if (age != null && age > 0) subtitleParts.push(`גיל ${age}`);
+  if (age != null) subtitleParts.push(`גיל ${age}`);
+  else if (canViewBalance) subtitleParts.push('חסר תאריך לידה');
 
   const kpis = [
     {

@@ -34,6 +34,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
 | [`api/_shared/error-events.test.js`](../../api/_shared/error-events.test.js) | A 5xx is saved with its support code; the system-admin error list. |
 | [`api/_shared/tenant-audit.test.js`](../../api/_shared/tenant-audit.test.js) | Record-access audit events; a refused attempt of a user outside the org stays out of that org's log and is limited per hour. |
+| [`api/_shared/birth-date.test.js`](../../api/_shared/birth-date.test.js) | The age on a day, and which birth dates the API takes. |
 | [`api/_shared/audit-content.test.js`](../../api/_shared/audit-content.test.js) | The audit helpers keep ids, codes, amounts and field names, and drop a personal value at any depth. |
 | [`tests/audit-writers.test.js`](../../tests/audit-writers.test.js) | No call in `api/` passes a personal value, a whole row or an error message to the audit log, or writes to it around the helpers. |
 | [`tests/integration/audit-content.test.js`](../../tests/integration/audit-content.test.js) | A refused attempt to open a record is in the audit log, and the entries of the waiting list, the intake form, a lesson, an employee, a document and a form hold ids and field names only. |
@@ -165,6 +166,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`lesson-dialog-regressions`](../../tests/automatic-tester/scripts/lesson-dialog-regressions.json) (scenario) | Regressions of the lesson dialog. |
 | [`calendar-breaks`](../../tests/automatic-tester/scripts/calendar-breaks.json) (scenario) | An instructor break: API and the add dialog. |
 | [`calendar-phone`](../../tests/automatic-tester/scripts/calendar-phone.json) (scenario) | At 375px a lesson is visible, opens, and its attendance is marked. |
+| [`phone-pages`](../../tests/automatic-tester/scripts/phone-pages.json) (scenario) | At 375px the employees list and one employee take turns, and a new student is saved with a birth date or an explicit "not known". |
 | [`template-future-lessons`](../../tests/automatic-tester/scripts/template-future-lessons.json) (scenario) | Moving a template, or adding a student to it, asks about the lessons already generated: keep them or change them too. |
 | [`break-template-lifecycle`](../../tests/automatic-tester/scripts/break-template-lifecycle.json) (scenario) | A recurring break template: API and the templates page. |
 

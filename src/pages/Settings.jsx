@@ -256,13 +256,13 @@ export default function Settings() {
     >
 
         {/* Onboarding Tour Card - Available to all users */}
-        <div className="w-full">
+        <div className="settings-tiles w-full">
           <OnboardingCard />
         </div>
 
         {/* Selector grid - only visible to admin/owner */}
         {canManageSessionForm && (
-        <div className="grid w-full gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="settings-tiles grid w-full gap-2 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
           {/* Student Visibility Card */}
           <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] flex flex-col">
             <CardHeader className="space-y-2 pb-3 flex-1">

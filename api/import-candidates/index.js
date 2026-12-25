@@ -21,7 +21,7 @@ import {
   coerceIdentityNumber,
   coerceEmail,
   coerceOptionalText,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceBooleanFlag,
 } from '../_shared/student-validation.js';
 import { normalizeFieldSource } from '../_shared/import-mapping.js';
@@ -227,7 +227,7 @@ function normalizeCandidateDataPatch(entityType, existingData, patch) {
       normalizedValue = result.valid ? result.value : rawValue;
       valid = result.valid;
     } else if (field === 'date_of_birth') {
-      const result = coerceOptionalDate(rawValue);
+      const result = coerceBirthDate(rawValue);
       normalizedValue = result.valid ? result.value : rawValue;
       valid = result.valid;
     } else if (field === 'datetime_start') {

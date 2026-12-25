@@ -4,7 +4,7 @@ import {
   coerceEmail,
   coerceIdentityNumber,
   coerceNotificationMethod,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceTags,
   validateIsraeliPhone,
 } from './student-validation.js';
@@ -25,7 +25,7 @@ function normalizeProfilePayload(payload = {}) {
   const identityResult = coerceIdentityNumber(payload.identity_number ?? payload.identityNumber);
   const phoneResult = validateIsraeliPhone(payload.phone);
   const emailResult = coerceEmail(payload.email);
-  const dateOfBirthResult = coerceOptionalDate(payload.date_of_birth ?? payload.dateOfBirth);
+  const dateOfBirthResult = coerceBirthDate(payload.date_of_birth ?? payload.dateOfBirth);
   const notificationMethodResult = coerceNotificationMethod(payload.default_notification_method ?? payload.defaultNotificationMethod ?? payload.delivery_method ?? payload.deliveryMethod);
   const tagsResult = coerceTags(payload.tags);
   const metadataResult = typeof payload.metadata === 'object' && payload.metadata !== null && !Array.isArray(payload.metadata)

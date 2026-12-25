@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar.jsx';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,9 @@ import {
 import { toast } from '@/lib/toast.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
+import { useListDetail } from '@/hooks/useListDetail.js';
+import { NARROW_SCREEN_QUERY } from '@/hooks/use-media-query.js';
+import BackToListButton from '@/components/ui/BackToListButton.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
 import { isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useInstructors, useServices } from '@/hooks/useOrgData.js';
@@ -331,14 +334,14 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const [showRoleDialog, setShowRoleDialog] = useState(false);
   const [targetOrgRole, setTargetOrgRole] = useState('member');
   const [selectedEmployee, setSelectedEmployee] = useState(null);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
+  const detail = useListDetail('employee', NARROW_SCREEN_QUERY);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState(detail.openId || null);
   const [showInactive, setShowInactive] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterKey, setFilterKey] = useState(FILTER_ALL);
   const [activeTab, setActiveTab] = useState(TAB_KEYS.overview);
   const [actionState, setActionState] = useState(REQUEST.idle);
   const [pendingDeactivate, setPendingDeactivate] = useState(null);
-  const detailRef = useRef(null);
 
   const { instructors, unlinkedMembers, loadingInstructors, instructorsError, refetchInstructors } = useInstructors({
     includeInactive: true,
@@ -468,12 +471,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const employeeInstances = useMemo(() => employeeLessons.data || [], [employeeLessons.data]);
   const lessonCount = (count) => (!currentInstructorId || employeeLessons.ready ? count : '—');
 
-  // Below the two-column layout the card sits under the whole list, so choosing an employee goes to it.
   const selectEmployee = (employeeId) => {
     setSelectedEmployeeId(employeeId);
-    if (window.matchMedia('(min-width: 1024px)').matches) return;
-    window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    detail.open(employeeId);
   };
+  // On a phone the list and the card take turns. Whoever has one card only, their own, sees it at once.
+  const ownCardOnly = !canManage && filteredEmployees.length === 1;
+  const shown = detail.shown(currentEmployee?.id === detail.openId);
 
   const handleSyncFromLinkedProfile = useCallback(async () => {
     if (!currentEmployee?.id || !currentEmployeeLinkedProfile) return;
@@ -729,16 +733,22 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   return (
     <div className="antialiased text-foreground">
       <div className="grid gap-3 lg:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
+        {shown.list && !(ownCardOnly && detail.narrow) ? (
         <aside className="rounded-2xl border border-slate-200 bg-blue-50/30 shadow-sm lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-hidden lg:flex lg:flex-col">
           <div className="shrink-0 space-y-2 border-b border-slate-200/80 p-3">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="hidden grid-cols-2 gap-2 lg:grid">
               <DenseStat label="פעילים" value={summary.activeEmployees} accent="blue" />
               <DenseStat label="חסרי משתמש" value={summary.missingUser} accent="amber" />
             </div>
-            <DenseStat label="שיעורים השבוע" value={overview.ready ? summary.upcomingLessons : '—'} accent="emerald" />
+            <div className="hidden lg:block">
+              <DenseStat label="שיעורים השבוע" value={overview.ready ? summary.upcomingLessons : '—'} accent="emerald" />
+            </div>
+            <p className="text-xs text-slate-600 lg:hidden">
+              {summary.activeEmployees} פעילים · {summary.missingUser} חסרי משתמש · {overview.ready ? summary.upcomingLessons : '—'} שיעורים השבוע
+            </p>
             {canManage ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
-              <div className="grid gap-2">
+            <div className="lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-2 lg:shadow-sm">
+              <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
                 <Button onClick={() => setShowWizard(true)} size="sm" className="w-full justify-center">
                   <UserPlus className="me-2 h-4 w-4" />
                   עובד חדש
@@ -862,8 +872,11 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
             )}
           </div>
         </aside>
+        ) : null}
 
-        <div ref={detailRef} className="min-w-0 scroll-mt-4 space-y-3">
+        {shown.details || ownCardOnly ? (
+        <div className="min-w-0 space-y-3">
+          {shown.back && !ownCardOnly ? <BackToListButton onClick={detail.close}>חזרה לעובדים</BackToListButton> : null}
           {!currentEmployee ? (
             <div className="flex min-h-[40vh] items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white p-8">
               <p className="text-sm text-slate-500">יש לבחור עובד מהרשימה כדי לראות את הפרטים.</p>
@@ -943,7 +956,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                 </div>
               </section>
 
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                 <DenseStat label="שיעורים השבוע" value={overview.ready ? employeeActivities.get(currentEmployee.id)?.scheduled ?? 0 : '—'} accent="blue" />
                 <DenseStat label="שיעורים עתידיים" value={lessonCount(upcomingInstances.length)} accent="emerald" />
                 <DenseStat label="שיעורי עבר" value={lessonCount(historyInstances.length)} accent="slate" />
@@ -1347,6 +1360,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
             </>
           )}
         </div>
+        ) : null}
       </div>
 
       <EmployeeWizardDialog
