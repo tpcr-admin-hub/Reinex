@@ -21,12 +21,21 @@ async function managedFilesOf(supabase, orgId, clientProfileId) {
   });
   if (idsError) throw idsError;
   const { data, error } = await selectInChunks(
-    () => withOrgScope(supabase, 'Documents', orgId).select('id, path, storage_provider').neq('storage_provider', 'byos'),
+    () => withOrgScope(supabase, 'Documents', orgId).select('id, path, storage_provider'),
     'entity_id',
     entityIds ?? [],
   );
   if (error) throw error;
-  return data.map((document) => document.path);
+  // A document without a provider counts as managed, as in an org purge.
+  return data.filter((document) => document.storage_provider !== 'byos' && document.path).map((document) => document.path);
+}
+
+/** Read again before each client's files: the list is older than a hold set during the run, and a deleted file is gone. */
+async function isHeld(supabase, orgId, clientProfileId) {
+  const { data, error } = await withOrgScope(supabase, 'client_profiles', orgId)
+    .select('legal_hold_at').eq('id', clientProfileId).maybeSingle();
+  if (error) throw error;
+  return Boolean(data?.legal_hold_at);
 }
 
 /** Returns { deleted, remaining, errors: [{ orgId, clientProfileId, stage, message }] }. */
@@ -43,6 +52,7 @@ export async function deleteExpiredClients(supabase, storageDriver, { budgetMs =
     }
     let stage = 'files';
     try {
+      if (await isHeld(supabase, orgId, clientProfileId)) continue;
       for (const path of await managedFilesOf(supabase, orgId, clientProfileId)) await storageDriver.delete(path);
       stage = 'rows';
       const { data, error: deleteError } = await supabase.rpc('delete_expired_client', {

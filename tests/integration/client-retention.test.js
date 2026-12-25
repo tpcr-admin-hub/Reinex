@@ -153,7 +153,7 @@ it('the nightly run deletes a client who is due with everything about them, and 
     path: `managed/${org.orgId}/${name}`, storage_provider: provider, uploaded_at: inYear(YEAR - 10),
   });
   await insertRows('Documents', [
-    document(gone.studentId, 'gone.pdf', 'managed'), document(gone.studentId, 'own-storage.pdf', 'byos'), document(stays.studentId, 'stays.pdf', 'managed'),
+    document(gone.studentId, 'gone.pdf', 'managed'), document(gone.studentId, 'no-provider.pdf', null), document(gone.studentId, 'own-storage.pdf', 'byos'), document(stays.studentId, 'stays.pdf', 'managed'),
   ]);
 
   const { groupTemplateId } = await seedRecords(gone, own, [stays]);
@@ -166,7 +166,7 @@ it('the nightly run deletes a client who is due with everything about them, and 
   const files = [];
   const night = await deleteExpiredClients(admin, { delete: async (path) => { files.push(path); } });
   assert.deepEqual(night.errors, []);
-  assert.deepEqual(files, [`managed/${org.orgId}/gone.pdf`]);
+  assert.deepEqual(files.sort(), ['gone.pdf', 'no-provider.pdf'].map((name) => `managed/${org.orgId}/${name}`));
   assert.deepEqual([await exists(gone), await exists(stays), await exists(held)], [false, true, true]);
 
   const [students, lessons, participants, guardians, documents, history, audit] = await Promise.all([
@@ -204,6 +204,26 @@ it('the nightly run deletes a client who is due with everything about them, and 
 
   assert.deepEqual(await deleteNow(held), { deleted: false, reason: 'legal_hold_active' });
   assert.deepEqual(await deleteNow({ profileId: crypto.randomUUID() }), { deleted: false, reason: 'client_not_found' });
+});
+
+it('a hold set while the nightly run works keeps the files of that client', async () => {
+  const first = await seedClient('ראשון');
+  const later = await seedClient('מאוחר', { created: YEAR - 11 });
+  await insertRows('Documents', [first, later].map((client, index) => ({
+    org_id: org.orgId, entity_type: 'student', entity_id: client.studentId, name: `${index}.pdf`, original_name: `${index}.pdf`,
+    path: `managed/${org.orgId}/${index}.pdf`, storage_provider: 'managed', uploaded_at: inYear(YEAR - 10),
+  })));
+  const files = [];
+  const night = await deleteExpiredClients(admin, {
+    delete: async (path) => {
+      files.push(path);
+      const { error } = await admin.from('client_profiles').update({ legal_hold_at: new Date().toISOString() }).eq('id', later.profileId);
+      assert.ifError(error);
+    },
+  });
+  assert.deepEqual(night.errors, []);
+  assert.deepEqual(files, [`managed/${org.orgId}/0.pdf`]);
+  assert.deepEqual([await exists(first), await exists(later)], [false, true]);
 });
 
 it('the log of sent emails is kept for 24 months', async () => {
