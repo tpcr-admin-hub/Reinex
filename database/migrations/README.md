@@ -6,24 +6,42 @@ replaces; it never drops a table or a column and holds no one-time data fixes.
 A change that an existing database needs once (dropping a table or a column, moving data,
 replacing a constraint) is a numbered file here. Each file:
 
-- is safe to run more than once;
-- runs in one transaction;
-- records itself in `public.schema_migrations`.
+- can be run again right after it ran. It is not run again after later files: what they changed may be
+  what it expects to find;
+- runs in one transaction: `BEGIN;` first and `COMMIT;` last, nothing outside them;
+- records itself in `public.schema_migrations`;
+- reports with `RAISE NOTICE 'NNNN: ...'` only counts, never a name, an id or a value from a row: the
+  runner prints these lines, and the logs of the workflow are public;
+- has its name in `EXPECTED_MIGRATIONS` ([`api/_shared/schema-version.js`](../../api/_shared/schema-version.js)),
+  which the readiness check compares with the database.
 
-## Order
+A new file takes the number after the highest one, also when lower numbers are free: a file below one that
+was already applied is refused.
 
-- Existing database: the new migration files in order, then `setup-sql.js`.
-- New database: `setup-sql.js` only. Running the migrations on it afterwards changes nothing
-  and records them as applied.
+## Running them
 
-Both are applied by hand: the snapshot is copied from the Setup Assistant in the app (or from
-`database/setup-sql.js`) into the Supabase SQL editor, and each migration file from this folder the
-same way. Nothing applies them automatically; research on automating it is deferred (repository
-restructure plan, stage 4R). A migration records itself by its version name, not its path, so the
-move to `database/` (2026-11-26) changes nothing for a database that already ran it.
+[`scripts/migrate.js`](../../scripts/migrate.js), with the connection string in `MIGRATION_DATABASE_URL`:
 
-Files that were already applied are not edited. The comments of `0001`–`0005` were written before
-that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sql.js`.
+- **Existing database:** `node scripts/migrate.js` shows what is applied and what is pending;
+  `node scripts/migrate.js --apply` runs the pending files in order, and then the snapshot.
+- **New database:** `node scripts/migrate.js --baseline` builds it from the snapshot and records every file
+  as applied without running it. **Why:** the files describe the way from an older schema, and some of them
+  fail on a schema that never had what they remove.
+- **0030 only:** `node scripts/migrate.js --ahead 0030`, before the files that come before it.
+
+It runs one file per transaction, stops at the first failure, and refuses a second run at the same time, an
+applied file whose content changed, and an applied version it does not know. The production database gets it
+from the "Database migrations" workflow, by hand and with an approval: [`docs/runbooks/go-live.md`](../../docs/runbooks/go-live.md).
+
+A file that was already applied to a database is not edited; the runner compares its checksum. An exception
+is a correction that changes nothing where the file already ran, such as the start of `0002`: it adds
+`RateHistory.pay_basis` when an older schema does not have it yet.
+
+`npm run test:migrations` builds older schemas with data in them in a separate local database, runs every
+file and the snapshot, and compares the result with a new database. A new file is included by itself. Run it
+after a change here or in the snapshot.
+
+The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place of `database/setup-sql.js`.
 
 ## Files
 
@@ -122,3 +140,44 @@ that move and still name `src/lib/setup-sql.js`, which is now `database/setup-sq
 - `0022_remove_legacy_report_reupload.sql` - `can_reupload_legacy_reports` is removed from
   `permission_registry` and from every org's permissions, with the dead `students-legacy-import`
   endpoint that read it.
+- `0023_template_occurrence_date.sql` - `template_occurrence_date` on `lesson_instances` and `instructor_breaks`: the
+  date a template put the row on, unique per template. Existing lessons get the date they were created on (from
+  `history_log`). When a template has several lessons on one date, one gets it and the others keep `NULL`: nothing
+  is deleted, and the notice at the end counts them. List them with `SELECT id, org_id, template_id, datetime_start
+  FROM lesson_instances WHERE template_id IS NOT NULL AND template_occurrence_date IS NULL`. The notice also counts
+  pairs of overlapping active templates, which `setup-sql.js` now refuses in new writes. Run it before
+  `setup-sql.js`, which adds `create_generated_lessons` and `save_lesson_template`; the API calls both. It also removes the unread
+  `student_billing` and `hmo_claim` keys that a bulk lesson update wrote to participants after 0020.
+- `0025_money_once_and_authorization_overlap.sql` - an exclusion constraint (extension `btree_gist`): a student
+  has one active HMO authorization per service on every date; unique indexes so a pay correction and a manual
+  leave balance change are saved once per form key, and a ledger row is reversed once. It stops with a message
+  when existing rows break one of these rules. An ended authorization with no past end date ends on the last
+  lesson it covered, so it covers nothing more (one that has not started becomes `cancelled`). It drops `billing_charge_facts`, whose return type changed to
+  json: run `setup-sql.js` right after it, or the billing screens fail.
+- `0024_lesson_creation_and_waiver_pay.sql` - `lesson_instances.idempotency_key` with a unique index per org, so a
+  repeated create request gets the lesson the first one saved; and, once, waived absences that hold the answer
+  `compensated` become `not_compensated`, because until then a waived absence paid nothing whatever it held. Run
+  it before `setup-sql.js`, which adds `create_lesson_with_participants` and `mark_lesson_attendance`; the API
+  calls both.
+- `0026_student_create_request.sql` - `students.create_request_id` with a unique index: the id the "add student"
+  form keeps while it is open, so a repeated request finds the student the first one created. Run it before
+  `setup-sql.js`, which adds `create_student` and the other functions that read it.
+- `0027_client_legal_hold.sql` - `client_profiles.legal_hold_at`: while it is set, the client's details are not
+  sealed and the org is not purged. Run it before `setup-sql.js`, which adds the RPC `seal_client_pii`.
+- `0030_browser_access_through_api.sql` - the browser roles (`anon`, `authenticated`, `app_user`) lose every
+  privilege in `public` except the lists in [`database/table-privileges.js`](../table-privileges.js) and
+  [`database/function-privileges.js`](../function-privileges.js), new objects start closed, and the tenant
+  policies and `get_active_org_id()` are dropped. It reads the catalog, so it may also run on its own before
+  the files above it: then it closes the access and does not record itself, and it runs again in its place.
+- `0031_form_code_and_employee_access.sql` - the code of a sent form is removed from `active_routing` (its hash
+  stays in `otp_challenges`, so sent links keep working); `failed_attempts` and `locked_until` on the link; and a
+  member linked only to a disabled employee loses the access, except an admin or an owner. Run it before
+  `setup-sql.js`, which adds `claim_form_access` and `set_employee_active`; the API calls both.
+- `0032_invitation_declined.sql` - `org_invitations.status` accepts `declined`.
+- `0033_support_session_end.sql` - `impersonation_sessions.auth_session_id`, the sign-in the server opened for a
+  support session. Run it before `setup-sql.js`, which adds the functions that end both together.
+- `0034_participant_agreed_price.sql` - `lesson_participants.agreed_price_agorot`, the price typed for a one-time
+  customer's lesson. It drops the old `create_lesson_with_participants`, which had a price parameter: run
+  `setup-sql.js` right after it, or no lesson can be created.
+- `0035_remove_unused_bulk_cancel.sql` - drops `cancel_selected_scheduled_participants_and_reconcile_instance`,
+  which nothing calls.

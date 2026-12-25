@@ -24,8 +24,7 @@ export const SETUP_SQL_SCRIPT = String.raw`-- ==================================
 -- - Supports weekly generation engine with template versioning and undo capability.
 -- - Supports partial attendance (group lessons) via lesson_participants rooted to client_profile_id with optional student_id.
 -- - Supports service-per-student pricing overrides and HMO-specific rules via metadata.
--- - RLS enabled on all tables; uniform policies for authenticated users.
--- - Final SELECT prints a dedicated JWT key; replace the placeholder secret first.
+-- - RLS enabled on all tables. The browser roles have no access to them: see "Browser role access" at the end.
 --
 -- Patch Notes (2026-05-04):
 -- - [PRIVACY] Added privacy_status column to students and client_profiles.
@@ -90,7 +89,8 @@ SELECT set_config('reinex.actor', 'system:setup_sql', false);
 
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE EXTENSION IF NOT EXISTS "pgjwt" WITH SCHEMA extensions;
+-- uuid equality inside an exclusion constraint (hmo_authorizations_active_no_overlap).
+CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
 
 -- =================================================================
 -- Roles and Users (Create before policies reference them)
@@ -103,6 +103,18 @@ BEGIN
   END IF;
 END
 $$;
+
+-- What this script (or anyone signed in as the same role) creates from here on starts closed to the
+-- browser roles and open to the API's service role. The browser reads and writes data only through the
+-- API; the exceptions are in database/table-privileges.js and database/function-privileges.js.
+-- The function default of PUBLIC is global, so it is revoked without a schema.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated, app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated, app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, app_user;
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO service_role;
 
 -- =================================================================
 -- Control / Platform Tables (Shared across all tenants)
@@ -312,7 +324,7 @@ CREATE TABLE IF NOT EXISTS public.org_invitations (
   email text NOT NULL,
   role text NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'office', 'instructor', 'member')),
   invited_by uuid NOT NULL REFERENCES auth.users(id),
-  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'expired', 'revoked')),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined', 'expired', 'revoked')),
   token text NOT NULL UNIQUE,
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -420,6 +432,9 @@ CREATE TABLE IF NOT EXISTS public.active_routing (
   expires_at timestamptz NULL,
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
   metadata jsonb NULL,
+  -- Wrong codes typed for a form link, and until when the link is locked (claim_form_access).
+  failed_attempts integer NOT NULL DEFAULT 0,
+  locked_until timestamptz NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -433,6 +448,8 @@ BEGIN
     ADD COLUMN IF NOT EXISTS expires_at timestamptz,
     ADD COLUMN IF NOT EXISTS created_by uuid,
     ADD COLUMN IF NOT EXISTS metadata jsonb,
+    ADD COLUMN IF NOT EXISTS failed_attempts integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS locked_until timestamptz,
     ADD COLUMN IF NOT EXISTS created_at timestamptz,
     ADD COLUMN IF NOT EXISTS updated_at timestamptz,
     ADD COLUMN IF NOT EXISTS user_id uuid;
@@ -535,8 +552,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS active_routing_active_org_user_uidx
 
 CREATE TABLE IF NOT EXISTS public.schema_migrations (
   version text PRIMARY KEY,
-  applied_at timestamptz NOT NULL DEFAULT now()
+  applied_at timestamptz NOT NULL DEFAULT now(),
+  checksum text NULL
 );
+
+-- The SHA-256 of the file, written by scripts/migrate.js; null for a file that was run by hand.
+ALTER TABLE public.schema_migrations
+  ADD COLUMN IF NOT EXISTS checksum text;
 
 ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
 
@@ -603,6 +625,8 @@ CREATE TABLE IF NOT EXISTS public.impersonation_sessions (
   ip inet NULL,
   user_agent text NULL,
   audit_event_id uuid NULL REFERENCES public.audit_log(id) ON DELETE SET NULL,
+  -- The sign-in session (auth.sessions) the server opened as the target user.
+  auth_session_id uuid NULL,
   CONSTRAINT impersonation_sessions_reason_length CHECK (char_length(reason) >= 3),
   CONSTRAINT impersonation_sessions_status_check CHECK (status IN ('active', 'ended', 'expired', 'revoked'))
 );
@@ -619,6 +643,65 @@ CREATE INDEX IF NOT EXISTS impersonation_sessions_active_idx
   WHERE status = 'active';
 
 ALTER TABLE public.impersonation_sessions ENABLE ROW LEVEL SECURITY;
+
+-- Ties a support session to the sign-in the server opened for it, which cannot be renewed after
+-- expires_at. False when the sign-in is not a live one of the target user.
+CREATE OR REPLACE FUNCTION public.bind_impersonation_session(p_session_id uuid, p_auth_session_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE auth.sessions AS s
+  SET not_after = i.expires_at
+  FROM public.impersonation_sessions AS i
+  WHERE i.id = p_session_id
+    AND i.status = 'active'
+    AND s.id = p_auth_session_id
+    AND s.user_id = i.target_user_id;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  UPDATE public.impersonation_sessions SET auth_session_id = p_auth_session_id WHERE id = p_session_id;
+  RETURN true;
+END;
+$$;
+
+-- Ends an active support session and its sign-in together: the target's token stops working at once,
+-- because every request checks that its sign-in exists. False when the session was not active.
+CREATE OR REPLACE FUNCTION public.end_impersonation_session(p_session_id uuid, p_status text, p_reason text, p_ended_by uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_auth_session_id uuid;
+BEGIN
+  UPDATE public.impersonation_sessions
+  SET status = p_status, ended_at = now(), ended_reason = p_reason, ended_by_user_id = p_ended_by
+  WHERE id = p_session_id AND status = 'active'
+  RETURNING auth_session_id INTO v_auth_session_id;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  DELETE FROM auth.sessions WHERE id = v_auth_session_id;
+  RETURN true;
+END;
+$$;
+
+-- Ends every support session whose time is over. Returns how many.
+CREATE OR REPLACE FUNCTION public.expire_impersonation_sessions()
+RETURNS integer
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT count(*) FILTER (WHERE public.end_impersonation_session(i.id, 'expired', 'expired', NULL))::integer
+  FROM public.impersonation_sessions AS i
+  WHERE i.status = 'active' AND i.expires_at <= now();
+$$;
 
 -- -----------------------------------------------------------------
 -- public.admin_data
@@ -647,7 +730,7 @@ CREATE INDEX IF NOT EXISTS admin_data_module_created_idx
 
 ALTER TABLE public.admin_data ENABLE ROW LEVEL SECURITY;
 
--- No GRANT to app_user and no permissive policies — access is service_role
+-- No policies: like every table, access is service_role
 -- only. Any non-service-role attempt gets a hard "permission denied" error
 -- before RLS even runs, which is the intended security boundary.
 
@@ -694,13 +777,13 @@ CREATE INDEX IF NOT EXISTS error_events_route_idx
 
 ALTER TABLE public.error_events ENABLE ROW LEVEL SECURITY;
 
--- No GRANT to app_user — service_role only. Same pattern as admin_data.
+-- Service role only, like every table.
 
 -- -----------------------------------------------------------------
 -- public.email_log
 -- Immutable log of every outbound Brevo email sent by the platform.
 -- Written by service_role only; accessible via system-admin-email-log
--- endpoint. Not visible to app_user — service_role boundary only.
+-- endpoint. Service role only.
 -- -----------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.email_log (
@@ -728,7 +811,7 @@ CREATE INDEX IF NOT EXISTS email_log_to_email_idx
 
 ALTER TABLE public.email_log ENABLE ROW LEVEL SECURITY;
 
--- No GRANT to app_user — service_role only. Same pattern as admin_data.
+-- Service role only, like every table.
 
 -- -----------------------------------------------------------------
 -- Control RPCs
@@ -905,7 +988,9 @@ CREATE TABLE IF NOT EXISTS public.students (
   medical_flags jsonb NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  metadata jsonb NULL
+  metadata jsonb NULL,
+  -- The id the create form keeps while it is open: a repeated request finds this student (create_student).
+  create_request_id uuid NULL
 );
 
 
@@ -1051,6 +1136,10 @@ BEGIN
 EXCEPTION
   WHEN others THEN NULL;
 END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS students_create_request_id_uidx
+  ON public.students (org_id, create_request_id)
+  WHERE create_request_id IS NOT NULL;
 
 DO $$
 BEGIN
@@ -1328,6 +1417,10 @@ CREATE TABLE IF NOT EXISTS public.employee_leave_balance_events (
 
 CREATE INDEX IF NOT EXISTS employee_leave_balance_events_employee_date_idx
   ON public.employee_leave_balance_events (org_id, employee_id, effective_date);
+-- One balance change per key the form sends (api/_shared/insert-once.js).
+CREATE UNIQUE INDEX IF NOT EXISTS employee_leave_balance_events_idempotency_uidx
+  ON public.employee_leave_balance_events (org_id, (metadata->>'idempotency_key'))
+  WHERE metadata->>'idempotency_key' IS NOT NULL;
 
 -- -----------------------------------------------------------------
 -- public.finance_corrections
@@ -1354,6 +1447,10 @@ CREATE TABLE IF NOT EXISTS public.finance_corrections (
 
 CREATE INDEX IF NOT EXISTS finance_corrections_employee_date_idx
   ON public.finance_corrections (org_id, employee_id, effective_date);
+-- One pay correction per key the form sends (api/_shared/insert-once.js).
+CREATE UNIQUE INDEX IF NOT EXISTS finance_corrections_idempotency_uidx
+  ON public.finance_corrections (org_id, (metadata->>'idempotency_key'))
+  WHERE metadata->>'idempotency_key' IS NOT NULL;
 
 -- -----------------------------------------------------------------
 -- public.instructor_profiles
@@ -1498,14 +1595,30 @@ ON CONFLICT (template_id, student_id) DO NOTHING;
 -- Existing rows retain their value; new templates set it to NULL.
 ALTER TABLE public.lesson_templates ALTER COLUMN student_id DROP NOT NULL;
 
+-- One instructor has no two active templates at the same time. The API answers this with a list of the
+-- templates; the trigger holds it when two requests arrive together. It checks a new template and a
+-- change of the place or the dates of one. A restore writes the saved rows as they are.
 CREATE OR REPLACE FUNCTION public.validate_lesson_template_no_active_overlap()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   IF COALESCE(NEW.is_active, true) = false THEN
     RETURN NEW;
   END IF;
+  IF TG_OP = 'UPDATE' AND OLD.is_active
+    AND (NEW.instructor_employee_id, NEW.day_of_week, NEW.time_of_day, NEW.duration_minutes, NEW.valid_from, NEW.valid_until)
+      IS NOT DISTINCT FROM
+      (OLD.instructor_employee_id, OLD.day_of_week, OLD.time_of_day, OLD.duration_minutes, OLD.valid_from, OLD.valid_until) THEN
+    RETURN NEW;
+  END IF;
+  IF auth.role() = 'service_role'
+    AND NULLIF(current_setting('request.headers', true), '')::json ->> 'x-reinex-log-delete' = 'restore' THEN
+    RETURN NEW;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('lesson_template_slot:' || NEW.org_id || NEW.instructor_employee_id, 0));
 
   IF NEW.valid_until IS NOT NULL AND NEW.valid_until < NEW.valid_from THEN
     RAISE EXCEPTION 'invalid_valid_until' USING ERRCODE = '22007';
@@ -1538,6 +1651,11 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+CREATE OR REPLACE TRIGGER trg_lesson_templates_no_active_overlap
+  BEFORE INSERT OR UPDATE ON public.lesson_templates
+  FOR EACH ROW
+  EXECUTE FUNCTION public.validate_lesson_template_no_active_overlap();
 
 
 CREATE TABLE IF NOT EXISTS public.lesson_template_overrides (
@@ -1572,6 +1690,9 @@ CREATE TABLE IF NOT EXISTS public.lesson_instances (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id uuid NOT NULL REFERENCES public.organizations(id),
   template_id uuid NULL,
+  -- The date the template put this lesson on. It never changes, also when the lesson moves, so a
+  -- generation knows that the template's lesson of that week exists.
+  template_occurrence_date date NULL,
   applied_override_id uuid NULL,
   datetime_start timestamptz NOT NULL,
   duration_minutes int NOT NULL,
@@ -1586,6 +1707,9 @@ CREATE TABLE IF NOT EXISTS public.lesson_instances (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   metadata jsonb NULL,
+  -- The key of the request that created the lesson: a repeated request gets the same lesson
+  -- (create_lesson_with_participants).
+  idempotency_key text NULL,
   CONSTRAINT lesson_instances_template_id_fkey FOREIGN KEY (template_id) REFERENCES public.lesson_templates(id),
   CONSTRAINT lesson_instances_instructor_employee_id_fkey FOREIGN KEY (instructor_employee_id) REFERENCES public."Employees"(id),
   CONSTRAINT lesson_instances_service_id_fkey FOREIGN KEY (service_id) REFERENCES public."Services"(id),
@@ -1642,8 +1766,16 @@ EXCEPTION
   WHEN others THEN NULL;
 END $$;
 
+ALTER TABLE public.lesson_instances
+  ADD COLUMN IF NOT EXISTS idempotency_key text NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS lesson_instances_idempotency_uidx
+  ON public.lesson_instances (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS lesson_instances_datetime_start_idx ON public.lesson_instances (org_id, datetime_start);
 CREATE INDEX IF NOT EXISTS lesson_instances_instructor_datetime_idx ON public.lesson_instances (org_id, instructor_employee_id, datetime_start);
+CREATE UNIQUE INDEX IF NOT EXISTS lesson_instances_template_occurrence_uidx
+  ON public.lesson_instances (org_id, template_id, template_occurrence_date)
+  WHERE template_occurrence_date IS NOT NULL;
 CREATE INDEX IF NOT EXISTS lesson_instances_applied_override_id_idx ON public.lesson_instances (org_id, applied_override_id) WHERE applied_override_id IS NOT NULL;
 
 -- -----------------------------------------------------------------
@@ -1673,11 +1805,15 @@ CREATE TABLE IF NOT EXISTS public.lesson_participants (
   updated_by uuid NULL,
   metadata jsonb NULL,
   -- The waiver ("ביטול גבייה", stage 7): the one fact that frees the student from this lesson's
-  -- charge, read by billing and pay. Pay skips a waived non-attendance (an excused absence, PD4);
-  -- a waived lesson that took place still pays the instructor. It does not change the fund side.
+  -- charge. The instructor's pay for a waived absence is the answer stored next to it in
+  -- metadata.workflow.instructor_compensation.decision (PD20). It does not change the fund side.
   charge_waived_at timestamptz NULL,
   charge_waiver_reason text NULL,
   charge_waived_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  -- The price typed for this participant's lesson (a one-time customer), in agorot. It stays with the
+  -- lesson when it moves or changes service, and comes before the personal and the service price.
+  agreed_price_agorot integer NULL,
+  CONSTRAINT lesson_participants_agreed_price_check CHECK (agreed_price_agorot >= 0),
   CONSTRAINT lesson_participants_lesson_instance_id_fkey FOREIGN KEY (lesson_instance_id) REFERENCES public.lesson_instances(id),
   CONSTRAINT lesson_participants_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id),
   CONSTRAINT lesson_participants_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
@@ -1705,6 +1841,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS lesson_participants_instance_client_profile_ui
 CREATE INDEX IF NOT EXISTS lesson_participants_client_profile_id_idx
   ON public.lesson_participants (org_id, client_profile_id);
 
+-- Reading lessons with their participants, and deleting a lesson, look participants up by lesson only.
+CREATE INDEX IF NOT EXISTS lesson_participants_lesson_instance_id_idx
+  ON public.lesson_participants (lesson_instance_id);
 CREATE INDEX IF NOT EXISTS lesson_participants_student_id_idx
   ON public.lesson_participants (org_id, student_id);
 
@@ -1746,6 +1885,8 @@ CREATE TABLE IF NOT EXISTS public.instructor_breaks (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   break_template_id uuid NULL,
+  -- The date the break template put this break on; it never changes, also when the break moves.
+  template_occurrence_date date NULL,
   metadata jsonb NULL,
   CONSTRAINT instructor_breaks_instructor_employee_id_fkey FOREIGN KEY (instructor_employee_id) REFERENCES public."Employees"(id),
   CONSTRAINT instructor_breaks_break_type_check CHECK (break_type IN ('break', 'meeting', 'unavailable', 'personal'))
@@ -1778,6 +1919,9 @@ EXCEPTION
   WHEN undefined_table THEN NULL;
 END $$;
 
+-- Breaks that did not come from a template have NULL here, and NULLs never collide.
+CREATE UNIQUE INDEX IF NOT EXISTS instructor_breaks_template_occurrence_uidx
+  ON public.instructor_breaks (org_id, break_template_id, template_occurrence_date);
 CREATE INDEX IF NOT EXISTS instructor_breaks_template_idx
   ON public.instructor_breaks (org_id, break_template_id) WHERE break_template_id IS NOT NULL;
 
@@ -2086,6 +2230,23 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_provider_track_id_idx
 
 DROP INDEX IF EXISTS hmo_authorizations_active_student_service_uidx;
 
+-- A student has one active authorization per service on every date: two would both claim the lesson.
+-- Both end dates are inside the range, and no end date means open. The API turns the refusal into
+-- authorization_overlap_conflict.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'hmo_authorizations_active_no_overlap') THEN
+    ALTER TABLE public.hmo_authorizations
+      ADD CONSTRAINT hmo_authorizations_active_no_overlap
+      EXCLUDE USING gist (
+        org_id WITH =,
+        student_id WITH =,
+        service_id WITH =,
+        daterange(valid_from, expires_at, '[]') WITH &&
+      ) WHERE (status = 'active');
+  END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS hmo_authorizations_student_service_status_idx
   ON public.hmo_authorizations (org_id, student_id, service_id, status);
 
@@ -2124,6 +2285,9 @@ CREATE TABLE IF NOT EXISTS public.insurance_submissions (
   )
 );
 
+-- Deleting a participant checks here that no line sent to a fund points at it.
+CREATE INDEX IF NOT EXISTS insurance_submissions_lesson_participant_id_idx
+  ON public.insurance_submissions (lesson_participant_id);
 CREATE UNIQUE INDEX IF NOT EXISTS insurance_submissions_active_uidx
   ON public.insurance_submissions (org_id, lesson_participant_id)
   WHERE voided_at IS NULL AND rejected_at IS NULL;
@@ -2205,6 +2369,10 @@ CREATE INDEX IF NOT EXISTS ledger_transactions_created_at_idx
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_transactions_idempotency_uidx
   ON public.ledger_transactions (org_id, (metadata->>'idempotency_key'))
   WHERE metadata->>'idempotency_key' IS NOT NULL;
+-- A row is reversed once: two reversals that arrive together leave one row.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_transactions_reversal_uidx
+  ON public.ledger_transactions (org_id, reverses_transaction_id)
+  WHERE reverses_transaction_id IS NOT NULL;
 -- The month of lessons an HMO payment pays for (stage 7 S7), as the first day of that month; the user
 -- picks a month and a year. Required by the API for a payment from a fund, empty on every other row.
 -- effective_at keeps the date the money arrived.
@@ -2977,27 +3145,11 @@ BEGIN
           'workflow',
           COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow', '{}'::jsonb)
             || jsonb_build_object(
-              'student_billing',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'student_billing', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'not_applicable',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'instance_cancelled'
-                ),
               'instructor_compensation',
               COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'instructor_compensation', '{}'::jsonb)
                 || jsonb_build_object(
                   -- No stored decision: the earnings policy in force on the lesson's date decides.
                   'decision', 'unknown',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'instance_cancelled'
-                ),
-              'hmo_claim',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'hmo_claim', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'not_required',
                   'decided_at', v_now,
                   'decided_by', p_actor_user_id,
                   'reason', 'instance_cancelled'
@@ -3171,27 +3323,11 @@ BEGIN
           'workflow',
           COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow', '{}'::jsonb)
             || jsonb_build_object(
-              'student_billing',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'student_billing', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'pending',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'attended'
-                ),
               'instructor_compensation',
               COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'instructor_compensation', '{}'::jsonb)
                 || jsonb_build_object(
                   -- No stored decision: the earnings policy in force on the lesson's date decides.
                   'decision', 'unknown',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'attended'
-                ),
-              'hmo_claim',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'hmo_claim', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'pending',
                   'decided_at', v_now,
                   'decided_by', p_actor_user_id,
                   'reason', 'attended'
@@ -3247,284 +3383,6 @@ BEGIN
   outcome := 'completed';
   promoted_participant_ids := COALESCE(v_promoted_participant_ids, ARRAY[]::uuid[]);
   promoted_participant_audit_rows := COALESCE(v_promoted_participant_audit_rows, '[]'::jsonb);
-  instance_before_state := v_instance_before_state;
-  instance_after_state := COALESCE(v_instance_after_state, v_instance_before_state);
-  RETURN NEXT;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.cancel_selected_scheduled_participants_and_reconcile_instance(
-  p_org_id uuid,
-  p_instance_id uuid,
-  p_participant_ids uuid[],
-  p_actor_user_id uuid
-)
-RETURNS TABLE (
-  outcome text,
-  instance_version integer,
-  instance_status text,
-  instance_metadata jsonb,
-  cancelled_participant_ids uuid[],
-  cancelled_participant_audit_rows jsonb,
-  blocking_participants jsonb,
-  instance_before_state jsonb,
-  instance_after_state jsonb
-)
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  v_instance public.lesson_instances%ROWTYPE;
-  v_now timestamptz := now();
-  v_base_metadata jsonb := '{}'::jsonb;
-  v_next_snapshots jsonb := '{}'::jsonb;
-  v_cancelled_participant_ids uuid[] := ARRAY[]::uuid[];
-  v_cancelled_participant_audit_rows jsonb := '[]'::jsonb;
-  v_blocking_participants jsonb := '[]'::jsonb;
-  v_billing_policy jsonb := '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb;
-  v_has_scheduled boolean := false;
-  v_has_attended boolean := false;
-  v_next_status text := 'scheduled';
-  v_instance_before_state jsonb := NULL;
-  v_instance_after_state jsonb := NULL;
-BEGIN
-  SELECT *
-  INTO v_instance
-  FROM public.lesson_instances
-  WHERE id = p_instance_id
-    AND org_id = p_org_id
-  FOR UPDATE;
-
-  IF NOT FOUND THEN
-    RETURN QUERY
-    SELECT
-      'not_found'::text,
-      NULL::integer,
-      NULL::text,
-      NULL::jsonb,
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      NULL::jsonb,
-      NULL::jsonb;
-    RETURN;
-  END IF;
-
-  v_instance_before_state := to_jsonb(v_instance);
-
-  PERFORM 1
-  FROM public.lesson_participants
-  WHERE lesson_instance_id = p_instance_id
-    AND org_id = p_org_id
-  FOR UPDATE;
-
-  SELECT COALESCE(
-    jsonb_agg(
-      jsonb_build_object(
-        'id', participant.id,
-        'participant_status', participant.participant_status,
-        'name', COALESCE(
-          NULLIF(trim(concat_ws(' ',
-            cp.first_name,
-            cp.middle_name,
-            cp.last_name
-          )), ''),
-          NULLIF(trim(concat_ws(' ',
-            scp.first_name,
-            scp.middle_name,
-            scp.last_name
-          )), ''),
-          'לקוח/ה'
-        )
-      )
-    ),
-    '[]'::jsonb
-  )
-  INTO v_blocking_participants
-  FROM public.lesson_participants participant
-  LEFT JOIN public.client_profiles cp
-    ON cp.id = participant.client_profile_id
-  LEFT JOIN public.students student
-    ON student.id = participant.student_id
-  LEFT JOIN public.client_profiles scp
-    ON scp.id = student.client_profile_id
-  WHERE participant.lesson_instance_id = p_instance_id
-    AND participant.org_id = p_org_id
-    AND participant.id = ANY(COALESCE(p_participant_ids, ARRAY[]::uuid[]))
-    AND participant.participant_status <> 'scheduled';
-
-  IF jsonb_array_length(v_blocking_participants) > 0 THEN
-    RETURN QUERY
-    SELECT
-      'participant_status_conflict'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      normalize_lesson_instance_status(v_instance.status)::text,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      v_blocking_participants,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
-  v_base_metadata := COALESCE(v_instance.metadata, '{}'::jsonb);
-
-  -- The policy version in force on the lesson's local date (dated setting, api/_shared/dated-settings.js).
-  SELECT settings_value
-  INTO v_billing_policy
-  FROM public."SettingsHistory"
-  WHERE "org_id" = p_org_id
-    AND key = 'billing_consumption_policy'
-    AND employee_id IS NULL
-    AND effective_date <= (v_instance.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date
-  ORDER BY effective_date DESC, created_at DESC
-  LIMIT 1;
-
-  IF v_billing_policy IS NULL THEN
-    v_billing_policy := '{"attended":true,"no_show":false,"cancelled_student":false,"cancelled_clinic":false}'::jsonb;
-  END IF;
-
-
-  WITH participants_before AS (
-    SELECT
-      participant.id,
-      to_jsonb(participant.*) AS before_state
-    FROM public.lesson_participants participant
-    WHERE participant.lesson_instance_id = p_instance_id
-      AND participant.org_id = p_org_id
-      AND participant.id = ANY(COALESCE(p_participant_ids, ARRAY[]::uuid[]))
-      AND participant.participant_status = 'scheduled'
-    FOR UPDATE
-  ),
-  updated_participants AS (
-    UPDATE public.lesson_participants participant
-    SET
-      participant_status = 'cancelled_student',
-      attendance_confirmed_at = v_now,
-      attendance_confirmed_by = p_actor_user_id,
-      updated_by = p_actor_user_id,
-      metadata = COALESCE(participant.metadata, '{}'::jsonb)
-        || jsonb_build_object(
-          'workflow',
-          COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow', '{}'::jsonb)
-            || jsonb_build_object(
-              'student_billing',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'student_billing', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'pending',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'cancelled_student'
-                ),
-              'instructor_compensation',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'instructor_compensation', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'not_compensated',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'student_suspension_bulk_cancel'
-                ),
-              'hmo_claim',
-              COALESCE(COALESCE(participant.metadata, '{}'::jsonb)->'workflow'->'hmo_claim', '{}'::jsonb)
-                || jsonb_build_object(
-                  'decision', 'not_required',
-                  'decided_at', v_now,
-                  'decided_by', p_actor_user_id,
-                  'reason', 'cancelled_student'
-                )
-            )
-        )
-    WHERE participant.id IN (SELECT participants_before.id FROM participants_before)
-    RETURNING participant.id, to_jsonb(participant.*) AS after_state
-  )
-  SELECT
-    COALESCE(array_agg(updated_participants.id), ARRAY[]::uuid[]),
-    COALESCE(
-      jsonb_object_agg(
-        updated_participants.id::text,
-        jsonb_build_object(
-          'evaluated_at', v_now,
-          'participant_status', 'cancelled_student',
-          'billing_consumption_policy', v_billing_policy,
-          'instructor_compensation_decision', 'not_compensated'
-        )
-      ),
-      '{}'::jsonb
-    ),
-    COALESCE(
-      jsonb_agg(
-        jsonb_build_object(
-          'participant_id', updated_participants.id,
-          'before_state', participants_before.before_state,
-          'after_state', updated_participants.after_state
-        )
-      ),
-      '[]'::jsonb
-    )
-  INTO v_cancelled_participant_ids, v_next_snapshots, v_cancelled_participant_audit_rows
-  FROM updated_participants
-  JOIN participants_before
-    ON participants_before.id = updated_participants.id;
-
-  IF cardinality(COALESCE(v_cancelled_participant_ids, ARRAY[]::uuid[])) = 0 THEN
-    RETURN QUERY
-    SELECT
-      'no_target_participants'::text,
-      COALESCE(v_instance.version, 1)::integer,
-      normalize_lesson_instance_status(v_instance.status)::text,
-      COALESCE(v_instance.metadata, '{}'::jsonb),
-      ARRAY[]::uuid[],
-      '[]'::jsonb,
-      '[]'::jsonb,
-      v_instance_before_state,
-      v_instance_before_state;
-    RETURN;
-  END IF;
-
-  SELECT
-    EXISTS (
-      SELECT 1
-      FROM public.lesson_participants
-      WHERE lesson_instance_id = p_instance_id
-        AND org_id = p_org_id
-        AND participant_status = 'scheduled'
-    ),
-    EXISTS (
-      SELECT 1
-      FROM public.lesson_participants
-      WHERE lesson_instance_id = p_instance_id
-        AND org_id = p_org_id
-        AND participant_status = 'attended'
-    )
-  INTO v_has_scheduled, v_has_attended;
-
-  IF v_has_scheduled THEN
-    v_next_status := 'scheduled';
-  ELSIF v_has_attended THEN
-    v_next_status := 'completed';
-  ELSE
-    v_next_status := 'cancelled';
-  END IF;
-
-  UPDATE public.lesson_instances instance
-  SET
-    status = v_next_status,
-    metadata = v_base_metadata
-      || jsonb_build_object(
-        'attendance_resolution_snapshots',
-        COALESCE(v_base_metadata->'attendance_resolution_snapshots', '{}'::jsonb) || v_next_snapshots
-      ),
-    updated_by = p_actor_user_id
-  WHERE instance.id = p_instance_id
-    AND instance.org_id = p_org_id
-  RETURNING instance.version, instance.metadata, instance.status, to_jsonb(instance.*)
-  INTO instance_version, instance_metadata, instance_status, v_instance_after_state;
-
-  outcome := 'updated';
-  instance_status := normalize_lesson_instance_status(instance_status);
-  cancelled_participant_ids := COALESCE(v_cancelled_participant_ids, ARRAY[]::uuid[]);
-  cancelled_participant_audit_rows := COALESCE(v_cancelled_participant_audit_rows, '[]'::jsonb);
-  blocking_participants := '[]'::jsonb;
   instance_before_state := v_instance_before_state;
   instance_after_state := COALESCE(v_instance_after_state, v_instance_before_state);
   RETURN NEXT;
@@ -3778,7 +3636,7 @@ CREATE OR REPLACE TRIGGER trg_lesson_participants_history
   FOR EACH ROW
   EXECUTE FUNCTION public.record_history(
     'participant_status', 'lesson_instance_id', 'student_id', 'client_profile_id',
-    'charge_waived_at', 'charge_waiver_reason', 'reminder_sent', 'reminder_seen'
+    'charge_waived_at', 'charge_waiver_reason', 'agreed_price_agorot', 'reminder_sent', 'reminder_seen'
   );
 
 CREATE OR REPLACE TRIGGER trg_hmo_authorizations_history
@@ -3902,6 +3760,26 @@ CREATE OR REPLACE TRIGGER trg_history_log_append_only
   FOR EACH ROW
   EXECUTE FUNCTION public.protect_log_rows();
 
+-- Deletes up to p_limit rows of one org from one table; returns how many. The org purge
+-- (api/org-purge/execute-phases.js) repeats it, so no single statement reaches the statement timeout.
+CREATE OR REPLACE FUNCTION public.purge_org_rows(p_table text, p_org_column text, p_org_id uuid, p_limit integer)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+  v_count integer;
+BEGIN
+  EXECUTE format(
+    'DELETE FROM public.%1$I WHERE ctid = ANY (ARRAY(SELECT ctid FROM public.%1$I WHERE %2$I = $1 LIMIT $2))',
+    p_table, p_org_column
+  ) USING p_org_id, p_limit;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
 -- Deletes the audit_log rows past their expiry (set_audit_log_expiry). The nightly job
 -- (api/backup-run) calls it. history_log never expires.
 CREATE OR REPLACE FUNCTION public.purge_expired_audit_log()
@@ -3933,60 +3811,6 @@ CREATE INDEX IF NOT EXISTS hmo_authorizations_status_idx ON public.hmo_authoriza
 CREATE INDEX IF NOT EXISTS employee_leave_entries_status_idx ON public.employee_leave_entries (org_id, status);
 CREATE INDEX IF NOT EXISTS employee_leave_days_date_idx ON public.employee_leave_days (org_id, leave_date);
 CREATE INDEX IF NOT EXISTS finance_corrections_type_idx ON public.finance_corrections (org_id, correction_type);
-
--- =================================================================
--- RLS Helper Functions (SECURITY DEFINER)
--- Must be defined BEFORE any RLS policy that references them.
--- =================================================================
-
--- get_active_org_id()
--- Reads the x-org-id header injected by the frontend Supabase client,
--- validates that the authenticated user is a member of that org, and
--- returns the org UUID. Used as the single gatekeeper in all tenant
--- RLS policies: WHERE org_id = get_active_org_id().
---
--- Raises an exception (→ denies all rows) when:
---   • The header is missing or not a valid UUID
---   • The caller is not authenticated
---   • The authenticated user is not a member of the requested org
-CREATE OR REPLACE FUNCTION public.get_active_org_id()
-RETURNS uuid
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_raw text;
-  v_org_id uuid;
-BEGIN
-  -- Extract x-org-id from PostgREST request headers
-  v_raw := current_setting('request.headers', true)::json->>'x-org-id';
-
-  IF v_raw IS NULL OR v_raw = '' THEN
-    RAISE EXCEPTION 'missing_org_id: x-org-id header is required';
-  END IF;
-
-  BEGIN
-    v_org_id := v_raw::uuid;
-  EXCEPTION WHEN invalid_text_representation THEN
-    RAISE EXCEPTION 'invalid_org_id: x-org-id header is not a valid UUID';
-  END;
-
-  -- Verify the caller is an active member of the requested org
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.org_memberships
-    WHERE org_id = v_org_id
-      AND user_id = auth.uid()
-      AND is_active = true
-  ) THEN
-    RAISE EXCEPTION 'forbidden: user is not a member of org %', v_org_id;
-  END IF;
-
-  RETURN v_org_id;
-END;
-$$;
 
 -- get_public_base_tables()
 -- Returns all BASE TABLE names from the public schema via SECURITY DEFINER,
@@ -4020,216 +3844,13 @@ ALTER TABLE public.permission_registry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.active_routing ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 
--- =================================================================
--- RLS Policies — Control Tables
--- These use INLINE subqueries (no function calls) to avoid infinite
--- recursion, since get_active_org_id() itself queries org_memberships.
--- =================================================================
-
--- org_memberships: users see only their own memberships
-DROP POLICY IF EXISTS "org_memberships_select" ON public.org_memberships;
-CREATE POLICY "org_memberships_select"
-  ON public.org_memberships FOR SELECT
-  TO authenticated, app_user
-  USING (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "org_memberships_insert" ON public.org_memberships;
-CREATE POLICY "org_memberships_insert"
-  ON public.org_memberships FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "org_memberships_update" ON public.org_memberships;
-CREATE POLICY "org_memberships_update"
-  ON public.org_memberships FOR UPDATE
-  TO authenticated, app_user
-  USING (user_id = auth.uid())
-  WITH CHECK (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "org_memberships_delete" ON public.org_memberships;
-CREATE POLICY "org_memberships_delete"
-  ON public.org_memberships FOR DELETE
-  TO authenticated, app_user
-  USING (user_id = auth.uid());
-
--- organizations: users see orgs they belong to
-DROP POLICY IF EXISTS "organizations_select" ON public.organizations;
-CREATE POLICY "organizations_select"
-  ON public.organizations FOR SELECT
-  TO authenticated, app_user
-  USING (id IN (SELECT org_id FROM public.org_memberships WHERE user_id = auth.uid()));
-
-DROP POLICY IF EXISTS "organizations_insert" ON public.organizations;
-CREATE POLICY "organizations_insert"
-  ON public.organizations FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (true);
-
-DROP POLICY IF EXISTS "organizations_update" ON public.organizations;
-CREATE POLICY "organizations_update"
-  ON public.organizations FOR UPDATE
-  TO authenticated, app_user
-  USING (id IN (SELECT org_id FROM public.org_memberships WHERE user_id = auth.uid()));
-
-DROP POLICY IF EXISTS "organizations_delete" ON public.organizations;
-CREATE POLICY "organizations_delete"
-  ON public.organizations FOR DELETE
-  TO authenticated, app_user
-  USING (id IN (SELECT org_id FROM public.org_memberships WHERE user_id = auth.uid()));
-
--- profiles: users see only their own profile
+-- profiles: a signed-in user reads their own row. It is the only policy of the schema (the rest of the
+-- data goes through the API): see "Browser role access" at the end of this script.
 DROP POLICY IF EXISTS "profiles_select" ON public.profiles;
 CREATE POLICY "profiles_select"
   ON public.profiles FOR SELECT
-  TO authenticated, app_user
+  TO authenticated
   USING (id = auth.uid());
-
-DROP POLICY IF EXISTS "profiles_insert" ON public.profiles;
-CREATE POLICY "profiles_insert"
-  ON public.profiles FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (id = auth.uid());
-
-DROP POLICY IF EXISTS "profiles_update" ON public.profiles;
-CREATE POLICY "profiles_update"
-  ON public.profiles FOR UPDATE
-  TO authenticated, app_user
-  USING (id = auth.uid())
-  WITH CHECK (id = auth.uid());
-
--- Prevent is_system_admin from being changed via the API.
--- The WITH CHECK ensures the new value must equal the existing DB value,
--- so only direct Postgres superuser access can modify this flag.
-DROP POLICY IF EXISTS "profiles_no_self_admin_upgrade" ON public.profiles;
-CREATE POLICY "profiles_no_self_admin_upgrade"
-  ON public.profiles FOR UPDATE
-  TO authenticated, app_user
-  USING (id = auth.uid())
-  WITH CHECK (
-    is_system_admin = (SELECT p.is_system_admin FROM public.profiles p WHERE p.id = auth.uid())
-    AND can_create_organizations = (SELECT p.can_create_organizations FROM public.profiles p WHERE p.id = auth.uid())
-    AND max_owned_organizations IS NOT DISTINCT FROM (SELECT p.max_owned_organizations FROM public.profiles p WHERE p.id = auth.uid())
-  );
-
-DROP POLICY IF EXISTS "profiles_delete" ON public.profiles;
-CREATE POLICY "profiles_delete"
-  ON public.profiles FOR DELETE
-  TO authenticated, app_user
-  USING (id = auth.uid());
-
--- org_invitations: members of the org OR the invited email can see
-DROP POLICY IF EXISTS "org_invitations_select" ON public.org_invitations;
-CREATE POLICY "org_invitations_select"
-  ON public.org_invitations FOR SELECT
-  TO authenticated, app_user
-  USING (
-    org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-    OR email = auth.jwt()->>'email'
-  );
-
-DROP POLICY IF EXISTS "org_invitations_insert" ON public.org_invitations;
-CREATE POLICY "org_invitations_insert"
-  ON public.org_invitations FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (
-    org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-  );
-
-DROP POLICY IF EXISTS "org_invitations_update" ON public.org_invitations;
-CREATE POLICY "org_invitations_update"
-  ON public.org_invitations FOR UPDATE
-  TO authenticated, app_user
-  USING (
-    org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-  );
-
-DROP POLICY IF EXISTS "org_invitations_delete" ON public.org_invitations;
-CREATE POLICY "org_invitations_delete"
-  ON public.org_invitations FOR DELETE
-  TO authenticated, app_user
-  USING (
-    org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-  );
-
--- permission_registry: read-only reference data, visible to all authenticated users
-DROP POLICY IF EXISTS "permission_registry_select" ON public.permission_registry;
-CREATE POLICY "permission_registry_select"
-  ON public.permission_registry FOR SELECT
-  TO authenticated, app_user
-  USING (true);
-
--- No INSERT/UPDATE/DELETE policies for permission_registry (admin-only via service_role)
-
--- active_routing: users see/manage only their own routing row
-DROP POLICY IF EXISTS "active_routing_select" ON public.active_routing;
-CREATE POLICY "active_routing_select"
-  ON public.active_routing FOR SELECT
-  TO authenticated, app_user
-  USING (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "active_routing_insert" ON public.active_routing;
-CREATE POLICY "active_routing_insert"
-  ON public.active_routing FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "active_routing_update" ON public.active_routing;
-CREATE POLICY "active_routing_update"
-  ON public.active_routing FOR UPDATE
-  TO authenticated, app_user
-  USING (user_id = auth.uid())
-  WITH CHECK (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "active_routing_delete" ON public.active_routing;
-CREATE POLICY "active_routing_delete"
-  ON public.active_routing FOR DELETE
-  TO authenticated, app_user
-  USING (user_id = auth.uid());
-
--- audit_log: system admins can read all rows; regular users only see their org's entries.
-DROP POLICY IF EXISTS "audit_log_select_admin" ON public.audit_log;
-CREATE POLICY "audit_log_select_admin"
-  ON public.audit_log FOR SELECT
-  TO authenticated, app_user
-  USING (
-    (SELECT p.is_system_admin FROM public.profiles p WHERE p.id = auth.uid())
-  );
-
-DROP POLICY IF EXISTS "audit_log_select" ON public.audit_log;
-CREATE POLICY "audit_log_select"
-  ON public.audit_log FOR SELECT
-  TO authenticated, app_user
-  USING (
-    org_id IS NOT NULL
-    AND org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-  );
-
--- audit_log INSERT: users may only write tenant-scoped entries (org_id must be non-null
--- and must be one of their orgs). They cannot inject system-admin-scoped events
--- (NULL org_id) or events with reserved event_type prefixes.
-DROP POLICY IF EXISTS "audit_log_insert" ON public.audit_log;
-CREATE POLICY "audit_log_insert"
-  ON public.audit_log FOR INSERT
-  TO authenticated, app_user
-  WITH CHECK (
-    org_id IS NOT NULL
-    AND org_id IN (SELECT om.org_id FROM public.org_memberships om WHERE om.user_id = auth.uid())
-    AND event_type NOT LIKE 'system_admin.%'
-    AND event_type NOT LIKE 'impersonation.%'
-    AND event_type NOT LIKE 'admin.%'
-  );
-
--- No UPDATE/DELETE policies for audit_log (append-only; service_role handles all writes)
-
--- impersonation_sessions: only system admins may read via JWT; all writes go through
--- service_role (which bypasses RLS). No user-facing access at all.
-DROP POLICY IF EXISTS "impersonation_sessions_select_admin" ON public.impersonation_sessions;
-CREATE POLICY "impersonation_sessions_select_admin"
-  ON public.impersonation_sessions FOR SELECT
-  TO authenticated, app_user
-  USING (
-    (SELECT p.is_system_admin FROM public.profiles p WHERE p.id = auth.uid())
-  );
 
 -- -----------------------------------------------------------------
 -- FK migrations: created_by → auth.users(id) ON DELETE SET NULL
@@ -4390,151 +4011,6 @@ ALTER TABLE public.insurance_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hmo_month_closures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.history_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."Documents" ENABLE ROW LEVEL SECURITY;
-
-DO $$
-DECLARE
-  tbl text;
-  ops text[] := ARRAY['SELECT','INSERT','UPDATE','DELETE'];
-  op text;
-  pol text;
-BEGIN
-  FOREACH tbl IN ARRAY ARRAY[
-    'students',
-    'guardians',
-    'client_profiles',
-    'client_guardians',
-    'Employees',
-    'Services',
-    'RateHistory',
-    'hmo_providers',
-    'hmo_provider_tracks',
-    'hmo_authorizations',
-    'employee_attendance_records',
-    'employee_leave_entries',
-    'employee_leave_days',
-    'employee_leave_balance_events',
-    'finance_corrections',
-    'instructor_profiles',
-    'instructor_service_capabilities',
-    'lesson_templates',
-    'lesson_template_overrides',
-    'lesson_template_participants',
-    'lesson_instances',
-    'lesson_participants',
-    'instructor_breaks',
-    'instructor_break_templates',
-    'ledger_transactions',
-    'forms',
-    'shared_form_blocks',
-    'form_shared_block_links',
-    'form_submissions',
-    'otp_challenges',
-    'waiting_list_entries',
-    'Settings',
-    'SettingsHistory',
-    'client_settings_history',
-    'service_price_history',
-    'hmo_track_price_history',
-    'insurance_submissions',
-    'hmo_month_closures',
-    'history_log',
-    'Documents'
-  ]
-  LOOP
-    -- Drop the old permissive "USING (true)" policy if it exists
-    EXECUTE 'DROP POLICY IF EXISTS '
-      || quote_ident(left('Allow full access to authenticated users on ' || tbl, 63))
-      || ' ON public.' || quote_ident(tbl);
-
-    FOREACH op IN ARRAY ops
-    LOOP
-      pol := left('tenant_' || lower(op) || '_' || tbl, 63);
-      EXECUTE 'DROP POLICY IF EXISTS ' || quote_ident(pol) || ' ON public.' || quote_ident(tbl);
-
-      IF op = 'SELECT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSIF op = 'INSERT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR INSERT TO authenticated, app_user WITH CHECK (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSE  -- UPDATE / DELETE
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR %s TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl, op);
-        IF op = 'UPDATE' THEN
-          -- Also enforce WITH CHECK on UPDATE to prevent changing org_id
-          EXECUTE format(
-            'ALTER POLICY %I ON public.%I WITH CHECK (org_id = get_active_org_id())',
-            pol, tbl);
-        END IF;
-      END IF;
-    END LOOP;
-  END LOOP;
-END $$;
-
-GRANT USAGE ON SCHEMA public TO app_user;
--- Execute privileges: the "Function execute privileges" section at the end of this script.
-GRANT EXECUTE ON FUNCTION public.cancel_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) TO app_user;
-GRANT EXECUTE ON FUNCTION public.complete_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) TO app_user;
-GRANT EXECUTE ON FUNCTION public.cancel_selected_scheduled_participants_and_reconcile_instance(uuid, uuid, uuid[], uuid) TO app_user;
-REVOKE EXECUTE ON FUNCTION public.cancel_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) FROM authenticated;
-REVOKE EXECUTE ON FUNCTION public.complete_lesson_instance_with_participants(uuid, uuid, uuid, integer, text) FROM authenticated;
-REVOKE EXECUTE ON FUNCTION public.cancel_selected_scheduled_participants_and_reconcile_instance(uuid, uuid, uuid[], uuid) FROM authenticated;
-
--- Grants for control tables
-GRANT ALL ON TABLE public.organizations TO app_user;
-GRANT ALL ON TABLE public.profiles TO app_user;
-GRANT ALL ON TABLE public.org_memberships TO app_user;
-GRANT ALL ON TABLE public.org_invitations TO app_user;
-GRANT ALL ON TABLE public.permission_registry TO app_user;
-GRANT ALL ON TABLE public.active_routing TO app_user;
-
-GRANT ALL ON TABLE public.students TO app_user;
-GRANT ALL ON TABLE public.guardians TO app_user;
-GRANT ALL ON TABLE public.client_profiles TO app_user;
-GRANT ALL ON TABLE public.client_guardians TO app_user;
-GRANT ALL ON TABLE public."Employees" TO app_user;
-GRANT ALL ON TABLE public."Services" TO app_user;
-GRANT ALL ON TABLE public."RateHistory" TO app_user;
-GRANT ALL ON TABLE public.hmo_providers TO app_user;
-GRANT ALL ON TABLE public.hmo_provider_tracks TO app_user;
-GRANT ALL ON TABLE public.hmo_authorizations TO app_user;
-GRANT ALL ON TABLE public.employee_attendance_records TO app_user;
-GRANT ALL ON TABLE public.employee_leave_entries TO app_user;
-GRANT ALL ON TABLE public.employee_leave_days TO app_user;
-GRANT ALL ON TABLE public.employee_leave_balance_events TO app_user;
-GRANT ALL ON TABLE public.finance_corrections TO app_user;
-GRANT ALL ON TABLE public.audit_log TO app_user;
-GRANT ALL ON TABLE public.impersonation_sessions TO app_user;
-GRANT ALL ON TABLE public.instructor_profiles TO app_user;
-GRANT ALL ON TABLE public.instructor_service_capabilities TO app_user;
-GRANT ALL ON TABLE public.lesson_templates TO app_user;
-GRANT ALL ON TABLE public.lesson_template_overrides TO app_user;
-GRANT ALL ON TABLE public.lesson_template_participants TO app_user;
-GRANT ALL ON TABLE public.lesson_instances TO app_user;
-GRANT ALL ON TABLE public.lesson_participants TO app_user;
-GRANT ALL ON TABLE public.instructor_breaks TO app_user;
-GRANT ALL ON TABLE public.instructor_break_templates TO app_user;
-GRANT ALL ON TABLE public.ledger_transactions TO app_user;
-GRANT ALL ON TABLE public.forms TO app_user;
-GRANT ALL ON TABLE public.shared_form_blocks TO app_user;
-GRANT ALL ON TABLE public.form_shared_block_links TO app_user;
-GRANT ALL ON TABLE public.form_submissions TO app_user;
-GRANT ALL ON TABLE public.otp_challenges TO app_user;
-GRANT ALL ON TABLE public.waiting_list_entries TO app_user;
-GRANT ALL ON TABLE public."Settings" TO app_user;
-GRANT ALL ON TABLE public."SettingsHistory" TO app_user;
-GRANT ALL ON TABLE public.client_settings_history TO app_user;
-GRANT ALL ON TABLE public.service_price_history TO app_user;
-GRANT ALL ON TABLE public.hmo_track_price_history TO app_user;
-GRANT ALL ON TABLE public.insurance_submissions TO app_user;
-GRANT ALL ON TABLE public.hmo_month_closures TO app_user;
-GRANT ALL ON TABLE public.history_log TO app_user;
-GRANT ALL ON TABLE public."Documents" TO app_user;
-
-GRANT app_user TO postgres, authenticated, anon;
 
 -- Canonical permission registry rows (idempotent, non-destructive)
 INSERT INTO public.permission_registry (
@@ -4739,14 +4215,10 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.get_default_permissions() TO authenticated;
-GRANT EXECUTE ON FUNCTION public.get_default_permissions() TO app_user;
-GRANT EXECUTE ON FUNCTION public.initialize_org_permissions(UUID) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.initialize_org_permissions(UUID) TO app_user;
-
 CREATE OR REPLACE FUNCTION public.setup_assistant_diagnostics()
 RETURNS TABLE (check_name text, success boolean, details text)
 LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   required_tables constant text[] := array[
@@ -4792,8 +4264,6 @@ DECLARE
     'Documents'
   ];
   table_name text;
-  expected_policy_prefix text;
-  expected_policy_name text;
 BEGIN
   success := EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = 'public');
   check_name := 'Schema "public" exists';
@@ -4826,26 +4296,17 @@ BEGIN
     RETURN NEXT;
   END LOOP;
 
+  -- A signed-in user reads their own profile row; everything else goes through the API.
   FOREACH table_name IN ARRAY required_tables LOOP
-    expected_policy_prefix := 'Allow full access to authenticated users on ' || table_name;
-    expected_policy_name := left(expected_policy_prefix, 63);
-    success := EXISTS(
-      SELECT 1
-      FROM pg_policies p
-      WHERE p.schemaname = 'public'
-        AND p.tablename = table_name
-        AND p.policyname = expected_policy_name
-    );
-    check_name := 'Policy "' || expected_policy_prefix || '" exists';
-    details := CASE
-      WHEN success THEN
-        CASE
-          WHEN expected_policy_name = expected_policy_prefix THEN 'OK'
-          ELSE 'OK (stored as "' || expected_policy_name || '" due to 63-char identifier limit)'
-        END
-      ELSE
-        'Policy ' || expected_policy_prefix || ' is missing.'
-    END;
+    success := COALESCE((
+      SELECT NOT has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE')
+         AND NOT has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')
+         AND (table_name = 'profiles' OR NOT has_table_privilege('authenticated', c.oid, 'SELECT'))
+      FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = table_name
+    ), false);
+    check_name := 'Table "' || table_name || '" is reached only through the API';
+    details := CASE WHEN success THEN 'OK' ELSE 'Browser roles hold privileges on public.' || table_name || '.' END;
     RETURN NEXT;
   END LOOP;
 END;
@@ -4863,6 +4324,7 @@ CREATE OR REPLACE FUNCTION public.schema_introspection_v1()
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   result jsonb;
@@ -5145,62 +4607,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS ledger_accounts_hmo_provider_uidx
 ALTER TABLE public.ledger_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_transactions ENABLE ROW LEVEL SECURITY;
 
-DO $$
-DECLARE
-  tbl text;
-  ops text[] := ARRAY['SELECT','INSERT','UPDATE','DELETE'];
-  op text;
-  pol text;
-BEGIN
-  FOREACH tbl IN ARRAY ARRAY[
-    'ledger_accounts',
-    'ledger_transactions'
-  ]
-  LOOP
-    -- Drop the old permissive "USING (true)" policy if it exists
-    EXECUTE 'DROP POLICY IF EXISTS '
-      || quote_ident(left('Allow full access to authenticated users on ' || tbl, 63))
-      || ' ON public.' || quote_ident(tbl);
-
-    FOREACH op IN ARRAY ops
-    LOOP
-      pol := left('tenant_' || lower(op) || '_' || tbl, 63);
-      EXECUTE 'DROP POLICY IF EXISTS ' || quote_ident(pol) || ' ON public.' || quote_ident(tbl);
-
-      IF op = 'SELECT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSIF op = 'INSERT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR INSERT TO authenticated, app_user WITH CHECK (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSE
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR %s TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl, op);
-        IF op = 'UPDATE' THEN
-          EXECUTE format(
-            'ALTER POLICY %I ON public.%I WITH CHECK (org_id = get_active_org_id())',
-            pol, tbl);
-        END IF;
-      END IF;
-    END LOOP;
-  END LOOP;
-END $$;
-
-GRANT ALL ON TABLE public.ledger_accounts TO app_user;
-GRANT ALL ON TABLE public.ledger_transactions TO app_user;
-
-SELECT extensions.sign(
-  json_build_object(
-    'role', 'app_user',
-    'exp', (EXTRACT(EPOCH FROM (NOW() + INTERVAL '5 year')))::integer,
-    'iat', (EXTRACT(EPOCH FROM NOW()))::integer
-  ),
-  'YOUR_SUPER_SECRET_AND_LONG_JWT_SECRET_HERE'
-) AS "APP_DEDICATED_KEY (COPY THIS BACK TO THE APP)";
-
 -- =================================================================
 -- Patch 2026-05-04: Privacy / pseudonymization status columns
 -- =================================================================
@@ -5305,6 +4711,124 @@ EXCEPTION
 END $$;
 
 -- -----------------------------------------------------------------
+-- Legal hold and sealing (api/_shared/pii-sealing.js)
+-- -----------------------------------------------------------------
+-- legal_hold_at: set while the client's records are needed for a dispute or a legal demand. It
+-- blocks sealing (seal_client_pii) and the org purge (drift check C8). Who placed it and why is in
+-- audit_log (client.legal_hold_placed).
+ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS legal_hold_at timestamptz NULL;
+
+-- seal_client_pii: writes the ciphertexts of one client in one transaction: all rows or none.
+-- p_rows is an array of {"table", "id", "expected", "sealed"}: "expected" holds the values the API
+-- encrypted and "sealed" the ciphertext. A row whose values are no longer the expected ones stops
+-- the whole call (seal_conflict), so a value changed meanwhile is never erased without a copy, and
+-- neither is a column the API did not encrypt. A guardian with another client that is not sealed is
+-- refused as well.
+CREATE OR REPLACE FUNCTION public.seal_client_pii(
+  p_org_id uuid,
+  p_student_id uuid,
+  p_client_profile_id uuid,
+  p_rows jsonb
+)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_hold timestamptz;
+  v_row jsonb;
+  v_id uuid;
+  v_sealed text;
+  v_current jsonb;
+  v_count integer := 0;
+BEGIN
+  SELECT legal_hold_at INTO v_hold
+  FROM public.client_profiles
+  WHERE org_id = p_org_id AND id = p_client_profile_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'client_not_found';
+  END IF;
+  IF v_hold IS NOT NULL THEN
+    RAISE EXCEPTION 'legal_hold_active';
+  END IF;
+
+  FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_id := (v_row ->> 'id')::uuid;
+    v_sealed := v_row ->> 'sealed';
+    v_current := NULL;
+    IF COALESCE(v_sealed, '') = '' THEN
+      RAISE EXCEPTION 'seal_value_missing';
+    END IF;
+
+    IF v_row ->> 'table' = 'students' THEN
+      SELECT jsonb_build_object(
+        'notes_internal', notes_internal, 'medical_provider', medical_provider, 'metadata', metadata,
+        'pii_encrypted_data', pii_encrypted_data
+      ) INTO v_current
+      FROM public.students
+      WHERE org_id = p_org_id AND id = v_id AND id = p_student_id AND client_profile_id = p_client_profile_id
+      FOR UPDATE;
+      IF v_current IS DISTINCT FROM (v_row -> 'expected') THEN
+        RAISE EXCEPTION 'seal_conflict';
+      END IF;
+      UPDATE public.students
+      SET pii_encrypted_data = v_sealed, privacy_status = 'anonymized',
+        notes_internal = NULL, medical_provider = NULL, metadata = NULL
+      WHERE org_id = p_org_id AND id = v_id;
+
+    ELSIF v_row ->> 'table' = 'client_profiles' THEN
+      SELECT jsonb_build_object(
+        'identity_number', identity_number, 'phone', phone, 'email', email,
+        'date_of_birth', date_of_birth, 'metadata', metadata, 'pii_encrypted_data', pii_encrypted_data
+      ) INTO v_current
+      FROM public.client_profiles
+      WHERE org_id = p_org_id AND id = v_id AND id = p_client_profile_id
+      FOR UPDATE;
+      IF v_current IS DISTINCT FROM (v_row -> 'expected') THEN
+        RAISE EXCEPTION 'seal_conflict';
+      END IF;
+      UPDATE public.client_profiles
+      SET pii_encrypted_data = v_sealed, privacy_status = 'anonymized',
+        identity_number = NULL, phone = NULL, email = NULL, date_of_birth = NULL, metadata = NULL
+      WHERE org_id = p_org_id AND id = v_id;
+
+    ELSIF v_row ->> 'table' = 'guardians' THEN
+      SELECT jsonb_build_object(
+        'phone', g.phone, 'email', g.email, 'metadata', g.metadata, 'pii_encrypted_data', g.pii_encrypted_data
+      ) INTO v_current
+      FROM public.guardians AS g
+      WHERE g.org_id = p_org_id AND g.id = v_id
+        AND EXISTS (
+          SELECT 1 FROM public.client_guardians AS link
+          WHERE link.org_id = p_org_id AND link.guardian_id = g.id AND link.client_profile_id = p_client_profile_id
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.client_guardians AS link
+          JOIN public.client_profiles AS other ON other.id = link.client_profile_id
+          WHERE link.org_id = p_org_id AND link.guardian_id = g.id
+            AND link.client_profile_id <> p_client_profile_id
+            AND other.privacy_status <> 'anonymized'
+        )
+      FOR UPDATE OF g;
+      IF v_current IS DISTINCT FROM (v_row -> 'expected') THEN
+        RAISE EXCEPTION 'seal_conflict';
+      END IF;
+      UPDATE public.guardians
+      SET pii_encrypted_data = v_sealed, phone = NULL, email = NULL, metadata = NULL
+      WHERE org_id = p_org_id AND id = v_id;
+
+    ELSE
+      RAISE EXCEPTION 'seal_table_unknown';
+    END IF;
+    v_count := v_count + 1;
+  END LOOP;
+  RETURN v_count;
+END;
+$$;
+
+-- -----------------------------------------------------------------
 -- public.contact_requests
 -- Landing page access-request form submissions.
 -- Written by service_role only (public endpoint, no auth).
@@ -5326,7 +4850,7 @@ CREATE INDEX IF NOT EXISTS contact_requests_email_created_idx
 
 ALTER TABLE public.contact_requests ENABLE ROW LEVEL SECURITY;
 
--- No GRANT to app_user — service_role only. Same pattern as admin_data.
+-- Service role only, like every table.
 
 -- =================================================================
 -- Import Workspace: Four-Table Phase 1 Staging Foundation
@@ -5613,53 +5137,6 @@ ALTER TABLE public.import_rows          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.import_candidates    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.import_commit_ledger ENABLE ROW LEVEL SECURITY;
 
--- Tenant RLS policies (SELECT / INSERT / UPDATE / DELETE) — same pattern as all other tenant tables
-DO $$
-DECLARE
-  tbl text;
-  ops text[] := ARRAY['SELECT','INSERT','UPDATE','DELETE'];
-  op  text;
-  pol text;
-BEGIN
-  FOREACH tbl IN ARRAY ARRAY[
-    'import_workspaces',
-    'import_rows',
-    'import_candidates',
-    'import_commit_ledger'
-  ]
-  LOOP
-    FOREACH op IN ARRAY ops
-    LOOP
-      pol := left('tenant_' || lower(op) || '_' || tbl, 63);
-      EXECUTE 'DROP POLICY IF EXISTS ' || quote_ident(pol) || ' ON public.' || quote_ident(tbl);
-
-      IF op = 'SELECT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSIF op = 'INSERT' THEN
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR INSERT TO authenticated, app_user WITH CHECK (org_id = get_active_org_id())',
-          pol, tbl);
-      ELSE  -- UPDATE / DELETE
-        EXECUTE format(
-          'CREATE POLICY %I ON public.%I FOR %s TO authenticated, app_user USING (org_id = get_active_org_id())',
-          pol, tbl, op);
-        IF op = 'UPDATE' THEN
-          EXECUTE format(
-            'ALTER POLICY %I ON public.%I WITH CHECK (org_id = get_active_org_id())',
-            pol, tbl);
-        END IF;
-      END IF;
-    END LOOP;
-  END LOOP;
-END $$;
-
-GRANT ALL ON TABLE public.import_workspaces    TO app_user;
-GRANT ALL ON TABLE public.import_rows          TO app_user;
-GRANT ALL ON TABLE public.import_candidates    TO app_user;
-GRANT ALL ON TABLE public.import_commit_ledger TO app_user;
-
 -- =================================================================
 -- Import Workspace helper: recursive JSONB merge
 -- =================================================================
@@ -5693,9 +5170,6 @@ AS $$
   END
 $$;
 
-GRANT EXECUTE ON FUNCTION public.jsonb_deep_merge(jsonb, jsonb)
-  TO authenticated, app_user;
-
 -- =================================================================
 -- Import Workspace RPC: atomic config deep-merge
 -- =================================================================
@@ -5705,9 +5179,7 @@ GRANT EXECUTE ON FUNCTION public.jsonb_deep_merge(jsonb, jsonb)
 -- This avoids the race condition where a blind Supabase JS .update({ config })
 -- call overwrites keys written by a concurrent analysis or progress update.
 --
--- Security: INVOKER — runs under the calling role's permissions so RLS
--- tenant isolation is fully enforced. The backend service_role bypasses RLS
--- anyway, but INVOKER is the correct posture per the developer warnings.
+-- Security: INVOKER, called by the API's service role only.
 -- =================================================================
 CREATE OR REPLACE FUNCTION public.patch_import_workspace_config(
   p_workspace_id uuid,
@@ -5736,11 +5208,6 @@ BEGIN
   RETURN v_config;
 END;
 $$;
-
-REVOKE EXECUTE ON FUNCTION public.patch_import_workspace_config(uuid, uuid, jsonb)
-  FROM authenticated;
-GRANT EXECUTE ON FUNCTION public.patch_import_workspace_config(uuid, uuid, jsonb)
-  TO app_user;
 
 -- =================================================================
 -- commit_import_chunk — REMOVED
@@ -5820,7 +5287,7 @@ BEGIN
         "effective_date"
       );
   ELSE
-    RAISE NOTICE 'RateHistory has duplicate rates for the same employee, kind, service and date; unique index not created.';
+    RAISE NOTICE 'setup-sql: RateHistory has duplicate rates for the same employee, kind, service and date; unique index not created.';
   END IF;
 END $$;
 
@@ -5867,18 +5334,42 @@ LEFT JOIN LATERAL (
   LIMIT 1
 ) AS next_version ON true;
 
-GRANT SELECT ON public.client_status_today TO app_user, service_role;
+-- The status on a date in a list of versions ([{ "d": date, "s": "active" | "inactive" }]); no
+-- version on or before the date means active.
+CREATE OR REPLACE FUNCTION public.client_status_in_versions(p_versions jsonb, p_date date)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  SELECT COALESCE((
+    SELECT version.s
+    FROM jsonb_to_recordset(COALESCE(p_versions, '[]'::jsonb)) AS version(d date, s text)
+    WHERE version.d <= p_date
+    ORDER BY version.d DESC
+    LIMIT 1
+  ), 'active');
+$function$;
 
 -- Changes a client's status from a date, in one transaction (api/_shared/client-status.js,
 -- setClientProfileStatus; decision 11 of docs/plans/finance/student-billing-live.md).
 --   'inactive' from p_effective_date, until p_return_date when given (an "active" version is
 --     written on it): versions inside the range are replaced; the client's participants in lessons
---     whose local date is in the range are removed when they are unmarked ('scheduled'), have no
---     form submission; a lesson left with no participants is deleted. A marked participant, or one
---     with a form submission, stays and is returned in kept_documented_participant_ids. The
---     templates are not changed: generation skips a client who is not active on the date.
---   'active' from p_effective_date: the client returns to the already generated scheduled lessons
---     of their templates from that date until their next suspension, if any.
+--     whose local date is in the range are removed when they are unmarked ('scheduled') and have no
+--     form submission and no line sent to a fund (insurance_submissions, also a cancelled one); a
+--     lesson left with no participants is deleted. An unmarked participant with one of these stays
+--     and is returned in kept_documented_participant_ids. The templates are not changed: generation
+--     skips a client who is not active on the date.
+--   'active' from p_effective_date: later versions are removed.
+-- A return: on every date this change turned from inactive to active (after 'active', or after a
+-- suspension whose return date moved earlier) the client goes back into the existing scheduled
+-- lessons of their active templates. A lesson that is full, or that overlaps another lesson of the
+-- client, is not joined and is returned in conflicts. A lesson that was deleted is not created
+-- again: a date from today on, in a week that already has generated lessons, where the template has
+-- no lesson, is returned in missing_template_dates, with whether the slot is taken. Both lists let
+-- the office find another time.
+-- The profile's updated_at moves, so an edit form opened before the change is refused (update_student).
 -- SECURITY INVOKER: called by the API's service_role after ensureMembership and the role check; it
 -- takes p_org_id. Execute privileges: the "Function execute privileges" section at the end.
 CREATE OR REPLACE FUNCTION public.set_client_profile_status(
@@ -5897,11 +5388,25 @@ SET search_path = public
 AS $function$
 DECLARE
   v_until date := COALESCE(p_return_date, DATE '9999-12-31');
+  v_today date := (now() AT TIME ZONE 'Asia/Jerusalem')::date;
   v_removed uuid[] := ARRAY[]::uuid[];
   v_kept uuid[] := ARRAY[]::uuid[];
   v_instances uuid[] := ARRAY[]::uuid[];
   v_deleted_lessons integer := 0;
   v_added integer := 0;
+  v_before jsonb;
+  v_after jsonb;
+  v_back_from date;
+  v_student_id uuid;
+  v_templates uuid[];
+  v_last_generated date;
+  v_lesson record;
+  v_reason text;
+  v_overlapping uuid;
+  v_count integer;
+  v_max integer;
+  v_conflicts jsonb := '[]'::jsonb;
+  v_missing jsonb := '[]'::jsonb;
 BEGIN
   IF p_status IS NULL OR p_status NOT IN ('active', 'inactive') THEN
     RAISE EXCEPTION 'invalid_status' USING ERRCODE = '22023';
@@ -5919,6 +5424,11 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
   END IF;
+
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('d', h.effective_date, 's', h.settings_value #>> '{}')), '[]'::jsonb)
+  INTO v_before
+  FROM public.client_settings_history AS h
+  WHERE h.org_id = p_org_id AND h.client_profile_id = p_client_profile_id AND h.setting_key = 'status';
 
   -- The versions ----------------------------------------------------------------------------
   -- A suspension replaces the versions inside it. A return ("active from a date") is from that
@@ -5960,11 +5470,15 @@ BEGIN
           created_at = now();
   END IF;
 
+  UPDATE public.client_profiles SET updated_at = clock_timestamp()
+  WHERE id = p_client_profile_id AND org_id = p_org_id;
+
   -- A suspension: leave the unmarked, undocumented lessons in the range ---------------------
   IF p_status = 'inactive' THEN
     WITH in_range AS (
       SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
         EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
+          OR EXISTS (SELECT 1 FROM public.insurance_submissions AS sub WHERE sub.org_id = p_org_id AND sub.lesson_participant_id = lp.id)
           AS documented
       FROM public.lesson_participants AS lp
       JOIN public.lesson_instances AS li
@@ -6003,50 +5517,205 @@ BEGIN
     SELECT count(*) INTO v_deleted_lessons FROM emptied;
   END IF;
 
-  -- A return: back into the generated lessons of the client's templates ---------------------
-  IF p_status = 'active' THEN
-    WITH next_suspension AS (
-      SELECT COALESCE(min(h.effective_date), DATE '9999-12-31') AS until_date
-      FROM public.client_settings_history AS h
-      WHERE h.org_id = p_org_id
-        AND h.client_profile_id = p_client_profile_id
-        AND h.setting_key = 'status'
-        AND h.effective_date > p_effective_date
-        AND h.settings_value = '"inactive"'::jsonb
-    ),
-    template_students AS (
-      SELECT ltp.template_id, ltp.student_id
-      FROM public.lesson_template_participants AS ltp
-      JOIN public.students AS s ON s.id = ltp.student_id AND s.org_id = p_org_id
-      WHERE ltp.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
-      UNION
-      SELECT lt.id, lt.student_id
-      FROM public.lesson_templates AS lt
-      JOIN public.students AS s ON s.id = lt.student_id AND s.org_id = p_org_id
-      WHERE lt.org_id = p_org_id
-        AND s.client_profile_id = p_client_profile_id
-        AND NOT EXISTS (SELECT 1 FROM public.lesson_template_participants AS x WHERE x.template_id = lt.id)
-    ),
-    added AS (
-      INSERT INTO public.lesson_participants
-        (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
-      SELECT p_org_id, li.id, p_client_profile_id, ts.student_id, 'scheduled',
-        jsonb_build_object('added_by', 'client_status_return')
-      FROM template_students AS ts
-      JOIN public.lesson_instances AS li
-        ON li.template_id = ts.template_id
-       AND li.org_id = p_org_id
-       AND li.status = 'scheduled'
-      CROSS JOIN next_suspension AS ns
-      WHERE (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= p_effective_date
-        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < ns.until_date
+  -- A return: the dates that became active --------------------------------------------------
+  v_back_from := CASE WHEN p_status = 'active' THEN p_effective_date ELSE p_return_date END;
+  SELECT s.id INTO v_student_id
+  FROM public.students AS s
+  WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+  LIMIT 1;
+
+  IF v_back_from IS NOT NULL AND v_student_id IS NOT NULL THEN
+    SELECT COALESCE(jsonb_agg(jsonb_build_object('d', h.effective_date, 's', h.settings_value #>> '{}')), '[]'::jsonb)
+    INTO v_after
+    FROM public.client_settings_history AS h
+    WHERE h.org_id = p_org_id AND h.client_profile_id = p_client_profile_id AND h.setting_key = 'status';
+
+    SELECT COALESCE(array_agg(lt.id), ARRAY[]::uuid[]) INTO v_templates
+    FROM public.lesson_templates AS lt
+    WHERE lt.org_id = p_org_id
+      AND lt.is_active
+      AND (
+        EXISTS (
+          SELECT 1 FROM public.lesson_template_participants AS ltp
+          WHERE ltp.template_id = lt.id AND ltp.student_id = v_student_id
+        )
+        OR (
+          lt.student_id = v_student_id
+          AND NOT EXISTS (SELECT 1 FROM public.lesson_template_participants AS x WHERE x.template_id = lt.id)
+        )
+      );
+
+    -- One lesson at a time, each locked: the capacity and overlap checks see the lessons joined
+    -- before it and a participant somebody else added.
+    FOR v_lesson IN
+      SELECT li.id, li.template_id, li.datetime_start, li.duration_minutes,
+        li.instructor_employee_id, li.service_id,
+        (li.datetime_start AT TIME ZONE 'Asia/Jerusalem') AS local_start
+      FROM public.lesson_instances AS li
+      WHERE li.org_id = p_org_id
+        AND li.template_id = ANY(v_templates)
+        AND li.status = 'scheduled'
+        AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date >= v_back_from
+        AND public.client_status_in_versions(v_before, (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date) = 'inactive'
+        AND public.client_status_in_versions(v_after, (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date) = 'active'
         AND NOT EXISTS (
           SELECT 1 FROM public.lesson_participants AS lp
-          WHERE lp.lesson_instance_id = li.id AND lp.student_id = ts.student_id
+          WHERE lp.lesson_instance_id = li.id
+            AND (lp.student_id = v_student_id OR lp.client_profile_id = p_client_profile_id)
         )
-      RETURNING 1
-    )
-    SELECT count(*) INTO v_added FROM added;
+      ORDER BY li.datetime_start, li.id
+      FOR UPDATE OF li
+    LOOP
+      v_reason := NULL;
+
+      SELECT other.id INTO v_overlapping
+      FROM public.lesson_participants AS lp
+      JOIN public.lesson_instances AS other
+        ON other.id = lp.lesson_instance_id AND other.org_id = p_org_id
+      WHERE lp.org_id = p_org_id
+        AND (lp.student_id = v_student_id OR lp.client_profile_id = p_client_profile_id)
+        AND lp.participant_status IN ('scheduled', 'attended')
+        AND other.status <> 'cancelled'
+        AND other.id <> v_lesson.id
+        AND other.datetime_start < v_lesson.datetime_start + make_interval(mins => v_lesson.duration_minutes)
+        AND other.datetime_start + make_interval(mins => other.duration_minutes) > v_lesson.datetime_start
+      LIMIT 1;
+
+      SELECT count(*) INTO v_count
+      FROM public.lesson_participants AS lp
+      WHERE lp.lesson_instance_id = v_lesson.id AND lp.participant_status IN ('scheduled', 'attended');
+
+      SELECT NULLIF(isc.max_students, 0) INTO v_max
+      FROM public.instructor_service_capabilities AS isc
+      WHERE isc.org_id = p_org_id
+        AND isc.employee_id = v_lesson.instructor_employee_id
+        AND isc.service_id = v_lesson.service_id
+      LIMIT 1;
+
+      IF v_overlapping IS NOT NULL THEN
+        v_reason := 'student_overlap';
+      ELSIF v_count >= v_max THEN
+        v_reason := 'group_full';
+      END IF;
+
+      IF v_reason IS NULL THEN
+        INSERT INTO public.lesson_participants
+          (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
+        VALUES
+          (p_org_id, v_lesson.id, p_client_profile_id, v_student_id, 'scheduled',
+            jsonb_build_object('added_by', 'client_status_return'));
+        v_added := v_added + 1;
+      ELSE
+        v_conflicts := v_conflicts || jsonb_build_object(
+          'reason', v_reason,
+          'lesson_instance_id', v_lesson.id,
+          'template_id', v_lesson.template_id,
+          'date', to_char(v_lesson.local_start, 'YYYY-MM-DD'),
+          'time', to_char(v_lesson.local_start, 'HH24:MI'),
+          'duration_minutes', v_lesson.duration_minutes,
+          'service_id', v_lesson.service_id,
+          'service_name', (SELECT svc.name FROM public."Services" AS svc WHERE svc.id = v_lesson.service_id AND svc.org_id = p_org_id),
+          'instructor_employee_id', v_lesson.instructor_employee_id,
+          'instructor_name', (
+            SELECT NULLIF(btrim(concat_ws(' ', emp.first_name, emp.last_name)), '')
+            FROM public."Employees" AS emp WHERE emp.id = v_lesson.instructor_employee_id AND emp.org_id = p_org_id
+          ),
+          'participant_count', v_count,
+          'max_students', v_max,
+          'overlapping_lesson_instance_id', v_overlapping
+        );
+      END IF;
+    END LOOP;
+
+    -- The regular times with no lesson. A template has one lesson a week (template_occurrence_date), so
+    -- the week's lesson is not missing when it was moved, also to another week, or cancelled. The weeks after the last
+    -- generated one get their lessons from the next generation.
+    SELECT max((li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date) + 6 INTO v_last_generated
+    FROM public.lesson_instances AS li
+    WHERE li.org_id = p_org_id AND li.created_source = 'weekly_generation';
+
+    IF v_last_generated IS NOT NULL THEN
+      SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+          'reason', CASE
+            WHEN EXISTS (
+              SELECT 1
+              FROM public.lesson_participants AS lp
+              JOIN public.lesson_instances AS other
+                ON other.id = lp.lesson_instance_id AND other.org_id = p_org_id
+              WHERE lp.org_id = p_org_id
+                AND (lp.student_id = v_student_id OR lp.client_profile_id = p_client_profile_id)
+                AND lp.participant_status IN ('scheduled', 'attended')
+                AND other.status <> 'cancelled'
+                AND other.datetime_start < slot.starts_at + make_interval(mins => slot.duration_minutes)
+                AND other.datetime_start + make_interval(mins => other.duration_minutes) > slot.starts_at
+            ) THEN 'student_busy'
+            WHEN EXISTS (
+              SELECT 1
+              FROM public.lesson_instances AS other
+              WHERE other.org_id = p_org_id
+                AND other.instructor_employee_id = slot.instructor_employee_id
+                AND other.status <> 'cancelled'
+                AND other.datetime_start < slot.starts_at + make_interval(mins => slot.duration_minutes)
+                AND other.datetime_start + make_interval(mins => other.duration_minutes) > slot.starts_at
+            ) THEN 'instructor_busy'
+            ELSE 'not_generated'
+          END,
+          'template_id', slot.template_id,
+          'date', to_char(slot.day, 'YYYY-MM-DD'),
+          'time', to_char(slot.time_of_day, 'HH24:MI'),
+          'duration_minutes', slot.duration_minutes,
+          'service_id', slot.service_id,
+          'service_name', svc.name,
+          'instructor_employee_id', slot.instructor_employee_id,
+          'instructor_name', NULLIF(btrim(concat_ws(' ', emp.first_name, emp.last_name)), '')
+        )
+        ORDER BY slot.starts_at, slot.template_id
+      ), '[]'::jsonb)
+      INTO v_missing
+      FROM (
+        SELECT
+          lt.id AS template_id,
+          day.value::date AS day,
+          COALESCE(o.new_time_of_day, lt.time_of_day) AS time_of_day,
+          COALESCE(o.new_duration_minutes, lt.duration_minutes) AS duration_minutes,
+          COALESCE(o.new_instructor_employee_id, lt.instructor_employee_id) AS instructor_employee_id,
+          COALESCE(o.new_service_id, lt.service_id) AS service_id,
+          (day.value::date + COALESCE(o.new_time_of_day, lt.time_of_day)) AT TIME ZONE 'Asia/Jerusalem' AS starts_at
+        FROM public.lesson_templates AS lt
+        CROSS JOIN LATERAL generate_series(
+          GREATEST(v_back_from, v_today, lt.valid_from)::timestamp,
+          LEAST(v_last_generated, COALESCE(lt.valid_until, v_last_generated))::timestamp,
+          interval '1 day'
+        ) AS day(value)
+        CROSS JOIN LATERAL (
+          SELECT ((day.value::date - EXTRACT(dow FROM day.value)::integer)::timestamp AT TIME ZONE 'Asia/Jerusalem') AS starts_at,
+            ((day.value::date - EXTRACT(dow FROM day.value)::integer + 7)::timestamp AT TIME ZONE 'Asia/Jerusalem') AS ends_at
+        ) AS week
+        LEFT JOIN public.lesson_template_overrides AS o
+          ON o.org_id = p_org_id AND o.template_id = lt.id AND o.target_date = day.value::date
+        WHERE lt.org_id = p_org_id
+          AND lt.id = ANY(v_templates)
+          AND lt.day_of_week = (ARRAY['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'])[EXTRACT(dow FROM day.value)::integer + 1]
+          AND o.override_type IS DISTINCT FROM 'cancel'
+          AND public.client_status_in_versions(v_before, day.value::date) = 'inactive'
+          AND public.client_status_in_versions(v_after, day.value::date) = 'active'
+          AND EXISTS (
+            SELECT 1 FROM public.lesson_instances AS li
+            WHERE li.org_id = p_org_id AND li.created_source = 'weekly_generation'
+              AND li.datetime_start >= week.starts_at AND li.datetime_start < week.ends_at
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM public.lesson_instances AS li
+            WHERE li.org_id = p_org_id AND li.template_id = lt.id
+              AND COALESCE(li.template_occurrence_date, (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date)
+                BETWEEN day.value::date - EXTRACT(dow FROM day.value)::integer
+                AND day.value::date - EXTRACT(dow FROM day.value)::integer + 6
+          )
+      ) AS slot
+      LEFT JOIN public."Services" AS svc ON svc.id = slot.service_id AND svc.org_id = p_org_id
+      LEFT JOIN public."Employees" AS emp ON emp.id = slot.instructor_employee_id AND emp.org_id = p_org_id;
+    END IF;
   END IF;
 
   RETURN jsonb_build_object(
@@ -6056,7 +5725,1571 @@ BEGIN
     'removed_participant_count', COALESCE(cardinality(v_removed), 0),
     'deleted_lesson_count', v_deleted_lessons,
     'kept_documented_participant_ids', to_jsonb(v_kept),
-    'added_participant_count', v_added
+    'added_participant_count', v_added,
+    'conflicts', v_conflicts,
+    'missing_template_dates', v_missing
+  );
+END;
+$function$;
+
+-- =================================================================
+-- Creating and editing a student: one transaction per user operation (api/students-list,
+-- api/students-bulk-create, api/_shared/client-profiles.js). All are SECURITY INVOKER, called by the
+-- API's service_role after ensureMembership and the role check, and take p_org_id: every row they
+-- read or write is filtered by it. Business refusals are raised with their code as the message.
+-- A client's profile row is locked first, then the student row.
+-- =================================================================
+
+-- The student of a client profile: the existing one, or a new one. In both cases the profile's
+-- earlier rows without a student (forms, one-time codes, waiting list, lessons) are linked to it.
+CREATE OR REPLACE FUNCTION public.ensure_student_for_client_profile(
+  p_org_id uuid,
+  p_client_profile_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_student public.students%ROWTYPE;
+  v_created boolean := false;
+BEGIN
+  PERFORM 1 FROM public.client_profiles AS cp
+  WHERE cp.id = p_client_profile_id AND cp.org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT * INTO v_student FROM public.students AS s
+  WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+  LIMIT 1;
+  IF NOT FOUND THEN
+    INSERT INTO public.students (org_id, client_profile_id)
+    VALUES (p_org_id, p_client_profile_id)
+    RETURNING * INTO v_student;
+    v_created := true;
+  END IF;
+
+  UPDATE public.form_submissions AS t SET student_id = v_student.id
+  WHERE t.org_id = p_org_id AND t.client_profile_id = p_client_profile_id AND t.student_id IS NULL;
+  UPDATE public.otp_challenges AS t SET student_id = v_student.id
+  WHERE t.org_id = p_org_id AND t.client_profile_id = p_client_profile_id AND t.student_id IS NULL;
+  UPDATE public.waiting_list_entries AS t SET student_id = v_student.id
+  WHERE t.org_id = p_org_id AND t.client_profile_id = p_client_profile_id AND t.student_id IS NULL;
+  UPDATE public.lesson_participants AS t SET student_id = v_student.id
+  WHERE t.org_id = p_org_id AND t.client_profile_id = p_client_profile_id AND t.student_id IS NULL;
+
+  RETURN jsonb_build_object('student', to_jsonb(v_student), 'created', v_created);
+END;
+$function$;
+
+-- Makes a guardian the client's primary guardian (a client has one in the student forms): the
+-- former primary link is replaced. p_guardian_id NULL removes every guardian link. Returns whether
+-- something changed. The guardian must belong to the same organisation.
+CREATE OR REPLACE FUNCTION public.set_client_primary_guardian(
+  p_org_id uuid,
+  p_client_profile_id uuid,
+  p_guardian_id uuid,
+  p_relationship text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_primary public.client_guardians%ROWTYPE;
+BEGIN
+  IF p_guardian_id IS NULL THEN
+    DELETE FROM public.client_guardians AS cg
+    WHERE cg.org_id = p_org_id AND cg.client_profile_id = p_client_profile_id;
+    RETURN FOUND;
+  END IF;
+
+  PERFORM 1 FROM public.guardians AS g WHERE g.id = p_guardian_id AND g.org_id = p_org_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'guardian_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT * INTO v_primary FROM public.client_guardians AS cg
+  WHERE cg.org_id = p_org_id AND cg.client_profile_id = p_client_profile_id
+  ORDER BY cg.is_primary DESC, cg.created_at, cg.id
+  LIMIT 1;
+
+  IF v_primary.id IS NOT NULL
+    AND v_primary.guardian_id = p_guardian_id
+    AND v_primary.relationship = p_relationship
+    AND v_primary.is_primary THEN
+    RETURN false;
+  END IF;
+
+  IF v_primary.id IS NOT NULL AND v_primary.guardian_id <> p_guardian_id THEN
+    DELETE FROM public.client_guardians AS cg WHERE cg.id = v_primary.id;
+  END IF;
+
+  INSERT INTO public.client_guardians (org_id, client_profile_id, guardian_id, relationship, is_primary)
+  VALUES (p_org_id, p_client_profile_id, p_guardian_id, p_relationship, true)
+  ON CONFLICT (org_id, client_profile_id, guardian_id) DO UPDATE
+    SET relationship = EXCLUDED.relationship, is_primary = true;
+  RETURN true;
+END;
+$function$;
+
+-- Creates a student with everything the form holds, or nothing.
+-- p_student: { profile: {client_profiles columns}, student: {students columns}, is_active,
+--   special_rate (agorot or null), guardian: null | { id, relationship, first_name?, last_name? }
+--   | { first_name, last_name, phone, relationship } }.
+--   A guardian without an id is the org's guardian with that phone, or a new one. A guardian with an
+--   id and a first_name is renamed.
+-- p_request_id: the id the form keeps while it is open. A repeat returns the student that the first
+--   request created (created = false) and writes nothing.
+CREATE OR REPLACE FUNCTION public.create_student(
+  p_org_id uuid,
+  p_student jsonb,
+  p_actor_user_id uuid,
+  p_request_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_profile public.client_profiles%ROWTYPE;
+  v_student public.students%ROWTYPE;
+  v_guardian jsonb := NULLIF(p_student -> 'guardian', 'null'::jsonb);
+  v_guardian_id uuid;
+BEGIN
+  IF p_request_id IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('create_student:' || p_org_id || ':' || p_request_id, 0));
+    SELECT * INTO v_student FROM public.students AS s
+    WHERE s.org_id = p_org_id AND s.create_request_id = p_request_id;
+    IF FOUND THEN
+      RETURN jsonb_build_object('student', to_jsonb(v_student), 'created', false);
+    END IF;
+  END IF;
+
+  v_profile := jsonb_populate_record(NULL::public.client_profiles, p_student -> 'profile');
+  IF NULLIF(v_profile.identity_number, '') IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('client_identity:' || p_org_id || ':' || v_profile.identity_number, 0));
+    IF EXISTS (
+      SELECT 1 FROM public.client_profiles AS cp
+      WHERE cp.org_id = p_org_id AND cp.identity_number = v_profile.identity_number
+    ) THEN
+      RAISE EXCEPTION 'duplicate_identity_number' USING ERRCODE = '23505';
+    END IF;
+  END IF;
+
+  INSERT INTO public.client_profiles
+    (org_id, first_name, middle_name, last_name, identity_number, phone, email, date_of_birth,
+      default_notification_method, tags, onboarding_status, metadata)
+  VALUES
+    (p_org_id, v_profile.first_name, v_profile.middle_name, v_profile.last_name, v_profile.identity_number,
+      v_profile.phone, v_profile.email, v_profile.date_of_birth,
+      COALESCE(v_profile.default_notification_method, 'whatsapp'), v_profile.tags,
+      COALESCE(v_profile.onboarding_status, 'not_started'), v_profile.metadata)
+  RETURNING * INTO v_profile;
+
+  v_student := jsonb_populate_record(NULL::public.students, p_student -> 'student');
+  INSERT INTO public.students
+    (org_id, client_profile_id, medical_provider, medical_flags, notes_internal, metadata, create_request_id)
+  VALUES
+    (p_org_id, v_profile.id, v_student.medical_provider, v_student.medical_flags, v_student.notes_internal,
+      v_student.metadata, p_request_id)
+  RETURNING * INTO v_student;
+
+  IF v_guardian IS NOT NULL THEN
+    v_guardian_id := (v_guardian ->> 'id')::uuid;
+    IF v_guardian_id IS NULL THEN
+      PERFORM pg_advisory_xact_lock(hashtextextended('guardian_phone:' || p_org_id || ':' || (v_guardian ->> 'phone'), 0));
+      SELECT g.id INTO v_guardian_id FROM public.guardians AS g
+      WHERE g.org_id = p_org_id AND g.phone = v_guardian ->> 'phone'
+      ORDER BY g.created_at, g.id
+      LIMIT 1;
+      IF v_guardian_id IS NULL THEN
+        INSERT INTO public.guardians (org_id, first_name, last_name, phone)
+        VALUES (p_org_id, v_guardian ->> 'first_name', v_guardian ->> 'last_name', v_guardian ->> 'phone')
+        RETURNING id INTO v_guardian_id;
+      END IF;
+    ELSIF v_guardian ? 'first_name' THEN
+      UPDATE public.guardians AS g
+      SET first_name = v_guardian ->> 'first_name', last_name = v_guardian ->> 'last_name'
+      WHERE g.id = v_guardian_id AND g.org_id = p_org_id;
+    END IF;
+    PERFORM public.set_client_primary_guardian(p_org_id, v_profile.id, v_guardian_id, v_guardian ->> 'relationship');
+  END IF;
+
+  -- The student has had no lessons yet, so a personal price is in force since the beginning.
+  IF NULLIF(p_student -> 'special_rate', 'null'::jsonb) IS NOT NULL THEN
+    INSERT INTO public.client_settings_history
+      (org_id, client_profile_id, setting_key, effective_date, settings_value, created_by)
+    VALUES
+      (p_org_id, v_profile.id, 'price', DATE '2000-01-01',
+        jsonb_build_object('amount', p_student -> 'special_rate'), p_actor_user_id);
+  END IF;
+
+  IF p_student -> 'is_active' = 'false'::jsonb THEN
+    PERFORM public.set_client_profile_status(
+      p_org_id, v_profile.id, 'inactive', (now() AT TIME ZONE 'Asia/Jerusalem')::date, NULL, NULL, p_actor_user_id
+    );
+  END IF;
+
+  RETURN jsonb_build_object('student', to_jsonb(v_student), 'created', true);
+END;
+$function$;
+
+-- Creates many students, each one whole or not at all: a row that fails leaves nothing behind and
+-- the others go on. Returns one result per row, in order: { student_id } or { error, code }.
+CREATE OR REPLACE FUNCTION public.create_students(
+  p_org_id uuid,
+  p_students jsonb,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_row jsonb;
+  v_result jsonb;
+  v_results jsonb := '[]'::jsonb;
+BEGIN
+  FOR v_row IN SELECT item.value FROM jsonb_array_elements(p_students) WITH ORDINALITY AS item(value, position) ORDER BY item.position
+  LOOP
+    BEGIN
+      v_result := public.create_student(p_org_id, v_row, p_actor_user_id, NULL);
+      v_results := v_results || jsonb_build_object('student_id', v_result #> '{student,id}');
+    EXCEPTION WHEN OTHERS THEN
+      v_results := v_results || jsonb_build_object('error', SQLERRM, 'code', SQLSTATE);
+    END;
+  END LOOP;
+  RETURN v_results;
+END;
+$function$;
+
+-- Saves the fields of a student that were sent, together or not at all.
+-- p_changes: { profile: {columns}, student: {columns}, metadata: {keys to merge}, is_active,
+--   status_notes, price: { amount, effective_date }, guardian: { id | null, relationship } }. A missing key is not
+--   touched. The status applies from today, and only when it differs; so does the price on its date.
+-- p_expected_updated_at: the updated_at the user's form was opened with, the later of the student's
+--   and the profile's. When the row moved since, nothing is written: { outcome: 'version_conflict' }.
+CREATE OR REPLACE FUNCTION public.update_student(
+  p_org_id uuid,
+  p_student_id uuid,
+  p_changes jsonb,
+  p_expected_updated_at timestamptz,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_profile public.client_profiles%ROWTYPE;
+  v_new_profile public.client_profiles%ROWTYPE;
+  v_student public.students%ROWTYPE;
+  v_new_student public.students%ROWTYPE;
+  v_profile_id uuid;
+  v_changed text[] := ARRAY[]::text[];
+  v_profile_changed text[];
+  v_status_change jsonb;
+  v_guardian jsonb := p_changes -> 'guardian';
+  v_guardian_before jsonb;
+  v_guardian_changed boolean := false;
+  v_price jsonb := p_changes -> 'price';
+  v_price_before jsonb;
+  v_current timestamptz;
+BEGIN
+  SELECT s.client_profile_id INTO v_profile_id
+  FROM public.students AS s
+  WHERE s.id = p_student_id AND s.org_id = p_org_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'student_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT * INTO v_profile FROM public.client_profiles AS cp
+  WHERE cp.id = v_profile_id AND cp.org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT * INTO v_student FROM public.students AS s
+  WHERE s.id = p_student_id AND s.org_id = p_org_id
+  FOR UPDATE;
+
+  v_current := GREATEST(v_student.updated_at, v_profile.updated_at);
+  IF p_expected_updated_at IS NOT NULL AND p_expected_updated_at <> v_current THEN
+    RETURN jsonb_build_object('outcome', 'version_conflict', 'updated_at', v_current);
+  END IF;
+
+  -- The profile
+  v_new_profile := jsonb_populate_record(v_profile, COALESCE(p_changes -> 'profile', '{}'::jsonb));
+  IF NULLIF(v_new_profile.identity_number, '') IS NOT NULL
+    AND v_new_profile.identity_number IS DISTINCT FROM v_profile.identity_number THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('client_identity:' || p_org_id || ':' || v_new_profile.identity_number, 0));
+    IF EXISTS (
+      SELECT 1 FROM public.client_profiles AS cp
+      WHERE cp.org_id = p_org_id AND cp.identity_number = v_new_profile.identity_number AND cp.id <> v_profile.id
+    ) THEN
+      RAISE EXCEPTION 'duplicate_identity_number' USING ERRCODE = '23505';
+    END IF;
+  END IF;
+  SELECT COALESCE(array_agg(field.key ORDER BY field.key), ARRAY[]::text[]) INTO v_profile_changed
+  FROM jsonb_object_keys(COALESCE(p_changes -> 'profile', '{}'::jsonb)) AS field(key)
+  WHERE to_jsonb(v_new_profile) -> field.key IS DISTINCT FROM to_jsonb(v_profile) -> field.key;
+  IF cardinality(v_profile_changed) > 0 THEN
+    UPDATE public.client_profiles AS cp SET
+      first_name = v_new_profile.first_name,
+      middle_name = v_new_profile.middle_name,
+      last_name = v_new_profile.last_name,
+      identity_number = v_new_profile.identity_number,
+      phone = v_new_profile.phone,
+      email = v_new_profile.email,
+      date_of_birth = v_new_profile.date_of_birth,
+      default_notification_method = v_new_profile.default_notification_method,
+      tags = v_new_profile.tags,
+      onboarding_status = v_new_profile.onboarding_status,
+      updated_at = clock_timestamp()
+    WHERE cp.id = v_profile.id AND cp.org_id = p_org_id;
+    v_changed := v_changed || v_profile_changed;
+  END IF;
+
+  -- The status, from today
+  IF p_changes ? 'is_active' THEN
+    IF (p_changes ->> 'is_active')::boolean IS DISTINCT FROM (
+      SELECT cst.is_active FROM public.client_status_today AS cst
+      WHERE cst.org_id = p_org_id AND cst.client_profile_id = v_profile.id
+    ) THEN
+      v_status_change := public.set_client_profile_status(
+        p_org_id, v_profile.id,
+        CASE WHEN (p_changes ->> 'is_active')::boolean THEN 'active' ELSE 'inactive' END,
+        (now() AT TIME ZONE 'Asia/Jerusalem')::date, NULL, p_changes ->> 'status_notes', p_actor_user_id
+      );
+      v_changed := v_changed || 'is_active'::text;
+    END IF;
+  END IF;
+
+  -- The personal price, from its date
+  IF v_price IS NOT NULL THEN
+    SELECT h.settings_value -> 'amount' INTO v_price_before
+    FROM public.client_settings_history AS h
+    WHERE h.org_id = p_org_id AND h.client_profile_id = v_profile.id AND h.setting_key = 'price'
+      AND h.effective_date <= (v_price ->> 'effective_date')::date
+    ORDER BY h.effective_date DESC
+    LIMIT 1;
+    IF NULLIF(v_price_before, 'null'::jsonb) IS DISTINCT FROM NULLIF(v_price -> 'amount', 'null'::jsonb) THEN
+      INSERT INTO public.client_settings_history
+        (org_id, client_profile_id, setting_key, effective_date, settings_value, created_by)
+      VALUES
+        (p_org_id, v_profile.id, 'price', (v_price ->> 'effective_date')::date,
+          jsonb_build_object('amount', v_price -> 'amount'), p_actor_user_id)
+      ON CONFLICT (org_id, client_profile_id, setting_key, effective_date) DO UPDATE
+        SET settings_value = EXCLUDED.settings_value,
+            notes = EXCLUDED.notes,
+            created_by = EXCLUDED.created_by,
+            created_at = now();
+      v_changed := v_changed || 'special_rate'::text;
+    END IF;
+  END IF;
+
+  -- The guardian
+  IF v_guardian IS NOT NULL THEN
+    SELECT jsonb_build_object('guardian_id', cg.guardian_id, 'relationship', cg.relationship) INTO v_guardian_before
+    FROM public.client_guardians AS cg
+    WHERE cg.org_id = p_org_id AND cg.client_profile_id = v_profile.id
+    ORDER BY cg.is_primary DESC, cg.created_at, cg.id
+    LIMIT 1;
+    v_guardian_changed := public.set_client_primary_guardian(
+      p_org_id, v_profile.id, (v_guardian ->> 'id')::uuid, v_guardian ->> 'relationship'
+    );
+    IF v_guardian_changed THEN
+      v_changed := v_changed || 'guardian'::text;
+    END IF;
+  END IF;
+
+  -- The student row; it also carries the version of the price and the guardian
+  v_new_student := jsonb_populate_record(v_student, COALESCE(p_changes -> 'student', '{}'::jsonb));
+  v_changed := v_changed || ARRAY(
+    SELECT field.key
+    FROM jsonb_object_keys(COALESCE(p_changes -> 'student', '{}'::jsonb)) AS field(key)
+    WHERE to_jsonb(v_new_student) -> field.key IS DISTINCT FROM to_jsonb(v_student) -> field.key
+    ORDER BY field.key
+  );
+  IF p_changes -> 'metadata' ? 'intake_notes'
+    AND p_changes -> 'metadata' -> 'intake_notes' IS DISTINCT FROM v_student.metadata -> 'intake_notes' THEN
+    v_changed := v_changed || 'intake_notes'::text;
+  END IF;
+  IF cardinality(v_changed) > 0 THEN
+    UPDATE public.students AS s SET
+      medical_provider = v_new_student.medical_provider,
+      medical_flags = v_new_student.medical_flags,
+      notes_internal = v_new_student.notes_internal,
+      metadata = COALESCE(NULLIF(s.metadata, 'null'::jsonb), '{}'::jsonb) || COALESCE(p_changes -> 'metadata', '{}'::jsonb),
+      updated_at = clock_timestamp()
+    WHERE s.id = v_student.id AND s.org_id = p_org_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'outcome', 'saved',
+    'changed_fields', to_jsonb(v_changed),
+    'status_change', v_status_change,
+    'guardian_before', CASE WHEN v_guardian_changed THEN v_guardian_before END
+  );
+END;
+$function$;
+
+-- =================================================================
+-- Lists filtered and paged in the database (docs/project-rules/40, "The roster list"): the API
+-- never sends every id of an organisation in a request URL.
+-- =================================================================
+
+-- The client profiles list (GET /api/client-profiles): total, and the page's profile ids with the
+-- student id. p_kind: 'non_student', 'student' or 'all'. p_one_time: only clients created as
+-- one-time customers, or with a lesson or a form, and with no open waiting-list entry. Every term of p_search_terms (lower case) must appear in the
+-- joined text; an anonymized profile's identity number, phone and email never match.
+CREATE OR REPLACE FUNCTION public.list_client_profiles(
+  p_org_id uuid,
+  p_kind text DEFAULT 'non_student',
+  p_one_time boolean DEFAULT false,
+  p_search_terms text[] DEFAULT NULL,
+  p_limit integer DEFAULT NULL,
+  p_offset integer DEFAULT 0
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH filtered AS (
+    SELECT cp.id, s.id AS student_id,
+      row_number() OVER (
+        ORDER BY cp.first_name COLLATE "he-x-icu", cp.last_name COLLATE "he-x-icu", cp.id
+      ) AS position
+    FROM public.client_profiles AS cp
+    LEFT JOIN public.students AS s ON s.org_id = p_org_id AND s.client_profile_id = cp.id
+    WHERE cp.org_id = p_org_id
+      AND (p_kind = 'all' OR (p_kind = 'student') = (s.id IS NOT NULL))
+      AND (
+        NOT COALESCE(p_one_time, false)
+        OR (
+          (
+            cp.metadata ->> 'source' = 'one_time_customer_manual_create'
+            OR EXISTS (SELECT 1 FROM public.lesson_participants AS lp WHERE lp.org_id = p_org_id AND lp.client_profile_id = cp.id)
+            OR EXISTS (SELECT 1 FROM public.form_submissions AS fs WHERE fs.org_id = p_org_id AND fs.client_profile_id = cp.id)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM public.waiting_list_entries AS wle
+            WHERE wle.org_id = p_org_id AND wle.client_profile_id = cp.id AND wle.status IN ('new', 'open')
+          )
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM unnest(COALESCE(p_search_terms, ARRAY[]::text[])) AS term
+        WHERE strpos(
+          lower(concat_ws(' ',
+            nullif(cp.first_name, ''),
+            nullif(cp.middle_name, ''),
+            nullif(cp.last_name, ''),
+            CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.identity_number, '') END,
+            CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.phone, '') END,
+            CASE WHEN cp.privacy_status = 'anonymized' THEN NULL ELSE nullif(cp.email, '') END
+          )),
+          term
+        ) = 0
+      )
+  )
+  SELECT jsonb_build_object(
+    'total', (SELECT count(*) FROM filtered),
+    'rows', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('id', f.id, 'student_id', f.student_id) ORDER BY f.position)
+      FROM filtered AS f
+      WHERE f.position > GREATEST(COALESCE(p_offset, 0), 0)
+        AND (p_limit IS NULL OR f.position <= GREATEST(COALESCE(p_offset, 0), 0) + p_limit)
+    ), '[]'::jsonb)
+  );
+$function$;
+
+-- "Documented but not confirmed" (GET /api/session-reports?mode=pending): participants with a
+-- session report whose attendance is still unmarked, on past lessons. The latest p_limit, and how
+-- many there are.
+CREATE OR REPLACE FUNCTION public.list_documented_unconfirmed_reports(
+  p_org_id uuid,
+  p_instructor_employee_id uuid DEFAULT NULL,
+  p_limit integer DEFAULT 200
+)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+  WITH matching AS (
+    SELECT
+      lp.id AS lesson_participant_id,
+      lp.participant_status,
+      lp.student_id,
+      NULLIF(btrim(concat_ws(' ', cp.first_name, cp.last_name)), '') AS student_name,
+      li.id AS lesson_instance_id,
+      li.datetime_start AS lesson_datetime_start,
+      li.instructor_employee_id,
+      NULLIF(btrim(concat_ws(' ', employee.first_name, employee.last_name)), '') AS instructor_name,
+      service.id AS service_id,
+      service.name AS service_name,
+      report.id AS report_id,
+      report.submitted_at AS report_submitted_at
+    FROM public.form_submissions AS report
+    JOIN public.lesson_participants AS lp
+      ON lp.id = report.lesson_participant_id AND lp.org_id = p_org_id
+    JOIN public.lesson_instances AS li
+      ON li.id = lp.lesson_instance_id AND li.org_id = p_org_id
+    JOIN public."Services" AS service
+      ON service.id = li.service_id AND service.org_id = p_org_id
+    LEFT JOIN public.client_profiles AS cp
+      ON cp.id = lp.client_profile_id AND cp.org_id = p_org_id
+    LEFT JOIN public."Employees" AS employee
+      ON employee.id = li.instructor_employee_id AND employee.org_id = p_org_id
+    WHERE report.org_id = p_org_id
+      AND report.source = 'internal'
+      AND report.is_legacy = false
+      AND lp.participant_status = 'scheduled'
+      AND li.status <> 'cancelled'
+      AND li.datetime_start <= now()
+      AND service.report_form_id IS NOT NULL
+      AND COALESCE(li.metadata -> 'import' ->> 'exclude_from_pending_reports', 'false') <> 'true'
+      AND (p_instructor_employee_id IS NULL OR li.instructor_employee_id = p_instructor_employee_id)
+  ),
+  latest AS (
+    SELECT * FROM matching
+    ORDER BY lesson_datetime_start DESC, lesson_participant_id
+    LIMIT GREATEST(COALESCE(p_limit, 200), 1)
+  )
+  SELECT jsonb_build_object(
+    'total', (SELECT count(*) FROM matching),
+    'rows', COALESCE((
+      SELECT jsonb_agg(to_jsonb(latest) ORDER BY latest.lesson_datetime_start DESC, latest.lesson_participant_id)
+      FROM latest
+    ), '[]'::jsonb)
+  );
+$function$;
+
+-- The student tag catalog ("Settings", key 'student_tags'): one change at a time on the catalog as
+-- it is now, so two users do not undo each other. p_action: 'create' (p_name), 'rename' (p_tag_id,
+-- p_name) or 'delete' (p_tag_id), which also takes the tag off every client. Raises tag_not_found
+-- and tag_already_exists; deleting a tag that is gone still cleans the clients.
+CREATE OR REPLACE FUNCTION public.change_student_tags(
+  p_org_id uuid,
+  p_action text,
+  p_tag_id text DEFAULT NULL,
+  p_name text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_value jsonb;
+  v_tags jsonb;
+  v_tag jsonb;
+  v_updated integer := 0;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('student_tags:' || p_org_id, 0));
+  SELECT st.settings_value INTO v_value FROM public."Settings" AS st
+  WHERE st.org_id = p_org_id AND st.key = 'student_tags'
+  FOR UPDATE;
+  IF jsonb_typeof(v_value) = 'object' THEN
+    v_value := v_value -> 'tags';
+  END IF;
+  -- An old entry that is a plain text is its own id and name.
+  SELECT COALESCE(jsonb_agg(
+    CASE WHEN jsonb_typeof(item.value) = 'string'
+      THEN jsonb_build_object('id', item.value, 'name', item.value)
+      ELSE item.value END
+    ORDER BY item.position
+  ), '[]'::jsonb)
+  INTO v_tags
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v_value) = 'array' THEN v_value ELSE '[]'::jsonb END)
+    WITH ORDINALITY AS item(value, position)
+  WHERE jsonb_typeof(item.value) IN ('string', 'object');
+
+  IF p_action NOT IN ('create', 'rename', 'delete') THEN
+    RAISE EXCEPTION 'invalid_tag_action' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_action IN ('rename', 'delete') THEN
+    SELECT item.value INTO v_tag FROM jsonb_array_elements(v_tags) AS item(value) WHERE item.value ->> 'id' = p_tag_id;
+    IF v_tag IS NULL AND p_action = 'rename' THEN
+      RAISE EXCEPTION 'tag_not_found' USING ERRCODE = 'P0002';
+    END IF;
+  END IF;
+
+  IF p_action IN ('create', 'rename') THEN
+    IF NULLIF(btrim(p_name), '') IS NULL THEN
+      RAISE EXCEPTION 'missing_tag_name' USING ERRCODE = '22023';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_tags) AS item(value)
+      WHERE lower(btrim(item.value ->> 'name')) = lower(btrim(p_name))
+        AND (p_action = 'create' OR item.value ->> 'id' <> p_tag_id)
+    ) THEN
+      RAISE EXCEPTION 'tag_already_exists' USING ERRCODE = '23505';
+    END IF;
+  END IF;
+
+  IF p_action = 'create' THEN
+    v_tag := jsonb_build_object('id', gen_random_uuid(), 'name', btrim(p_name));
+    v_tags := v_tags || v_tag;
+  ELSIF p_action = 'rename' THEN
+    v_tag := v_tag || jsonb_build_object('name', btrim(p_name));
+    SELECT jsonb_agg(CASE WHEN item.value ->> 'id' = p_tag_id THEN v_tag ELSE item.value END ORDER BY item.position)
+    INTO v_tags
+    FROM jsonb_array_elements(v_tags) WITH ORDINALITY AS item(value, position);
+  ELSE
+    SELECT COALESCE(jsonb_agg(item.value ORDER BY item.position), '[]'::jsonb) INTO v_tags
+    FROM jsonb_array_elements(v_tags) WITH ORDINALITY AS item(value, position)
+    WHERE item.value ->> 'id' IS DISTINCT FROM p_tag_id;
+    UPDATE public.client_profiles AS cp
+    SET tags = ARRAY(SELECT kept.id FROM unnest(cp.tags) WITH ORDINALITY AS kept(id, position)
+                     WHERE kept.id::text <> lower(p_tag_id) ORDER BY kept.position),
+        updated_at = clock_timestamp()
+    WHERE cp.org_id = p_org_id AND lower(p_tag_id) = ANY(cp.tags::text[]);
+    GET DIAGNOSTICS v_updated = ROW_COUNT;
+  END IF;
+
+  INSERT INTO public."Settings" (org_id, key, settings_value)
+  VALUES (p_org_id, 'student_tags', v_tags)
+  ON CONFLICT (org_id, key) DO UPDATE SET settings_value = EXCLUDED.settings_value, updated_at = now();
+
+  RETURN jsonb_build_object('tags', v_tags, 'tag', v_tag, 'students_updated', v_updated);
+END;
+$function$;
+
+-- =================================================================
+-- One lesson and its participants, in one transaction (api/_shared/lesson-create.js)
+-- =================================================================
+-- p_lesson: datetime_start, duration_minutes, instructor_employee_id, service_id, template_id,
+-- status, documentation_status, created_source, metadata. p_participants: [{ client_profile_id,
+-- student_id, agreed_price_agorot }]; the last one is the price typed for this lesson, or null.
+-- Returns { outcome, ... }:
+--   'created' / 'existing' with lesson: the same p_idempotency_key returns the same lesson.
+--   'suspended' with clients: a client whose status on the lesson's local date is inactive.
+--   'conflict' with conflicts: the instructor or a client is in an overlapping lesson that is not in
+--     p_acknowledged_instance_ids (the overlaps the user saw and chose to continue past).
+-- Creations of one org run one after the other, so two requests cannot both miss the other's lesson.
+-- SECURITY INVOKER; the caller checked that the instructor, service, template and students are of
+-- p_org_id.
+CREATE OR REPLACE FUNCTION public.create_lesson_with_participants(
+  p_org_id uuid,
+  p_lesson jsonb,
+  p_participants jsonb,
+  p_idempotency_key text,
+  p_acknowledged_instance_ids uuid[],
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_key text := NULLIF(trim(p_idempotency_key), '');
+  v_start timestamptz := (p_lesson ->> 'datetime_start')::timestamptz;
+  v_minutes integer := (p_lesson ->> 'duration_minutes')::integer;
+  v_end timestamptz;
+  v_date date;
+  v_instructor uuid := (p_lesson ->> 'instructor_employee_id')::uuid;
+  v_lesson public.lesson_instances%ROWTYPE;
+  v_profiles uuid[];
+  v_rows jsonb;
+BEGIN
+  v_end := v_start + make_interval(mins => v_minutes);
+  v_date := (v_start AT TIME ZONE 'Asia/Jerusalem')::date;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('create_lesson:' || p_org_id::text, 0));
+
+  IF v_key IS NOT NULL THEN
+    SELECT * INTO v_lesson
+    FROM public.lesson_instances
+    WHERE org_id = p_org_id AND idempotency_key = v_key;
+    IF FOUND THEN
+      RETURN jsonb_build_object('outcome', 'existing', 'lesson', to_jsonb(v_lesson));
+    END IF;
+  END IF;
+
+  SELECT array_agg(DISTINCT p.client_profile_id) INTO v_profiles
+  FROM jsonb_to_recordset(p_participants) AS p(client_profile_id uuid);
+  IF v_profiles IS NULL THEN
+    RAISE EXCEPTION 'missing_participants' USING ERRCODE = '22023';
+  END IF;
+
+  -- Held until the end, so a suspension (which locks the profile) waits and then sees this lesson.
+  PERFORM 1 FROM public.client_profiles
+  WHERE org_id = p_org_id AND id = ANY(v_profiles)
+  ORDER BY id
+  FOR SHARE;
+  IF (SELECT count(*) FROM public.client_profiles WHERE org_id = p_org_id AND id = ANY(v_profiles))
+    <> cardinality(v_profiles) THEN
+    RAISE EXCEPTION 'client_profile_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT jsonb_agg(jsonb_build_object('client_profile_id', c.id, 'name', concat_ws(' ', c.first_name, c.last_name)))
+  INTO v_rows
+  FROM public.client_profiles AS c
+  WHERE c.org_id = p_org_id
+    AND c.id = ANY(v_profiles)
+    AND (
+      SELECT h.settings_value #>> '{}'
+      FROM public.client_settings_history AS h
+      WHERE h.org_id = p_org_id
+        AND h.client_profile_id = c.id
+        AND h.setting_key = 'status'
+        AND h.effective_date <= v_date
+      ORDER BY h.effective_date DESC
+      LIMIT 1
+    ) = 'inactive';
+  IF v_rows IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome', 'suspended', 'clients', v_rows);
+  END IF;
+
+  WITH overlapping AS (
+    SELECT li.id, li.datetime_start, li.duration_minutes, li.instructor_employee_id
+    FROM public.lesson_instances AS li
+    WHERE li.org_id = p_org_id
+      AND li.status <> 'cancelled'
+      AND li.datetime_start > v_start - interval '1 day'
+      AND li.datetime_start < v_end
+      AND li.datetime_start + make_interval(mins => li.duration_minutes) > v_start
+      AND NOT (li.id = ANY(COALESCE(p_acknowledged_instance_ids, ARRAY[]::uuid[])))
+  ),
+  found AS (
+    SELECT 'instructor_overlap' AS type, o.id, o.datetime_start, o.duration_minutes,
+      concat_ws(' ', e.first_name, e.last_name) AS name, NULL::uuid AS client_profile_id
+    FROM overlapping AS o
+    JOIN public."Employees" AS e ON e.id = o.instructor_employee_id AND e.org_id = p_org_id
+    WHERE o.instructor_employee_id = v_instructor
+    UNION ALL
+    SELECT 'client_profile_overlap', o.id, o.datetime_start, o.duration_minutes,
+      concat_ws(' ', c.first_name, c.last_name), c.id
+    FROM overlapping AS o
+    JOIN public.lesson_participants AS lp
+      ON lp.lesson_instance_id = o.id
+     AND lp.org_id = p_org_id
+     AND lp.participant_status IN ('scheduled', 'attended')
+    JOIN public.client_profiles AS c ON c.id = lp.client_profile_id AND c.org_id = p_org_id
+    WHERE lp.client_profile_id = ANY(v_profiles)
+  )
+  SELECT jsonb_agg(jsonb_build_object(
+    'type', f.type, 'instance_id', f.id, 'datetime_start', f.datetime_start,
+    'duration_minutes', f.duration_minutes, 'name', f.name, 'client_profile_id', f.client_profile_id
+  ) ORDER BY f.datetime_start, f.type DESC, f.name)
+  INTO v_rows
+  FROM found AS f;
+  IF v_rows IS NOT NULL THEN
+    RETURN jsonb_build_object('outcome', 'conflict', 'conflicts', v_rows);
+  END IF;
+
+  INSERT INTO public.lesson_instances (
+    org_id, template_id, datetime_start, duration_minutes, instructor_employee_id, service_id, status,
+    documentation_status, created_source, metadata, idempotency_key, created_by, updated_by
+  )
+  VALUES (
+    p_org_id, (p_lesson ->> 'template_id')::uuid, v_start, v_minutes, v_instructor, (p_lesson ->> 'service_id')::uuid,
+    COALESCE(p_lesson ->> 'status', 'scheduled'), COALESCE(p_lesson ->> 'documentation_status', 'undocumented'),
+    COALESCE(p_lesson ->> 'created_source', 'one_time'), COALESCE(p_lesson -> 'metadata', '{}'::jsonb), v_key,
+    p_actor_user_id, p_actor_user_id
+  )
+  RETURNING * INTO v_lesson;
+
+  INSERT INTO public.lesson_participants
+    (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata, agreed_price_agorot)
+  SELECT p_org_id, v_lesson.id, p.client_profile_id, p.student_id, 'scheduled', '{}'::jsonb, p.agreed_price_agorot
+  FROM jsonb_to_recordset(p_participants) AS p(client_profile_id uuid, student_id uuid, agreed_price_agorot integer);
+
+  RETURN jsonb_build_object('outcome', 'created', 'lesson', to_jsonb(v_lesson));
+END;
+$function$;
+
+-- =================================================================
+-- Weekly templates: generated lessons and template changes (api/calendar-generate,
+-- api/lesson-templates)
+-- =================================================================
+-- Writes the lessons a calendar generation planned, each with all its participants or not at all.
+-- p_lessons: [{ template_id, template_updated_at, occurrence_date, datetime_start, duration_minutes,
+--   instructor_employee_id, service_id, override_id, metadata,
+--   participants: [{ student_id, client_profile_id }] }].
+-- Returns one entry per lesson, in the same order, with an outcome:
+--   'created' with lesson_instance_id and participants [{ id, student_id }];
+--   'exists': the template already has a lesson in that week (lesson_instances.template_occurrence_date);
+--   'changed': since the plan was made the template was changed or ended, a client was suspended on
+--     the date, or the instructor or a client got an overlapping lesson;
+--   'failed' with step ('lesson' or 'participants') and error: nothing of that lesson was written.
+-- One failed lesson does not stop the others. Runs of one org, and create_lesson_with_participants,
+-- wait for each other (the same lock).
+CREATE OR REPLACE FUNCTION public.create_generated_lessons(
+  p_org_id uuid,
+  p_lessons jsonb,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_lesson jsonb;
+  v_results jsonb := '[]'::jsonb;
+  v_result jsonb;
+  v_step text;
+  v_template uuid;
+  v_date date;
+  v_week date;
+  v_start timestamptz;
+  v_end timestamptz;
+  v_profiles uuid[];
+  v_id uuid;
+  v_templates jsonb;
+  v_taken text[];
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('create_lesson:' || p_org_id::text, 0));
+
+  -- The templates and clients of the whole list are read once and held to the end, so a change of a
+  -- template or of a client's status waits and then sees these lessons.
+  SELECT COALESCE(jsonb_object_agg(lt.id, lt.updated_at), '{}'::jsonb) INTO v_templates
+  FROM (
+    SELECT id, updated_at FROM public.lesson_templates
+    WHERE org_id = p_org_id
+      AND is_active
+      AND id IN (SELECT (l.value ->> 'template_id')::uuid FROM jsonb_array_elements(p_lessons) AS l(value))
+    ORDER BY id
+    FOR SHARE
+  ) AS lt;
+  PERFORM 1 FROM public.client_profiles
+  WHERE org_id = p_org_id
+    AND id IN (
+      SELECT (p.value ->> 'client_profile_id')::uuid
+      FROM jsonb_array_elements(p_lessons) AS l(value)
+      CROSS JOIN LATERAL jsonb_array_elements(l.value -> 'participants') AS p(value)
+    )
+  ORDER BY id
+  FOR SHARE;
+  -- The weeks (by their Sunday) in which these templates already have a lesson.
+  SELECT COALESCE(array_agg(DISTINCT li.template_id || '|'
+    || (li.template_occurrence_date - EXTRACT(dow FROM li.template_occurrence_date)::integer)), ARRAY[]::text[])
+  INTO v_taken
+  FROM public.lesson_instances AS li
+  WHERE li.org_id = p_org_id
+    AND li.template_id IN (SELECT (l.value ->> 'template_id')::uuid FROM jsonb_array_elements(p_lessons) AS l(value))
+    AND li.template_occurrence_date BETWEEN
+      (SELECT min((l.value ->> 'occurrence_date')::date) - 6 FROM jsonb_array_elements(p_lessons) AS l(value))
+      AND (SELECT max((l.value ->> 'occurrence_date')::date) + 6 FROM jsonb_array_elements(p_lessons) AS l(value));
+
+  FOR v_lesson IN SELECT value FROM jsonb_array_elements(p_lessons) LOOP
+    v_result := NULL;
+    v_step := 'lesson';
+    BEGIN
+      v_template := (v_lesson ->> 'template_id')::uuid;
+      v_date := (v_lesson ->> 'occurrence_date')::date;
+      v_week := v_date - EXTRACT(dow FROM v_date)::integer;
+      v_start := (v_lesson ->> 'datetime_start')::timestamptz;
+      v_end := v_start + make_interval(mins => (v_lesson ->> 'duration_minutes')::integer);
+      SELECT COALESCE(array_agg((p.value ->> 'client_profile_id')::uuid), ARRAY[]::uuid[]) INTO v_profiles
+      FROM jsonb_array_elements(COALESCE(v_lesson -> 'participants', '[]'::jsonb)) AS p(value);
+
+      IF (v_templates ->> v_template::text)::timestamptz
+        IS DISTINCT FROM (v_lesson ->> 'template_updated_at')::timestamptz THEN
+        v_result := jsonb_build_object('outcome', 'changed');
+      ELSIF v_template || '|' || v_week = ANY(v_taken) THEN
+        v_result := jsonb_build_object('outcome', 'exists');
+      END IF;
+
+      IF v_result IS NULL AND (
+        EXISTS (
+          SELECT 1 FROM unnest(v_profiles) AS profile(id)
+          WHERE (
+            SELECT h.settings_value #>> '{}'
+            FROM public.client_settings_history AS h
+            WHERE h.org_id = p_org_id
+              AND h.client_profile_id = profile.id
+              AND h.setting_key = 'status'
+              AND h.effective_date <= v_date
+            ORDER BY h.effective_date DESC
+            LIMIT 1
+          ) = 'inactive'
+        )
+        OR EXISTS (
+          SELECT 1 FROM public.lesson_instances AS li
+          WHERE li.org_id = p_org_id
+            AND li.status <> 'cancelled'
+            AND li.datetime_start > v_start - interval '1 day'
+            AND li.datetime_start < v_end
+            AND li.datetime_start + make_interval(mins => li.duration_minutes) > v_start
+            AND (
+              li.instructor_employee_id = (v_lesson ->> 'instructor_employee_id')::uuid
+              OR EXISTS (
+                SELECT 1 FROM public.lesson_participants AS lp
+                WHERE lp.org_id = p_org_id
+                  AND lp.lesson_instance_id = li.id
+                  AND lp.client_profile_id = ANY(v_profiles)
+                  AND lp.participant_status IN ('scheduled', 'attended')
+              )
+            )
+        )
+      ) THEN
+        v_result := jsonb_build_object('outcome', 'changed');
+      END IF;
+
+      IF v_result IS NULL THEN
+        INSERT INTO public.lesson_instances (
+          org_id, template_id, template_occurrence_date, datetime_start, duration_minutes,
+          instructor_employee_id, service_id, status, documentation_status, created_source,
+          applied_override_id, metadata, created_by
+        )
+        VALUES (
+          p_org_id, v_template, v_date, v_start, (v_lesson ->> 'duration_minutes')::integer,
+          (v_lesson ->> 'instructor_employee_id')::uuid, (v_lesson ->> 'service_id')::uuid,
+          'scheduled', 'undocumented', 'weekly_generation',
+          (v_lesson ->> 'override_id')::uuid, v_lesson -> 'metadata', p_actor_user_id
+        )
+        ON CONFLICT (org_id, template_id, template_occurrence_date)
+          WHERE template_occurrence_date IS NOT NULL DO NOTHING
+        RETURNING id INTO v_id;
+
+        IF v_id IS NULL THEN
+          v_result := jsonb_build_object('outcome', 'exists');
+        ELSE
+          v_step := 'participants';
+          WITH added AS (
+            INSERT INTO public.lesson_participants
+              (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
+            SELECT p_org_id, v_id, (p.value ->> 'client_profile_id')::uuid, (p.value ->> 'student_id')::uuid,
+              'scheduled', (v_lesson -> 'metadata') - 'generated_from_template' - 'applied_override_id'
+            FROM jsonb_array_elements(COALESCE(v_lesson -> 'participants', '[]'::jsonb)) AS p(value)
+            RETURNING id, student_id
+          )
+          SELECT jsonb_build_object(
+            'outcome', 'created',
+            'lesson_instance_id', v_id,
+            'participants', COALESCE(jsonb_agg(jsonb_build_object('id', added.id, 'student_id', added.student_id)), '[]'::jsonb)
+          )
+          INTO v_result
+          FROM added;
+          v_taken := v_taken || (v_template || '|' || v_week);
+        END IF;
+      END IF;
+    EXCEPTION WHEN others THEN
+      v_result := jsonb_build_object('outcome', 'failed', 'step', v_step, 'error', SQLERRM);
+    END;
+    v_results := v_results || v_result;
+  END LOOP;
+
+  RETURN v_results;
+END;
+$function$;
+
+-- Creates (p_template_id NULL) or changes a weekly template in one transaction: the template's
+-- fields, its students, the student of a waiting-list entry or of a client, and the lessons already
+-- generated from it. Any error undoes all of it.
+--   p_template: the columns to write (all of them for a new template; NULL or {} for none).
+--   p_enrollment: { client_profile_id, waiting_list_entry_id }. The entry must still be new or open and
+--     becomes 'matched'. With no p_add_student_ids the student is the entry's, or the client's (created
+--     when missing). A suspended client of an entry is active again from today.
+--   p_future_lessons: what to do with the future lessons of the template that the change touches:
+--     'keep', 'apply', or NULL. With NULL and such lessons nothing is written, and the answer is
+--     { choice_required: true, affected_lesson_count, kept_lesson_count }.
+-- "Touches": the template ends (is_active false, or a new valid_until before the lesson), a student
+-- leaves or joins it, or its day, time, instructor or service changes (then only lessons that are still in the
+-- template's old place, from the new valid_from). A lesson is changed only while it is scheduled, not
+-- started, and the participants concerned are unmarked, with no form submission and no line sent to a
+-- fund, as in set_client_profile_status; the others stay and are counted in kept_lesson_count.
+-- 'apply' removes the students (and a lesson left with none), or moves the lesson inside its week. A
+-- lesson that cannot move (an overlap, a skipped clock hour, outside the template's dates) stays and is
+-- listed in unmoved. A student who joins enters the lessons in the template's place (or at its exception
+-- for the date) that nobody was marked or documented in; the others count in kept_lesson_count. One
+-- that the student cannot enter is listed in not_joined with the reason: already_participant,
+-- client_suspended, student_overlap, group_full or lesson_not_moved. A return from a suspension enters
+-- the client_suspended ones (set_client_profile_status).
+CREATE OR REPLACE FUNCTION public.save_lesson_template(
+  p_org_id uuid,
+  p_template_id uuid,
+  p_template jsonb,
+  p_add_student_ids uuid[],
+  p_remove_student_ids uuid[],
+  p_enrollment jsonb,
+  p_future_lessons text,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_days constant text[] := ARRAY['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  v_zone constant text := 'Asia/Jerusalem';
+  v_changes jsonb := COALESCE(p_template, '{}'::jsonb);
+  v_add uuid[] := COALESCE(p_add_student_ids, ARRAY[]::uuid[]);
+  v_remove uuid[] := COALESCE(p_remove_student_ids, ARRAY[]::uuid[]);
+  v_old public.lesson_templates%ROWTYPE;
+  v_new public.lesson_templates%ROWTYPE;
+  v_entry public.waiting_list_entries%ROWTYPE;
+  v_entry_id uuid := (p_enrollment ->> 'waiting_list_entry_id')::uuid;
+  v_profile_id uuid := (p_enrollment ->> 'client_profile_id')::uuid;
+  v_ensured jsonb;
+  v_reactivated boolean := false;
+  v_returns boolean := false;
+  v_join_profiles uuid[] := ARRAY[]::uuid[];
+  v_join_lessons uuid[] := ARRAY[]::uuid[];
+  v_joined integer := 0;
+  v_not_joined jsonb := '[]'::jsonb;
+  v_reason text;
+  v_max integer;
+  v_ends boolean := false;
+  v_moves boolean := false;
+  v_lesson_ids uuid[] := ARRAY[]::uuid[];
+  v_ended_ids uuid[] := ARRAY[]::uuid[];
+  v_leave_ids uuid[] := ARRAY[]::uuid[];
+  v_leave_lessons uuid[] := ARRAY[]::uuid[];
+  v_move_ids uuid[] := ARRAY[]::uuid[];
+  v_kept integer := 0;
+  v_affected integer := 0;
+  v_removed integer := 0;
+  v_deleted integer := 0;
+  v_moved integer := 0;
+  v_unmoved jsonb := '[]'::jsonb;
+  v_lesson record;
+  v_date date;
+  v_start timestamptz;
+  v_end timestamptz;
+  v_minutes integer;
+BEGIN
+  IF p_future_lessons IS NOT NULL AND p_future_lessons NOT IN ('keep', 'apply') THEN
+    RAISE EXCEPTION 'invalid_future_lessons' USING ERRCODE = '22023';
+  END IF;
+
+  -- The lock of every lesson creation in the org: a running generation finishes first.
+  PERFORM pg_advisory_xact_lock(hashtextextended('create_lesson:' || p_org_id::text, 0));
+
+  IF p_template_id IS NOT NULL THEN
+    SELECT * INTO v_old FROM public.lesson_templates
+    WHERE id = p_template_id AND org_id = p_org_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'lesson_template_not_found' USING ERRCODE = 'P0002';
+    END IF;
+  END IF;
+  v_new := jsonb_populate_record(v_old, v_changes);
+
+  IF v_entry_id IS NOT NULL THEN
+    SELECT * INTO v_entry FROM public.waiting_list_entries
+    WHERE id = v_entry_id AND org_id = p_org_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'waiting_list_entry_not_found' USING ERRCODE = 'P0002';
+    END IF;
+    IF v_entry.status NOT IN ('new', 'open') THEN
+      RAISE EXCEPTION 'waiting_list_entry_not_open' USING ERRCODE = '22023';
+    END IF;
+    v_profile_id := v_entry.client_profile_id;
+    -- A suspended client of an entry becomes active from today, on every later date.
+    v_returns := NOT COALESCE((
+      SELECT cst.is_active FROM public.client_status_today AS cst
+      WHERE cst.org_id = p_org_id AND cst.client_profile_id = v_profile_id
+    ), true);
+  END IF;
+
+  -- The future lessons the change touches ---------------------------------------------------
+  IF p_template_id IS NOT NULL THEN
+    v_ends := v_old.is_active AND NOT v_new.is_active;
+    v_moves := v_old.is_active AND v_new.is_active AND (
+      v_new.day_of_week IS DISTINCT FROM v_old.day_of_week
+      OR v_new.time_of_day IS DISTINCT FROM v_old.time_of_day
+      OR v_new.instructor_employee_id IS DISTINCT FROM v_old.instructor_employee_id
+      OR v_new.service_id IS DISTINCT FROM v_old.service_id
+    );
+
+    -- The clients who join now; one of them may have no student row yet.
+    IF v_new.is_active THEN
+      SELECT COALESCE(array_agg(DISTINCT joining.id), ARRAY[]::uuid[]) INTO v_join_profiles
+      FROM (
+        SELECT s.client_profile_id AS id FROM public.students AS s
+        WHERE s.org_id = p_org_id AND s.id = ANY(v_add)
+        UNION ALL
+        SELECT v_profile_id WHERE cardinality(v_add) = 0 AND p_enrollment IS NOT NULL
+      ) AS joining
+      WHERE joining.id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.lesson_template_participants AS ltp
+          JOIN public.students AS s ON s.id = ltp.student_id AND s.org_id = p_org_id
+          WHERE ltp.org_id = p_org_id AND ltp.template_id = p_template_id AND s.client_profile_id = joining.id
+        );
+    END IF;
+
+    IF v_ends OR v_moves OR cardinality(v_remove) > 0 OR cardinality(v_join_profiles) > 0
+      OR (v_old.is_active AND v_new.valid_until IS DISTINCT FROM v_old.valid_until AND v_new.valid_until IS NOT NULL) THEN
+      SELECT COALESCE(array_agg(future.id), ARRAY[]::uuid[]),
+        COALESCE(array_agg(future.id) FILTER (
+          WHERE v_ends OR (
+            v_new.valid_until IS DISTINCT FROM v_old.valid_until AND future.occurrence > v_new.valid_until
+          )
+        ), ARRAY[]::uuid[])
+      INTO v_lesson_ids, v_ended_ids
+      FROM (
+        SELECT li.id, COALESCE(li.template_occurrence_date, (li.datetime_start AT TIME ZONE v_zone)::date) AS occurrence
+        FROM public.lesson_instances AS li
+        WHERE li.org_id = p_org_id
+          AND li.template_id = p_template_id
+          AND li.status = 'scheduled'
+          AND li.datetime_start > now()
+        ORDER BY li.id
+        FOR UPDATE
+      ) AS future;
+      PERFORM 1 FROM public.lesson_participants
+      WHERE org_id = p_org_id AND lesson_instance_id = ANY(v_lesson_ids)
+      ORDER BY id
+      FOR UPDATE;
+
+      WITH participants AS (
+        SELECT lp.id, lp.lesson_instance_id, lp.student_id,
+          lp.participant_status = 'scheduled'
+            AND NOT EXISTS (SELECT 1 FROM public.form_submissions AS fs WHERE fs.org_id = p_org_id AND fs.lesson_participant_id = lp.id)
+            AND NOT EXISTS (SELECT 1 FROM public.insurance_submissions AS sub WHERE sub.org_id = p_org_id AND sub.lesson_participant_id = lp.id)
+            AS open
+        FROM public.lesson_participants AS lp
+        WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = ANY(v_lesson_ids)
+      ),
+      leaving AS (
+        SELECT p.* FROM participants AS p
+        WHERE p.lesson_instance_id = ANY(v_ended_ids) OR p.student_id = ANY(v_remove)
+      ),
+      -- in_place: still where the template, or its exception for the date, put the lesson. A lesson that
+      -- somebody moved or changed on its own stays as it is.
+      placed AS (
+        SELECT li.id, li.applied_override_id IS NULL AS plain,
+          NOT EXISTS (SELECT 1 FROM participants AS p WHERE p.lesson_instance_id = li.id AND NOT p.open) AS open,
+          li.instructor_employee_id = COALESCE(o.new_instructor_employee_id, v_old.instructor_employee_id)
+            AND li.service_id = COALESCE(o.new_service_id, v_old.service_id)
+            AND li.datetime_start AT TIME ZONE v_zone
+              = occurrence.day - EXTRACT(dow FROM occurrence.day)::integer
+                + (array_position(v_days, v_old.day_of_week) - 1) + COALESCE(o.new_time_of_day, v_old.time_of_day)
+            AS in_place,
+          -- A client who joins, is not in the lesson yet and is active on its date.
+          EXISTS (
+            SELECT 1 FROM unnest(v_join_profiles) AS joining(id)
+            WHERE NOT EXISTS (
+              SELECT 1 FROM public.lesson_participants AS lp
+              WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = li.id AND lp.client_profile_id = joining.id
+            )
+            AND (
+              (v_returns AND joining.id = v_profile_id)
+              OR COALESCE((
+                SELECT h.settings_value #>> '{}' FROM public.client_settings_history AS h
+                WHERE h.org_id = p_org_id AND h.client_profile_id = joining.id AND h.setting_key = 'status'
+                  AND h.effective_date <= (li.datetime_start AT TIME ZONE v_zone)::date
+                ORDER BY h.effective_date DESC LIMIT 1
+              ), 'active') = 'active'
+            )
+          ) AS joins
+        FROM public.lesson_instances AS li
+        LEFT JOIN public.lesson_template_overrides AS o ON o.org_id = p_org_id AND o.id = li.applied_override_id
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(li.template_occurrence_date, (li.datetime_start AT TIME ZONE v_zone)::date) AS day
+        ) AS occurrence
+        WHERE li.org_id = p_org_id
+          AND li.id = ANY(v_lesson_ids)
+          AND NOT li.id = ANY(v_ended_ids)
+          AND occurrence.day >= v_new.valid_from
+      )
+      SELECT
+        COALESCE((SELECT array_agg(l.id) FROM leaving AS l WHERE l.open), ARRAY[]::uuid[]),
+        COALESCE((
+          SELECT array_agg(DISTINCT touched.id) FROM (
+            SELECT l.lesson_instance_id AS id FROM leaving AS l WHERE l.open
+            UNION ALL
+            SELECT e.id FROM unnest(v_ended_ids) AS e(id)
+            WHERE NOT EXISTS (SELECT 1 FROM participants AS p WHERE p.lesson_instance_id = e.id)
+          ) AS touched
+        ), ARRAY[]::uuid[]),
+        COALESCE((SELECT array_agg(i.id) FROM placed AS i WHERE v_moves AND i.plain AND i.in_place AND i.open), ARRAY[]::uuid[]),
+        COALESCE((SELECT array_agg(i.id) FROM placed AS i WHERE i.joins AND i.in_place AND i.open), ARRAY[]::uuid[]),
+        (
+          SELECT count(DISTINCT kept.id) FROM (
+            SELECT l.lesson_instance_id AS id FROM leaving AS l WHERE NOT l.open
+            UNION ALL
+            SELECT i.id FROM placed AS i WHERE v_moves AND i.plain AND i.in_place AND NOT i.open
+            UNION ALL
+            SELECT i.id FROM placed AS i WHERE i.joins AND NOT (i.in_place AND i.open)
+          ) AS kept
+        )
+      INTO v_leave_ids, v_leave_lessons, v_move_ids, v_join_lessons, v_kept;
+
+      SELECT count(DISTINCT touched.id) INTO v_affected FROM unnest(v_leave_lessons || v_move_ids || v_join_lessons) AS touched(id);
+      IF v_affected > 0 AND p_future_lessons IS NULL THEN
+        RETURN jsonb_build_object(
+          'choice_required', true, 'affected_lesson_count', v_affected, 'kept_lesson_count', v_kept
+        );
+      END IF;
+    END IF;
+  END IF;
+
+  -- The student of the entry or the client --------------------------------------------------
+  IF cardinality(v_add) = 0 AND p_enrollment IS NOT NULL THEN
+    IF v_entry.student_id IS NOT NULL THEN
+      v_add := ARRAY[v_entry.student_id];
+    ELSE
+      v_ensured := public.ensure_student_for_client_profile(p_org_id, v_profile_id);
+      v_add := ARRAY[(v_ensured #>> '{student,id}')::uuid];
+    END IF;
+  END IF;
+  IF (SELECT count(*) FROM public.students AS s WHERE s.org_id = p_org_id AND s.id = ANY(v_add))
+    <> (SELECT count(DISTINCT id) FROM unnest(v_add) AS wanted(id)) THEN
+    RAISE EXCEPTION 'invalid_student_id' USING ERRCODE = '22023';
+  END IF;
+
+  -- The template and its students -----------------------------------------------------------
+  IF p_template_id IS NULL THEN
+    INSERT INTO public.lesson_templates (
+      org_id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day,
+      duration_minutes, valid_from, valid_until, is_active
+    )
+    VALUES (
+      p_org_id, NULL, v_new.instructor_employee_id, v_new.service_id, v_new.day_of_week, v_new.time_of_day,
+      v_new.duration_minutes, v_new.valid_from, v_new.valid_until, true
+    )
+    RETURNING * INTO v_new;
+  ELSE
+    -- updated_at also when only the students changed: a generation planned before does not write the
+    -- old list. The old single-student column must not bring back a student who left.
+    UPDATE public.lesson_templates
+    SET instructor_employee_id = v_new.instructor_employee_id,
+        service_id = v_new.service_id,
+        day_of_week = v_new.day_of_week,
+        time_of_day = v_new.time_of_day,
+        duration_minutes = v_new.duration_minutes,
+        valid_from = v_new.valid_from,
+        valid_until = v_new.valid_until,
+        is_active = v_new.is_active,
+        student_id = CASE WHEN student_id = ANY(v_remove) THEN NULL ELSE student_id END,
+        updated_at = clock_timestamp()
+    WHERE id = p_template_id AND org_id = p_org_id;
+    DELETE FROM public.lesson_template_participants
+    WHERE org_id = p_org_id AND template_id = p_template_id AND student_id = ANY(v_remove);
+  END IF;
+
+  -- The waiting-list entry, before its student joins: a client who returns enters only the lessons of
+  -- the templates they already had.
+  IF v_entry.id IS NOT NULL THEN
+    IF v_returns THEN
+      PERFORM public.set_client_profile_status(
+        p_org_id, v_profile_id, 'active', (now() AT TIME ZONE v_zone)::date, NULL,
+        'הופעל משיבוץ מרשימת ההמתנה', p_actor_user_id
+      );
+      UPDATE public.client_profiles
+      SET onboarding_status = CASE WHEN onboarding_status = 'pending_forms' THEN 'approved' ELSE onboarding_status END,
+          metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+            'reactivated_from_waiting_list_entry_id', v_entry.id,
+            'reactivated_from_template_id', v_new.id,
+            'reactivated_at', now(),
+            'reactivated_by_user_id', p_actor_user_id
+          )
+      WHERE id = v_profile_id AND org_id = p_org_id;
+      v_reactivated := true;
+    END IF;
+    UPDATE public.waiting_list_entries
+    SET status = 'matched',
+        metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+          'matched_template_id', v_new.id, 'matched_at', now(), 'matched_by_user_id', p_actor_user_id
+        )
+    WHERE id = v_entry.id AND org_id = p_org_id;
+  END IF;
+
+  INSERT INTO public.lesson_template_participants (org_id, template_id, student_id)
+  SELECT DISTINCT p_org_id, v_new.id, wanted.id FROM unnest(v_add) AS wanted(id)
+  ON CONFLICT (template_id, student_id) DO NOTHING;
+
+  -- The future lessons ----------------------------------------------------------------------
+  IF p_future_lessons = 'apply' THEN
+    DELETE FROM public.lesson_participants WHERE org_id = p_org_id AND id = ANY(v_leave_ids);
+    GET DIAGNOSTICS v_removed = ROW_COUNT;
+    DELETE FROM public.lesson_instances AS li
+    WHERE li.org_id = p_org_id
+      AND li.id = ANY(v_leave_lessons)
+      AND NOT EXISTS (SELECT 1 FROM public.lesson_participants AS lp WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = li.id);
+    GET DIAGNOSTICS v_deleted = ROW_COUNT;
+
+    FOR v_lesson IN
+      SELECT li.id, li.duration_minutes, li.datetime_start,
+        COALESCE(li.template_occurrence_date, (li.datetime_start AT TIME ZONE v_zone)::date) AS occurrence
+      FROM public.lesson_instances AS li
+      WHERE li.org_id = p_org_id AND li.id = ANY(v_move_ids)
+      ORDER BY li.datetime_start, li.id
+    LOOP
+      v_date := v_lesson.occurrence - EXTRACT(dow FROM v_lesson.occurrence)::integer
+        + (array_position(v_days, v_new.day_of_week) - 1);
+      v_start := (v_date + v_new.time_of_day) AT TIME ZONE v_zone;
+      -- An hour the clock repeats: its first occurrence, as localDateTimeToUtc.
+      IF (v_start - interval '1 hour') AT TIME ZONE v_zone = v_date + v_new.time_of_day THEN
+        v_start := v_start - interval '1 hour';
+      END IF;
+      -- The length is the service's, and a lesson keeps its own unless the service changes.
+      v_minutes := CASE WHEN v_new.service_id <> v_old.service_id THEN v_new.duration_minutes ELSE v_lesson.duration_minutes END;
+      v_end := v_start + make_interval(mins => v_minutes);
+
+      IF v_start AT TIME ZONE v_zone <> v_date + v_new.time_of_day
+        OR v_start <= now()
+        OR v_date < v_new.valid_from
+        OR v_date > COALESCE(v_new.valid_until, v_date)
+        OR EXISTS (
+          SELECT 1 FROM public.lesson_instances AS other
+          WHERE other.org_id = p_org_id
+            AND other.id <> v_lesson.id
+            AND other.status <> 'cancelled'
+            AND other.datetime_start > v_start - interval '1 day'
+            AND other.datetime_start < v_end
+            AND other.datetime_start + make_interval(mins => other.duration_minutes) > v_start
+            AND (
+              other.instructor_employee_id = v_new.instructor_employee_id
+              OR EXISTS (
+                SELECT 1
+                FROM public.lesson_participants AS mine
+                JOIN public.lesson_participants AS theirs
+                  ON theirs.org_id = p_org_id
+                 AND theirs.lesson_instance_id = other.id
+                 AND theirs.client_profile_id = mine.client_profile_id
+                 AND theirs.participant_status IN ('scheduled', 'attended')
+                WHERE mine.org_id = p_org_id AND mine.lesson_instance_id = v_lesson.id
+              )
+            )
+        ) THEN
+        v_unmoved := v_unmoved || jsonb_build_object(
+          'lesson_instance_id', v_lesson.id, 'datetime_start', v_lesson.datetime_start
+        );
+      ELSE
+        UPDATE public.lesson_instances
+        SET datetime_start = v_start,
+            duration_minutes = v_minutes,
+            instructor_employee_id = v_new.instructor_employee_id,
+            service_id = v_new.service_id,
+            updated_by = p_actor_user_id
+        WHERE id = v_lesson.id AND org_id = p_org_id;
+        v_moved := v_moved + 1;
+      END IF;
+    END LOOP;
+
+    -- After the moves, one lesson at a time: each check sees who joined before it.
+    FOR v_lesson IN
+      SELECT li.id, li.datetime_start, li.duration_minutes, li.instructor_employee_id, li.service_id,
+        s.id AS student_id, s.client_profile_id
+      FROM public.lesson_instances AS li
+      JOIN public.students AS s
+        ON s.org_id = p_org_id AND s.id = ANY(v_add) AND s.client_profile_id = ANY(v_join_profiles)
+      WHERE li.org_id = p_org_id AND li.id = ANY(v_join_lessons)
+      ORDER BY li.datetime_start, li.id, s.id
+    LOOP
+      SELECT NULLIF(isc.max_students, 0) INTO v_max
+      FROM public.instructor_service_capabilities AS isc
+      WHERE isc.org_id = p_org_id
+        AND isc.employee_id = v_lesson.instructor_employee_id
+        AND isc.service_id = v_lesson.service_id
+      LIMIT 1;
+
+      v_reason := CASE
+        WHEN EXISTS (
+          SELECT 1 FROM public.lesson_participants AS lp
+          WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = v_lesson.id AND lp.client_profile_id = v_lesson.client_profile_id
+        ) THEN 'already_participant'
+        WHEN v_unmoved @> jsonb_build_array(jsonb_build_object('lesson_instance_id', v_lesson.id)) THEN 'lesson_not_moved'
+        WHEN (
+          SELECT h.settings_value #>> '{}' FROM public.client_settings_history AS h
+          WHERE h.org_id = p_org_id AND h.client_profile_id = v_lesson.client_profile_id AND h.setting_key = 'status'
+            AND h.effective_date <= (v_lesson.datetime_start AT TIME ZONE v_zone)::date
+          ORDER BY h.effective_date DESC LIMIT 1
+        ) = 'inactive' THEN 'client_suspended'
+        WHEN EXISTS (
+          SELECT 1
+          FROM public.lesson_participants AS lp
+          JOIN public.lesson_instances AS other ON other.id = lp.lesson_instance_id AND other.org_id = p_org_id
+          WHERE lp.org_id = p_org_id
+            AND lp.client_profile_id = v_lesson.client_profile_id
+            AND lp.participant_status IN ('scheduled', 'attended')
+            AND other.status <> 'cancelled'
+            AND other.datetime_start < v_lesson.datetime_start + make_interval(mins => v_lesson.duration_minutes)
+            AND other.datetime_start + make_interval(mins => other.duration_minutes) > v_lesson.datetime_start
+        ) THEN 'student_overlap'
+        WHEN (
+          SELECT count(*) FROM public.lesson_participants AS lp
+          WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = v_lesson.id AND lp.participant_status IN ('scheduled', 'attended')
+        ) >= v_max THEN 'group_full'
+      END;
+
+      IF v_reason IS NULL THEN
+        INSERT INTO public.lesson_participants
+          (org_id, lesson_instance_id, client_profile_id, student_id, participant_status, metadata)
+        VALUES
+          (p_org_id, v_lesson.id, v_lesson.client_profile_id, v_lesson.student_id, 'scheduled',
+            jsonb_build_object('added_by', 'template_change'));
+        v_joined := v_joined + 1;
+      ELSE
+        v_not_joined := v_not_joined || jsonb_build_object(
+          'lesson_instance_id', v_lesson.id, 'datetime_start', v_lesson.datetime_start,
+          'student_id', v_lesson.student_id, 'reason', v_reason
+        );
+      END IF;
+    END LOOP;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'template_id', v_new.id,
+    'client_profile_id', v_profile_id,
+    'student_created', COALESCE((v_ensured ->> 'created')::boolean, false),
+    'student_reactivated', v_reactivated,
+    'future_lessons', jsonb_build_object(
+      'choice', CASE WHEN v_affected > 0 THEN p_future_lessons END,
+      'affected_lesson_count', v_affected,
+      'kept_lesson_count', v_kept,
+      'removed_participant_count', v_removed,
+      'deleted_lesson_count', v_deleted,
+      'moved_lesson_count', v_moved,
+      'unmoved', v_unmoved,
+      'joined_participant_count', v_joined,
+      'not_joined', v_not_joined
+    )
+  );
+END;
+$function$;
+
+-- =================================================================
+-- Marking one participant's attendance, in one transaction (api/calendar-attendance)
+-- =================================================================
+-- Under a lock on the lesson: the participant's status, note, waiver and instructor-pay answer, the
+-- lesson's own status from all its participants, and the attendance snapshot merged into the
+-- lesson's metadata. Two people marking different participants of one lesson are both kept.
+--   p_expected_version: the participant's version, or NULL.
+--   p_waiver: 'set' (a waiver in place keeps its time, author and reason), 'clear' or 'keep'.
+--   p_compensation: { decision, reason, decided_at, decided_by }, or NULL to keep what is stored.
+--   p_notes: NULL keeps the note, '' removes it.
+-- Returns { outcome, ... }: 'updated' with participant_before, participant_after and instance_after;
+-- 'not_found'; 'version_conflict' with current_version; 'waiver_decision_required' when a new waiver
+-- comes without the answer whether the instructor is paid (docs/product/payroll.md PD20);
+-- 'submitted_to_fund' when a marked participant goes back to 'scheduled' while an active line sent
+-- to a fund bills the lesson.
+-- SECURITY INVOKER; the caller checked the role and the instructor's own lessons.
+CREATE OR REPLACE FUNCTION public.mark_lesson_attendance(
+  p_org_id uuid,
+  p_instance_id uuid,
+  p_participant_id uuid,
+  p_participant_status text,
+  p_expected_version integer,
+  p_waiver text,
+  p_waiver_reason text,
+  p_compensation jsonb,
+  p_notes text,
+  p_snapshot jsonb,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_instance public.lesson_instances%ROWTYPE;
+  v_before public.lesson_participants%ROWTYPE;
+  v_after public.lesson_participants%ROWTYPE;
+  v_metadata jsonb;
+  v_restored boolean := p_participant_status = 'scheduled';
+  v_new_waiver boolean;
+  v_status text;
+BEGIN
+  SELECT * INTO v_instance
+  FROM public.lesson_instances
+  WHERE id = p_instance_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_found');
+  END IF;
+
+  SELECT * INTO v_before
+  FROM public.lesson_participants
+  WHERE id = p_participant_id AND lesson_instance_id = p_instance_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_found');
+  END IF;
+
+  IF p_expected_version IS NOT NULL AND COALESCE(v_before.version, 1) <> p_expected_version THEN
+    RETURN jsonb_build_object('outcome', 'version_conflict', 'current_version', COALESCE(v_before.version, 1));
+  END IF;
+
+  v_new_waiver := p_waiver = 'set' AND v_before.charge_waived_at IS NULL;
+  IF v_new_waiver AND COALESCE(p_compensation ->> 'decision', '') NOT IN ('compensated', 'not_compensated') THEN
+    RETURN jsonb_build_object('outcome', 'waiver_decision_required');
+  END IF;
+
+  IF v_restored AND v_before.participant_status <> 'scheduled' AND EXISTS (
+    SELECT 1 FROM public.insurance_submissions AS sub
+    WHERE sub.org_id = p_org_id
+      AND sub.lesson_participant_id = v_before.id
+      AND sub.voided_at IS NULL
+      AND sub.rejected_at IS NULL
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'submitted_to_fund');
+  END IF;
+
+  v_metadata := COALESCE(v_before.metadata, '{}'::jsonb);
+  IF p_notes IS NOT NULL THEN
+    v_metadata := v_metadata || jsonb_build_object('notes', NULLIF(p_notes, ''));
+  END IF;
+  IF p_compensation IS NOT NULL THEN
+    v_metadata := v_metadata
+      || jsonb_build_object('workflow', jsonb_build_object('instructor_compensation', p_compensation));
+  END IF;
+
+  UPDATE public.lesson_participants
+  SET participant_status = p_participant_status,
+      attendance_confirmed_at = CASE WHEN v_restored THEN NULL ELSE now() END,
+      attendance_confirmed_by = CASE WHEN v_restored THEN NULL ELSE p_actor_user_id END,
+      reminder_sent = CASE WHEN v_restored THEN false ELSE reminder_sent END,
+      reminder_seen = CASE WHEN v_restored THEN false ELSE reminder_seen END,
+      charge_waived_at = CASE WHEN p_waiver = 'clear' THEN NULL WHEN v_new_waiver THEN now() ELSE charge_waived_at END,
+      charge_waiver_reason = CASE WHEN p_waiver = 'clear' THEN NULL WHEN v_new_waiver THEN NULLIF(p_waiver_reason, '') ELSE charge_waiver_reason END,
+      charge_waived_by = CASE WHEN p_waiver = 'clear' THEN NULL WHEN v_new_waiver THEN p_actor_user_id ELSE charge_waived_by END,
+      metadata = v_metadata,
+      updated_by = p_actor_user_id
+  WHERE id = v_before.id
+  RETURNING * INTO v_after;
+
+  -- The same rule as deriveAggregateInstanceStatus in api/calendar-attendance (the preview).
+  SELECT CASE
+    WHEN bool_or(lp.participant_status = 'scheduled') THEN 'scheduled'
+    WHEN bool_or(lp.participant_status = 'attended') THEN 'completed'
+    ELSE 'cancelled'
+  END
+  INTO v_status
+  FROM public.lesson_participants AS lp
+  WHERE lp.lesson_instance_id = p_instance_id AND lp.org_id = p_org_id;
+
+  UPDATE public.lesson_instances
+  SET status = v_status,
+      metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+        'attendance_resolution_snapshots',
+        COALESCE(metadata -> 'attendance_resolution_snapshots', '{}'::jsonb)
+          || jsonb_build_object(p_participant_id::text, p_snapshot)
+      ),
+      updated_by = p_actor_user_id
+  WHERE id = v_instance.id
+  RETURNING * INTO v_instance;
+
+  RETURN jsonb_build_object(
+    'outcome', 'updated',
+    'participant_before', to_jsonb(v_before),
+    'participant_after', to_jsonb(v_after),
+    'instance_after', to_jsonb(v_instance)
   );
 END;
 $function$;
@@ -6069,6 +7302,13 @@ $function$;
 -- over all of them), the authorizations, the lines already submitted to the fund, the personal
 -- price versions of the clients involved, the clients' money events (all time), and the names the
 -- wallet screens show (service, instructor, HMO and client; stage 7 S6). Read only.
+-- It is plpgsql with force_custom_plan so every call is planned with its own arguments: planned
+-- without them, "no client" and "no period" are guessed as selective, and a farm's whole year takes
+-- over 30 seconds instead of two (scripts/measure-finance-load.js).
+-- Nested loops are off because right after a large insert (an import, a generation) the statistics do
+-- not know the new rows, and a plan made for a few rows then takes minutes
+-- (tests/integration/billing-stale-statistics.test.js).
+-- It returns json, not jsonb: the answer is only sent on, and building jsonb first doubles the time.
 -- =================================================================
 
 CREATE OR REPLACE FUNCTION public.billing_charge_facts(
@@ -6078,12 +7318,16 @@ CREATE OR REPLACE FUNCTION public.billing_charge_facts(
   p_to date DEFAULT NULL,
   p_time_zone text DEFAULT 'Asia/Jerusalem'
 )
-RETURNS jsonb
-LANGUAGE sql
+RETURNS json
+LANGUAGE plpgsql
 STABLE
 SECURITY INVOKER
 SET search_path = public
+SET plan_cache_mode = force_custom_plan
+SET enable_nestloop = off
 AS $function$
+BEGIN
+  RETURN (
   WITH facts AS NOT MATERIALIZED (
     SELECT
       lp.id,
@@ -6092,6 +7336,7 @@ AS $function$
       lp.participant_status,
       lp.charge_waived_at,
       lp.charge_waiver_reason,
+      lp.agreed_price_agorot,
       li.id AS lesson_instance_id,
       li.instructor_employee_id,
       svc.name AS service_name,
@@ -6155,13 +7400,13 @@ AS $function$
     FROM slot_rows AS sr
     WHERE NOT EXISTS (SELECT 1 FROM in_period AS ip WHERE ip.id = sr.id)
   )
-  SELECT jsonb_build_object(
-    'participants', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::jsonb),
-    'authorizations', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at) FROM auths AS a), '[]'::jsonb),
+  SELECT json_build_object(
+    'participants', COALESCE((SELECT json_agg(to_json(r) ORDER BY r.datetime_start, r.id) FROM all_rows AS r), '[]'::json),
+    'authorizations', COALESCE((SELECT json_agg(to_json(a) ORDER BY a.created_at, a.id) FROM auths AS a), '[]'::json),
     -- The lines submitted to the fund (insurance_submissions, not voided). An active one keeps its
     -- slot; a rejected one (rejected_at) frees it and charges the client by client_charge.
     'submissions', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
+      SELECT json_agg(json_build_object(
         'id', sub.id,
         'lesson_participant_id', sub.lesson_participant_id,
         'hmo_authorization_id', sub.hmo_authorization_id,
@@ -6180,9 +7425,9 @@ AS $function$
       WHERE sub.org_id = p_org_id
         AND sub.voided_at IS NULL
         AND sub.hmo_authorization_id IN (SELECT a.id FROM auths AS a)
-    ), '[]'::jsonb),
+    ), '[]'::json),
     'client_prices', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
+      SELECT json_agg(json_build_object(
         'client_profile_id', h.client_profile_id,
         'setting_key', h.setting_key,
         'effective_date', h.effective_date,
@@ -6192,12 +7437,12 @@ AS $function$
       WHERE h.org_id = p_org_id
         AND h.setting_key = 'price'
         AND h.client_profile_id IN (SELECT r.client_profile_id FROM all_rows AS r)
-    ), '[]'::jsonb),
+    ), '[]'::json),
     -- The money that moved, for the wallet: every row on a client's accounts except the lesson
     -- charges and their reversals, which the live charges replace. Not limited to the period: the
     -- balance is over all time.
     'money_events', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
+      SELECT json_agg(json_build_object(
         'id', lt.id,
         'client_profile_id', COALESCE(la.client_profile_id, st.client_profile_id),
         'direction', lt.direction,
@@ -6208,7 +7453,7 @@ AS $function$
         'external_reference', lt.external_reference,
         'notes', lt.notes,
         'created_at', lt.created_at
-      ) ORDER BY lt.effective_at, lt.created_at)
+      ) ORDER BY lt.effective_at, lt.created_at, lt.id)
       FROM public.ledger_transactions AS lt
       JOIN public.ledger_accounts AS la
         ON la.id = lt.ledger_account_id
@@ -6219,11 +7464,11 @@ AS $function$
       WHERE lt.org_id = p_org_id
         AND la.account_type IN ('student', 'client_profile')
         AND (p_client_profile_id IS NULL OR COALESCE(la.client_profile_id, st.client_profile_id) = p_client_profile_id)
-    ), '[]'::jsonb),
+    ), '[]'::json),
     -- The names the wallet shows: the client asked for, or every client with a lesson in the period
     -- or a ledger account.
     'clients', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
+      SELECT json_agg(json_build_object(
         'id', cp.id,
         'first_name', cp.first_name,
         'middle_name', cp.middle_name,
@@ -6246,8 +7491,10 @@ AS $function$
             )
           ))
         )
-    ), '[]'::jsonb)
+    ), '[]'::json)
+  )
   );
+END;
 $function$;
 
 -- =================================================================
@@ -6298,10 +7545,10 @@ $function$;
 -- =================================================================
 -- Submitting a rejected HMO line again (stage 7 S7, owner decisions 2026-12-16;
 -- api/_shared/hmo-pipeline.js). The API checks first that the line can be submitted now and picks
--- the authorization (p_authorization_id): the fund's one active authorization that covers the lesson
--- today, which may be a newer one than the rejected row's. Under the same per-organisation lock as
+-- the authorization (p_authorization_id): the fund's authorization that covers the lesson today
+-- (active, or ended and still covering its dates), which may be a newer one than the rejected row's. Under the same per-organisation lock as
 -- the marks, this checks that the rejected row is still open, that the participant has no active
--- row, that the authorization is active and of the same fund, student and service, and that it has
+-- row, that the authorization is not cancelled and is of the same fund, student and service, and that it has
 -- a free slot, then writes the new active row and resolves the rejection as 'resubmitted' in one
 -- transaction. Outcomes: 'resubmitted' (with submission_id), 'not_open', 'already_active',
 -- 'authorization_inactive', 'quota_used'. Trusts p_org_id and p_actor_user_id: server only.
@@ -6347,7 +7594,8 @@ BEGIN
   FROM public.hmo_authorizations AS target
   JOIN public.hmo_authorizations AS original
     ON original.id = v_rejected.hmo_authorization_id AND original.org_id = p_org_id
-  WHERE target.id = p_authorization_id AND target.org_id = p_org_id AND target.status = 'active'
+  WHERE target.id = p_authorization_id AND target.org_id = p_org_id
+    AND target.status IN ('active', 'completed', 'expired')
     AND target.provider_id = original.provider_id
     AND target.student_id = original.student_id
     AND target.service_id = original.service_id;
@@ -6780,14 +8028,205 @@ AS $function$
   );
 $function$;
 
+-- -----------------------------------------------------------------
+-- claim_form_access: checks the code of a sent form and counts a wrong one (api/form-submissions).
+-- p_match names the links, by the access number or by the submission; p_code_hash is the code's hash,
+-- as in otp_challenges. The links are locked while they are checked, so requests that arrive together
+-- are counted one by one. Every fifth wrong code locks the link for 15 minutes; the twentieth locks it
+-- until its expiry, so only a new link opens the form. The caller has no org yet: the link names it.
+-- SECURITY INVOKER. Execute privileges: the "Function execute privileges" section at the end.
+-- -----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.claim_form_access(p_match jsonb, p_code_hash text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_route_ids uuid[];
+  v_access jsonb;
+BEGIN
+  IF COALESCE(p_match ->> 'access_identity_number', p_match ->> 'submission_id', '') = '' THEN
+    RAISE EXCEPTION 'claim_form_access needs an access number or a submission';
+  END IF;
+
+  SELECT array_agg(held.id) INTO v_route_ids
+  FROM (
+    SELECT r.id
+    FROM public.active_routing AS r
+    WHERE r.category = 'form_submission' AND r.routing_info @> p_match AND r.expires_at > now()
+    ORDER BY r.id
+    FOR UPDATE
+  ) AS held;
+
+  IF v_route_ids IS NULL THEN
+    RETURN jsonb_build_object('result', 'invalid');
+  END IF;
+
+  SELECT jsonb_build_object(
+      'result', 'ok',
+      'org_id', r.org_id,
+      'submission_id', r.routing_info ->> 'submission_id',
+      'challenge_id', c.id,
+      'route_metadata', COALESCE(r.metadata, '{}'::jsonb)
+    ) INTO v_access
+  FROM public.active_routing AS r
+  JOIN public.otp_challenges AS c
+    ON c.org_id = r.org_id
+    AND c.metadata ->> 'submission_id' = r.routing_info ->> 'submission_id'
+    AND c.token_hash = p_code_hash
+    AND c.status IN ('pending', 'verified')
+    AND c.expires_at > now()
+  WHERE r.id = ANY (v_route_ids) AND (r.locked_until IS NULL OR r.locked_until <= now())
+  ORDER BY r.created_at DESC, r.id
+  LIMIT 1;
+
+  IF v_access IS NOT NULL THEN
+    RETURN v_access;
+  END IF;
+
+  UPDATE public.active_routing AS r
+  SET failed_attempts = r.failed_attempts + 1,
+      locked_until = CASE
+        WHEN r.failed_attempts + 1 >= 20 THEN r.expires_at
+        WHEN (r.failed_attempts + 1) % 5 = 0 THEN now() + interval '15 minutes'
+        ELSE NULL
+      END,
+      updated_at = now()
+  WHERE r.id = ANY (v_route_ids) AND (r.locked_until IS NULL OR r.locked_until <= now());
+
+  RETURN jsonb_build_object('result', CASE
+    WHEN EXISTS (
+      SELECT 1 FROM public.active_routing AS r
+      WHERE r.id = ANY (v_route_ids) AND (r.locked_until IS NULL OR r.locked_until <= now())
+    ) THEN 'invalid'
+    ELSE 'locked'
+  END);
+END;
+$function$;
+
+-- -----------------------------------------------------------------
+-- set_employee_active: enables or disables an employee together with the access of the linked account
+-- (org_memberships.is_active), in one transaction (api/instructors). The access of an owner or an
+-- admin is never changed here, so an org cannot lose its last manager; the result says so.
+-- Returns 'not_found', 'no_account', 'admin_kept' (a disabled employee whose account keeps its
+-- access), 'closed', 'opened' or 'unchanged'.
+-- SECURITY INVOKER. Execute privileges: the "Function execute privileges" section at the end.
+-- -----------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.set_employee_active(p_org_id uuid, p_employee_id uuid, p_is_active boolean)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_user_id uuid;
+  v_member record;
+BEGIN
+  IF p_is_active IS NULL THEN
+    RAISE EXCEPTION 'set_employee_active needs true or false';
+  END IF;
+
+  UPDATE public."Employees" AS e
+  SET is_active = p_is_active
+  WHERE e.org_id = p_org_id AND e.id = p_employee_id
+  RETURNING e.user_id INTO v_user_id;
+  IF NOT FOUND THEN
+    RETURN 'not_found';
+  END IF;
+
+  SELECT m.id, m.role, m.is_active INTO v_member
+  FROM public.org_memberships AS m
+  WHERE m.org_id = p_org_id AND m.user_id = v_user_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN 'no_account';
+  END IF;
+
+  IF v_member.role IN ('owner', 'admin') THEN
+    RETURN CASE WHEN v_member.is_active AND NOT p_is_active THEN 'admin_kept' ELSE 'unchanged' END;
+  END IF;
+  IF v_member.is_active = p_is_active THEN
+    RETURN 'unchanged';
+  END IF;
+
+  UPDATE public.org_memberships AS m
+  SET is_active = p_is_active, updated_at = now()
+  WHERE m.id = v_member.id;
+  RETURN CASE WHEN p_is_active THEN 'opened' ELSE 'closed' END;
+END;
+$function$;
+
+-- =================================================================
+-- Browser role access
+-- =================================================================
+-- The browser reads and writes data only through the API, which works with the service role. The roles a
+-- browser request can have (anon, authenticated) and app_user hold no privilege on the tables, views,
+-- sequences and functions of this schema, except the lists in database/table-privileges.js (below) and
+-- database/function-privileges.js (the next section). RLS stays enabled on every table with no policy, so
+-- a privilege granted by mistake still shows no row. This section comes after every CREATE statement: it
+-- reads the catalog, so a new table or function is covered without naming it here.
+DO $$
+DECLARE
+  r record;
+BEGIN
+  -- app_user holds nothing, so a membership this role may not revoke (another role granted it) gives nothing.
+  FOR r IN
+    SELECT member.rolname AS name
+    FROM pg_auth_members m
+    JOIN pg_roles granted ON granted.oid = m.roleid
+    JOIN pg_roles member ON member.oid = m.member
+    WHERE granted.rolname = 'app_user' AND member.rolname IN ('anon', 'authenticated')
+      AND m.grantor = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+  LOOP
+    EXECUTE format('REVOKE app_user FROM %I', r.name);
+  END LOOP;
+
+  FOR r IN
+    SELECT tablename, policyname FROM pg_policies
+    WHERE schemaname = 'public'
+      AND NOT (tablename = 'profiles' AND policyname = 'profiles_select')
+  LOOP
+    EXECUTE format('DROP POLICY %I ON public.%I', r.policyname, r.tablename);
+  END LOOP;
+
+  FOR r IN
+    SELECT c.oid::regclass AS name, c.relkind
+    FROM pg_class c
+    WHERE c.relnamespace = 'public'::regnamespace
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'
+      )
+  LOOP
+    EXECUTE format('REVOKE ALL ON %s %s FROM PUBLIC, anon, authenticated, app_user',
+      CASE WHEN r.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.name);
+    EXECUTE format('GRANT ALL ON %s %s TO service_role',
+      CASE WHEN r.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.name);
+  END LOOP;
+
+  FOR r IN
+    SELECT p.oid::regprocedure AS name
+    FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_depend d
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+      )
+  LOOP
+    EXECUTE format('REVOKE ALL ON ROUTINE %s FROM PUBLIC, anon, authenticated, app_user', r.name);
+    EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO service_role', r.name);
+  END LOOP;
+END $$;
+
+GRANT SELECT ON TABLE public.profiles TO authenticated;
+
 -- =================================================================
 -- Function execute privileges (SECURITY DEFINER)
 -- =================================================================
--- Keep this section last. The default privileges of schema public grant EXECUTE on every new
--- function to anon, authenticated and service_role directly, and REVOKE ... FROM PUBLIC does not
--- remove them. anon and authenticated are also members of app_user (GRANT app_user above), so a
--- grant to app_user reaches anon. Each SECURITY DEFINER function (it runs as its owner and bypasses
--- RLS) is revoked here from all of these roles by name and granted only to the roles that call it.
+-- Keep this section last. Each SECURITY DEFINER function (it runs as its owner and bypasses RLS) is
+-- revoked here from every role by name and granted only to the roles that call it.
 -- The roles and the reason for each are in database/function-privileges.js; npm run lint:sql
 -- (SQL019) checks this section against it. A new SECURITY DEFINER function gets an entry there
 -- and its lines here.
@@ -6795,10 +8234,16 @@ REVOKE ALL ON FUNCTION public.ensure_my_profile_exists(text, text, text, text) F
 GRANT EXECUTE ON FUNCTION public.ensure_my_profile_exists(text, text, text, text) TO authenticated;
 REVOKE ALL ON FUNCTION public.create_organization(text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.create_organization(text) TO authenticated;
-REVOKE ALL ON FUNCTION public.get_active_org_id() FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.get_active_org_id() TO authenticated;
 REVOKE ALL ON FUNCTION public.purge_expired_audit_log() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.purge_expired_audit_log() TO service_role;
+REVOKE ALL ON FUNCTION public.bind_impersonation_session(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.bind_impersonation_session(uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.end_impersonation_session(uuid, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.end_impersonation_session(uuid, text, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.expire_impersonation_sessions() FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.expire_impersonation_sessions() TO service_role;
+REVOKE ALL ON FUNCTION public.purge_org_rows(text, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.purge_org_rows(text, text, uuid, integer) TO service_role;
 REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
 REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
@@ -6811,6 +8256,24 @@ REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[
 GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
 REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.client_status_in_versions(jsonb, date) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.client_status_in_versions(jsonb, date) TO service_role;
+REVOKE ALL ON FUNCTION public.ensure_student_for_client_profile(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.ensure_student_for_client_profile(uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.set_client_primary_guardian(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.set_client_primary_guardian(uuid, uuid, uuid, text) TO service_role;
+REVOKE ALL ON FUNCTION public.create_student(uuid, jsonb, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_student(uuid, jsonb, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.create_students(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_students(uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.update_student(uuid, uuid, jsonb, timestamptz, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.update_student(uuid, uuid, jsonb, timestamptz, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.list_client_profiles(uuid, text, boolean, text[], integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.list_client_profiles(uuid, text, boolean, text[], integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.list_documented_unconfirmed_reports(uuid, uuid, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.list_documented_unconfirmed_reports(uuid, uuid, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.change_student_tags(uuid, text, text, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.change_student_tags(uuid, text, text, text) TO service_role;
 REVOKE ALL ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.billing_charge_facts(uuid, uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
@@ -6823,4 +8286,18 @@ REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb
 GRANT EXECUTE ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.cancel_employee_leave_entry(uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.create_lesson_with_participants(uuid, jsonb, jsonb, text, uuid[], uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_lesson_with_participants(uuid, jsonb, jsonb, text, uuid[], uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.create_generated_lessons(uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.create_generated_lessons(uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.save_lesson_template(uuid, uuid, jsonb, uuid[], uuid[], jsonb, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.save_lesson_template(uuid, uuid, jsonb, uuid[], uuid[], jsonb, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.mark_lesson_attendance(uuid, uuid, uuid, text, integer, text, text, jsonb, text, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.mark_lesson_attendance(uuid, uuid, uuid, text, integer, text, text, jsonb, text, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.claim_form_access(jsonb, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.claim_form_access(jsonb, text) TO service_role;
+REVOKE ALL ON FUNCTION public.set_employee_active(uuid, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.set_employee_active(uuid, uuid, boolean) TO service_role;
 `;

@@ -28,6 +28,20 @@ CREATE TABLE IF NOT EXISTS public.schema_migrations (
 );
 ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
 
+-- A "RateHistory" from before the rate kinds gets pay_basis here, as the schema script of that change
+-- did: a row with a service is a lesson rate, a row without one an hourly rate. The snapshot adds the
+-- constraints and the unique index. Where the column exists this does nothing.
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'RateHistory' AND column_name = 'pay_basis') THEN
+    ALTER TABLE public."RateHistory" ADD COLUMN "pay_basis" text NULL;
+    UPDATE public."RateHistory"
+    SET "pay_basis" = CASE WHEN "service_id" IS NOT NULL THEN 'lesson_hourly' ELSE 'attendance_hourly' END;
+  END IF;
+END $$;
+
 -- 0. Copy what RateHistory does not hold yet ----------------------------------------------------
 
 DO $$
