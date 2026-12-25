@@ -244,10 +244,14 @@ export default function AppShell({ children }) {
       <div ref={shellRef} className="flex min-h-screen bg-background text-foreground overflow-x-hidden">
         <SkipLink />
         <Sidebar confirmLeave={confirmLeave} hidden={isSidebarHidden} onToggleHidden={() => setIsSidebarHidden((prev) => !prev)} />
-        <div className="relative flex min-w-0 flex-1 flex-col pb-[88px] md:h-screen md:overflow-hidden md:pb-0">
+        <div className={cn(
+          "relative flex min-w-0 flex-1 flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:h-screen md:overflow-hidden md:pb-0",
+          // The calendar scrolls inside its own box, so on a phone it gets exactly the free height.
+          isCalendarPage && "h-[100dvh] overflow-hidden",
+        )}>
           <header
             ref={headerRef}
-            className="sticky top-0 z-20 border-b border-border bg-surface/80 px-sm py-sm backdrop-blur md:border-none md:bg-transparent md:px-md md:py-sm"
+            className="sticky top-0 z-20 border-b border-border bg-surface/80 px-sm py-1 backdrop-blur md:border-none md:bg-transparent md:px-md md:py-sm"
           >
             <div className="flex items-center gap-xs">
               <div className="flex min-w-0 items-center gap-xs sm:gap-sm">
@@ -272,7 +276,7 @@ export default function AppShell({ children }) {
                   <OrgLogo />
                 </button>
                 <div
-                  className="flex min-h-[44px] min-w-0 items-center rounded-full border border-border bg-surface px-sm py-xs text-xs font-semibold text-foreground sm:px-md sm:text-sm"
+                  className="flex min-h-[44px] min-w-0 items-center text-sm font-semibold text-foreground md:rounded-full md:border md:border-border md:bg-surface md:px-md md:py-xs"
                   title={activeOrg?.name || undefined}
                 >
                   {activeOrg?.name ? <span className="hidden shrink-0 sm:inline">ארגון:&nbsp;</span> : null}
@@ -287,7 +291,7 @@ export default function AppShell({ children }) {
                 <button
                   type="button"
                   onClick={() => confirmLeave(() => navigate('/account'))}
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100"
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100 md:inline-flex"
                   aria-label="הגדרות אישיות"
                 >
                   <UserCog className="h-5 w-5" aria-hidden="true" />
@@ -296,15 +300,15 @@ export default function AppShell({ children }) {
                   type="button"
                   onClick={() => setIsChangelogOpen(true)}
                   aria-label="עדכונים"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border px-xs py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 sm:px-sm"
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border px-sm py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 md:inline-flex"
                 >
                   <Megaphone className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">עדכונים</span>
+                  <span>עדכונים</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => confirmLeave(handleSignOut)}
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-neutral-100 p-2 text-neutral-600 transition hover:bg-neutral-200"
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-neutral-100 p-2 text-neutral-600 transition hover:bg-neutral-200 md:inline-flex"
                   aria-label="התנתקות"
                 >
                   <LogOut className="h-5 w-5" aria-hidden="true" />
@@ -358,7 +362,7 @@ export default function AppShell({ children }) {
             )}
           </main>
         </div>
-        <MobileNav confirmLeave={confirmLeave} />
+        <MobileNav confirmLeave={confirmLeave} onOpenChangelog={() => setIsChangelogOpen(true)} onSignOut={handleSignOut} />
         {leaveDialog}
         <WelcomeTour />
         <CustomTourRenderer />

@@ -84,7 +84,11 @@
   body {
     @apply bg-background text-foreground;
   }
-  html { font-size: calc(16px * var(--a11y-font-scale, 1)); }
+  html { font-size: calc(16px * var(--a11y-font-scale, 1)); --card-space: 1.5rem; --card-title: 1.5rem; }
+  /* The inner space and the title of a card (components/ui/card.jsx) on a phone. */
+  @media (max-width: 639px) {
+    html { --card-space: 0.875rem; --card-title: 1.125rem; }
+  }
   th, td {
     text-align: start;
   }
