@@ -1328,7 +1328,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                 </TabsContent>
 
                 <TabsContent value={TAB_KEYS.finance} className="space-y-3">
+                  {/* A new panel per employee: an open form with a typed rate is not kept for the next one. */}
                   <EmployeeRatesPanel
+                    key={currentEmployee.id}
                     employee={currentEmployee}
                     orgId={orgId}
                     session={session}
@@ -1348,6 +1350,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                 <TabsContent value={TAB_KEYS.documents} className="space-y-3">
                   <SectionCard title="מסמכים" description="חוזים, אישורים ומסמכי עובד מתוך מרכז המסמכים המאוחד">
                     <InstructorDocumentsSection
+                      key={currentEmployee.id}
                       instructor={currentEmployee}
                       session={session}
                       orgId={orgId}

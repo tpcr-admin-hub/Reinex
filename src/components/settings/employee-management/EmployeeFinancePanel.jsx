@@ -58,6 +58,12 @@ export default function EmployeeFinancePanel({ employee, orgId, session, onEditE
     setForm((current) => ({ ...current, effectiveDate: monthStart }));
   }, [monthStart]);
 
+  // What was typed is for the employee on screen: it must not be saved for the next one. The month stays.
+  useEffect(() => {
+    setForm((current) => ({ ...current, correctionType: 'bonus', amount: '', notes: '' }));
+    setPendingRemoval(null);
+  }, [employee?.id]);
+
   const loadData = useCallback(async () => {
     const payload = await authenticatedFetch('payroll-adjustments', {
       session,

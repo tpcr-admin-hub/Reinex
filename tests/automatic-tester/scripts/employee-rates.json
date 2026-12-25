@@ -1669,6 +1669,80 @@
       ]
     },
     {
+      "id": "switching-employee-clears-typed-amounts",
+      "name": "An amount typed for one employee is not kept for the next",
+      "steps": [
+        {
+          "id": "navigate-employees",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/employees"
+        },
+        {
+          "id": "open-employee",
+          "description": "The first employee",
+          "action": "click",
+          "selector": "button:has-text('בדיקה {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-finance-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('פיננסים')"
+        },
+        {
+          "id": "open-rate-form",
+          "action": "click",
+          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('עדכון תעריף')",
+          "first": true
+        },
+        {
+          "id": "type-rate",
+          "description": "A new rate, not saved",
+          "action": "fill",
+          "selector": "article:has-text('{{SERVICE_NAME}}') input[type='number']",
+          "value": "130"
+        },
+        {
+          "id": "type-correction",
+          "description": "A correction, not saved",
+          "action": "fill",
+          "selector": "#finance-amount",
+          "value": "500"
+        },
+        {
+          "id": "other-employee",
+          "description": "Another employee is chosen",
+          "action": "click",
+          "selector": "button:has-text('תעריף {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "other-card",
+          "description": "The rate of the other employee",
+          "action": "waitForSelector",
+          "selector": "article:has-text('{{SERVICE_NAME}}'):has-text('90')"
+        },
+        {
+          "id": "correction-empty",
+          "action": "assert",
+          "type": "value",
+          "selector": "#finance-amount",
+          "value": ""
+        },
+        {
+          "id": "rate-form-closed",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "article:has-text('{{SERVICE_NAME}}') input[type='number']"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "switched-employee"
+        }
+      ]
+    },
+    {
       "id": "ui-missing-rate-in-lesson-form",
       "name": "UI – The lesson form offers to add a missing rate and keeps what was typed",
       "description": "In the calendar's add-lesson form, an instructor without a rate for the service on the date is refused by the server. The form stays open with the missing-rate notice; 'הוספת תעריף' opens the rate dialog prefilled with that service and date; after the rate is saved the form still holds everything typed, and saving again creates the lesson.",
