@@ -1,7 +1,7 @@
 /* eslint-env node */
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
 import { createSingleClient, readEnv, respond, resolveOrgId, parseRequestBody, ensureMembership, isAdminRole } from '../_shared/org-bff.js';
-import { decryptBackup, validateBackupManifest, restoreTenantData } from '../_shared/backup-utils.js';
+import { RestoreError, restoreOrgBackup } from '../_shared/backup-restore.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { createActorClient, historyLogDeleteOptions } from '../_shared/history-actor.js';
@@ -20,25 +20,6 @@ function checkRestorePermission(orgSettings) {
   }
 
   return { allowed: true };
-}
-
-async function appendRestoreHistory(supabase, orgId, entry) {
-  const { data: current } = await supabase
-    .from('organizations')
-    .select('backup_history')
-    .eq('id', orgId)
-    .maybeSingle();
-
-  const history = current?.backup_history || [];
-  const updated = [...history, entry];
-
-  // Keep only last 100 entries
-  const trimmed = updated.slice(-100);
-
-  await supabase
-    .from('organizations')
-    .update({ backup_history: trimmed })
-    .eq('id', orgId);
 }
 
 export default async function restore(context, req) {
@@ -72,7 +53,7 @@ export default async function restore(context, req) {
 
     const { data: orgSettings, error: settingsError } = await supabase
       .from('organizations')
-      .select('permissions, backup_history')
+      .select('permissions')
       .eq('id', orgId)
       .maybeSingle();
 
@@ -91,41 +72,15 @@ export default async function restore(context, req) {
       return respond(context, 400, { message: 'missing_filename' });
     }
 
-    const expectedPrefix = `backups/${orgId}/`;
-    if (!filename.startsWith(expectedPrefix)) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
-
-    const storageDriver = getStorageDriver('managed', null, env);
-    let encryptedBuffer;
-    try {
-      encryptedBuffer = await storageDriver.getFile(filename);
-    } catch (error) {
-      context.log?.warn?.('restore backup file not found', { filename, message: error?.message });
-      return respond(context, 404, { message: 'backup_not_found' });
-    }
-
-    const manifest = await decryptBackup(encryptedBuffer, env);
-    const validation = validateBackupManifest(manifest);
-    if (!validation.valid) {
-      return respond(context, 400, { message: validation.error });
-    }
-
-    if (manifest.org_id !== orgId) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
-
     // The restored rows carry the user to history_log (api/_shared/history-actor.js).
-    const restoreClient = createActorClient(env, { userId, requestId: context.invocationId }, historyLogDeleteOptions('restore'));
-    const result = await restoreTenantData(restoreClient, manifest, { clearExisting: false });
-
-    await appendRestoreHistory(supabase, orgId, {
-      type: 'restore',
-      status: 'completed',
-      timestamp: new Date().toISOString(),
+    const result = await restoreOrgBackup({
+      supabase,
+      actorClient: createActorClient(env, { userId, requestId: context.invocationId }, historyLogDeleteOptions('restore')),
+      storageDriver: getStorageDriver('managed', null, env),
+      env,
+      orgId,
       filename,
-      source_org_id: manifest.org_id,
-      records_restored: result.restored,
+      replaceExisting: body?.replace_existing === true,
     });
 
     await logAuditEvent(supabase, {
@@ -138,17 +93,18 @@ export default async function restore(context, req) {
       resourceType: 'backup',
       resourceId: filename,
       details: {
-        source_org_id: manifest.org_id,
         records_restored: result.restored,
-        errors_count: result.errors.length,
+        records_replaced: result.replaced,
+        previous_data_file: result.previous_data_file,
+        unlinked_users: result.unlinked,
       },
     });
 
-    return respond(context, 200, {
-      restored: result.restored,
-      errors: result.errors,
-    });
+    return respond(context, 200, result);
   } catch (error) {
+    if (error instanceof RestoreError) {
+      return respondWithTracking(context, req, supabase, error.status, { message: error.code, ...error.facts }, { error });
+    }
     context.log?.error?.('restore crashed', { message: error?.message, stack: error?.stack });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'restore_failed', error });
   }
