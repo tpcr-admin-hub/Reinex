@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מוקאפ: "חשוב לדעת" בחלון השיעור</title>
+<style>
+  body { margin: 0; padding: 24px 16px 48px; background: #f1f5f9; color: #0f172a; font: 15px/1.5 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 860px; margin: auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 32px 0 4px; }
+  p { margin: 0 0 12px; color: #475569; }
+  .window { background: #fff; border-radius: 24px; box-shadow: 0 8px 30px rgb(15 23 42 / .12); overflow: hidden; }
+  .head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid #e2e8f0; font-weight: 700; }
+  .body { padding: 20px 24px; background: #f8fafc; }
+  .list { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; }
+  .row { display: flex; gap: 12px; align-items: center; padding: 12px 14px; }
+  .row + .row { border-top: 1px solid #f1f5f9; }
+  .avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; background: #eef2ff; color: #4338ca; display: grid; place-items: center; font-weight: 700; }
+  .who { flex: 1; min-width: 0; } .name { font-weight: 700; } .small { font-size: 13px; color: #64748b; }
+  .alert { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; font-size: 14px; font-weight: 600; color: #991b1b; }
+  .mark { border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; border-radius: 99px; padding: 6px 12px; min-height: 36px; font: inherit; font-size: 13px; cursor: pointer; }
+  details summary { list-style: none; width: fit-content; } details[open] .pop { display: block; }
+  .pop { margin-top: 8px; border: 1px solid #fecaca; border-radius: 12px; padding: 10px 12px; font-size: 14px; background: #fff; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 16px; }
+  .field { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; }
+  .tag { font-size: 12px; background: #dcfce7; color: #166534; border-radius: 99px; padding: 2px 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>"חשוב לדעת" בחלון השיעור</h1>
+  <p>השמות והפרטים בדויים. שום דבר מזה עוד לא נבנה.</p>
+
+  <h2>אפשרות א: הטקסט גלוי <span class="tag">מומלץ</span></h2>
+  <p>המידע נקרא בלי ללחוץ. למי שאין לו מידע כזה, השורה נשארת כמו היום.</p>
+  <div class="window">
+    <div class="head"><span>רכיבה טיפולית</span><span>10:00–10:45</span><span>דנה לוי</span></div>
+    <div class="body"><div class="list">
+      <div class="row"><div class="avatar">אכ</div><div class="who"><div class="name">אורי כהן</div><div class="small">טרם סומן</div><div class="alert"><span aria-hidden="true">⚠</span><span>אלרגיה לדבורים, מזרק בתיק האדום</span></div></div></div>
+      <div class="row"><div class="avatar">נר</div><div class="who"><div class="name">נועה רז</div><div class="small">טרם סומן</div></div></div>
+    </div></div>
+  </div>
+
+  <h2>אפשרות ב: סימן שנפתח בלחיצה</h2>
+  <p>פרטי יותר כשהמסך פתוח ליד אנשים, אבל אפשר לפספס. נסו ללחוץ.</p>
+  <div class="window">
+    <div class="head"><span>רכיבה טיפולית</span><span>10:00–10:45</span><span>דנה לוי</span></div>
+    <div class="body"><div class="list">
+      <div class="row"><div class="avatar">אכ</div><div class="who"><div class="name">אורי כהן</div><div class="small">טרם סומן</div><details><summary class="mark">⚠ חשוב לדעת</summary><div class="pop">אלרגיה לדבורים, מזרק בתיק האדום</div></details></div></div>
+      <div class="row"><div class="avatar">נר</div><div class="who"><div class="name">נועה רז</div><div class="small">טרם סומן</div></div></div>
+    </div></div>
+  </div>
+
+  <h2>מאיפה מגיע הטקסט (בשתי האפשרויות)</h2>
+  <p>שדה קצר אחד בכרטיס התלמיד, שהמשרד כותב. תשובות שסומנו כדגל אדום בטופס מוצעות למשרד לידו, ולא עוברות לבד: תשובה גולמית כמו "כן" לא אומרת למדריך מה לעשות.</p>
+  <div class="card">
+    <div class="name">חשוב לדעת בשיעור</div>
+    <div class="field">אלרגיה לדבורים, מזרק בתיק האדום</div>
+    <div class="small" style="margin-top:8px">מהטופס "הצהרת בריאות": אלרגיות: כן · <a href="#" onclick="return false">העתקה לשדה</a></div>
+  </div>
+
+  <h2>מי רואה</h2>
+  <p>המשרד, והמדריך של השיעור הזה. לא ביומן עצמו, לא בהודעות וואטסאפ ולא בתזכורות.</p>
+</main>
+</body>
+</html>
