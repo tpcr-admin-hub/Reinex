@@ -1,3 +1,4 @@
+import { publicErrorCode, resolveUserErrorMessage } from '@/lib/error-support.js';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from '@/lib/toast.jsx';
@@ -123,11 +124,11 @@ export default function AccountPage() {
       });
     } catch (error) {
       console.error('Failed to deactivate account', error);
-      const message = error?.message === 'last_owner_cannot_self_deactivate'
+      const message = publicErrorCode(error) === 'last_owner_cannot_self_deactivate'
         ? 'לא ניתן להשבית את החשבון כל עוד זהו הבעלים האחרון של אחד הארגונים.'
-        : error?.message === 'system_admin_cannot_self_deactivate'
+        : publicErrorCode(error) === 'system_admin_cannot_self_deactivate'
           ? 'חשבון מערכת אינו יכול להשבית את עצמו.'
-          : error?.message || 'השבתת החשבון נכשלה.';
+          : resolveUserErrorMessage(error, 'השבתת החשבון נכשלה.');
       setDeactivationError(message);
     } finally {
       setIsDeactivating(false);

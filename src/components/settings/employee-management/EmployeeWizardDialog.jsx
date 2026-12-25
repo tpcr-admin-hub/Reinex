@@ -1,3 +1,4 @@
+import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -118,7 +119,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
       if (onSuccess) onSuccess();
     } catch (error) {
       console.error('Failed to send invitation', error);
-      if (error?.message === 'invitation_already_pending') {
+      if (publicErrorCode(error) === 'invitation_already_pending') {
         setPendingInviteConflict({
           email: inviteEmail.trim(),
           expiresAt: error?.data?.expires_at || null,

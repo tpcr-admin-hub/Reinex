@@ -1,3 +1,4 @@
+import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { roundTo2 } from '@/lib/round.js';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -474,7 +475,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   
   // Handle document loading errors (visibility restriction)
   useEffect(() => {
-    if (documentsError?.message === 'members_cannot_view_org_documents') {
+    if (publicErrorCode(documentsError) === 'members_cannot_view_org_documents') {
       setVisibilityRestricted(true);
     }
   }, [documentsError]);

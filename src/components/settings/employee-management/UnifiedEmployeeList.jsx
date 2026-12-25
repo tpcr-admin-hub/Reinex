@@ -1,3 +1,4 @@
+import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar.jsx';
 import { Badge } from '@/components/ui/badge';
@@ -610,7 +611,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       await refetchInstructors();
     } catch (error) {
       console.error('Failed to link user', error);
-      if (error?.message === 'invitation_already_pending') {
+      if (publicErrorCode(error) === 'invitation_already_pending') {
         setInviteUserPendingConflict({
           email: inviteUserEmail.trim(),
           expiresAt: error?.data?.expires_at || null,

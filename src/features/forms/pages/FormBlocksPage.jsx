@@ -16,7 +16,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
 import { QUESTION_TYPE_DEFINITIONS, SHARED_BLOCK_TYPES, TEXT_BLOCK_VARIANTS } from '@/features/forms/lib/form-schema.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
-import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { resolveUserErrorMessage, publicErrorCode } from '@/lib/error-support.js';
 
 function createDraft(blockType = SHARED_BLOCK_TYPES.QUESTION) {
   if (blockType === SHARED_BLOCK_TYPES.TEXT) {
@@ -297,7 +297,7 @@ export default function FormBlocksPage() {
       await loadBlocks();
     } catch (deleteError) {
       console.error('Failed to deactivate form block', deleteError);
-      if (deleteError?.message === 'shared_block_in_use') {
+      if (publicErrorCode(deleteError) === 'shared_block_in_use') {
         toast.error('לא ניתן להשבית בלוק משותף שעדיין נמצא בשימוש בטפסים.');
       } else {
         toast.apiError(deleteError, { fallback: 'השבתת הבלוק נכשלה' });
