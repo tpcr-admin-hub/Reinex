@@ -51,7 +51,12 @@ export default async function instructorBreaksHandler(context, req) {
 
   attachErrorTracking(context, req, client, { orgId, userId: user.id, metadata: { endpoint: 'instructor-breaks' } });
 
-  const membership = await ensureMembership(client, orgId, user.id);
+  let membership;
+  try {
+    membership = await ensureMembership(client, orgId, user.id);
+  } catch (membershipError) {
+    return respondTrackedError(context, req, client, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
+  }
   if (!membership) {
     return respond(context, 403, { message: 'forbidden' });
   }

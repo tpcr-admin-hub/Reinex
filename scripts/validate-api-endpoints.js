@@ -54,7 +54,7 @@ async function extractExports(filePath) {
     // Match destructured exports like: export { foo, bar }
     const destructuredMatches = content.matchAll(/export\s+{\s*([^}]+)\s*}/g);
     for (const match of destructuredMatches) {
-      const names = match[1].split(',').map(n => n.trim().split(/\s+as\s+/)[0].trim());
+      const names = match[1].split(',').map(n => n.trim().split(/\s+as\s+/).pop().trim());
       exports.push(...names);
     }
 
@@ -85,6 +85,24 @@ async function loadSharedModuleExports() {
       VALID_EXPORTS[moduleName] = exports;
     }
   }
+}
+
+/** Line numbers of ensureMembership calls that no enclosing `try` block covers, by counting braces. */
+function membershipCallsOutsideTry(content) {
+  const lines = [];
+  const tryDepths = [];
+  let depth = 0;
+  content.split('\n').forEach((line, index) => {
+    if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+    if (/\btry\s*\{/.test(line)) tryDepths.push(depth);
+    if (/\bensureMembership\(/.test(line) && tryDepths.length === 0) lines.push(index + 1);
+    for (const char of line) {
+      if (char === '{') depth += 1;
+      if (char === '}') depth -= 1;
+      while (char === '}' && tryDepths.length && tryDepths.at(-1) >= depth) tryDepths.pop();
+    }
+  });
+  return lines;
 }
 
 async function validateEndpoint(endpointDir, fileName) {
@@ -149,7 +167,7 @@ async function validateEndpoint(endpointDir, fileName) {
   if (content.includes("from '../_shared/org-bff.js'")) {
     const importMatch = content.match(/import\s+{([^}]+)}\s+from\s+['"]\.\.\/_shared\/org-bff\.js['"]/);
     if (importMatch) {
-      const imports = importMatch[1].split(',').map(i => i.trim()).filter(i => i.length > 0);
+      const imports = importMatch[1].split(',').map(i => i.trim().split(/\s+as\s+/)[0]).filter(i => i.length > 0);
       const validExports = VALID_EXPORTS['org-bff.js'];
       for (const imp of imports) {
         if (!validExports.includes(imp)) {
@@ -161,13 +179,13 @@ async function validateEndpoint(endpointDir, fileName) {
 
   // Check for try-catch around ensureMembership
   if (content.includes('ensureMembership')) {
-    const hasTryCatch = content.match(/try\s*{[^}]*ensureMembership/s);
-    if (!hasTryCatch) {
-      warnings.push(`${relativePath}: ensureMembership call not wrapped in try-catch for error handling`);
+    for (const line of membershipCallsOutsideTry(content)) {
+      errors.push(`${relativePath}:${line}: ensureMembership call outside a try. It throws when the query fails; answer with a tracked 500`);
     }
 
-    // Check for incorrect usage pattern (membership.role instead of direct role)
-    if (content.includes('membership.role')) {
+    // A result of ensureMembership is the role itself; a row read from org_memberships does have .role.
+    const roleNames = [...content.matchAll(/(\w+)\s*=\s*await\s+ensureMembership\(/g)].map((match) => match[1]);
+    if (roleNames.some((name) => new RegExp(`\\b${name}\\??\\.role\\b`).test(content))) {
       errors.push(`${relativePath}: Incorrect ensureMembership usage. It returns role string directly, not {role: string} object`);
     }
   }
@@ -175,30 +193,6 @@ async function validateEndpoint(endpointDir, fileName) {
   // Check for crypto.randomUUID() usage (should use database DEFAULT gen_random_uuid())
   if (content.includes('crypto.randomUUID()')) {
     warnings.push(`${relativePath}: Uses crypto.randomUUID(). Consider using database DEFAULT gen_random_uuid() instead for UUIDs`);
-  }
-
-  // Check for proper error response format
-  if (content.includes('return {') && !content.includes('return { status:')) {
-    warnings.push(`${relativePath}: Response objects should include explicit status code`);
-  }
-}
-
-async function validateSharedModule(filePath) {
-  const content = await readFile(filePath, 'utf-8');
-  const fileName = filePath.split(/[/\\]/).pop();
-  const relativePath = filePath.replace(API_DIR, 'api');
-
-  // Check exports match expected
-  if (VALID_EXPORTS[fileName]) {
-    const expectedExports = VALID_EXPORTS[fileName];
-    for (const exp of expectedExports) {
-      const hasExport = content.includes(`export async function ${exp}`) || 
-                        content.includes(`export function ${exp}`) ||
-                        content.includes(`export const ${exp}`);
-      if (!hasExport) {
-        warnings.push(`${relativePath}: Expected export '${exp}' not found`);
-      }
-    }
   }
 }
 
@@ -216,15 +210,6 @@ async function scanDirectory(dir) {
       
       // Skip special directories that aren't endpoints
       if (entry.name === '_shared' || entry.name === 'cross-platform' || entry.name === 'config') {
-        // Still scan for shared module validation
-        if (entry.name === '_shared') {
-          const sharedEntries = await readdir(fullPath, { withFileTypes: true });
-          for (const sharedEntry of sharedEntries) {
-            if (sharedEntry.isFile() && sharedEntry.name.endsWith('.js')) {
-              await validateSharedModule(join(fullPath, sharedEntry.name));
-            }
-          }
-        }
         continue;
       }
       
@@ -236,12 +221,9 @@ async function scanDirectory(dir) {
     } else if (entry.isFile() && entry.name.endsWith('.js')) {
       // Check if this is an endpoint (has index.js or function.json)
       const isEndpoint = entry.name === 'index.js';
-      const isShared = fullPath.includes('_shared');
       
       if (isEndpoint) {
         await validateEndpoint(dir, entry.name);
-      } else if (isShared) {
-        await validateSharedModule(fullPath);
       }
     }
   }
@@ -260,11 +242,16 @@ async function validateAzureFunctionConfig(endpointDir, dirName) {
   } catch {
     // function.json doesn't exist - check if this looks like an endpoint directory
     try {
-      const files = await readdir(endpointDir);
+      const entries = await readdir(endpointDir, { withFileTypes: true });
+      const files = entries.map(e => e.name);
       const hasIndexJs = files.includes('index.js');
       const hasJsFiles = files.some(f => f.endsWith('.js'));
       
-      if (hasIndexJs || hasJsFiles) {
+      // A folder that only groups functions (api/org-purge) holds helpers and its functions are one level down.
+      const groupsFunctions = !hasIndexJs && (await Promise.all(entries.filter(e => e.isDirectory())
+        .map(e => access(join(endpointDir, e.name, 'function.json')).then(() => true, () => false)))).some(Boolean);
+
+      if (hasIndexJs || (hasJsFiles && !groupsFunctions)) {
         errors.push(`${relativePath}/: Missing function.json. Azure will ignore this endpoint.`);
       }
     } catch {
@@ -313,6 +300,11 @@ async function validateAzureFunctionConfig(endpointDir, dirName) {
       warnings.push(`${relativePath}/function.json: HTTP trigger has no methods defined`);
     }
     
+    // Azure reserves /admin/*
+    if (/^\/?admin/i.test(httpTrigger.route || '')) {
+      errors.push(`${relativePath}/function.json: Route "${httpTrigger.route}" starts with "admin", which Azure reserves`);
+    }
+
     // Validate route is defined
     if (!httpTrigger.route) {
       warnings.push(`${relativePath}/function.json: HTTP trigger has no route defined (will use default)`);

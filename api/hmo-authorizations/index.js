@@ -105,7 +105,12 @@ export default async function (context, req) {
     return respond(context, 400, { message: 'invalid_org_id' });
   }
 
-  const role = await ensureMembership(supabase, orgId, userId);
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (membershipError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
+  }
   if (!role || !isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }

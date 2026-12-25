@@ -10,16 +10,16 @@ npm run validate:api
 
 ## What It Checks
 
-The script is `scripts/validate-api-endpoints.js`. It exits 1 when there is at least one error and 0 otherwise; warnings never change the exit code. **Nothing runs it automatically:** it is not part of `npm run build` or of any CI workflow, so run it by hand after changing endpoints or `function.json` files.
+The script is `scripts/validate-api-endpoints.js`. It exits 1 when there is at least one error and 0 otherwise; warnings never change the exit code. `tests/validate-api-endpoints.test.js` runs it on the whole tree with the unit tests, so an error fails the "Tests" workflow. It is not part of `npm run build`.
 
 ### Errors
 
 **`function.json`**, for every folder under `api/`, recursively (except `_shared`, `cross-platform`, `config`, `node_modules` and hidden folders):
-1. **Missing `function.json`** in a folder that holds any `.js` file: Azure ignores the folder. (A parent folder whose functions are in subfolders, such as `api/org-purge/`, is reported too.)
+1. **Missing `function.json`** in a folder that holds any `.js` file: Azure ignores the folder. A parent folder with no `index.js` whose functions are in subfolders, such as `api/org-purge/`, is fine.
 2. **Invalid JSON,** or a file that cannot be read.
 3. **`scriptFile` points to a missing file** (default `index.js`).
 4. **No `bindings` array.**
-5. **An `httpTrigger` without an `http` output binding.**
+5. **An `httpTrigger` without an `http` output binding,** or with a route that starts with `admin`: Azure reserves `/admin/*`.
 
 **The handler file** (`index.js`, and any `scriptFile`):
 6. **A deprecated import:** `checkOrgMembership` (use `ensureMembership`), `../_shared/supabase-tenant.js` (use `createSingleClient(env)` and `withOrgScope`), `_shared/storage-drivers` (use `../cross-platform/storage-drivers/index.js`).
@@ -28,27 +28,17 @@ The script is `scripts/validate-api-endpoints.js`. It exits 1 when there is at l
 9. **CommonJS `require()`** instead of ES `import`.
 10. **A named import from `parse-multipart-data`** (a CommonJS module; use the default import).
 11. **A named import from `../_shared/org-bff.js` that the module does not export.** The export list is read from the file at run time.
-12. **`membership.role`** in a file that calls `ensureMembership`, which returns the role string itself.
+12. **`.role` read from a result of `ensureMembership`**, which returns the role string itself.
+13. **An `ensureMembership` call outside a `try`:** it throws when the query fails, and the answer must be a tracked 500.
 
 **Shared modules:** `api/cross-platform/storage-drivers/index.js` must export `getStorageDriver`.
 
 ### Warnings
 
-- `ensureMembership` with no `try` before it in the file.
 - A handler with a single parameter.
 - A named import from other CommonJS packages.
 - `crypto.randomUUID()` (prefer the database default `gen_random_uuid()`).
-- A `return {` with no `return { status:` in the same file.
 - No `httpTrigger` binding, an `httpTrigger` without `methods`, or without `route`.
-- An expected export missing from a critical shared module.
-
-### Not checked
-
-Routes that start with `admin` are not detected; `AGENTS.md` forbids them ("Routes are domain-based") because Azure Functions reserves `/admin/*`, and a conflicting route can surface as an SWA `404`.
-
-### Today's result
-
-The run exits 1 with 7 errors: one real (`api/system-admin-org-detail` has the wrong handler signature) and six false positives (an aliased import such as `respond as _respond`, the `api/org-purge/` parent folder whose functions are in subfolders, and a `membership.role` that does not come from `ensureMembership`). Both are tracked in [#72](https://github.com/yosefshaked/Reinex/issues/72); until it is closed, read new errors against that list.
 
 ## Common Issues Detected
 

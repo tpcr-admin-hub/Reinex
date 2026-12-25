@@ -18,6 +18,7 @@ import { installLeavePrompt } from './lib/leave-prompt.js';
 import { lazyPage } from './lib/lazy-page.jsx';
 import AppErrorBoundary from './components/AppErrorBoundary.jsx';
 import AppShell from './components/layout/AppShell.jsx';
+import { Toaster } from './components/ui/sonner.jsx';
 import { RuntimeConfigProvider } from './runtime/RuntimeConfigContext.jsx';
 import { SupabaseProvider } from './context/SupabaseContext.jsx';
 import { isAuthClientInitialized } from './lib/supabase-manager.js';
@@ -124,6 +125,8 @@ function App({ config = null }) {
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
+              {/* At the root, so login, public pages and the admin console show messages too. */}
+              <Toaster richColors position="top-right" closeButton />
             </HashRouter>
           </OrgProvider>
           </AccountProvider>

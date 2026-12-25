@@ -272,6 +272,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 |---|---|
 | [`tests/check-doc-links.test.js`](../../tests/check-doc-links.test.js) | `lint:doc-links` finds broken relative links. |
 | [`tests/validate-plans-index.test.js`](../../tests/validate-plans-index.test.js) | `lint:plans` checks the plans index. |
+| [`tests/toaster-at-root.test.js`](../../tests/toaster-at-root.test.js) | The toast container is mounted once at the root, so every page shows messages. |
+| [`tests/validate-api-endpoints.test.js`](../../tests/validate-api-endpoints.test.js) | Every endpoint passes `validate:api`: `function.json`, handler shape, membership errors caught. |
 | [`tests/validate-setup-sql.test.js`](../../tests/validate-setup-sql.test.js) | `lint:sql` finds statements that are not idempotent. |
 | [`tests/function-entry-points.test.js`](../../tests/function-entry-points.test.js) | Every API function has one export, so the host can load it. |
 | [`tests/query-columns.test.js`](../../tests/query-columns.test.js) | `lint:query-columns` finds a table or column that is not in the snapshot, and the API has none. |

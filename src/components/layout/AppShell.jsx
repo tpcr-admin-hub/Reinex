@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Outlet, useLocation, useNavigate } from "react-router-dom"
 import { cn } from "@/lib/utils"
 import { Megaphone, LogOut, PanelRightOpen, PanelRightClose, RefreshCw, UserCog, X } from "lucide-react"
-import { Toaster } from "@/components/ui/sonner.jsx"
 import { toast } from "@/lib/toast.jsx"
 
 import OrgSelectionBanner from "@/components/OrgSelectionBanner.jsx"
@@ -368,7 +367,6 @@ export default function AppShell({ children }) {
         <CustomTourRenderer />
 
         <ChangelogModal open={isChangelogOpen} onClose={() => setIsChangelogOpen(false)} />
-        <Toaster richColors position="top-right" closeButton />
         {sessionReportsEnabled ? (
           <NewSessionModal
             open={sessionModalState.isOpen}
