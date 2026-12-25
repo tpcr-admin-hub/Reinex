@@ -442,7 +442,7 @@ export default class BillingLedgerService {
     };
     // A row is reversed once: a second cancellation returns the reversal already saved (the unique
     // index ledger_transactions_reversal_uidx stops two that arrive together).
-    const { row: reversal } = await insertOnce({
+    const { row: reversal, duplicate } = await insertOnce({
       find: async () => {
         const { data, error: lookupError } = await withOrgScope(this.tenantClient, 'ledger_transactions', this.orgId)
           .select('id')
@@ -457,6 +457,10 @@ export default class BillingLedgerService {
     return {
       originalTransactionId: transactionId,
       reversalTransactionId: reversal.id,
+      duplicate: Boolean(duplicate),
+      amount: reversalRow.amount,
+      clientProfileId: reversalRow.client_profile_id,
+      hmoProviderId: reversalRow.hmo_provider_id,
     };
   }
 

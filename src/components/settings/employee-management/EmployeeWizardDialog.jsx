@@ -82,7 +82,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
       onOpenChange(false);
     } catch (error) {
       console.error('Failed to create employee', error);
-      toast.error('יצירת העובד נכשלה.');
+      toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
     } finally {
       setIsSubmitting(false);
     }
@@ -140,6 +140,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
 
   return (
     <Dialog open={open} onOpenChange={(newOpen) => {
+      if (!newOpen && createdEmployeeId) onSuccess?.();
       if (!newOpen) handleReset();
       onOpenChange(newOpen);
     }}>
@@ -291,12 +292,6 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
                 <ArrowLeft className="h-4 w-4" />
               </Button>
             </div>
-            <DialogFooter className="sm:justify-start">
-              <Button variant="ghost" onClick={() => setStep(STEPS.DETAILS)}>
-                <ArrowRight className="ms-2 h-4 w-4" />
-                חזרה
-              </Button>
-            </DialogFooter>
           </>
         )}
 

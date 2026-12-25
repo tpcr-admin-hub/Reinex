@@ -38,6 +38,8 @@ export const API_ERROR_MESSAGES = {
   missing_valid_from: 'יש להזין את תאריך תחילת האישור.',
   amount_too_large: 'הסכום גבוה מהמקסימום שהמערכת שומרת (₪20,000,000), ולכן לא נשמר. פנו לתמיכה עם קוד התמיכה.',
   invalid_report_form_id: 'טופס הדיווח שנבחר אינו תקין.',
+  invalid_rate: 'התעריף אינו תקין. יש להקליד סכום חיובי.',
+  provider_already_exists: 'גורם מממן בשם הזה כבר קיים.',
   invalid_service_id: 'השירות שנבחר אינו תקין.',
   invalid_status: 'הסטטוס שנבחר אינו תקין.',
   invalid_student_id: 'התלמיד שנבחר אינו תקין.',

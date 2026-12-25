@@ -404,11 +404,9 @@ export default function SubjectFormsTab({
         org_id: activeOrgId,
         limit: 100,
       };
-      if (effectiveClientProfileId) {
-        params.client_profile_id = effectiveClientProfileId;
-      } else if (studentId) {
-        params.student_id = studentId;
-      }
+      // Both are sent: an instructor may read only by one of their own students (api/form-submissions).
+      if (effectiveClientProfileId) params.client_profile_id = effectiveClientProfileId;
+      if (studentId) params.student_id = studentId;
 
       const data = await authenticatedFetch('form-submissions', {
         session,

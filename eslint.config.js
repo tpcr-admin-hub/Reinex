@@ -47,7 +47,7 @@ const MONEY_CONVERSION_RESTRICTION = {
 
 export default defineConfig([
   progress.configs.recommended,
-  globalIgnores(['dist']),
+  globalIgnores(['.claude/**', 'dist']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

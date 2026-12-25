@@ -186,7 +186,6 @@ export default function PendingReportsPage() {
             <div className="text-center py-12 text-neutral-500">
               <CheckCircle2 className="h-12 w-12 mx-auto mb-4 text-emerald-600" aria-hidden="true" />
               <p className="text-lg font-medium">אין דיווחים ממתינים</p>
-              <p className="text-sm mt-1">כל המפגשים תועדו.</p>
             </div>
           ) : (
             <div className="space-y-3">

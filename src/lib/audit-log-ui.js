@@ -1,4 +1,77 @@
+import { formatCurrency } from './currency.js';
+
 const ACTION_LABELS_HE = {
+  'money.payment_recorded': 'נרשם תשלום או זיכוי',
+  'money.manual_charge_recorded': 'נרשם חיוב ידני',
+  'money.transaction_cancelled': 'תנועת כסף בוטלה',
+  'money.hmo_lines_submitted': 'שיעורים סומנו כהוגשו לקופה',
+  'money.hmo_submission_voided': 'סימון הגשה לקופה בוטל',
+  'money.hmo_line_rejected': 'נרשמה דחייה של קופה',
+  'money.hmo_rejection_charge_changed': 'שונה החיוב של שיעור שנדחה',
+  'money.hmo_line_resubmitted': 'שיעור הוגש לקופה מחדש',
+  'money.hmo_rejection_closed': 'דחייה של קופה נסגרה',
+  'money.hmo_month_closed': 'חודש של קופה נסגר עם פער',
+  'money.hmo_month_reopened': 'חודש של קופה נפתח מחדש',
+  'money.hmo_payment_recorded': 'נרשם תשלום מקופה',
+  'money.rate_saved': 'נשמר תעריף שכר',
+  'money.rate_cancelled': 'תעריף שכר עתידי בוטל',
+  'money.pay_correction_added': 'נוסף תיקון שכר',
+  'money.pay_correction_changed': 'תיקון שכר עודכן',
+  'money.pay_correction_removed': 'תיקון שכר הוסר',
+  'money.office_hours_saved': 'נשמרו שעות עבודה',
+  'money.office_hours_removed': 'שעות עבודה הוסרו',
+  'calendar.instance.created': 'נוצר שיעור',
+  'calendar.instance.updated': 'שיעור עודכן',
+  'calendar.lesson_instance.created': 'נוצר שיעור',
+  'calendar.instance_created': 'נוצר שיעור ביומן',
+  'calendar.instance_updated': 'שיעור עודכן ביומן',
+  'calendar.instance_cancelled': 'שיעור בוטל ביומן',
+  'calendar.lesson_participant.added': 'נוסף משתתף לשיעור',
+  'calendar.lesson_participant.attendance_updated': 'נוכחות עודכנה',
+  'calendar.lesson_participant.attended_by_instance_completion': 'סומנה הגעה עם סיום השיעור',
+  'calendar.lesson_participant.cancelled_by_instance': 'ההשתתפות בוטלה עם השיעור',
+  'calendar.lesson_participant.reminder_updated': 'תזכורת לשיעור עודכנה',
+  'calendar.lesson_participant.restored_to_scheduled': 'סימון הנוכחות בוטל',
+  'calendar.lesson_participant.status_transition_applied': 'סטטוס ההשתתפות השתנה',
+  'client_profile.created': 'נוצר לקוח',
+  'client_profile.updated': 'פרטי לקוח עודכנו',
+  'client_profile.required_form_field_update': 'פרטי לקוח עודכנו מטופס',
+  'client_profile.guardian_linked_from_waiting_list_intake': 'שויך אפוטרופוס מטופס קליטה',
+  'client_profile.waiting_list_intake_profile_updated': 'פרטי לקוח עודכנו מטופס קליטה',
+  'form.template_created': 'נוצר טופס',
+  'form.template_updated': 'טופס עודכן',
+  'form.template_published': 'טופס פורסם',
+  'form.template_deactivated': 'טופס הושבת',
+  'form.template_publish_structure_migrated': 'מבנה הטופס הועבר לגרסה החדשה',
+  'form_template.published': 'טופס פורסם',
+  'form_template.reactivated': 'טופס הופעל מחדש',
+  'form_block.created': 'נוצר חלק משותף לטפסים',
+  'form_block.updated': 'חלק משותף לטפסים עודכן',
+  'form_block.deactivated': 'חלק משותף לטפסים הושבת',
+  'form_submission.initiated': 'טופס נשלח למילוי',
+  'form_submission.resent': 'טופס נשלח שוב',
+  'form_submission.completed': 'טופס הוגש',
+  'form_submission.required_form.prepared': 'טופס חובה הוכן לשליחה',
+  'form_submission.required_form.submitted': 'טופס חובה הוגש',
+  'form_submission.waiting_list_intake.prepared': 'טופס קליטה הוכן לשליחה',
+  'form_submission.waiting_list_intake.completed': 'טופס קליטה הוגש',
+  'required_form.invite_sent': 'נשלח טופס חובה',
+  'instructor.service_capabilities.updated': 'השירותים של העובד עודכנו',
+  'invitation.accepted': 'הזמנה התקבלה',
+  'invitation.declined': 'הזמנה נדחתה',
+  'invitation.expired': 'תוקף ההזמנה פג',
+  'invitation.resent': 'הזמנה נשלחה שוב',
+  'invitation.send_failed': 'שליחת הזמנה נכשלה',
+  'session_report.created': 'נשמר דיווח מפגש',
+  'session_report.updated': 'דיווח מפגש עודכן',
+  'session_report.reviewed': 'דיווח מפגש אושר',
+  'student.pseudonymized': 'פרטי תלמיד נאטמו',
+  'student.reactivated_from_waiting_list_match': 'תלמיד הוחזר לפעילות מרשימת ההמתנה',
+  'waiting_list.entry.created': 'נוספה רשומה לרשימת ההמתנה',
+  'waiting_list.entry.created_from_intake': 'נוספה רשומה לרשימת ההמתנה מטופס קליטה',
+  'waiting_list.entry.matched': 'רשומה ברשימת ההמתנה שובצה',
+  'waiting_list.entry.updated_from_intake': 'רשומה ברשימת ההמתנה עודכנה מטופס קליטה',
+
   // Calendar
   'template.created': 'נוצרה תבנית חדשה',
   'template.updated': 'עודכנה תבנית קיימת',
@@ -111,9 +184,22 @@ const CATEGORY_LABELS_HE = {
   permissions: 'הרשאות',
   instructors: 'מדריכים',
   forms: 'טפסים',
+  finance: 'כספים',
 };
 
 const DETAIL_LABELS_HE = {
+  effective_date: 'מתאריך',
+  rate_before: 'תעריף קודם',
+  rate_after: 'תעריף חדש',
+  pay_basis: 'סוג התעריף',
+  attendance_date: 'יום',
+  other_minutes: 'דקות עבודה',
+  correction_type: 'סוג התיקון',
+  month: 'חודש',
+  line_count: 'מספר השיעורים',
+  gap_amount: 'פער',
+  client_charge: 'תשלום הלקוח',
+  transaction_id: 'מזהה התנועה',
   student_id: 'תלמיד',
   student_name: 'שם תלמיד',
   guardian_id: 'מזהה אפוטרופוס',
@@ -188,7 +274,15 @@ const DETAIL_LABELS_HE = {
   settled_claim_batch_ids: 'אצוות תביעה שסגרו את השיעור',
 };
 
+/** Agorot in the entry; shown in shekels. */
+const MONEY_KEY = /(^|_)amount(_|$)|^rate_(before|after)$|^instructor_earning_/;
+
 const VALUE_LABELS_BY_KEY = {
+  pay_basis: {
+    lesson_hourly: 'לשעת הדרכה', lesson_flat: 'למפגש', attendance_hourly: 'לשעת עבודה', monthly_salary: 'לחודש', leave_day: 'ליום חופשה',
+  },
+  correction_type: { bonus: 'בונוס', deduction: 'ניכוי', adjustment: 'התאמה', correction: 'תיקון' },
+  client_charge: { copay: 'השתתפות עצמית', full: 'מחיר מלא' },
   relationship: {
     father: 'אב',
     mother: 'אם',
@@ -366,7 +460,7 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
   }
 
   if (typeof value === 'number') {
-    return String(value);
+    return MONEY_KEY.test(String(key || '')) ? formatCurrency(value) : String(value);
   }
 
   if (typeof value === 'string') {

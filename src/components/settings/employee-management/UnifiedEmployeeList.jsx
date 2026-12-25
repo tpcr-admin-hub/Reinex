@@ -346,6 +346,8 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const detail = useListDetail('employee', NARROW_SCREEN_QUERY);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(detail.openId || null);
+  // Bumped when a rate was saved or cancelled, so the pay beside it is read again.
+  const [ratesVersion, setRatesVersion] = useState(0);
   const [showInactive, setShowInactive] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterKey, setFilterKey] = useState(FILTER_ALL);
@@ -1040,7 +1042,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                           {canManageCurrentEmployeeRole ? (
                             <Button size="sm" variant="outline" onClick={() => setShowRoleDialog(true)}>
                               <Shield className="me-2 h-4 w-4" />
-                              הרשאות ארגון
+                              שינוי הרשאה
                             </Button>
                           ) : null}
                           {canManage ? (
@@ -1057,7 +1059,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         <Row label="קישור משתמש" value={currentEmployee.user_id ? 'מחובר לחשבון פעיל' : 'ללא משתמש מקושר'} />
                         {canManageAccounts ? (
                           <Row
-                            label="הרשאת ארגון"
+                            label="הרשאה במערכת"
                             value={currentEmployee.user_id ? currentEmployeeRoleLabel : 'אין משתמש מקושר'}
                             muted={!currentEmployee.user_id || !currentEmployeeMembership}
                           />
@@ -1331,8 +1333,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     session={session}
                     services={services}
                     onEmployeeChanged={refetchInstructors}
+                    onRatesChanged={() => setRatesVersion((version) => version + 1)}
                   />
                   <EmployeeFinancePanel
+                    ratesVersion={ratesVersion}
                     employee={currentEmployee}
                     orgId={orgId}
                     session={session}
@@ -1441,7 +1445,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>הרשאות ארגון</DialogTitle>
+            <DialogTitle>הרשאה במערכת</DialogTitle>
             <DialogDescription>
               פעולה זו משנה את הרשאת המשתמש בארגון, לא את סוג העובד שלו. היא נשמרת בנפרד מכרטיס העובד.
             </DialogDescription>

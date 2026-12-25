@@ -59,7 +59,7 @@ import {
 import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
 import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
-import { localDateKey } from '@/lib/local-time.js';
+import { localDateKey, todayKey } from '@/lib/local-time.js';
 import {
   useAbsenceRequirements,
   useLessonFinancePolicies,
@@ -773,7 +773,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       ? requestedStatus
       : (['no_show', 'cancelled_student', 'cancelled_clinic'].includes(existingStatus)
       ? existingStatus
-      : 'no_show');
+      : (lessonDayReached ? 'no_show' : 'cancelled_student'));
 
     setAbsenceForm({
       participantId,
@@ -1230,6 +1230,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const lessonStarted = displayInstance?.datetime_start
     ? new Date(displayInstance.datetime_start).getTime() <= Date.now()
     : false;
+  // Who came can be marked from the day of the lesson (api/calendar-attendance checks it too).
+  const lessonDayReached = Boolean(displayInstance?.datetime_start) && localDateKey(displayInstance.datetime_start) <= todayKey();
 
   const scheduledParticipantsCount = displayParticipants.filter(
     (p) => p.participant_status === 'scheduled'
@@ -1392,14 +1394,15 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   } : null;
 
   // Footer: one quiet line that says what is still open (details on hover).
-  const missingReportNames = sessionReportsEnabled && lessonStarted && !sessionReportsLoading && !sessionReportsLoadFailed
+  const missingReportNames = sessionReportsEnabled && displayInstance.service?.report_form_id && lessonStarted && !sessionReportsLoading && !sessionReportsLoadFailed
     ? attendedParticipants
       .filter((participant) => !reportsByParticipant?.[participant.id])
       .map((participant) => getParticipantDisplayName(participant, 'לקוח/ה'))
     : [];
   let footNote = null;
   if (isCancelled) {
-    footNote = { tone: 'muted', Icon: null, text: 'השיעור בוטל.' };
+    const nobodyCame = displayParticipants.some((participant) => participant.participant_status === 'no_show');
+    footNote = { tone: 'muted', Icon: null, text: nobodyCame ? 'השיעור לא התקיים.' : 'השיעור בוטל.' };
   } else if (canQuickReport && hasUnsetParticipants) {
     footNote = {
       tone: 'warn',
@@ -1630,6 +1633,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           participants={displayParticipants}
           localReminderState={localReminderState}
           lessonStarted={lessonStarted}
+          lessonDayReached={lessonDayReached}
           canManageAll={canManageAll}
           isMarkingAttendance={isMarkingAttendance}
           reminderUpdating={reminderUpdating}

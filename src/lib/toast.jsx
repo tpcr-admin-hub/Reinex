@@ -49,10 +49,19 @@ function withSupportAction(message, data) {
   return [cleanedMessage, nextData];
 }
 
+// Open refusals: what the server did not accept. They are answered once an action succeeds.
+const openRefusals = new Set();
+
 export const toast = Object.assign(
   (message, data) => baseToast(message, data),
   baseToast,
   {
+    /** A saved action closes the refusals before it: the user corrected what was refused. */
+    success(message, data) {
+      openRefusals.forEach((id) => baseToast.dismiss(id));
+      openRefusals.clear();
+      return baseToast.success(message, data);
+    },
     error(message, data) {
       const [nextMessage, nextData] = withSupportAction(message, data);
       return baseToast.error(nextMessage, nextData);
@@ -61,7 +70,8 @@ export const toast = Object.assign(
      * An error toast built from the caught error itself, so its status and codes reach the UI
      * (docs/project-rules/20, "Showing an error"). It shows the Hebrew message, the saved support
      * code when there is one, "פירוט השגיאה" and "העתקה לשליחה לתמיכה". It stays open until the
-     * user closes it, so it cannot vanish while the details are read or copied.
+     * user closes it, so it cannot vanish while the details are read or copied. One without a support
+     * code (a refusal) also closes at the next success.
      *
      * @param {any} error
      * @param {any} [options] { action, fallback, message (the screen's own title, also copied), ...sonner options such as id }
@@ -70,7 +80,7 @@ export const toast = Object.assign(
       const { action = '', fallback = '', message = '', ...data } = options;
       const described = describeError(error, { action, fallback });
       const details = message ? { ...described, message } : described;
-      return baseToast.error(details.message, {
+      const id = baseToast.error(details.message, {
         duration: Infinity,
         closeButton: true,
         ...data,
@@ -85,6 +95,8 @@ export const toast = Object.assign(
           </span>
         ),
       });
+      if (!details.supportCode) openRefusals.add(id);
+      return id;
     },
   },
 );

@@ -31,7 +31,7 @@ function EmptyState({ canCreate, onCreate }) {
         <CardTitle className="text-2xl font-bold text-slate-900">אין ארגון משויך</CardTitle>
         {canCreate ? (
           <p className="text-slate-600 text-sm">
-            עדיין אין ארגון המשויך לחשבון שלך. אפשר לייצירת ארגון חדש או לבקש הזמנה ממנהלי הארגון.
+            עדיין אין ארגון המשויך לחשבון שלך. אפשר ליצור ארגון חדש או לבקש הזמנה ממנהלי הארגון.
           </p>
         ) : (
           <p className="text-slate-600 text-sm">
@@ -57,7 +57,7 @@ function EmptyState({ canCreate, onCreate }) {
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-sm text-amber-900" role="status">
             <AlertCircle className="w-4 h-4 mt-0.5" aria-hidden="true" />
             <p>
-              אין הרשאה לייצירת ארגון חדש. יש לבקש הזמנה ממנהלי הארגון.
+              אין הרשאה ליצירת ארגון חדש. יש לבקש הזמנה ממנהלי הארגון.
             </p>
           </div>
         )}

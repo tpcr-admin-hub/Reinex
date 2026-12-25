@@ -17,6 +17,7 @@ import { currentMonthKey as orgCurrentMonthKey, isMonthKey } from '../_shared/lo
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
 import {
   ensureMembership,
   isAdminOrOffice,
@@ -203,6 +204,18 @@ export default async function (context, req) {
   }
 
   const action = normalizeString(body?.action).toLowerCase();
+  const audit = (eventType, resourceType, resourceId, details) => logMoneyAudit(supabase, {
+    orgId, userId, eventType, resourceType, resourceId, details,
+  });
+  // A payment or a charge written by hand; a repeated request saved nothing, so it is not an action.
+  const auditManualEntry = async (eventType, result) => {
+    if (result.duplicate) return;
+    await audit(eventType, normalizeString(body?.account_type) || 'client_profile', normalizeString(body?.account_ref_id), {
+      amount: Number(body?.amount),
+      effective_date: normalizeString(body?.effective_at) || null,
+      transaction_id: result.transactionId,
+    });
+  };
 
   try {
     if (method === 'POST' && action === 'append_manual_credit') {
@@ -219,6 +232,7 @@ export default async function (context, req) {
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
+      await auditManualEntry('money.payment_recorded', result);
       return respond(context, result.duplicate ? 200 : 201, result);
     }
 
@@ -236,6 +250,7 @@ export default async function (context, req) {
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
+      await auditManualEntry('money.manual_charge_recorded', result);
       return respond(context, result.duplicate ? 200 : 201, result);
     }
 
@@ -248,6 +263,7 @@ export default async function (context, req) {
       if (participantIds.length === 0) return respond(context, 400, { message: 'missing_lesson_participant_ids' });
       const result = await markHmoLinesSubmitted(supabase, { orgId, providerId, month, participantIds, actorUserId: userId });
       if (!result) return respond(context, 404, { message: 'hmo_provider_not_found' });
+      if (result.submitted > 0) await audit('money.hmo_lines_submitted', 'hmo_provider', providerId, { month, line_count: result.submitted });
       return respond(context, 200, result);
     }
 
@@ -256,6 +272,7 @@ export default async function (context, req) {
       if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
       const voided = await voidHmoSubmission(supabase, { orgId, submissionId, actorUserId: userId });
       if (!voided) return respond(context, 404, { message: 'submission_not_found' });
+      await audit('money.hmo_submission_voided', 'insurance_submission', voided.id, null);
       return respond(context, 200, { voided: voided.id });
     }
 
@@ -268,6 +285,7 @@ export default async function (context, req) {
       if (!['copay', 'full'].includes(clientCharge)) return respond(context, 400, { message: 'invalid_client_charge' });
       const rejected = await rejectHmoSubmission(supabase, { orgId, submissionId, reason, clientCharge, actorUserId: userId });
       if (!rejected) return respond(context, 404, { message: 'submission_not_found' });
+      await audit('money.hmo_line_rejected', 'insurance_submission', rejected.id, { client_charge: clientCharge });
       return respond(context, 200, { rejected: rejected.id });
     }
 
@@ -278,6 +296,7 @@ export default async function (context, req) {
       if (!['copay', 'full'].includes(clientCharge)) return respond(context, 400, { message: 'invalid_client_charge' });
       const updated = await setHmoRejectionClientCharge(supabase, { orgId, submissionId, clientCharge });
       if (!updated) return respond(context, 404, { message: 'rejection_not_found' });
+      await audit('money.hmo_rejection_charge_changed', 'insurance_submission', updated.id, { client_charge: updated.client_charge });
       return respond(context, 200, updated);
     }
 
@@ -291,6 +310,7 @@ export default async function (context, req) {
       const result = await resubmitHmoLine(supabase, { orgId, providerId, month, submissionId, actorUserId: userId });
       if (result.status === 'not_found') return respond(context, 404, { message: 'rejection_not_found' });
       if (result.status === 'not_allowed') return respond(context, 409, { message: 'resubmit_not_allowed', reasons: result.reasons });
+      await audit('money.hmo_line_resubmitted', 'hmo_provider', providerId, { month, submission_id: result.submission_id });
       return respond(context, 200, result);
     }
 
@@ -299,6 +319,7 @@ export default async function (context, req) {
       if (!submissionId) return respond(context, 400, { message: 'missing_submission_id' });
       const closed = await closeHmoRejection(supabase, { orgId, submissionId, note: normalizeString(body?.note), actorUserId: userId });
       if (!closed) return respond(context, 404, { message: 'rejection_not_found' });
+      await audit('money.hmo_rejection_closed', 'insurance_submission', closed.id, null);
       return respond(context, 200, { closed: closed.id });
     }
 
@@ -314,6 +335,7 @@ export default async function (context, req) {
       if (result.status === 'not_allowed') {
         return respond(context, 409, { message: 'month_close_not_allowed', payment: result.payment, open_rejections: result.open_rejections });
       }
+      await audit('money.hmo_month_closed', 'hmo_provider', providerId, { month, gap_amount: result.closure.gap_amount });
       return respond(context, 201, result);
     }
 
@@ -322,6 +344,7 @@ export default async function (context, req) {
       if (!closureId) return respond(context, 400, { message: 'missing_closure_id' });
       const reopened = await reopenHmoMonth(supabase, { orgId, closureId, actorUserId: userId });
       if (!reopened) return respond(context, 404, { message: 'closure_not_found' });
+      await audit('money.hmo_month_reopened', 'hmo_month_closure', reopened.id, null);
       return respond(context, 200, { reopened: reopened.id });
     }
 
@@ -343,6 +366,11 @@ export default async function (context, req) {
         serviceMonth: `${serviceMonth}-01`,
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
+      if (!result.duplicate) {
+        await audit('money.hmo_payment_recorded', 'hmo_provider', providerId, {
+          amount: Number(body?.amount), month: serviceMonth, transaction_id: result.transactionId,
+        });
+      }
       return respond(context, result.duplicate ? 200 : 201, result);
     }
 
@@ -356,6 +384,11 @@ export default async function (context, req) {
         sourceId: normalizeString(body?.source_id) || null,
         metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
       });
+      if (!result.duplicate) {
+        await audit('money.transaction_cancelled', result.clientProfileId ? 'client_profile' : 'hmo_provider', result.clientProfileId || result.hmoProviderId, {
+          amount: result.amount, transaction_id: result.originalTransactionId,
+        });
+      }
       return respond(context, 201, result);
     }
   } catch (error) {

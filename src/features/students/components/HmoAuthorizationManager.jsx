@@ -38,7 +38,9 @@ function formatDate(value) {
   return new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'numeric', year: 'numeric' }).format(new Date(value));
 }
 
-function getStatusLabel(status) {
+/** An active authorization past its last day covers nothing, so it reads as expired. */
+function getStatusLabel(status, expiresAt) {
+  if (status === 'active' && expiresAt && expiresAt < todayKey()) return 'פג תוקף';
   switch (status) {
     case 'active':
       return 'פעיל';
@@ -431,7 +433,7 @@ export default function HmoAuthorizationManager({
                     <div className="space-y-2">
                       <div>
                         <div className="text-sm font-semibold text-slate-900">{serviceName} • {row.provider?.name || 'גורם מממן'}</div>
-                        <div className="mt-1 text-xs text-slate-500">{row.provider_track?.name || 'ללא מסלול גורם מממן'} • {getStatusLabel(row.status)}</div>
+                        <div className="mt-1 text-xs text-slate-500">{row.provider_track?.name || 'ללא מסלול גורם מממן'} • {getStatusLabel(row.status, row.expires_at)}</div>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Badge variant="secondary" className="bg-white text-slate-700 hover:bg-white">

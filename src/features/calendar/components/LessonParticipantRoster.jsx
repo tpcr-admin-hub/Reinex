@@ -95,8 +95,8 @@ function HmoBadge({ coverage }) {
     coverage.authorization_reference ? `מספר אישור: ${coverage.authorization_reference}` : null,
     coverage.remaining_authorized_lessons != null
       ? (coverage.authorized_lessons
-        ? `נותרו ${coverage.remaining_authorized_lessons} מתוך ${coverage.authorized_lessons} מפגשים`
-        : `נותרו ${coverage.remaining_authorized_lessons} מפגשים`)
+        ? `פנויים לקביעה: ${coverage.remaining_authorized_lessons} מתוך ${coverage.authorized_lessons} מפגשים`
+        : `פנויים לקביעה: ${coverage.remaining_authorized_lessons} מפגשים`)
       : null,
     coverage.expires_at ? `בתוקף עד ${formatShortDate(coverage.expires_at)}` : null,
     coverage.status === 'blocked' ? 'הכיסוי חסום, נדרשת בדיקה' : null,
@@ -222,6 +222,7 @@ const PAY_CHOICES = [
 
 function AbsenceForm({
   canManageAll,
+  lessonDayReached,
   participant,
   absenceForm,
   setAbsenceForm,
@@ -255,7 +256,7 @@ function AbsenceForm({
       {canManageAll ? <div className="sm:col-span-2">
         <div className="mb-1.5 text-xs font-bold text-slate-600">מה קרה?</div>
         <div className="flex flex-wrap gap-1.5" role="radiogroup">
-          {ABSENCE_STATUSES.map((status) => (
+          {ABSENCE_STATUSES.filter((status) => lessonDayReached || status !== 'no_show').map((status) => (
             <button
               key={status}
               type="button"
@@ -369,6 +370,7 @@ function ParticipantRow(props) {
     participant,
     localReminderState,
     lessonStarted,
+    lessonDayReached,
     canManageAll,
     isMarkingAttendance,
     reminderUpdating,
@@ -406,6 +408,8 @@ function ParticipantRow(props) {
 
   // A cancellation, and any change of one, is the office's.
   const canChangeMark = !isScheduled && (canManageAll || !status.startsWith('cancelled'));
+  // Before the lesson's day only the office has something to mark: a cancellation.
+  const canOpenAbsence = lessonDayReached || canManageAll;
   const showBell = canManageAll && isScheduled;
   const showReport = sessionReportsEnabled && lessonStarted && ['attended', 'scheduled'].includes(status);
   const hasSignals = showBell || showReport;
@@ -459,12 +463,16 @@ function ParticipantRow(props) {
 
           {isScheduled ? (
             <>
-              <IconButton label="סימון נוכחות" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
-                <Check className="h-4 w-4" />
-              </IconButton>
-              <IconButton label={canManageAll ? 'היעדרות או ביטול' : 'סימון היעדרות'} className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
-                <XCircle className="h-4 w-4" />
-              </IconButton>
+              {lessonDayReached ? (
+                <IconButton label="סימון נוכחות" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
+                  <Check className="h-4 w-4" />
+                </IconButton>
+              ) : null}
+              {canOpenAbsence ? (
+                <IconButton label={!lessonDayReached ? 'ביטול' : canManageAll ? 'היעדרות או ביטול' : 'סימון היעדרות'} className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
+                  <XCircle className="h-4 w-4" />
+                </IconButton>
+              ) : null}
             </>
           ) : null}
           {/* No tooltip here: focus returns to this trigger when the menu closes, and an open tooltip
@@ -476,7 +484,7 @@ function ParticipantRow(props) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {canChangeMark && status !== 'attended' ? (
+              {canChangeMark && lessonDayReached && status !== 'attended' ? (
                 <DropdownMenuItem onSelect={() => onMarkAttended(participant)} className="gap-2"><Check className="h-3.5 w-3.5" /> סימון נוכחות</DropdownMenuItem>
               ) : null}
               {canChangeMark ? (
@@ -508,6 +516,7 @@ function ParticipantRow(props) {
       {isAbsenceOpen ? (
         <AbsenceForm
           canManageAll={canManageAll}
+          lessonDayReached={lessonDayReached}
           participant={participant}
           absenceForm={absenceForm}
           setAbsenceForm={props.setAbsenceForm}

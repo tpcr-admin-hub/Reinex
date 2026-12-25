@@ -453,18 +453,7 @@ export default function SubmitFormPage() {
   }, [searchParams]);
 
   useEffect(() => {
-    const prefilledIdentity = String(
-      searchParams.get('identity_number') ||
-      searchParams.get('identityNumber') ||
-      searchParams.get('access_identifier') ||
-      '',
-    ).replace(/\D/g, '');
-
     const prefilledOtp = String(searchParams.get('otp') || '').replace(/\D/g, '').slice(0, 6);
-
-    if (prefilledIdentity) {
-      setIdentityNumber((prev) => prev || prefilledIdentity);
-    }
 
     if (prefilledOtp) {
       setOtp((prev) => prev || prefilledOtp);

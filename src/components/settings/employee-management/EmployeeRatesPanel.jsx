@@ -406,7 +406,7 @@ function RateCard({ card, rates, today, onSave, onSaveScheduling, onCancelRate, 
             <Button type="button" size="sm" variant="ghost" onClick={() => { resetForm(); setOpen(false); }} disabled={saving}>
               ביטול
             </Button>
-            <span className="text-xs text-slate-500">התעריף הקודם נשמר בהיסטוריה ומפגשים שקדמו לתאריך לא ישתנו.</span>
+            <span className="text-xs text-slate-500">השכר על מפגשים שלפני התאריך לא ישתנה.</span>
           </div>
         </div>
       ) : null}
@@ -742,7 +742,7 @@ export function AddLessonRateDialog({
  * Pay rates of one employee: what they earn per service, and from when (RateHistory).
  * Rates are never edited in place; saving adds a rate that applies from the date you choose.
  */
-export default function EmployeeRatesPanel({ employee, orgId, session, services = [], onEmployeeChanged }) {
+export default function EmployeeRatesPanel({ employee, orgId, session, services = [], onEmployeeChanged, onRatesChanged }) {
   const [rates, setRates] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadFailure, setLoadFailure] = useState(null);
@@ -856,6 +856,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
         { payBasis, serviceId, rate, effectiveDate, notes, replaceExisting },
       );
       await loadRates();
+      onRatesChanged?.();
       toast.success(rateSavedMessage(effectiveDate, today));
       return true;
     } catch (error) {
@@ -872,6 +873,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
     try {
       await cancelEmployeeRate({ orgId, employeeId: employee.id, rateId: row.id, session });
       await loadRates();
+      onRatesChanged?.();
       toast.success('התעריף העתידי בוטל.');
     } catch (error) {
       console.error('Failed to cancel the future rate', error);

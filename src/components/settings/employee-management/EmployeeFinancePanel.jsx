@@ -34,9 +34,9 @@ function endOfMonth(date) {
  * The employee's month of pay and the office's corrections. Leave (days a year and how a leave day
  * is paid) is set in the "נוכחות" tab's "חופשה" row, not here.
  */
-export default function EmployeeFinancePanel({ employee, orgId, session, onEditEmployee }) {
+export default function EmployeeFinancePanel({ employee, orgId, session, onEditEmployee, ratesVersion = 0 }) {
   const [monthDate, setMonthDate] = useState(() => calendarDateFromDateKey(firstDayOfMonth(todayKey())));
-  // Bumped after a correction here so the pay summary reads again.
+  // Bumped after a correction here so the pay summary reads again; a saved rate bumps ratesVersion.
   const [summaryReloadKey, setSummaryReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
@@ -155,7 +155,7 @@ export default function EmployeeFinancePanel({ employee, orgId, session, onEditE
           employeeId={employee?.id}
           monthDate={monthDate}
           onMonthChange={setMonthDate}
-          reloadKey={summaryReloadKey}
+          reloadKey={summaryReloadKey + ratesVersion}
         />
       </div>
 

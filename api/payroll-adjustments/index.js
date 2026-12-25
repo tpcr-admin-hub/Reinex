@@ -20,6 +20,7 @@ import {
   listFinanceCorrections,
   resolveEmployeeRecord,
 } from '../_shared/employee-finance.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
 import { assertAgorot, FINANCE_LIMITS } from '../_shared/currency.js';
 import { insertOnceByKey } from '../_shared/insert-once.js';
 
@@ -95,6 +96,11 @@ export default async function (context, req) {
     return respond(context, 200, { entries });
   }
 
+  const audit = (eventType, row) => logMoneyAudit(supabase, {
+    orgId, userId, eventType, resourceType: 'instructor', resourceId: row.employee_id,
+    details: { amount: row.amount, correction_type: row.correction_type, effective_date: row.effective_date },
+  });
+
   if (method === 'POST' || method === 'PUT') {
     const employeeId = normalizeString(body?.employee_id);
     const correctionType = normalizeCorrectionType(body?.correction_type);
@@ -151,6 +157,7 @@ export default async function (context, req) {
           idempotencyKey: normalizeString(body?.idempotency_key) || null,
           columns: CORRECTION_COLUMNS,
         });
+        if (!duplicate) await audit('money.pay_correction_added', row);
         return respond(context, duplicate ? 200 : 201, row);
       } catch (error) {
         context.log?.error?.('payroll-adjustments failed to create correction', { message: error?.message });
@@ -177,6 +184,7 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'adjustment_not_found' });
     }
 
+    await audit('money.pay_correction_changed', data);
     return respond(context, 200, data);
   }
 
@@ -189,7 +197,7 @@ export default async function (context, req) {
     const { data, error } = await withOrgScope(supabase, 'finance_corrections', orgId)
       .delete()
       .eq('id', id)
-      .select('id')
+      .select(CORRECTION_COLUMNS)
       .maybeSingle();
 
     if (error) {
@@ -200,6 +208,7 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'adjustment_not_found' });
     }
 
+    await audit('money.pay_correction_removed', data);
     return respond(context, 200, { id, deleted: true });
   }
 

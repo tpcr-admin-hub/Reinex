@@ -264,6 +264,7 @@ export const AUDIT_CATEGORIES = {
   CALENDAR: 'calendar',
   FORMS: 'forms',
   ACCOUNT: 'account',
+  FINANCE: 'finance',
 };
 
 /**

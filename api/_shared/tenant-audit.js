@@ -89,6 +89,7 @@ export async function logTenantAuditEvent(tenantClient, params) {
     correlation_id: params.correlationId || randomUUID(),
     actor_user_id: params.actorUserId || null,
     event_type: params.eventType,
+    ...(params.actionCategory ? { action_category: params.actionCategory } : {}),
     retention_category: params.retentionCategory || TENANT_AUDIT_RETENTION.STANDARD,
     resource_type: params.resourceType,
     resource_id: params.resourceId,

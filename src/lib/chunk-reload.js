@@ -11,7 +11,9 @@ import { hasUnsavedChanges } from './unsaved-changes.js';
 const RELOADED_BUILD_KEY = 'reinex:reloaded-build';
 
 export class ChunkLoadError extends Error {
-  name = 'ChunkLoadError';
+  get name() {
+    return 'ChunkLoadError';
+  }
 
   constructor(cause) {
     super('page_file_not_loaded');

@@ -282,9 +282,9 @@ export default function AcceptInvitePage() {
       <div className="flex items-center justify-end gap-3 text-green-600">
         <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
         <div>
-          <p className="text-lg font-bold text-slate-900">את/ה כבר חבר/ה בארגון</p>
+          <p className="text-lg font-bold text-slate-900">ההצטרפות לארגון הושלמה</p>
           <p className="text-sm text-slate-600 leading-relaxed">
-            סיימנו לעדכן את החברות שלך. אפשר להמשיך ליומן ולהתחיל לעבוד.
+            אפשר להמשיך ליומן ולהתחיל לעבוד.
           </p>
         </div>
       </div>

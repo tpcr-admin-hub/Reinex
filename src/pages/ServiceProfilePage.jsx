@@ -13,22 +13,13 @@ import { dayLabel, daySortValue } from '@/lib/day-of-week.js';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { useCalendarInstructors } from '@/features/calendar/hooks/useCalendar.js';
 import { useTemplates } from '@/features/calendar/hooks/useTemplates.js';
+import { PAYMENT_MODEL_LABEL, paymentModelLabel } from '@/features/services/lib/service-form.js';
 
 const REQUEST_STATE = Object.freeze({
   idle: 'idle',
   loading: 'loading',
   error: 'error',
 });
-
-function getPaymentModelLabel(paymentModel) {
-  if (paymentModel === 'fixed_rate') {
-    return 'תעריף קבוע';
-  }
-  if (paymentModel === 'per_student') {
-    return 'תעריף לתלמיד';
-  }
-  return 'לא הוגדר';
-}
 
 function formatEmployeeName(employee) {
   const fullName = employee?.full_name
@@ -202,7 +193,7 @@ export default function ServiceProfilePage() {
                   <span className="font-semibold text-foreground">{service.name}</span>
                 </div>
                 <div>משך: {service.duration_minutes ? `${service.duration_minutes} דק׳` : 'לא הוגדר'}</div>
-                <div>מודל תשלום: {getPaymentModelLabel(service.payment_model)}</div>
+                <div>{PAYMENT_MODEL_LABEL}: {paymentModelLabel(service.payment_model)}</div>
                 <div>
                   מחיר לשיעור: {service.default_customer_charge_amount == null ? 'לא הוגדר' : formatCurrency(service.default_customer_charge_amount)}
                   {service.price_next_on ? ` (ישתנה ב-${formatDateKey(service.price_next_on)} ל-${formatCurrency(service.price_next)})` : null}

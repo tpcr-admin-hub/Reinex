@@ -11,6 +11,7 @@ import {
   resolveOrgId,
 } from '../_shared/org-bff.js';
 import { loadActorNames } from '../_shared/actor-names.js';
+import { loadAuditSubjectNames } from '../_shared/audit-subjects.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
@@ -177,6 +178,12 @@ export default async function auditLog(context, req) {
     return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: namesError });
   }
 
+  const { names: subjects, error: subjectsError } = await loadAuditSubjectNames(supabase, orgId, pageRows);
+  if (subjectsError) {
+    context.log?.error?.('audit-log failed to load whom the entries are about', { message: subjectsError.message, orgId });
+    return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: subjectsError });
+  }
+
   const logs = pageRows.map((entry) => ({
     id: entry.id,
     user_name: names.get(entry.actor_user_id) || null,
@@ -186,6 +193,7 @@ export default async function auditLog(context, req) {
     action_category: entry.action_category || null,
     resource_type: entry.resource_type || null,
     resource_id: entry.resource_id || null,
+    subject_name: subjects.get(`${entry.resource_type}:${entry.resource_id}`) || null,
     details: sanitizeValue(entry.details),
     performed_at: entry.created_at || null,
   }));

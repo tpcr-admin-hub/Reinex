@@ -2,10 +2,16 @@ import { changedFields } from '../../../lib/changed-fields.js';
 import { toAgorot, toShekel } from '../../../lib/currency.js';
 import { todayKey } from '../../../lib/local-time.js';
 
+// What the instructor is paid by; the price to the client does not depend on it.
+export const PAYMENT_MODEL_LABEL = 'שכר ההדרכה';
 export const PAYMENT_MODEL_OPTIONS = [
-  { value: 'fixed_rate', label: 'תעריף קבוע' },
-  { value: 'per_student', label: 'תעריף לתלמיד' },
+  { value: 'fixed_rate', label: 'תעריף אחד לשיעור' },
+  { value: 'per_student', label: 'תעריף כפול מספר המשתתפים' },
 ];
+
+export function paymentModelLabel(paymentModel) {
+  return PAYMENT_MODEL_OPTIONS.find((option) => option.value === paymentModel)?.label || 'לא הוגדר';
+}
 
 function normalizePaymentModel(paymentModel) {
   return PAYMENT_MODEL_OPTIONS.some((option) => option.value === paymentModel) ? paymentModel : '';

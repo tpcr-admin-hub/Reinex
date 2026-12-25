@@ -15,6 +15,10 @@ import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import leaveHandler from '../../api/employee-leave/index.js';
+import attendanceHandler from '../../api/employee-attendance/index.js';
+import ratesHandler from '../../api/employee-rates/index.js';
+import auditLogHandler from '../../api/audit-log/index.js';
+import billingHandler from '../../api/billing/index.js';
 import authorizationsHandler from '../../api/hmo-authorizations/index.js';
 import adjustmentsHandler from '../../api/payroll-adjustments/index.js';
 import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
@@ -188,4 +192,49 @@ describe('one row per request, also when two arrive together (local stack)', () 
     await setStatus('completed');
     assert.equal(await resubmit(), 'resubmitted');
   });
+
+  it('the audit log says who changed money, for whom, and the amounts before and after; a repeat adds nothing', async () => {
+    const employee = await insertRow('Employees', { org_id: seed.orgId, first_name: 'שירה', last_name: 'יומן', employee_id: `ma-${RUN_ID}` });
+    const payment = {
+      action: 'append_manual_credit', account_type: 'client_profile', account_ref_id: seed.profileId, amount: 90000,
+      source_type: 'manual_payment', effective_at: '2026-02-01', notes: 'ביט מאמא', idempotency_key: `audit-${RUN_ID}`,
+    };
+    const paid = await call(billingHandler, 'POST', payment);
+    assert.equal(paid.status, 201, JSON.stringify(paid.body));
+    assert.equal((await call(billingHandler, 'POST', payment)).status, 200);
+    const cancel = { action: 'reverse_transaction', transaction_id: paid.body.transactionId };
+    assert.equal((await call(billingHandler, 'POST', cancel)).status, 201);
+    await call(billingHandler, 'POST', cancel);
+
+    const rate = { employee_id: employee.id, pay_basis: 'lesson_hourly', service_id: seed.serviceId, rate: 14000, effective_date: '2026-02-01' };
+    assert.equal((await call(ratesHandler, 'POST', rate)).status, 200);
+    assert.equal((await call(ratesHandler, 'POST', { ...rate, rate: 14500, replace_existing: true })).status, 200);
+
+    const hours = { employee_id: employee.id, attendance_date: '2026-02-03', status: 'present', other_minutes: 480 };
+    const tooMany = await call(attendanceHandler, 'POST', { ...hours, other_minutes: 4800 });
+    assert.equal(tooMany.status, 400);
+    assert.match(JSON.stringify(tooMany.body), /invalid_other_minutes/);
+    const saved = await call(attendanceHandler, 'POST', hours);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    assert.equal((await call(attendanceHandler, 'DELETE', { id: saved.body.id })).status, 200);
+
+    const log = await call(auditLogHandler, 'GET', {});
+    assert.equal(log.status, 200, JSON.stringify(log.body));
+    const money = log.body.logs.filter((entry) => entry.action_type.startsWith('money.')
+      && [employee.id, seed.profileId].includes(entry.resource_id)).reverse();
+    assert.deepEqual(money.map((entry) => entry.action_type), [
+      'money.payment_recorded', 'money.transaction_cancelled', 'money.rate_saved', 'money.rate_saved',
+      'money.office_hours_saved', 'money.office_hours_removed',
+    ]);
+    assert.ok(money.every((entry) => entry.action_category === 'finance'));
+    assert.equal(money[0].details.amount, 90000);
+    assert.equal(money[1].details.amount, 90000);
+    assert.equal(money[1].subject_name, `תלמיד ${RUN_ID}`);
+    assert.equal(money[3].details.rate_before, 14000);
+    assert.equal(money[3].details.rate_after, 14500);
+    assert.equal(money[3].subject_name, 'שירה יומן');
+    assert.equal(money[5].details.other_minutes, 480);
+    assert.ok(!JSON.stringify(money).includes('ביט מאמא'), 'the note stays out of the log');
+  });
+
 });

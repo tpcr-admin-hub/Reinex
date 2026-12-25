@@ -42,7 +42,7 @@ export const adminTourSteps = [
     element: selectVisible('[data-tour="calendar"]'),
     popover: {
       title: 'היומן',
-      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים, ודרך התפריט הימני עוברים לכל המסכים המרכזיים.',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים, ודרך התפריט עוברים לכל המסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },
@@ -52,15 +52,6 @@ export const adminTourSteps = [
     popover: {
       title: 'ניהול תלמידים',
       description: 'לחצו על פריט התפריט הזה כדי לנהל את רשימת התלמידים, להוסיף תלמידים חדשים ולצפות בפרטיהם.',
-      side: 'top',
-      align: 'center',
-    },
-  },
-  {
-    element: selectVisible('[data-tour="fab-button"]'),
-    popover: {
-      title: 'הוספת מפגש חדש',
-      description: 'לחצו על הכפתור בתפריט הימני כדי לפתוח טופס רישום מפגש חדש ולתעד את פרטי המפגש.',
       side: 'top',
       align: 'center',
     },
@@ -99,7 +90,7 @@ export const memberTourSteps = [
     element: selectVisible('[data-tour="calendar"]'),
     popover: {
       title: 'היומן',
-      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים שלכם, ודרך התפריט הימני עוברים למסכים המרכזיים.',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים שלכם, ודרך התפריט עוברים למסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },
@@ -109,15 +100,6 @@ export const memberTourSteps = [
     popover: {
       title: 'התלמידים שלי',
       description: 'לחצו על פריט התפריט הזה כדי לצפות ברשימת התלמידים שלכם ולעקוב אחר ההתקדמות שלהם.',
-      side: 'top',
-      align: 'center',
-    },
-  },
-  {
-    element: selectVisible('[data-tour="fab-button"]'),
-    popover: {
-      title: 'הוספת מפגש חדש',
-      description: 'לחצו על הכפתור בתפריט הימני כדי לפתוח טופס רישום מפגש חדש עם תלמיד.',
       side: 'top',
       align: 'center',
     },

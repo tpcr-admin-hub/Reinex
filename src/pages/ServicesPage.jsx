@@ -24,7 +24,9 @@ import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import {
   buildServiceForm,
+  PAYMENT_MODEL_LABEL,
   PAYMENT_MODEL_OPTIONS,
+  paymentModelLabel,
   serviceFormChanges,
   serviceFormToBody,
 } from '@/features/services/lib/service-form.js';
@@ -43,11 +45,6 @@ import { useSessionReportsEnabled } from '@/features/sessions/config/session-rep
 
 const NO_REPORT_FORM_VALUE = '__none__';
 const PREANSWERABLE_TYPES = new Set(['short_text', 'long_text']);
-
-function getPaymentModelLabel(paymentModel) {
-  const match = PAYMENT_MODEL_OPTIONS.find((option) => option.value === paymentModel);
-  return match?.label || '—';
-}
 
 const ENFORCEMENT_OPTIONS = [
   { value: 'warn', label: 'אזהרה בלבד' },
@@ -286,6 +283,13 @@ export default function ServicesPage() {
       return;
     }
 
+    // A required form that was chosen but not added would be lost by the save.
+    if (addingRequiredForm && (newRequiredFormEntry.formId || newRequiredFormEntry.label.trim())) {
+      setFormError(null);
+      toast.error('טופס החובה שנבחר עוד לא נוסף. יש ללחוץ "הוספה" או "ביטול" ואז לשמור.');
+      return;
+    }
+
     const durationNumber = formValues.durationMinutes === '' ? null : Number(formValues.durationMinutes);
     if (formValues.durationMinutes !== '' && (!Number.isFinite(durationNumber) || durationNumber <= 0)) {
       return;
@@ -317,6 +321,7 @@ export default function ServicesPage() {
         });
       }
       setDialogOpen(false);
+      toast.success('השירות נשמר.');
       await loadServices();
     } catch (err) {
       const current = err?.data?.message === 'record_changed' ? err.data.current : null;
@@ -510,7 +515,7 @@ export default function ServicesPage() {
                   <TableRow>
                     <TableHead>שם</TableHead>
                     <TableHead className="hidden sm:table-cell">משך</TableHead>
-                    <TableHead className="hidden sm:table-cell">מודל תשלום</TableHead>
+                    <TableHead className="hidden sm:table-cell">{PAYMENT_MODEL_LABEL}</TableHead>
                     <TableHead>מחיר לקוח חד-פעמי</TableHead>
                     <TableHead className="hidden sm:table-cell">צבע</TableHead>
                     <TableHead className="hidden sm:table-cell">סטטוס</TableHead>
@@ -528,7 +533,7 @@ export default function ServicesPage() {
                       <TableCell className="hidden sm:table-cell">
                         {service.duration_minutes ? `${service.duration_minutes} דק׳` : '—'}
                       </TableCell>
-                      <TableCell className="hidden sm:table-cell">{getPaymentModelLabel(service.payment_model)}</TableCell>
+                      <TableCell className="hidden sm:table-cell">{paymentModelLabel(service.payment_model)}</TableCell>
                       <TableCell>
                         {service.default_customer_charge_amount == null ? '—' : formatCurrency(service.default_customer_charge_amount)}
                       </TableCell>
@@ -613,11 +618,11 @@ export default function ServicesPage() {
 
             <SelectField
               id="service-payment-model"
-              label="מודל תשלום"
+              label={PAYMENT_MODEL_LABEL}
               value={formValues.paymentModel}
               onChange={(value) => setFormValues((prev) => ({ ...prev, paymentModel: value }))}
               options={PAYMENT_MODEL_OPTIONS}
-              placeholder="בחירת מודל תשלום"
+              placeholder="איך מחושב השכר על שיעור"
               disabled={isSubmitting}
               description="אופציונלי"
             />

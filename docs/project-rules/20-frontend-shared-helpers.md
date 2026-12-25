@@ -70,7 +70,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
     - Never copy or show the error object, the request or response body, user data, tokens, stack traces or DB/provider text.
   - **Keep the error object until the display.**
     - Do not turn it into a string early; that loses the status and the codes.
-    - Use `ErrorDetails` (`src/components/ui/ErrorDetails.jsx`) under an `Alert`, or `toast.apiError(error, { action, fallback })`. That toast stays open until the user closes it, so it cannot vanish while being read or copied.
+    - Use `ErrorDetails` (`src/components/ui/ErrorDetails.jsx`) under an `Alert`, or `toast.apiError(error, { action, fallback })`. That toast stays open until the user closes it, so it cannot vanish while being read or copied. One without a support code (the server refused the input) also closes at the next `toast.success`: the user corrected it.
     - At the `catch`, attach the screen's wording with `withErrorContext(error, { action, fallback })`, and store the object. `ErrorMessageText error={error} showDetails` then shows it with the details, and the copied "הודעה" equals the text on screen.
     - Where a screen builds its own text, pass that text as `message` to `ErrorDetails`.
     - `resolveUserErrorMessage(error, '<Hebrew fallback>')` gives the same message as one string.
