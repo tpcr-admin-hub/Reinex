@@ -1,6 +1,7 @@
 # 70 Forms And Waiting List
 
 ## When to read
+- A form name is used once in an org: `api/forms` answers `409 form_name_taken` on create and rename (`api/_shared/form-name.js`; spaces and letter case do not count). A script that creates forms needs a unique name per run.
 - Forms list/builder/rendering work.
 - Shared block work.
 - Form submission or waiting-list intake/suggestions work.

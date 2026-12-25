@@ -827,6 +827,15 @@ export function findItemByIdRaw(schema, itemId) {
   return null;
 }
 
+/** The section that a new item joins: the selected one, the one of the selected item, or the first. */
+export function sectionForNewItem(schema, selected) {
+  const sections = schema?.sections || [];
+  const chosen = sections.find((section) => (selected?.type === 'section'
+    ? section.id === selected.id
+    : (section.items || []).some((item) => item.id === selected?.id)));
+  return chosen || sections[0] || null;
+}
+
 export function findQuestionLabel(schema, questionId, sharedBlockMap = {}) {
   return getQuestionsInOrder(schema, sharedBlockMap).find((question) => question.id === questionId)?.label || questionId;
 }

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findEmployeeByPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { auditErrorCode } from '../_shared/audit-content.js';
@@ -192,42 +193,6 @@ function stripEmployeeInvitationPending(metadata, invitationId) {
 
   delete base.invitation_pending;
   return base;
-}
-
-async function findEmployeeByPendingInvitation(supabase, orgId, invitation) {
-  const invitationId = invitation?.id || null;
-  const invitationToken = invitation?.token || null;
-  if (!orgId || (!invitationId && !invitationToken)) {
-    return null;
-  }
-
-  const pendingByIdFilter = invitationId
-    ? { invitation_pending: { invitation_id: invitationId } }
-    : null;
-  const pendingByTokenFilter = invitationToken
-    ? { invitation_pending: { invitation_token: invitationToken } }
-    : null;
-
-  const attempts = [pendingByIdFilter, pendingByTokenFilter].filter(Boolean);
-  for (const filter of attempts) {
-    const result = await supabase
-      .from('Employees')
-      .select('id, org_id, user_id, email, metadata, first_name, last_name')
-      .eq('org_id', orgId)
-      .contains('metadata', filter)
-      .limit(1)
-      .maybeSingle();
-
-    if (result.error) {
-      throw result.error;
-    }
-
-    if (result.data) {
-      return result.data;
-    }
-  }
-
-  return null;
 }
 
 async function finalizeEmployeeInvitationLink(context, supabase, invitation, authUser) {

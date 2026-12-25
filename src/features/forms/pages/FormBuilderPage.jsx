@@ -44,6 +44,7 @@ import {
   isSharedItem,
   normalizeAlertRules,
   normalizeFormSchema,
+  sectionForNewItem,
   validateNormalizedFormSchemaIntegrity,
   normalizeVisibilityRules,
   QUESTION_TYPE_DEFINITIONS,
@@ -156,6 +157,7 @@ function SortableCard({ id, selected, onSelect, title, subtitle, badges, childre
   return (
     <div
       ref={setNodeRef}
+      data-builder-card={id}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={cn('rounded-3xl border bg-white p-4 shadow-sm', selected ? 'border-primary/40 ring-2 ring-primary/10' : 'border-slate-200')}
       onClick={(event) => {
@@ -564,39 +566,49 @@ export default function FormBuilderPage() {
     };
   }, [activeOrgId, selectedItem?.shared_block_id, session]);
 
-  const addSection = () => updateSchema((prev) => {
-    const nextSection = createSection();
-    setSelected({ type: 'section', id: nextSection.id });
-    return { ...prev, sections: [...prev.sections, nextSection] };
-  });
+  // What was just added is selected and brought into view, so the next field lands where the eye is.
+  const [justAdded, setJustAdded] = useState('');
+  useEffect(() => {
+    if (!justAdded) return;
+    document.querySelector(`[data-builder-card="${window.CSS.escape(justAdded)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    setJustAdded('');
+  }, [justAdded, schema]);
+  const selectAdded = (type, id) => {
+    setSelected({ type, id });
+    setJustAdded(`${type}:${id}`);
+  };
 
-  const addItemToTargetSection = (nextItem) => updateSchema((prev) => {
-    const targetSectionId = selected.type === 'section' ? selected.id : selectedItem?.section_id || prev.sections[0]?.id;
-    if (!targetSectionId) return prev;
-    setSelected({ type: 'item', id: nextItem.id });
-    return {
+  const addSection = () => {
+    const nextSection = createSection();
+    selectAdded('section', nextSection.id);
+    updateSchema((prev) => ({ ...prev, sections: [...prev.sections, nextSection] }));
+  };
+
+  const addItemToTargetSection = (nextItem) => {
+    const targetSectionId = sectionForNewItem(schema, selected)?.id;
+    if (!targetSectionId) return;
+    selectAdded('item', nextItem.id);
+    updateSchema((prev) => ({
       ...prev,
       sections: prev.sections.map((section) => (
         section.id === targetSectionId
           ? { ...section, items: [...(section.items || []), nextItem] }
           : section
       )),
-    };
-  });
+    }));
+  };
 
   const addQuestion = (type) => addItemToTargetSection(createQuestion(type));
   const addText = () => addItemToTargetSection(createTextBlock());
   const addBuiltInQuestion = (builtInDef) => {
     const item = createBuiltInRequiredFormQuestion(builtInDef);
-    updateSchema((prev) => {
-      setSelected({ type: 'item', id: item.id });
-      return {
-        ...prev,
-        sections: prev.sections.map((s) =>
-          s.id === RF_BUILT_IN_SECTION_ID ? { ...s, items: [...(s.items ?? []), item] } : s,
-        ),
-      };
-    });
+    selectAdded('item', item.id);
+    updateSchema((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === RF_BUILT_IN_SECTION_ID ? { ...s, items: [...(s.items ?? []), item] } : s,
+      ),
+    }));
   };
   const insertSharedBlock = (blockId) => {
     const block = sharedBlocks.find((entry) => entry.id === blockId);

@@ -39,7 +39,6 @@
     "RF_STUDENT_DOB": "2000-01-15",
     "RF_STUDENT_PHONE": "0502345678",
     "RF_STUDENT_EMAIL": "rf-workflow-test@reinex-test.local",
-    "RF_FORM_NAME": "טופס חובה E2E אוטומטי",
     "RF_SERVICE_NAME": "שירות טופס חובה E2E",
     "RF_FORM_LABEL": "טופס חובה E2E"
   },
@@ -70,7 +69,7 @@
           "endpoint": "/api/forms",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{RF_FORM_NAME}}",
+            "name": "טופס חובה E2E {{RUN_ID}}",
             "form_usage": "required_form",
             "form_schema": {
               "version": 3,

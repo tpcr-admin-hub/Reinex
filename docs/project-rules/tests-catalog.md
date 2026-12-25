@@ -185,6 +185,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/session-report-draft.test.js`](../../tests/session-report-draft.test.js) | A report form shows only for the participant it was loaded for, and when it counts as filled. |
 | [`session-report-draft`](../../tests/automatic-tester/scripts/session-report-draft.json) (scenario) | A filled session report asks before it closes, and a saved one leaves the pending list. |
 | [`session-reports-gate`](../../tests/automatic-tester/scripts/session-reports-gate.json) (scenario) | With session reports off, no report form type on the forms page and no report form section in the service dialog. |
+| [`tests/form-builder-section.test.js`](../../tests/form-builder-section.test.js) | A new question joins the selected section of the form builder. |
+| [`tests/integration/form-names.test.js`](../../tests/integration/form-names.test.js) | A form name is used once in an org, whatever its spaces and case. |
 | [`tests/integration/form-access.test.js`](../../tests/integration/form-access.test.js) | Wrong codes of a sent form are counted one by one and lock the link, and a code opens only its own form. |
 
 ### Billing, HMO, payroll and leave ([`80`](80-finance-billing-payroll.md))
@@ -262,6 +264,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/email-log.test.js`](../../api/_shared/email-log.test.js) | A sent email is logged. |
 | [`api/_shared/org-features.test.js`](../../api/_shared/org-features.test.js) | The features catalog matches the registry, an available feature is read by code, values are checked by kind, and a write keeps a concurrent change and is audited. |
 | [`api/_shared/audit-log.test.js`](../../api/_shared/audit-log.test.js) | A system action (no user) is audited as the Reinex system, and a failed audit write is saved as an error event. |
+| [`tests/integration/setup-suggestions.test.js`](../../tests/integration/setup-suggestions.test.js) | The account form of an invited employee is filled from the employee file, only for the invited address and only while the invitation is open. |
 | [`tests/integration/org-features.test.js`](../../tests/integration/org-features.test.js) | The Features tab endpoint lists, sets and audits an org feature, and refuses a wrong value or a user who is not a system admin. |
 | [`api/_shared/pii-sealing.test.js`](../../api/_shared/pii-sealing.test.js) | Sealed details open to the same values, a replaced key still opens, and a missing or wrong key fails with a code. |
 | [`tests/integration/client-retention.test.js`](../../tests/integration/client-retention.test.js) | When a client's period ends, and that the nightly run deletes that client from every table and nothing of anyone else. |

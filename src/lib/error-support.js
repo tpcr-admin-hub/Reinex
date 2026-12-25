@@ -63,6 +63,7 @@ export const API_ERROR_MESSAGES = {
   participant_did_not_attend: 'לא ניתן לתעד דיווח עבור תלמיד שלא הגיע לשיעור.',
   participant_not_found: 'המשתתף לא נמצא.',
   permission_denied: 'אין לכם הרשאה לבצע את הפעולה.',
+  form_name_taken: 'כבר קיים טופס בשם הזה. יש לבחור שם אחר.',
   report_already_exists: 'כבר קיים דיווח עבור שיעור זה.',
   report_form_not_published: 'טופס הדיווח של השירות עדיין לא פורסם.',
   report_has_documentation: 'קיים דיווח מתועד לשיעור הזה. יש למחוק או לבטל את הדיווח לפני ביצוע הפעולה.',

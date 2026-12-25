@@ -277,6 +277,8 @@ const UNSCOPED_SHARED_READS_ALLOWED = new Map([
   ['api/_shared/form-routing.js:active_routing', 'control-plane routing looked up by an unguessable token'],
   // The hourly limit on refused attempts from outside an org counts rows that have no org_id.
   ['api/_shared/tenant-audit.js:audit_log', 'counts one user\'s entries that belong to no org'],
+  // The invited person has no org yet: the rows are found by their own confirmed address.
+  ['api/_shared/pending-invitation.js:org_invitations', 'the open invitations of the signed-in user\'s own address'],
 ]);
 
 /**
