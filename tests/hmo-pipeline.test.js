@@ -551,3 +551,18 @@ test('a month\'s balances: open when not paid in full or a rejected line is open
     { provider_id: 'maccabi', open: true, status: 'partly_paid', expected: 28000, received: 10000, missing: 18000, open_rejections: 0 },
   ], 'a fund with nothing submitted is not listed');
 });
+
+test('an authorization marked completed keeps its month: ready, submitted with no anomaly, and a rejected line opens again', () => {
+  const input = {
+    participants: [lesson('a', '2027-01-05'), lesson('b', '2027-01-12'), lesson('c', '2027-01-19')],
+    submissions: [submission('sub-b', 'b'), submission('sub-c', 'c', REJECTED)],
+  };
+  const active = month(facts({ ...input, authorizations: [authorization({ authorized_lessons: 3 })] }));
+  const completed = month(facts({ ...input, authorizations: [authorization({ authorized_lessons: 3, status: 'completed', expires_at: '2027-01-31' })] }));
+  assert.deepEqual(stages(completed), { a: 'ready', b: 'submitted', c: 'rejected' });
+  assert.deepEqual(completed.totals, active.totals);
+  assert.equal(completed.totals.anomalies, 0);
+  const rejected = completed.lines.find((line) => line.lesson_participant_id === 'c');
+  assert.deepEqual(rejected.reasons, []);
+  assert.equal(rejected.rejection.resubmit_authorization_id, 'auth-1');
+});

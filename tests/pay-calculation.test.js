@@ -140,13 +140,23 @@ describe('one lesson', () => {
     assert.equal(result.payout_amount, 0);
   });
 
-  it('an excused absence pays nothing even when the status alone would', () => {
+  it('an excused absence with no answer pays nothing even when the status alone would', () => {
     const result = counted(
       lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
       [participant('p1', 'l1', 'no_show')],
       { waivedParticipantIds: new Set(['p1']) },
     );
     assert.equal(result.counted, false);
+  });
+
+  it('an excused absence pays the lesson when the instructor was already there (PD20)', () => {
+    const result = counted(
+      lesson('l1', 'dana', '2026-10-05T08:00:00Z'),
+      [participant('p1', 'l1', 'cancelled_student', 'compensated')],
+      { waivedParticipantIds: new Set(['p1']) },
+    );
+    assert.equal(result.counted, true);
+    assert.equal(result.payout_amount, 12000);
   });
 
   it('a waived lesson that took place still pays the instructor (stage 7, rule 6)', () => {
@@ -185,9 +195,22 @@ function createFakeClient(tables) {
   function builder(table) {
     const filters = [];
     let window = null;
+    let embedded = false;
+    let embeddedOrgId = null;
+    const withEmbedded = (row) => (embedded
+      ? { ...row, participants: (tables.lesson_participants || []).filter((item) => item.lesson_instance_id === row.id && item.org_id === embeddedOrgId) }
+      : row);
     const api = {
-      select() { return api; },
-      eq(column, value) { filters.push((row) => row[column] === value); return api; },
+      // A lesson read with its participants (an embedded select) gets them from their own table.
+      select(columns) {
+        embedded = String(columns || '').includes('participants:lesson_participants(');
+        return api;
+      },
+      eq(column, value) {
+        if (column === 'participants.org_id') embeddedOrgId = value;
+        else filters.push((row) => row[column] === value);
+        return api;
+      },
       in(column, values) { filters.push((row) => values.includes(row[column])); return api; },
       gte(column, value) { filters.push((row) => String(row[column]) >= String(value)); return api; },
       lte(column, value) { filters.push((row) => String(row[column]) <= String(value)); return api; },
@@ -206,7 +229,7 @@ function createFakeClient(tables) {
       then(resolve, reject) {
         calls.push(table);
         const rows = (tables[table] || []).filter((row) => filters.every((filter) => filter(row)));
-        const data = window ? rows.slice(window[0], window[1] + 1) : rows;
+        const data = (window ? rows.slice(window[0], window[1] + 1) : rows).map(withEmbedded);
         return Promise.resolve({ data, error: null }).then(resolve, reject);
       },
     };

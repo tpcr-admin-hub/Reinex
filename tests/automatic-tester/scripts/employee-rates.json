@@ -113,6 +113,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -716,7 +717,7 @@
         {
           "id": "add-window",
           "action": "click",
-          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('הוסף שעות עבודה')",
+          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('הוספת שעות עבודה')",
           "first": true
         },
         {
@@ -1625,6 +1626,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/RateHistory?employee_id=eq.{{UNRATED_INSTRUCTOR_ID}}&org_id=eq.{{TEST_ORG_ID}}",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -1689,6 +1691,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -1823,7 +1826,7 @@
           "id": "save-lesson-refused",
           "description": "Save: the server refuses because the instructor has no rate",
           "action": "click",
-          "selector": "[role='dialog'] button[type='submit']:has-text('צור שיעור')"
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
         },
         {
           "id": "wait-notice",
@@ -1936,7 +1939,7 @@
           "id": "save-lesson-again",
           "description": "(4) Save again",
           "action": "click",
-          "selector": "[role='dialog'] button[type='submit']:has-text('צור שיעור')"
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
         },
         {
           "id": "wait-lesson-form-closed",
@@ -1952,7 +1955,8 @@
           "method": "GET",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?instructor_employee_id=eq.{{FORM_INSTRUCTOR_ID}}&org_id=eq.{{TEST_ORG_ID}}&select=id",
           "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}"
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
           },
           "store": "FORM_LESSON_ID",
           "storeField": "0.id"

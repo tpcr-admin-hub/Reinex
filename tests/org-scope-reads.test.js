@@ -22,7 +22,6 @@ import {
 import { computeEmployeePay, loadWorkedDates } from '../api/_shared/pay-calculation.js';
 import { fetchLessonMutationState, resolveActorInstructorId } from '../api/_shared/calendar-editing.js';
 import {
-  ensureStudentForClientProfile,
   fetchPrimaryGuardianForClientProfile,
   findClientProfileById,
   findClientProfileByIdentityNumber,
@@ -55,6 +54,11 @@ function createFakeClient(tables) {
   function builder(table) {
     const filters = [];
     let window = null;
+    let embedded = false;
+    let embeddedOrgId = null;
+    const withEmbedded = (row) => (embedded
+      ? { ...row, participants: (tables.lesson_participants || []).filter((item) => item.lesson_instance_id === row.id && item.org_id === embeddedOrgId) }
+      : row);
     let limitCount = null;
     let pendingWrite = null;
     const rowsNow = () => {
@@ -63,14 +67,22 @@ function createFakeClient(tables) {
       return limitCount === null ? windowed : windowed.slice(0, limitCount);
     };
     const api = {
-      select() { return api; },
+      // A lesson read with its participants (an embedded select) gets them from their own table.
+      select(columns) {
+        embedded = String(columns || '').includes('participants:lesson_participants(');
+        return api;
+      },
       insert(payload) { pendingWrite = { op: 'insert', table, payload }; writes.push(pendingWrite); return api; },
       // An update records its filters (filled in as the chain adds them) and, when awaited, applies
       // the payload to the matching rows, so a test can see which rows it changed.
       update(payload) { pendingWrite = { op: 'update', table, payload, filters }; writes.push(pendingWrite); return api; },
       upsert(payload) { pendingWrite = { op: 'upsert', table, payload }; writes.push(pendingWrite); return api; },
       delete() { pendingWrite = { op: 'delete', table }; writes.push(pendingWrite); return api; },
-      eq(column, value) { filters.push((row) => row[column] === value); return api; },
+      eq(column, value) {
+        if (column === 'participants.org_id') embeddedOrgId = value;
+        else filters.push((row) => row[column] === value);
+        return api;
+      },
       neq(column, value) { filters.push((row) => row[column] !== value); return api; },
       not(column, operator, value) {
         if (operator === 'is' && value === null) filters.push((row) => row[column] !== null && row[column] !== undefined);
@@ -103,7 +115,7 @@ function createFakeClient(tables) {
             if (filters.every((filter) => filter(row))) Object.assign(row, pendingWrite.payload);
           }
         }
-        const data = pendingWrite ? [] : rowsNow();
+        const data = pendingWrite ? [] : rowsNow().map(withEmbedded);
         return Promise.resolve({ data, error: null }).then(resolve, reject);
       },
     };
@@ -117,8 +129,8 @@ function twoOrgTables(extra = {}) {
   return {
     // B's row is listed first, so a lookup without the org filter would pick it.
     Employees: [
-      { id: EMP_B, org_id: ORG_B, user_id: USER, first_name: 'Bella', last_name: 'B', annual_leave_days: 30 },
-      { id: EMP_A, org_id: ORG_A, user_id: USER, first_name: 'Anna', last_name: 'A', annual_leave_days: 12 },
+      { id: EMP_B, org_id: ORG_B, user_id: USER, is_active: true, first_name: 'Bella', last_name: 'B', annual_leave_days: 30 },
+      { id: EMP_A, org_id: ORG_A, user_id: USER, is_active: true, first_name: 'Anna', last_name: 'A', annual_leave_days: 12 },
     ],
     employee_attendance_records: [
       { id: 'att-b', org_id: ORG_B, employee_id: EMP_B, attendance_date: '2026-10-05', status: 'present', other_minutes: 480 },
@@ -278,44 +290,6 @@ describe('client, student and billing helpers read one organisation', () => {
     assert.equal((await fetchPrimaryGuardianForClientProfile(client, ORG_B, PROFILE_B)).guardian.id, 'guardian-b');
     const { ids } = await fetchMatchingStudentClientProfileIds(client, ORG_A, 'B-profile');
     assert.ok(!ids.includes(PROFILE_B));
-  });
-
-  it('a student is never created (or returned) in org A for a profile of org B', async () => {
-    const client = createFakeClient(profileTables());
-    const result = await ensureStudentForClientProfile(client, ORG_A, PROFILE_B);
-    assert.deepEqual(result, { student: null, created: false, error: 'client_profile_not_found' });
-    assert.equal(client.writes.length, 0);
-  });
-
-  it('a new student is linked only to the earlier rows of its own organisation', async () => {
-    // Both organisations hold unlinked rows with the same client_profile_id value, listed B first.
-    // Creating the student in org A must link org A's unlinked rows and nothing else.
-    const LINK_TABLES = ['form_submissions', 'otp_challenges', 'waiting_list_entries', 'lesson_participants'];
-    const linkRows = Object.fromEntries(LINK_TABLES.map((table) => [table, [
-      { id: `${table}-b`, org_id: ORG_B, client_profile_id: PROFILE_A, student_id: null },
-      { id: `${table}-a`, org_id: ORG_A, client_profile_id: PROFILE_A, student_id: null },
-      { id: `${table}-a-linked`, org_id: ORG_A, client_profile_id: PROFILE_A, student_id: 'student-earlier' },
-    ]]));
-    const tables = { ...profileTables(), ...linkRows };
-    const client = createFakeClient(tables);
-
-    const result = await ensureStudentForClientProfile(client, ORG_A, PROFILE_A);
-    assert.equal(result.created, true);
-    const newStudentId = result.student.id;
-
-    for (const table of LINK_TABLES) {
-      const byId = Object.fromEntries(tables[table].map((row) => [row.id, row]));
-      assert.equal(byId[`${table}-a`].student_id, newStudentId, `${table}: org A's unlinked row is linked`);
-      assert.equal(byId[`${table}-b`].student_id, null, `${table}: org B's row is unchanged`);
-      assert.equal(byId[`${table}-a-linked`].student_id, 'student-earlier', `${table}: an already linked row is unchanged`);
-
-      const update = client.writes.find((write) => write.op === 'update' && write.table === table);
-      assert.ok(update, `${table}: one update was sent`);
-      assert.ok(
-        update.filters.some((filter) => filter({ org_id: ORG_A }) && !filter({ org_id: ORG_B })),
-        `${table}: the update is limited to org A`,
-      );
-    }
   });
 
   it('org B\'s ledger transaction cannot be reversed from org A', async () => {

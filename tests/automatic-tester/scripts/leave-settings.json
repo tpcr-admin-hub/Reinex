@@ -321,7 +321,7 @@
         {
           "id": "save-card",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('שמור שינויים')"
+          "selector": "[role='dialog'] button:has-text('שמירת השינויים')"
         },
         {
           "id": "wait-card-closed",

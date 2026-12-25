@@ -14,10 +14,8 @@ import { DEFAULT_ORG_TIME_ZONE } from '../api/_shared/local-time.js';
 import { PAY_BASIS } from '../api/_shared/rate-history.js';
 import {
   INVALID_VERIFY_MESSAGE,
-  OTP_INVALID_OR_EXPIRED_MESSAGE,
   VERIFY_LOCKDOWN_MESSAGE,
   invalidVerifyBody,
-  otpInvalidOrExpiredBody,
   verifyLockdownBody,
 } from '../api/form-submissions/verify-responses.js';
 import { readMissingLessonRate, resolveMutationError } from '../src/features/calendar/utils/lessonDialogModel.js';
@@ -166,9 +164,8 @@ describe('an instructor without a rate for the lesson date', () => {
 describe('a failed public-form verification', () => {
   const cases = [
     ['the id or code does not match', 401, invalidVerifyBody, INVALID_VERIFY_MESSAGE, 'מזהה או קוד אימות שגויים'],
-    ['the one-time code is wrong or expired', 401, otpInvalidOrExpiredBody, OTP_INVALID_OR_EXPIRED_MESSAGE, 'קוד האימות שגוי או שפג תוקפו'],
     ['too many failures (lockdown)', 429, verifyLockdownBody, VERIFY_LOCKDOWN_MESSAGE,
-      'מטעמי אבטחה, כל הקישורים הפעילים עבור תלמיד זה בוטלו עקב יותר מדי נסיונות כושלים. יש ליצור קשר עם המרפאה לקבלת קוד חדש.'],
+      'הגישה לטופס ננעלה זמנית אחרי כמה ניסיונות שגויים. אפשר לנסות שוב בעוד 15 דקות, או לבקש קישור חדש.'],
   ];
 
   for (const [name, status, build, constant, wording] of cases) {
@@ -183,9 +180,8 @@ describe('a failed public-form verification', () => {
   it('the endpoint sends every verification failure through these bodies, never the bare message', () => {
     const source = readFileSync(new URL('../api/form-submissions/index.js', import.meta.url), 'utf8');
     assert.doesNotMatch(source, /_MESSAGE\s*\}/, 'no { message: <constant> } body is left');
-    assert.equal(source.match(/respond\(context, 401, invalidVerifyBody\(\)\)/g)?.length, 9);
-    assert.equal(source.match(/respond\(context, 401, otpInvalidOrExpiredBody\(\)\)/g)?.length, 1);
-    assert.equal(source.match(/respond\(context, 429, verifyLockdownBody\(\)\)/g)?.length, 5);
+    assert.equal(source.match(/respond\(context, 401, invalidVerifyBody\(\)\)/g)?.length, 6);
+    assert.equal(source.match(/respond\(context, 429, verifyLockdownBody\(\)\)/g)?.length, 2);
   });
 });
 

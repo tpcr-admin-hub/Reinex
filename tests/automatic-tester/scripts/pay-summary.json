@@ -462,6 +462,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/RateHistory?employee_id=eq.{{PAY_INSTRUCTOR_ID}}&service_id=eq.{{OTHER_SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {

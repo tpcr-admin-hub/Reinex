@@ -20,9 +20,9 @@ const STUDENT_OTHER_ORG = '00000000-0000-4000-8000-0000000000d4';
 function buildStore() {
   return {
     Employees: [
-      { id: EMPLOYEE, org_id: ORG, user_id: USER },
+      { id: EMPLOYEE, org_id: ORG, user_id: USER, is_active: true },
       // The same person is also an employee of another organisation, with another row.
-      { id: OTHER_ORG_EMPLOYEE, org_id: OTHER_ORG, user_id: USER },
+      { id: OTHER_ORG_EMPLOYEE, org_id: OTHER_ORG, user_id: USER, is_active: true },
     ],
     lesson_templates: [
       { id: 't-direct', org_id: ORG, instructor_employee_id: EMPLOYEE, student_id: STUDENT_DIRECT, is_active: true },

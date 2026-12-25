@@ -1,0 +1,58 @@
+{
+  "meta": {
+    "id": "leaving-unsaved-work",
+    "name": "Leaving unsaved work",
+    "description": "A menu link asks before it drops typing nobody saved: 'המשך עריכה' keeps the page and the text, 'יציאה בלי שמירה' leaves.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-25T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": ["/forms", "/students-list"],
+      "api_endpoints": ["POST /api/forms"]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {
+    "TYPED_NAME": "שם שלא נשמר"
+  },
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        { "id": "do-login", "action": "login", "role": "admin", "description": "Sign in with admin credentials" }
+      ]
+    },
+    {
+      "id": "menu-link-asks",
+      "name": "A menu link asks before it drops a form's changes",
+      "steps": [
+        {
+          "id": "create-form",
+          "action": "apiCall",
+          "description": "Create a form to edit",
+          "method": "POST",
+          "endpoint": "/api/forms",
+          "body": { "org_id": "{{TEST_ORG_ID}}", "name": "טופס בדיקה {{RUN_NUMERIC_ID}}", "form_usage": "generic" },
+          "store": "FORM_ID",
+          "storeField": "id"
+        },
+        { "id": "open-form", "action": "navigate", "url": "{{BASE_URL}}/#/forms/{{FORM_ID}}", "description": "Open the form builder" },
+        { "id": "form-loaded", "action": "waitForSelector", "selector": "#main-content input", "description": "The form is loaded" },
+        { "id": "type-name", "action": "focusAndFill", "selector": "#main-content input >> nth=0", "value": "{{TYPED_NAME}}", "description": "Change its name" },
+        { "id": "click-menu", "action": "click", "selector": "aside a[href='#/students-list']", "description": "Click the students link in the menu" },
+        { "id": "asks", "action": "waitForSelector", "selector": "[role=alertdialog]:has-text('לצאת בלי לשמור?')", "description": "The question opens" },
+        { "id": "keep-editing", "action": "click", "selector": "[role=alertdialog] button:has-text('המשך עריכה')", "description": "Go on editing" },
+        { "id": "still-here", "action": "assert", "type": "value", "selector": "#main-content input >> nth=0", "value": "{{TYPED_NAME}}", "description": "The typed name is still there" },
+        { "id": "click-menu-again", "action": "click", "selector": "aside a[href='#/students-list']", "description": "Click the link again" },
+        { "id": "leave", "action": "click", "selector": "[role=alertdialog] button:has-text('יציאה בלי שמירה')", "description": "Leave without saving" },
+        { "id": "left", "action": "waitForSelector", "selector": "#main-content :text('ניהול תלמידים')", "description": "The students page opens" }
+      ]
+    }
+  ]
+}

@@ -37,7 +37,7 @@ describe('history_log: the tracked tables and fields', () => {
     // Columns that do not change the lesson itself: bookkeeping.
     const untracked = new Set([
       'id', 'org_id', 'applied_override_id', 'documentation_status', 'version', 'created_by', 'updated_by',
-      'created_at', 'updated_at',
+      'created_at', 'updated_at', 'idempotency_key', 'template_occurrence_date',
     ]);
     const unclassified = [...tableColumns('lesson_instances')]
       .filter((column) => !untracked.has(column) && !trigger.fields.includes(column));

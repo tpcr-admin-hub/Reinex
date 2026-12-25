@@ -142,6 +142,17 @@ describe('resolveParticipantCharge: what a lesson charges', () => {
     assert.equal(result.price_source, 'personal');
   });
 
+  it('the price agreed for the lesson comes before the personal and the service price, also when it is 0', () => {
+    for (const agreed of [50000, 0]) {
+      const result = charge({
+        participant: { ...participant('p-1', 'attended'), agreed_price_agorot: agreed },
+        clientPriceRows: [personalPrice('2026-01-01', 15000)],
+      });
+      assert.equal(result.amount, agreed);
+      assert.equal(result.price_source, 'agreed');
+    }
+  });
+
   it('ignores a personal price that starts after the lesson', () => {
     const result = charge({
       clientPriceRows: [personalPrice('2026-12-01', 15000)],
@@ -426,5 +437,56 @@ describe('the edges of a charge', () => {
     assert.equal(result.amount, 10000);
     assert.equal(result.price_source, 'personal');
     assert.equal(result.hmo_claimable, false);
+  });
+});
+
+describe('an authorization that ended still covers the lessons inside its dates', () => {
+  const twelve = Array.from({ length: 12 }, (_, index) => ({
+    instance: lesson(`l-${index}`, `2026-10-${String(index + 1).padStart(2, '0')}T08:00:00Z`),
+    participant: participant(`p-${index}`, 'attended'),
+  }));
+  const chargesWith = (authorizations, { rows = twelve, submissions = [] } = {}) => {
+    const coverage = assignHmoCoverage({ rows, authorizations, submissions, now: NOW });
+    return rows.map((row) => {
+      const result = charge({ ...row, coverage: coverage.get(row.participant.id) || null });
+      return [result.amount, result.price_source, result.hmo_claim_amount, result.hmo_authorization_id];
+    });
+  };
+  const full = { ...AUTHORIZATION, authorized_lessons: 12 };
+
+  it('completed or expired after its lessons: the charges and the claims stay as they were', () => {
+    const before = chargesWith([full]);
+    assert.ok(before.every(([, source]) => source === 'hmo_copay'));
+    assert.deepEqual(chargesWith([{ ...full, status: 'completed' }]), before);
+    assert.deepEqual(chargesWith([{ ...full, status: 'expired' }]), before);
+  });
+
+  it('cancelled: it was a mistake, so it covers nothing', () => {
+    assert.ok(chargesWith([{ ...full, status: 'cancelled' }]).every(([amount, source]) => amount === 18000 && source === 'service'));
+  });
+
+  it('a lesson after the end date of a completed authorization is private', () => {
+    const [first, second] = chargesWith([{ ...full, status: 'completed', expires_at: '2026-10-01' }]);
+    assert.equal(first[1], 'hmo_copay');
+    assert.equal(second[1], 'service');
+  });
+
+  it('the active authorization takes a date that an ended one also covers, except a line submitted against the ended one', () => {
+    const ended = { ...full, id: 'auth-old', status: 'completed' };
+    const next = { ...full, id: 'auth-new', valid_from: '2026-10-05' };
+    const byParticipant = chargesWith([ended, next], {
+      submissions: [{ lesson_participant_id: 'p-5', hmo_authorization_id: 'auth-old', submitted_at: '2026-11-01T08:00:00Z' }],
+    }).map((row) => row[3]);
+    assert.deepEqual(byParticipant, [
+      ...Array(4).fill('auth-old'), 'auth-new', 'auth-old', ...Array(6).fill('auth-new'),
+    ]);
+  });
+
+  it('two ended authorizations on one date: the one that started later', () => {
+    const byParticipant = chargesWith([
+      { ...full, id: 'auth-1st', status: 'completed' },
+      { ...full, id: 'auth-2nd', status: 'expired', valid_from: '2026-10-07' },
+    ]).map((row) => row[3]);
+    assert.deepEqual(byParticipant, [...Array(6).fill('auth-1st'), ...Array(6).fill('auth-2nd')]);
   });
 });

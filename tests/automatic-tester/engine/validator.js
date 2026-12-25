@@ -19,6 +19,8 @@ import { existsSync, statSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 
+import { viewportIssue } from './viewport.js';
+
 // ─── Route check ──────────────────────────────────────────────────────────
 
 /**
@@ -135,6 +137,8 @@ function checkScriptStructure(script) {
   if (!Array.isArray(script.workflows) || script.workflows.length === 0) {
     issues.push('Script has no workflows');
   }
+  const viewportProblem = viewportIssue(script);
+  if (viewportProblem) issues.push(viewportProblem);
 
   for (const wf of (script.workflows || [])) {
     if (!wf.id)   issues.push(`Workflow missing "id"`);

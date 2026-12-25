@@ -22,6 +22,9 @@
  *   --no-stop-on-fail  Continue running remaining scripts even if one fails
  *   --keep-data        With --all: keep the test organisation's data from earlier runs
  *
+ * A script opens in a 1280x800 window; `config.viewport` ({ "width": 375, "height": 812 }) gives it
+ * another size.
+ *
  * A full run (--all) starts from a clean test organisation: it runs `setup.js --reset` first, so
  * data left by earlier runs (hundreds of employees and lessons) cannot slow or break a scenario.
  * A single --script run keeps the data.
@@ -41,6 +44,7 @@ import {
   firstDayOfMonth,
   localDateTimeToUtc,
   todayKey,
+  weekdayOfDateKey,
 } from '../../api/_shared/local-time.js';
 
 // dotenv (optional — silently skip if not installed)
@@ -53,6 +57,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 import { validateScript }              from './engine/validator.js';
 import { runWorkflow }                 from './engine/executor.js';
+import { scriptViewport }              from './engine/viewport.js';
 import { generateReport }              from './engine/reporter.js';
 import { observeErrorNotices }          from './engine/error-notices.js';
 import { preflightCheck, diagnoseFailure } from './engine/diagnostics.js';
@@ -202,6 +207,17 @@ function buildClockChangeVars() {
   };
 }
 
+// A Sunday two to three weeks ahead and hours on it, as the instants of the org's zone: a lesson that
+// was already generated from a weekly template.
+function buildFutureSundayVars() {
+  const base = addDays(todayKey(), 14);
+  const sunday = addDays(base, (7 - weekdayOfDateKey(base)) % 7);
+  return {
+    FUTURE_SUNDAY: sunday,
+    ...Object.fromEntries(['10', '14', '16'].map((hour) => [`FUTURE_SUNDAY_${hour}`, localDateTimeToUtc(sunday, `${hour}:00`)])),
+  };
+}
+
 function buildDynamicVars() {
   const now = new Date();
   const y   = now.getUTCFullYear();
@@ -237,6 +253,7 @@ function buildDynamicVars() {
     // A future range for a scheduled suspension and its return date (dated client status).
     MONTH_AFTER_NEXT_FIRST_DAY: addMonths(firstDayOfMonth(todayKey()), 2),
     MONTH_AFTER_NEXT_FIRST_DAY_DISPLAY: addMonths(firstDayOfMonth(todayKey()), 2).split('-').reverse().join('.'),
+    ...buildFutureSundayVars(),
     RUN_ID:              `run-${runNumericId}`,
     RUN_UUID:            randomUUID(),
     RUN_NUMERIC_ID:      runNumericId,
@@ -369,9 +386,7 @@ async function main() {
 
     // Each script gets its own browser context (isolated cookies / storage)
     // but all workflows within a script share variables.
-    const browserCtx  = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-    });
+    const browserCtx  = await browser.newContext({ viewport: scriptViewport(script) });
     const page = await browserCtx.newPage();
     let errorNotices = [];
     await page.exposeBinding('recordTesterErrorNotice', ({ frame }, text) => {

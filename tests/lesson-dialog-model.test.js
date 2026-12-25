@@ -20,7 +20,7 @@ import {
   resolveExcuseRequestField,
   absenceCompensationChoice,
   absenceNeedsPayChoice,
-  absencePayDecisionToSend,
+  withAbsenceWaiver,
   readStoredAttendanceMark,
   isCancellationStatus,
   normalizeInstanceStatus,
@@ -53,7 +53,7 @@ function apiError(payload, status, { translatedMessage } = {}) {
 }
 
 const GENERIC_409_MESSAGE = 'השיעור עודכן על ידי משתמש אחר. רעננו את התצוגה ונסו שוב.';
-const NO_VISIBLE_CHANGE_LINE = 'קיימת גרסה חדשה יותר של השיעור בשרת, גם אם לא זוהה שינוי גלוי בשדות המוצגים כאן.';
+const NO_VISIBLE_CHANGE_LINE = 'השיעור עודכן בינתיים בפרט שאינו מוצג כאן.';
 
 // ---------------------------------------------------------------------------
 // Constants and status helpers
@@ -409,7 +409,7 @@ describe('lessonDialogModel: resolveMutationError', () => {
 
   it('cancel_instance_requires_dedicated_action points to the dedicated cancel action', () => {
     const error = apiError({ message: 'cancel_instance_requires_dedicated_action' }, 422);
-    assert.equal(resolveMutationError(error), 'ביטול שיעור נעשה דרך "בטל שיעור" ולא דרך העריכה.');
+    assert.equal(resolveMutationError(error), 'ביטול שיעור נעשה דרך "ביטול השיעור" ולא דרך העריכה.');
   });
 
   it('maps instructor availability codes carried on error.message', () => {
@@ -714,15 +714,29 @@ describe('hasAttendanceMarkChanged', () => {
     assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: undefined }), false);
   });
 
-  it('a waived absence asks no pay choice and sends none (payroll PD4, PD20)', () => {
+  it('a waived absence always asks whether the instructor was there (payroll PD20)', () => {
     const needs = { requires_instructor_compensation_decision: true };
     assert.equal(absenceNeedsPayChoice(needs, false), true);
-    assert.equal(absenceNeedsPayChoice(needs, true), false);
+    assert.equal(absenceNeedsPayChoice(needs, true), true);
+    assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, true), true);
     assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, false), false);
     assert.equal(absenceNeedsPayChoice(null, false), false);
-    const clicked = { instructorCompensationDecision: 'compensated', compensationFromPolicy: false };
-    assert.equal(absencePayDecisionToSend(clicked, false), 'compensated');
-    assert.equal(absencePayDecisionToSend(clicked, true), null);
+  });
+
+  it('ticking or clearing the waiver starts the pay choice again', () => {
+    const form = { status: 'no_show', notes: 'א', waiveFee: false, instructorCompensationDecision: 'compensated', compensationFromPolicy: true };
+    const waived = withAbsenceWaiver(form, true);
+    assert.deepEqual(waived, { ...form, waiveFee: true, instructorCompensationDecision: '', compensationFromPolicy: false });
+    assert.equal(absenceCompensationChoice(waived), null);
+    assert.equal(withAbsenceWaiver({ ...waived, instructorCompensationDecision: 'compensated' }, false).instructorCompensationDecision, '');
+  });
+
+  it('a waiver with no stored answer pays nothing, so it reads as "not_compensated"', () => {
+    const waived = { participant_status: 'no_show', charge_waived_at: '2026-10-05T10:00:00Z', metadata: {} };
+    assert.equal(readStoredAttendanceMark(waived).instructorCompensationDecision, 'not_compensated');
+    const draft = { status: 'no_show', notes: '', isExcused: true };
+    assert.equal(hasAttendanceMarkChanged(waived, { ...draft, instructorCompensationDecision: 'not_compensated' }), false);
+    assert.equal(hasAttendanceMarkChanged(waived, { ...draft, instructorCompensationDecision: 'compensated' }), true);
   });
 
   it('sends a pay choice only when a person made it, not the policy preset', () => {

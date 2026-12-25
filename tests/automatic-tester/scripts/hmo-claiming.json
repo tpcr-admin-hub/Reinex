@@ -113,6 +113,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -273,6 +274,26 @@
             409,
             500
           ]
+        },
+        {
+          "id": "overlapping-authorization-refused",
+          "action": "apiCall",
+          "description": "A second active authorization on the same dates is refused",
+          "method": "POST",
+          "endpoint": "/api/hmo-authorizations",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{HMO_STUDENT_UUID}}",
+            "provider_id": "{{HMO_PROVIDER_ID}}",
+            "provider_track_id": "{{HMO_TRACK_ID}}",
+            "authorized_lessons": 5,
+            "valid_from": "{{PREV_MONTH_FIRST_DAY}}",
+            "status": "active"
+          },
+          "expectedStatus": 409,
+          "expectedFields": {
+            "message": "authorization_overlap_conflict"
+          }
         },
         {
           "id": "resolve-authorization-id",
@@ -664,6 +685,21 @@
           "expectedFields": {
             "submitted": 0,
             "skipped.length": 1
+          }
+        },
+        {
+          "id": "cancel-authorization-refused",
+          "action": "apiCall",
+          "description": "An authorization with a submitted lesson is not cancelled: the line would lose its coverage",
+          "method": "DELETE",
+          "endpoint": "/api/hmo-authorizations",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "id": "{{AUTHORIZATION_ID}}"
+          },
+          "expectedStatus": 409,
+          "expectedFields": {
+            "message": "authorization_has_submissions"
           }
         },
         {

@@ -179,3 +179,20 @@ test('lesson warnings: a participant whose charge is blocked is named with its s
   }]);
   assert.deepEqual(lessonBillingWarnings(facts, 'li-jan', { now: NOW }), [], 'priced after the quota: no warning');
 });
+
+test('authorization usage: one that ended keeps the lessons it used, and offers none to book', async () => {
+  const { summarizeAuthorizationUsage } = await import('../api/_shared/billing-facts.js');
+  const ended = { ...facts.authorizations[0], authorized_lessons: 4, status: 'completed' };
+  const usage = summarizeAuthorizationUsage({
+    ...facts,
+    authorizations: [ended],
+    participants: [
+      row('nov', '2026-11-10T08:00:00Z'),
+      row('jan', '2027-01-10T08:00:00Z'),
+      { ...row('jun', '2027-06-08T08:00:00Z', { status: 'scheduled' }), instance_status: 'scheduled' },
+    ],
+  }, { authorizations: [ended], now: NOW });
+  assert.deepEqual(usage.get('auth-1'), {
+    total_authorized_lessons: 4, consumed_lessons: 2, reserved_lessons: 0, available_lessons_to_book: 0,
+  });
+});

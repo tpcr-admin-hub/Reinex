@@ -1,0 +1,278 @@
+{
+  "meta": {
+    "id": "calendar-phone",
+    "name": "Calendar on a phone — a visible lesson and its attendance",
+    "description": "At 375x812 the calendar shows the day's lessons: the lesson is visible, opens on a click, and its attendance is marked. Before the narrow layout the grid had no height on a phone, so no lesson was visible.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-25T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/calendar"
+      ],
+      "api_endpoints": [
+        "GET /api/services",
+        "POST /api/instructors",
+        "POST /api/students-list",
+        "POST /api/lesson-instances"
+      ]
+    }
+  },
+  "config": {
+    "viewport": {
+      "width": 375,
+      "height": 812
+    },
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "api-setup",
+      "name": "API – Service price, instructor and students",
+      "steps": [
+        {
+          "id": "get-service",
+          "action": "apiCall",
+          "description": "Fetch the first available service",
+          "method": "GET",
+          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "stores": [
+            {
+              "variable": "SERVICE_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "SERVICE_MINUTES",
+              "field": "0.duration_minutes"
+            }
+          ]
+        },
+        {
+          "id": "ensure-service-price",
+          "action": "apiCall",
+          "description": "The service costs ₪100 from 2000-01-01 (the same fixture as client-wallet)",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        },
+        {
+          "id": "create-instructor",
+          "action": "apiCall",
+          "description": "Create an instructor of this scenario",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "טלפון",
+            "employee_id": "TEST-PHN-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "instructor-capability",
+          "action": "apiCall",
+          "description": "The instructor teaches the service every day 06:00–22:00",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 3,
+            "availability_windows": [
+              {
+                "day": "sunday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "monday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "thursday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "friday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "saturday",
+                "start": "06:00",
+                "end": "22:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "instructor-rate",
+          "action": "apiCall",
+          "description": "The instructor's lesson rate for the service from 2000-01-01",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-student-uuid",
+          "action": "apiCall",
+          "description": "Create the student 'נייד <run>'",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "נייד",
+            "last_name": "{{RUN_NUMERIC_ID}}",
+            "identity_number": "981{{RUN_NUMERIC_ID}}",
+            "phone": "0501234519"
+          },
+          "store": "STUDENT_UUID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-lesson",
+          "action": "apiCall",
+          "description": "A lesson on the first of the current month",
+          "method": "POST",
+          "endpoint": "/api/lesson-instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "{{CURRENT_MONTH_START}}",
+            "duration_minutes": 45,
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "student_ids": [
+              "{{STUDENT_UUID}}"
+            ]
+          },
+          "store": "INSTANCE_ID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "ui-phone",
+      "name": "UI – Open the lesson and mark attendance on a phone",
+      "steps": [
+        {
+          "id": "open-day",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}#/calendar?date={{CURRENT_MONTH_FIRST_DAY}}",
+          "description": "Open the lesson's day; the address before the hash changes, so the page loads again and reads the date"
+        },
+        {
+          "id": "lesson-visible",
+          "action": "assert",
+          "type": "visible",
+          "selector": ".reinex-calendar-event:has-text('נייד {{RUN_NUMERIC_ID}}')",
+          "description": "The lesson is visible"
+        },
+        {
+          "id": "shot-day",
+          "action": "screenshot",
+          "name": "01-phone-day",
+          "description": "Capture the day"
+        },
+        {
+          "id": "tap-lesson",
+          "action": "click",
+          "selector": ".reinex-calendar-event:has-text('נייד {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "Open the lesson"
+        },
+        {
+          "id": "roster-visible",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('נייד {{RUN_NUMERIC_ID}}')",
+          "description": "The roster shows the student"
+        },
+        {
+          "id": "mark-attended",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('נייד {{RUN_NUMERIC_ID}}') button[data-mark-attended]",
+          "description": "Mark attendance"
+        },
+        {
+          "id": "confirm",
+          "action": "click",
+          "selector": "[role='dialog'] [role='group'][aria-label='אישור שינוי סטטוס'] button:has-text('אישור')",
+          "description": "Confirm"
+        },
+        {
+          "id": "attended",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('נייד {{RUN_NUMERIC_ID}}') span:text-is('נכח/ה')",
+          "description": "The student is marked as attended"
+        },
+        {
+          "id": "shot-marked",
+          "action": "screenshot",
+          "name": "02-phone-marked",
+          "description": "Capture the marked lesson"
+        }
+      ]
+    }
+  ]
+}

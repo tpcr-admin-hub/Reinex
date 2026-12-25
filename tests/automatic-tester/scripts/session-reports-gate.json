@@ -55,8 +55,8 @@
         {
           "id": "open-create",
           "action": "click",
-          "selector": "button:has-text('צור טופס חדש') >> nth=0",
-          "description": "Open \"צור טופס חדש\""
+          "selector": "button:has-text('יצירת טופס חדש') >> nth=0",
+          "description": "Open \"יצירת טופס חדש\""
         },
         {
           "id": "wait-dialog",

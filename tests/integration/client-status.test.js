@@ -267,7 +267,7 @@ describe('dated client status', () => {
     for (const monday of SUSPENDED_MONDAYS) assert.equal(await instanceCountOn(org, soloTemplate.id, monday), 0, monday);
   });
 
-  it('keeps a documented lesson inside the suspension, and a marked (waived) absence is never removed', async () => {
+  it('keeps a documented lesson and one sent to a fund inside the suspension, and a marked (waived) absence is never removed', async () => {
     // A lesson documented by a form submission (a session report) stays.
     const documentedParticipant = await participantOn(org, documented, '2027-02-08');
     const [form] = await insertRows('forms', [{ org_id: org.orgId, name: `סיכום ${RUN_ID}`, form_schema: { fields: [] }, form_usage: 'session_report' }]);
@@ -283,15 +283,31 @@ describe('dated client status', () => {
       .eq('id', waivedParticipant.id);
     if (waiveError) throw new Error(`waive failed: ${waiveError.message}`);
 
+    // A line sent to a fund points at its participant, also after it was cancelled.
+    const submittedParticipant = await participantOn(org, documented, '2027-02-22');
+    const [provider] = await insertRows('hmo_providers', [{ org_id: org.orgId, name: `קופה ${RUN_ID}` }]);
+    const [track] = await insertRows('hmo_provider_tracks', [{ org_id: org.orgId, provider_id: provider.id, service_id: org.serviceId, name: 'מסלול' }]);
+    const [authorization] = await insertRows('hmo_authorizations', [{
+      org_id: org.orgId, student_id: documented.studentId, service_id: org.serviceId, provider_id: provider.id, provider_track_id: track.id,
+      valid_from: '2027-01-01', authorized_lessons: 10, covered_insurer_claim_amount: 9000, covered_customer_charge_amount: 3000, status: 'active',
+    }]);
+    await insertRows('insurance_submissions', [{
+      org_id: org.orgId, lesson_participant_id: submittedParticipant.id, hmo_authorization_id: authorization.id, voided_at: new Date().toISOString(),
+    }]);
+
     const result = await patchStatus(org, documented, { is_active: false, effective_date: SUSPEND_FROM, return_date: RETURN_ON });
     assert.equal(result.status, 200, `${JSON.stringify(result.body)} ${result.errors.join(' | ')}`);
-    assert.deepEqual(result.body.status_change.kept_documented_participant_ids, [documentedParticipant.id]);
-    assert.equal(result.body.status_change.removed_participant_count, SUSPENDED_MONDAYS.length - 2);
+    assert.deepEqual(
+      [...result.body.status_change.kept_documented_participant_ids].sort(),
+      [documentedParticipant.id, submittedParticipant.id].sort(),
+    );
+    assert.equal(result.body.status_change.removed_participant_count, SUSPENDED_MONDAYS.length - 3);
 
     const dates = await lessonDatesOf(org, documented);
     assert.ok(dates.includes('2027-02-08'));
     assert.ok(dates.includes('2027-02-15'));
-    for (const monday of SUSPENDED_MONDAYS.filter((date) => date !== '2027-02-08' && date !== '2027-02-15')) assert.ok(!dates.includes(monday), monday);
+    assert.ok(dates.includes('2027-02-22'));
+    for (const monday of SUSPENDED_MONDAYS.filter((date) => !['2027-02-08', '2027-02-15', '2027-02-22'].includes(date))) assert.ok(!dates.includes(monday), monday);
   });
 
   it('a group lesson stays for the others; a return later adds the student back', async () => {

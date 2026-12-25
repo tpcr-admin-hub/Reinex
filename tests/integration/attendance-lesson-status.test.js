@@ -1,10 +1,8 @@
 /**
  * Marking attendance moves the lesson's own status, against a local Supabase stack.
  *
- * api/calendar-attendance saves the participant, then the lesson's aggregate status (filtered by the
- * lesson version the dialog sent), then an attendance snapshot in the lesson's metadata. Every
- * update of lesson_instances raises its version (trigger), so the status must be written before the
- * snapshot: written after it, the version check matched no row and the lesson kept its old status.
+ * The RPC mark_lesson_attendance saves the participant, the lesson's status from all its participants
+ * and the attendance snapshot in the lesson's metadata, in one transaction.
  *
  * The handler runs in this process; no Functions host is needed. The test seeds a new org on each
  * run and refuses any Supabase URL that is not on this machine.
@@ -194,7 +192,7 @@ describe('attendance moves the lesson status (local stack)', () => {
     const { lesson, participants } = await seedPastLesson(org, 1);
     const id = participants[0].id;
     const first = await callAttendance(org, {
-      instance_id: lesson.id, participant_id: id, participant_status: 'no_show', is_excused: true, reason: 'חולה',
+      instance_id: lesson.id, participant_id: id, participant_status: 'no_show', is_excused: true, reason: 'חולה', instructor_compensation_decision: 'not_compensated',
     });
     assert.ok(first.status < 300, JSON.stringify(first.body));
     const read = async () => (await admin.from('lesson_participants')
@@ -206,6 +204,30 @@ describe('attendance moves the lesson status (local stack)', () => {
     });
     assert.ok(again.status < 300, JSON.stringify(again.body));
     assert.deepEqual(await read(), waived, 'the waiver is the first one, untouched');
+  });
+
+  it('a lesson sent to a fund cannot go back to unmarked until the line is no longer active', async () => {
+    const { lesson, participants: [participant] } = await seedPastLesson(org, 1);
+    await mark(org, lesson.id, participant.id, 'attended');
+    const provider = await insertRow('hmo_providers', { org_id: org.orgId, name: `קופה ${RUN_ID}` });
+    const track = await insertRow('hmo_provider_tracks', { org_id: org.orgId, provider_id: provider.id, service_id: org.serviceId, name: 'מסלול' });
+    const authorization = await insertRow('hmo_authorizations', {
+      org_id: org.orgId, student_id: participant.student_id, service_id: org.serviceId, provider_id: provider.id, provider_track_id: track.id,
+      valid_from: '2000-01-01', authorized_lessons: 10, covered_insurer_claim_amount: 9000, covered_customer_charge_amount: 3000, status: 'active',
+    });
+    const line = await insertRow('insurance_submissions', { org_id: org.orgId, lesson_participant_id: participant.id, hmo_authorization_id: authorization.id });
+    const restore = () => callAttendance(org, { instance_id: lesson.id, participant_id: participant.id, participant_status: 'scheduled' });
+
+    const refused = await restore();
+    assert.equal(refused.status, 409);
+    const body = typeof refused.body === 'string' ? JSON.parse(refused.body) : refused.body;
+    assert.equal(body.code, 'lesson_submitted_to_fund');
+    assert.equal(body.message_kind, 'user');
+    assert.equal((await readLesson(lesson.id)).status, 'completed', 'nothing was saved');
+
+    await admin.from('insurance_submissions').update({ voided_at: new Date().toISOString() }).eq('id', line.id);
+    assert.equal((await restore()).status, 200);
+    assert.equal((await readLesson(lesson.id)).status, 'scheduled');
   });
 
   it('an instructor changes the reminder marks of their own lessons only', async () => {

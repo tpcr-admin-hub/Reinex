@@ -2,7 +2,7 @@
   "meta": {
     "id": "student-suspension",
     "name": "Student Suspension",
-    "description": "The dated client status on the student profile: schedule a suspension from next month with a return date, see it on the status badge, cancel it, then suspend from today with a return date and see the student as suspended until that date. The lessons the suspension removes are proven by tests/integration/client-status.test.js.",
+    "description": "The dated client status on the student profile: schedule a suspension from next month with a return date, see it on the status badge, cancel it, then suspend from today with a return date and see the student as suspended until that date. Changing only the phone then leaves the suspension as it was. The lessons the suspension removes are proven by tests/integration/client-status.test.js.",
     "version": "1.0.0",
     "last_validated_at": "2026-12-08T00:00:00Z",
     "author": "claude-ai",
@@ -13,6 +13,7 @@
       "api_endpoints": [
         "POST /api/students-list",
         "PATCH /api/students-list/{studentId}",
+        "PUT /api/students-list/{studentId}",
         "GET /api/students-list/{studentId}"
       ]
     }
@@ -70,7 +71,7 @@
         { "id": "fill-from-date", "description": "Suspend from the first day of next month", "action": "fill", "selector": "#suspend-from", "value": "{{NEXT_MONTH_FIRST_DAY}}" },
         { "id": "fill-return-date", "description": "Return on the first day of the month after", "action": "fill", "selector": "#suspend-return", "value": "{{MONTH_AFTER_NEXT_FIRST_DAY}}" },
         { "id": "screenshot-dialog", "description": "Capture the filled dialog", "action": "screenshot", "name": "01-suspension-dialog" },
-        { "id": "confirm-suspend", "description": "Confirm with 'השהה תלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהה תלמיד')" },
+        { "id": "confirm-suspend", "description": "Confirm with 'השהיית התלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהיית התלמיד')" },
         { "id": "wait-dialog-closed", "description": "The dialog closes", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "hidden" },
         { "id": "assert-scheduled-badge", "description": "The badge shows the scheduled suspension date", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('פעיל · השהיה מ-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
         { "id": "screenshot-scheduled", "description": "Capture the profile with the scheduled suspension", "action": "screenshot", "name": "02-suspension-scheduled" }
@@ -94,10 +95,30 @@
         { "id": "wait-for-dialog", "description": "The suspension dialog opens", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "visible" },
         { "id": "assert-from-today", "description": "The start date defaults to today", "action": "assert", "type": "value", "selector": "#suspend-from", "value": "{{TODAY}}" },
         { "id": "fill-return-date", "description": "Return on the first day of next month", "action": "fill", "selector": "#suspend-return", "value": "{{NEXT_MONTH_FIRST_DAY}}" },
-        { "id": "confirm-suspend", "description": "Confirm with 'השהה תלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהה תלמיד')" },
+        { "id": "confirm-suspend", "description": "Confirm with 'השהיית התלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהיית התלמיד')" },
         { "id": "wait-dialog-closed", "description": "The dialog closes", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "hidden" },
         { "id": "assert-suspended-badge", "description": "The badge says the student is suspended and when they return", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('מושהה, חוזר ב-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
         { "id": "screenshot-suspended", "description": "Capture the suspended profile", "action": "screenshot", "name": "03-suspended-until" }
+      ]
+    },
+    {
+      "id": "edit-phone-only",
+      "name": "Edit Only the Phone of a Suspended Student",
+      "steps": [
+        { "id": "open-edit", "description": "Open the edit form", "action": "click", "selector": "button:has-text('עריכה') >> nth=0" },
+        { "id": "wait-edit-form", "description": "The form opens", "action": "waitForSelector", "selector": "#edit-student-form #phone" },
+        { "id": "fill-phone", "description": "Change the phone and nothing else", "action": "fill", "selector": "#edit-student-form #phone", "value": "0503{{RUN_NUMERIC_ID}}" },
+        { "id": "save-edit", "description": "Save", "action": "click", "selector": "[role='dialog'] button:has-text('שמירת שינויים')" },
+        { "id": "wait-edit-closed", "description": "The form closes, with no suspension question", "action": "waitForSelector", "selector": "#edit-student-form", "state": "hidden" },
+        { "id": "assert-still-suspended", "description": "The student is still suspended until the same date", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('מושהה, חוזר ב-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
+        {
+          "id": "assert-saved",
+          "description": "The server holds the new phone, and the suspension with its return date",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "/api/students-list/{{STUDENT_UUID}}?org_id={{TEST_ORG_ID}}",
+          "expectedFields": { "phone": "0503{{RUN_NUMERIC_ID}}", "is_active": false, "status_next_on": "{{NEXT_MONTH_FIRST_DAY}}" }
+        }
       ]
     }
   ]

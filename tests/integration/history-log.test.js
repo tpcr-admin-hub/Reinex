@@ -16,7 +16,6 @@ import process from 'node:process';
 import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
-import { saveClientPriceVersion } from '../../api/_shared/client-price.js';
 import { createActorClient, historyLogDeleteOptions } from '../../api/_shared/history-actor.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
@@ -145,6 +144,9 @@ describe('history_log (local stack)', () => {
     assert.equal(rows.length, 2, JSON.stringify(rows));
     assert.equal(rows[1].new_values.participant_status, 'attended');
     assert.equal(rows[1].changed_by, seed.userId);
+    const { data: saved, error: readError } = await plain.from('lesson_participants').select('metadata').eq('id', participant.id).single();
+    assert.ifError(readError);
+    assert.deepEqual(Object.keys(saved.metadata.workflow), ['instructor_compensation'], 'the only stored workflow decision');
   });
 
   it('an HMO authorization: created, changed, deleted', async () => {
@@ -168,14 +170,15 @@ describe('history_log (local stack)', () => {
     assert.ok(rows.every((row) => row.related_ids.includes(seed.studentId)));
   });
 
-  it('a client status through set_client_profile_status, and a personal price through its helper', async () => {
+  it('a client status through set_client_profile_status, and a personal price through update_student', async () => {
     const { error } = await seed.user.rpc('set_client_profile_status', {
       p_org_id: seed.orgId, p_client_profile_id: seed.profileId, p_status: 'inactive',
       p_effective_date: '2027-02-01', p_return_date: '2027-03-01', p_actor_user_id: seed.userId,
     });
     assert.ifError(error);
-    const { error: priceError } = await saveClientPriceVersion(seed.user, seed.orgId, {
-      clientProfileId: seed.profileId, amount: 9000, effectiveDate: '2027-01-01', actorUserId: seed.userId,
+    const { error: priceError } = await seed.user.rpc('update_student', {
+      p_org_id: seed.orgId, p_student_id: seed.studentId, p_expected_updated_at: null, p_actor_user_id: seed.userId,
+      p_changes: { price: { amount: 9000, effective_date: '2027-01-01' } },
     });
     assert.ifError(priceError);
 

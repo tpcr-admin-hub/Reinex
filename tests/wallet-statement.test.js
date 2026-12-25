@@ -28,6 +28,7 @@ describe('the wallet statement on screen', () => {
   it('the source tag says where the price came from; the HMO tag names the provider', () => {
     assert.equal(describePriceSource(lesson()).label, 'אישי');
     assert.equal(describePriceSource(lesson({ price_source: 'service' })).label, 'מחירון');
+    assert.equal(describePriceSource(lesson({ price_source: 'agreed' })).label, 'לשיעור');
     assert.equal(describePriceSource(lesson({ price_source: 'hmo_copay', hmo_provider_name: 'כללית' })).label, 'כללית');
     assert.equal(describePriceSource(lesson({ missing_price: true, counted: true })).label, 'חסר מחיר');
     assert.equal(describePriceSource(lesson({ blocked: 'post_coverage_manual_block' })).label, 'חסום');

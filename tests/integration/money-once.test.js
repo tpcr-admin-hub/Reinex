@@ -1,0 +1,191 @@
+/**
+ * Money rows and authorizations when the same request arrives twice, against a local Supabase stack:
+ * the unique indexes and the exclusion constraint of migration 0025, through the API. Two requests
+ * sent together leave one pay correction, one leave balance change, one reversal and one active
+ * authorization. Also: an authorization with submitted lessons is not cancelled, and a rejected line
+ * can be submitted again on an authorization that was completed.
+ *
+ * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY. Seeds a new org on
+ * each run and refuses any Supabase URL that is not on this machine.
+ */
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import process from 'node:process';
+import { after, before, describe, it } from 'node:test';
+import { createClient } from '@supabase/supabase-js';
+
+import leaveHandler from '../../api/employee-leave/index.js';
+import authorizationsHandler from '../../api/hmo-authorizations/index.js';
+import adjustmentsHandler from '../../api/payroll-adjustments/index.js';
+import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
+import { createActorClient } from '../../api/_shared/history-actor.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
+
+const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
+const RUN_ID = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SUPABASE_ANON_KEY) {
+  console.error('Missing env vars. Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY.');
+  process.exit(1);
+}
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(SUPABASE_URL).hostname)) {
+  console.error('money-once seeds data; it runs only against a local Supabase stack.');
+  process.exit(1);
+}
+
+// Seeding is the system's change: history_log needs an actor (api/_shared/history-actor.js).
+const admin = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
+
+async function insertRow(table, row) {
+  const { data, error } = await admin.from(table).insert(row).select('*').single();
+  if (error) throw new Error(`insert into ${table} failed: ${error.message}`);
+  return data;
+}
+
+async function rowsOf(table, orgId, columns = 'id') {
+  const { data, error } = await admin.from(table).select(columns).eq('org_id', orgId);
+  assert.ifError(error);
+  return data;
+}
+
+// What this file created; the after hook removes it (cleanup-test-orgs.js).
+const cleanup = { orgIds: [], userIds: [] };
+after(() => cleanupTestOrgs(cleanup));
+
+describe('one row per request, also when two arrive together (local stack)', () => {
+  const seed = {};
+
+  async function call(handler, method, body) {
+    const context = { env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY }, log: Object.assign(() => {}, { error: () => {}, warn: () => {}, info: () => {} }), res: null, bindingData: {} };
+    await handler(context, {
+      method,
+      headers: { authorization: `Bearer ${seed.token}`, 'x-org-id': seed.orgId },
+      query: { org_id: seed.orgId },
+      params: {},
+      body: { org_id: seed.orgId, ...body },
+    });
+    const responseBody = context.res?.body;
+    return { status: context.res?.status ?? 200, body: typeof responseBody === 'string' ? JSON.parse(responseBody) : responseBody };
+  }
+
+  const authorization = (overrides = {}) => ({
+    student_id: seed.studentId, provider_id: seed.providerId, provider_track_id: seed.trackId, authorized_lessons: 10,
+    covered_customer_charge_amount: 3000, covered_insurer_claim_amount: 12000, post_coverage_policy: 'service_default',
+    valid_from: '2026-01-01', expires_at: '2026-06-30', status: 'active', ...overrides,
+  });
+
+  before(async () => {
+    const email = `money-once-${RUN_ID}@test.local`;
+    const password = crypto.randomBytes(12).toString('hex');
+    const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (error) throw new Error(`create user failed: ${error.message}`);
+    seed.userId = created.user.id;
+    cleanup.userIds.push(seed.userId);
+    const org = await insertRow('organizations', { name: `money-once ${RUN_ID}`, slug: `money-once-${RUN_ID}`, created_by: seed.userId });
+    seed.orgId = org.id;
+    cleanup.orgIds.push(org.id);
+    const scoped = (table, row) => insertRow(table, { org_id: org.id, ...row });
+    await scoped('org_memberships', { user_id: seed.userId, role: 'admin' });
+    const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
+    const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
+    if (signInError) throw new Error(`sign in failed: ${signInError.message}`);
+    seed.token = session.session.access_token;
+
+    seed.employeeId = (await scoped('Employees', { first_name: 'עובד', last_name: 'בדיקה', employee_id: `mo-${RUN_ID}` })).id;
+    seed.serviceId = (await scoped('Services', { name: `רכיבה ${RUN_ID}`, duration_minutes: 45 })).id;
+    const profile = await scoped('client_profiles', { first_name: 'תלמיד', last_name: RUN_ID });
+    seed.profileId = profile.id;
+    seed.studentId = (await scoped('students', { client_profile_id: profile.id })).id;
+    seed.providerId = (await scoped('hmo_providers', { name: `קופה ${RUN_ID}` })).id;
+    seed.trackId = (await scoped('hmo_provider_tracks', { provider_id: seed.providerId, service_id: seed.serviceId, name: 'מסלול' })).id;
+    await scoped('hmo_track_price_history', { track_id: seed.trackId, effective_date: '2000-01-01', customer_charge_amount: 3000, insurer_claim_amount: 12000 });
+    const lesson = await scoped('lesson_instances', {
+      datetime_start: '2026-02-10T10:00:00+02:00', duration_minutes: 45, instructor_employee_id: seed.employeeId,
+      service_id: seed.serviceId, status: 'scheduled', created_source: 'one_time',
+    });
+    seed.participantId = (await scoped('lesson_participants', {
+      lesson_instance_id: lesson.id, client_profile_id: profile.id, student_id: seed.studentId, participant_status: 'attended',
+    })).id;
+  });
+
+  it('a bonus sent twice with one key is one bonus; the same bonus with another key is a second one', async () => {
+    const bonus = { employee_id: seed.employeeId, correction_type: 'bonus', amount: 50000, effective_date: '2026-11-01' };
+    const answers = await Promise.all([1, 2, 3].map(() => call(adjustmentsHandler, 'POST', { ...bonus, idempotency_key: 'bonus-1' })));
+    assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 200, 201]);
+    assert.equal(new Set(answers.map((answer) => answer.body.id)).size, 1);
+    assert.equal((await call(adjustmentsHandler, 'POST', { ...bonus, idempotency_key: 'bonus-2' })).status, 201);
+    assert.equal((await rowsOf('finance_corrections', seed.orgId)).length, 2);
+  });
+
+  it('a leave balance change sent twice with one key is one change', async () => {
+    const change = {
+      entity_type: 'balance_event', employee_id: seed.employeeId, event_type: 'adjustment', quantity_days: 2,
+      effective_date: '2026-11-01', reason: 'previous_system', idempotency_key: 'balance-1',
+    };
+    const answers = await Promise.all([1, 2].map(() => call(leaveHandler, 'POST', change)));
+    assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 201], JSON.stringify(answers));
+    const rows = await rowsOf('employee_leave_balance_events', seed.orgId, 'quantity_days, metadata');
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].metadata, { reason: 'previous_system', idempotency_key: 'balance-1' });
+  });
+
+  it('a payment cancelled twice together has one reversal', async () => {
+    const account = await insertRow('ledger_accounts', { org_id: seed.orgId, account_type: 'client_profile', client_profile_id: seed.profileId });
+    const payment = await insertRow('ledger_transactions', {
+      org_id: seed.orgId, ledger_account_id: account.id, client_profile_id: seed.profileId, direction: 'CREDIT', amount: 9000,
+      source_type: 'manual_payment', effective_at: '2026-11-02T10:00:00Z',
+    });
+    const reverse = () => new BillingLedgerService({ tenantClient: admin, orgId: seed.orgId })
+      .reverseTransaction({ transactionId: payment.id, actorUserId: seed.userId, reasonCode: 'manual_reversal' });
+    await Promise.all([reverse(), reverse(), reverse()]);
+    const rows = await rowsOf('ledger_transactions', seed.orgId, 'id, reverses_transaction_id');
+    assert.equal(rows.filter((row) => row.reverses_transaction_id === payment.id).length, 1);
+  });
+
+  it('two overlapping active authorizations sent together: one is saved, the other gets a clear refusal', async () => {
+    const answers = await Promise.all([
+      call(authorizationsHandler, 'POST', authorization()),
+      call(authorizationsHandler, 'POST', authorization({ valid_from: '2026-06-30', expires_at: null })),
+    ]);
+    assert.deepEqual(answers.map((answer) => answer.status).sort(), [201, 409], JSON.stringify(answers));
+    assert.equal(answers.find((answer) => answer.status === 409).body.message, 'authorization_overlap_conflict');
+    // The day after the end is free, and an ended authorization does not stop a new one.
+    const { error } = await admin.from('hmo_authorizations').delete().eq('org_id', seed.orgId);
+    assert.ifError(error);
+    const first = await call(authorizationsHandler, 'POST', authorization());
+    seed.authorizationId = first.body.authorization.id;
+    assert.equal((await call(authorizationsHandler, 'POST', authorization({ valid_from: '2026-07-01', expires_at: null }))).status, 201);
+  });
+
+  it('an authorization with a submitted lesson is not cancelled, and can be completed with its end date', async () => {
+    seed.submission = await insertRow('insurance_submissions', {
+      org_id: seed.orgId, lesson_participant_id: seed.participantId, hmo_authorization_id: seed.authorizationId, created_by: seed.userId,
+    });
+    for (const [method, body] of [['DELETE', { id: seed.authorizationId }], ['PUT', authorization({ id: seed.authorizationId, status: 'cancelled' })]]) {
+      const refused = await call(authorizationsHandler, method, body);
+      assert.deepEqual([refused.status, refused.body.message], [409, 'authorization_has_submissions']);
+    }
+    const open = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, status: 'completed', expires_at: null }));
+    assert.deepEqual([open.status, open.body.message], [400, 'ended_authorization_needs_past_end_date']);
+    const completed = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, status: 'completed' }));
+    assert.equal(completed.status, 200, JSON.stringify(completed.body));
+  });
+
+  it('a rejected line can be submitted again on the completed authorization, not on a cancelled one', async () => {
+    const { error } = await admin.from('insurance_submissions')
+      .update({ rejected_at: new Date().toISOString(), rejected_by: seed.userId, rejection_reason: 'חסר מסמך', client_charge: 'copay' }).eq('id', seed.submission.id);
+    assert.ifError(error);
+    const resubmit = async () => {
+      const { data, error: rpcError } = await admin.rpc('resubmit_insurance_submission', {
+        p_org_id: seed.orgId, p_submission_id: seed.submission.id, p_authorization_id: seed.authorizationId, p_actor_user_id: seed.userId,
+      });
+      assert.ifError(rpcError);
+      return data.outcome;
+    };
+    const setStatus = async (status) => assert.ifError((await admin.from('hmo_authorizations').update({ status }).eq('id', seed.authorizationId)).error);
+    await setStatus('cancelled');
+    assert.equal(await resubmit(), 'authorization_inactive');
+    await setStatus('completed');
+    assert.equal(await resubmit(), 'resubmitted');
+  });
+});

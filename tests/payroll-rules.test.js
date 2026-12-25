@@ -172,10 +172,16 @@ describe('PAY-B instructor pay per participant outcome', () => {
     assert.equal(paysInstructor(participant('p1', 'cancelled_clinic')), false);
   });
 
-  it('PAY-B6 excused absence: not paid, even when the status alone would pay', () => {
-    const participants = [participant('excused', 'no_show'), participant('present', 'attended')];
-    const eligible = resolveCompensationEligibleParticipants(participants, POLICIES, new Set(['excused']));
-    assert.deepEqual(eligible.map((entry) => entry.id), ['present']);
+  it('PAY-B6 excused absence: paid only when the answer is that the instructor was there', () => {
+    const participants = [
+      participant('no-answer', 'no_show'),
+      participant('was-not-there', 'no_show', 'not_compensated'),
+      participant('was-there', 'cancelled_student', 'compensated'),
+      participant('present', 'attended'),
+    ];
+    const waived = new Set(['no-answer', 'was-not-there', 'was-there']);
+    const eligible = resolveCompensationEligibleParticipants(participants, POLICIES, waived);
+    assert.deepEqual(eligible.map((entry) => entry.id), ['was-there', 'present']);
   });
 
   it('PAY-B7 the decision set on the participant in the lesson wins over every default', () => {

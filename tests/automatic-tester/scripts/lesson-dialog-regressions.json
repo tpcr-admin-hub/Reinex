@@ -112,6 +112,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -164,6 +165,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -384,7 +386,7 @@
           "id": "open-date-picker",
           "description": "Open the DateNavigator date picker (day-view trigger)",
           "action": "click",
-          "selector": "button:has-text('בחירת יום מדויקת מהלוח')"
+          "selector": "button[title='בחירת תאריך']"
         },
         {
           "id": "pick-first-of-month",
@@ -723,7 +725,7 @@
         },
         {
           "id": "mark-a-attended",
-          "description": "Click the ✓ ('סימון כנוכח/ת') button in participant A's row",
+          "description": "Click the ✓ ('סימון נוכחות') button in participant A's row",
           "action": "click",
           "selector": "[role='dialog'] [data-participant-row]:has-text('אלף קבוצה {{RUN_NUMERIC_ID}}') button[data-mark-attended]"
         },
@@ -1004,9 +1006,9 @@
         },
         {
           "id": "open-absence",
-          "description": "Click 'לא הגיע/ה או ביטול' in the participant's row",
+          "description": "Click 'היעדרות או ביטול' in the participant's row",
           "action": "click",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='לא הגיע/ה או ביטול']"
+          "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='היעדרות או ביטול']"
         },
         {
           "id": "choose-cancelled-clinic",

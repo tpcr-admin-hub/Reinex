@@ -109,6 +109,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -254,6 +255,24 @@
       "name": "API – Waive, remove, waive again, mark attended",
       "steps": [
         {
+          "id": "waive-without-answer",
+          "action": "apiCall",
+          "description": "A waiver without the answer whether the instructor was there is refused, and nothing is saved",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{WAIVER_INSTANCE_ID}}",
+            "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
+            "participant_status": "no_show",
+            "is_excused": true
+          },
+          "expectedStatus": 422,
+          "expectedFields": {
+            "code": "waiver_decision_required"
+          }
+        },
+        {
           "id": "mark-no-show-waived",
           "action": "apiCall",
           "description": "Mark a no-show with the waiver",
@@ -265,7 +284,22 @@
             "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
             "participant_status": "no_show",
             "is_excused": true,
+            "instructor_compensation_decision": "compensated",
             "reason": "חולה"
+          }
+        },
+        {
+          "id": "assert-pay-answer-stored",
+          "action": "apiCall",
+          "description": "The answer that the instructor was there is stored on the participant",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?id=eq.{{WAIVER_PARTICIPANT_ID}}&metadata->workflow->instructor_compensation->>decision=eq.compensated&select=id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "length": 1
           }
         },
         {
@@ -342,7 +376,8 @@
             "instance_id": "{{WAIVER_INSTANCE_ID}}",
             "participant_id": "{{WAIVER_PARTICIPANT_ID}}",
             "participant_status": "no_show",
-            "is_excused": true
+            "is_excused": true,
+            "instructor_compensation_decision": "not_compensated"
           }
         },
         {

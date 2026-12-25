@@ -224,6 +224,45 @@
           "description": "Capture the waiting list showing the new entry",
           "action": "screenshot",
           "name": "06-entry-in-waiting-list"
+        },
+        {
+          "id": "open-entry",
+          "description": "Select the entry, so its details and actions are shown",
+          "action": "click",
+          "selector": "[data-testid='waiting-list-entry'] button:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "ask-to-close-entry",
+          "description": "Closing an entry asks first",
+          "action": "click",
+          "selector": "button:text-is('סגירת הרשומה') >> visible=true",
+          "first": true
+        },
+        {
+          "id": "close-question-visible",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']:has-text('לסגור את הרשומה?')",
+          "state": "visible"
+        },
+        {
+          "id": "keep-entry",
+          "description": "Cancel: the entry must stay open",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('ביטול')"
+        },
+        {
+          "id": "close-question-gone",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "assert-entry-kept",
+          "description": "The entry is still in the queue",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[data-testid='waiting-list-entry'] button:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}')"
         }
       ]
     },

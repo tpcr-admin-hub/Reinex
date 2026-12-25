@@ -185,9 +185,9 @@
         },
         {
           "id": "wait-for-break-menu-item",
-          "description": "Wait for the 'הוסף הפסקה' menu item to appear",
+          "description": "Wait for the 'הוספת הפסקה' menu item to appear",
           "action": "waitForSelector",
-          "selector": "[role='menuitem']:has-text('הוסף הפסקה')"
+          "selector": "[role='menuitem']:has-text('הוספת הפסקה')"
         },
         {
           "id": "screenshot-dropdown-open",
@@ -196,9 +196,9 @@
         },
         {
           "id": "click-add-break",
-          "description": "Click the 'הוסף הפסקה' menu item",
+          "description": "Click the 'הוספת הפסקה' menu item",
           "action": "click",
-          "selector": "[role='menuitem']:has-text('הוסף הפסקה')"
+          "selector": "[role='menuitem']:has-text('הוספת הפסקה')"
         },
         {
           "id": "wait-for-dialog",
@@ -208,11 +208,11 @@
         },
         {
           "id": "assert-dialog-title",
-          "description": "Verify the dialog title is 'הוסף הפסקה'",
+          "description": "Verify the dialog title is 'הוספת הפסקה'",
           "action": "assert",
           "type": "text",
           "selector": "[role='dialog'] [data-slot='dialog-title'], [role='dialog'] h2",
-          "value": "הוסף הפסקה"
+          "value": "הוספת הפסקה"
         },
         {
           "id": "assert-instructor-select",

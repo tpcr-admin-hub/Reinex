@@ -2,17 +2,20 @@
   "meta": {
     "id": "one-time-customer-lifecycle",
     "name": "One-Time Customer Lifecycle",
-    "description": "Admin creates a one-time customer, views their profile, and verifies they appear in the one-time customers list.",
+    "description": "Admin creates a one-time customer, views their profile, verifies they appear in the one-time customers list, and books them a lesson with a typed price.",
     "version": "1.0.1",
     "last_validated_at": "2026-05-24T10:28:54Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
         "/one-time-customers",
-        "/one-time-customers/:clientProfileId"
+        "/one-time-customers/:clientProfileId",
+        "/calendar"
       ],
       "api_endpoints": [
-        "GET /api/client-profiles"
+        "GET /api/client-profiles",
+        "POST /api/calendar/instances",
+        "POST /api/calendar/attendance"
       ]
     }
   },
@@ -87,7 +90,7 @@
           "id": "click-add",
           "description": "Click add / new customer button",
           "action": "click",
-          "selector": "button:has-text('צור לקוח')"
+          "selector": "button:has-text('הוספת לקוח/ה')"
         },
         {
           "id": "wait-for-form",
@@ -229,6 +232,344 @@
           "description": "Capture page",
           "action": "screenshot",
           "name": "05-customer-page"
+        }
+      ]
+    },
+
+    {
+      "id": "api-setup-priced-lesson",
+      "name": "API – A service with no price, an instructor and a one-time customer",
+      "steps": [
+        {
+          "id": "create-service-without-price",
+          "description": "A service with no price",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "ללא מחיר {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate"
+          },
+          "store": "NO_PRICE_SERVICE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-price-instructor",
+          "description": "The instructor",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "הדרכה",
+            "last_name": "מזדמנת {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-OTC-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "PRICE_INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-price-capability",
+          "description": "The instructor teaches the service every day 06:00-22:00",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "max_students": 1,
+            "availability_windows": [
+              {
+                "day": "sunday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "monday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "thursday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "friday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "saturday",
+                "start": "06:00",
+                "end": "22:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "create-price-rate",
+          "description": "The instructor has a rate, so the lesson can be saved",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 9000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-price-client",
+          "description": "The one-time customer",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מזדמן",
+            "last_name": "מחיר {{RUN_NUMERIC_ID}}",
+            "identity_number": "997{{RUN_NUMERIC_ID}}",
+            "phone": "0509876544"
+          },
+          "store": "PRICE_CLIENT_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "refuse-lesson-without-price",
+          "description": "Without a price the lesson is refused with a clear message",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "2099-02-03T09:00:00.000Z",
+            "instructor_employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "client_profile_ids": [
+              "{{PRICE_CLIENT_ID}}"
+            ]
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "code": "missing_direct_client_charge_amount",
+            "message_kind": "user"
+          }
+        }
+      ]
+    },
+
+    {
+      "id": "ui-lesson-with-price",
+      "name": "UI – A one-time customer's lesson is charged the price typed in the form",
+      "steps": [
+        {
+          "id": "open-calendar",
+          "description": "Open the calendar",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar"
+        },
+        {
+          "id": "wait-new-lesson",
+          "description": "The new lesson button",
+          "action": "waitForSelector",
+          "selector": "button:has-text('שיעור חדש')"
+        },
+        {
+          "id": "open-form",
+          "description": "Open the form",
+          "action": "click",
+          "selector": "button:has-text('שיעור חדש')",
+          "first": true
+        },
+        {
+          "id": "wait-form",
+          "description": "The form is open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('פרטי שיבוץ')"
+        },
+        {
+          "id": "type-client",
+          "description": "Search the customer",
+          "action": "fill",
+          "selector": "[role='dialog'] #primary-student",
+          "value": "מחיר {{RUN_NUMERIC_ID}}"
+        },
+        {
+          "id": "pick-client",
+          "description": "Pick the customer",
+          "action": "click",
+          "selector": "[role='option']:has-text('מחיר {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-service",
+          "description": "Open the services",
+          "action": "click",
+          "selector": "[role='dialog'] #service"
+        },
+        {
+          "id": "pick-service",
+          "description": "Pick the service with no price",
+          "action": "click",
+          "selector": "[role='option']:has-text('ללא מחיר {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "fill-date",
+          "description": "A far date",
+          "action": "fill",
+          "selector": "[role='dialog'] #date",
+          "value": "2099-02-03"
+        },
+        {
+          "id": "open-instructor",
+          "description": "Open the instructors",
+          "action": "click",
+          "selector": "[role='dialog'] #instructor"
+        },
+        {
+          "id": "pick-instructor",
+          "description": "Pick the instructor",
+          "action": "click",
+          "selector": "[role='option']:has-text('מזדמנת {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "fill-price",
+          "description": "Type 180 shekels",
+          "action": "fill",
+          "selector": "#direct-client-charge-amount",
+          "value": "180"
+        },
+        {
+          "id": "escape-asks",
+          "description": "Closing with typing asks first",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('ביטול')"
+        },
+        {
+          "id": "keep-editing",
+          "description": "Continue editing",
+          "action": "click",
+          "selector": "button:has-text('המשך עריכה')"
+        },
+        {
+          "id": "screenshot-price",
+          "description": "The filled form",
+          "action": "screenshot",
+          "name": "06-lesson-price"
+        },
+        {
+          "id": "save-lesson",
+          "description": "Save",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
+        },
+        {
+          "id": "wait-form-closed",
+          "description": "The form closes",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('פרטי שיבוץ')",
+          "state": "hidden"
+        }
+      ]
+    },
+
+    {
+      "id": "api-lesson-charged",
+      "name": "API – The lesson is charged the typed price, and an overlap needs a confirmation",
+      "steps": [
+        {
+          "id": "find-lesson",
+          "description": "The saved lesson",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?instructor_employee_id=eq.{{PRICE_INSTRUCTOR_ID}}&select=id,participants:lesson_participants(id)",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "stores": [
+            {
+              "variable": "PRICE_LESSON_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "PRICE_PARTICIPANT_ID",
+              "field": "0.participants.0.id"
+            }
+          ]
+        },
+        {
+          "id": "mark-price-attended",
+          "description": "Mark it attended",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{PRICE_LESSON_ID}}",
+            "participant_id": "{{PRICE_PARTICIPANT_ID}}",
+            "participant_status": "attended"
+          }
+        },
+        {
+          "id": "assert-price-charged",
+          "description": "The customer owes 180 shekels",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&client_profile_id={{PRICE_CLIENT_ID}}",
+          "expectedFields": {
+            "wallet.balance": -18000
+          }
+        },
+        {
+          "id": "later-lesson-asks-again",
+          "description": "The typed price was for that lesson only: a later one asks for a price",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "2099-02-10T09:00:00.000Z",
+            "instructor_employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "client_profile_ids": [
+              "{{PRICE_CLIENT_ID}}"
+            ]
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "code": "missing_direct_client_charge_amount"
+          }
         }
       ]
     }

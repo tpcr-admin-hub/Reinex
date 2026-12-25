@@ -95,7 +95,7 @@
           "description": "The instructor teaches the service, Sunday to Friday 08:00–18:00 (a template needs working hours)",
           "method": "POST",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
-          "headers": { "apikey": "{{SERVICE_ROLE_KEY}}", "Prefer": "return=minimal" },
+          "headers": { "apikey": "{{SERVICE_ROLE_KEY}}", "Authorization": "Bearer {{SERVICE_ROLE_KEY}}", "Prefer": "return=minimal" },
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "employee_id": "{{INSTRUCTOR_ID}}",
@@ -375,7 +375,7 @@
           "selector": "[role='dialog'] div:has-text('להוספה: 1')",
           "description": "The preview adds one lesson (the week's Sunday)"
         },
-        { "id": "click-apply", "action": "click", "selector": "[role='dialog'] button:has-text('בצע יצירה')", "description": "Generate" },
+        { "id": "click-apply", "action": "click", "selector": "[role='dialog'] button:has-text('ביצוע היצירה')", "description": "Generate" },
         {
           "id": "assert-created-toast",
           "action": "waitForSelector",

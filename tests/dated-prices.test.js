@@ -1,14 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { loadTrackPriceRows } from '../api/_shared/hmo-track-prices.js';
 import {
   listServicePriceVersions,
+  loadServicePriceRows,
   servicePriceFields,
   servicePriceOnDate,
   validateServicePriceVersion,
 } from '../api/_shared/service-prices.js';
 import {
-  clientPriceChanges,
   clientPriceFields,
   clientPriceOnDate,
   validateClientPriceVersion,
@@ -21,6 +22,21 @@ const SERVICE_ROWS = [
   { service_id: SERVICE, effective_date: '2027-01-01', amount: 16000 },
   { service_id: 'svc-2', effective_date: '2000-01-01', amount: 9000 },
 ];
+
+describe('the price rows read in pages', () => {
+  // Rows of one date have no order between them, so without a unique column a page may repeat or skip one.
+  for (const [name, load] of [['service prices', loadServicePriceRows], ['track amounts', loadTrackPriceRows]]) {
+    it(`${name} are ordered by date and then by id`, async () => {
+      const orders = [];
+      const query = {
+        select: () => query, eq: () => query, range: async () => ({ data: [], error: null }),
+        order: (column) => { orders.push(column); return query; },
+      };
+      await load({ from: () => query }, 'org');
+      assert.deepEqual(orders, ['effective_date', 'id']);
+    });
+  }
+});
 
 describe('the service price by date', () => {
   it('is the version in force on the lesson date', () => {
@@ -95,13 +111,6 @@ describe('the customer\'s own price by date', () => {
       special_rate_next: 11000,
       special_rate_next_on: '2027-01-01',
     });
-  });
-
-  it('writes a version only when it changes the price on its date', () => {
-    assert.equal(clientPriceChanges(CLIENT_ROWS, PROFILE, { amount: 10000, effectiveDate: '2026-11-01' }), false);
-    assert.equal(clientPriceChanges(CLIENT_ROWS, PROFILE, { amount: 12000, effectiveDate: '2026-11-01' }), true);
-    assert.equal(clientPriceChanges(CLIENT_ROWS, PROFILE, { amount: null, effectiveDate: '2026-12-10' }), false);
-    assert.equal(clientPriceChanges([], PROFILE, { amount: null, effectiveDate: '2026-12-10' }), false);
   });
 
   it('checks a version before it is written', () => {

@@ -57,7 +57,7 @@
           "id": "wait-calendar-home",
           "description": "The calendar is the home page: it renders after login",
           "action": "waitForSelector",
-          "selector": "h1:has-text('לוח זמנים')"
+          "selector": "h1:has-text('יומן')"
         },
         {
           "id": "screenshot",
@@ -157,7 +157,7 @@
           "id": "open-create-dialog",
           "description": "Open the new form dialog",
           "action": "click",
-          "selector": "button:has-text(\"צור טופס חדש\"), button:has-text(\"צור טופס ראשון\")",
+          "selector": "button:has-text(\"יצירת טופס חדש\"), button:has-text(\"יצירת טופס ראשון\")",
           "first": true
         },
         {
@@ -267,7 +267,7 @@
     {
       "id": "settings",
       "name": "Settings — Organisation Configuration",
-      "description": "Open the settings page and verify it renders.",
+      "description": "Open the settings page, verify it renders, and open the tag list.",
       "steps": [
         {
           "id": "navigate",
@@ -289,6 +289,16 @@
           "id": "screenshot",
           "action": "screenshot",
           "name": "08-settings"
+        },
+        {
+          "id": "open-tags",
+          "action": "click",
+          "selector": "button:has-text('ניהול תגיות וסיווגים')"
+        },
+        {
+          "id": "assert-tags-open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] button:has-text('תגיות תלמידים')"
         }
       ]
     },

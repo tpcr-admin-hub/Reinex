@@ -357,8 +357,8 @@
         {
           "id": "click-submit",
           "action": "click",
-          "selector": "button[type='submit']:has-text('שלח טופס')",
-          "description": "Click the 'שלח טופס' submit button inside the required_form form element."
+          "selector": "button[type='submit']:has-text('שליחת הטופס')",
+          "description": "Click the 'שליחת הטופס' submit button inside the required_form form element."
         },
         {
           "id": "wait-for-submit-api",

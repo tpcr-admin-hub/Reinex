@@ -111,6 +111,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -312,7 +313,7 @@
         {
           "id": "submit-payment",
           "action": "click",
-          "selector": "button:has-text('שמור תנועה')",
+          "selector": "button:has-text('שמירת התנועה')",
           "description": "Submit the form"
         },
         {
@@ -402,6 +403,12 @@
           "description": "An absence"
         },
         {
+          "id": "answer-instructor-presence",
+          "action": "click",
+          "selector": "[role='dialog'] [role='radio']:has-text('ללא שכר על המפגש')",
+          "description": "The instructor was not there yet"
+        },
+        {
           "id": "fill-reason",
           "action": "focusAndFill",
           "selector": "#not-charge-reason",
@@ -471,7 +478,7 @@
         {
           "id": "assert-still-editable",
           "action": "waitForSelector",
-          "selector": "[role='menuitem']:has-text('סימון כנוכח/ת')",
+          "selector": "[role='menuitem']:has-text('סימון נוכחות')",
           "description": "The settled lesson can still be marked: there is no closure"
         },
         {

@@ -287,6 +287,18 @@
       ]
     },
     {
+      "id": "instructor-views-own-card",
+      "name": "Instructor Views Their Own Employee Card",
+      "description": "The employees page shows an instructor their own card to read, without the office's actions.",
+      "steps": [
+        { "id": "navigate-employees", "action": "navigate", "url": "{{BASE_URL}}/#/employees", "description": "Open the employees page" },
+        { "id": "open-attendance", "action": "click", "selector": "[role='tab']:has-text('נוכחות')", "description": "The own card is loaded; open its attendance" },
+        { "id": "month-shown", "action": "waitForSelector", "selector": "button[data-date] >> nth=0", "description": "The month is shown" },
+        { "id": "no-day-editor", "action": "assert", "type": "hidden", "selector": "[data-day-editor]", "description": "The day cannot be edited" },
+        { "id": "no-new-employee", "action": "assert", "type": "hidden", "selector": "button:has-text('עובד חדש')", "description": "Only an admin adds an employee" }
+      ]
+    },
+    {
       "id": "instructor-views-account",
       "name": "Instructor Views Account Profile",
       "description": "Instructor visits their account page and confirms their profile details are shown.",
