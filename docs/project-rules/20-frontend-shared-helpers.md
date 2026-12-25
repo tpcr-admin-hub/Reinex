@@ -34,6 +34,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - `useAccount` in [`../../src/account/AccountContext.jsx`](../../src/account/AccountContext.jsx) — use this as the canonical frontend source for signed-in user profile/setup/disabled state
 - Password reset requests should use [`../../src/api/password-reset.js`](../../src/api/password-reset.js) instead of calling `supabase.auth.resetPasswordForEmail(...)` directly from UI/auth context
 - `toAgorot`, `toShekel`, `coerceAgorot`, `formatCurrency`
+- `downloadExcel` in [`../../src/lib/excel-download.js`](../../src/lib/excel-download.js) for every Excel file the browser creates
 - `parseDateStrict`, `toISODateString`, `isValidRange`, `isFullMonthRange`
 - Dates and time zones: `todayKey`, `localDateKey`, `localTime`, `dateKeyFromCalendarDate`, `addDays`, `firstDayOfMonth`, `formatInstant` and the rest of [`../../src/lib/local-time.js`](../../src/lib/local-time.js) (re-export of the API module; rules in `00-core-rules.md` "Dates and time zones")
 - `normalizeDayToken`, `dayLabel`, `daySortValue`

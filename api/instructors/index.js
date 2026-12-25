@@ -22,7 +22,7 @@ import { getAuthUserById } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
-const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
+const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, end_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
 
 /** The refusal when another employee of the org, active or not, already has this number; else null. */
 async function refuseTakenEmployeeNumber(client, orgId, employeeNumber, exceptEmployeeId = null) {
@@ -769,6 +769,12 @@ export default async function (context, req) {
       if (!serviceCapabilitiesInput.provided || serviceCapabilitiesInput.value.length === 0) {
         return respond(context, 400, { message: 'instructor_service_capabilities_required' });
       }
+    }
+
+    const nextStartDate = updates.start_date === undefined ? existingEmployee.start_date : updates.start_date;
+    const nextEndDate = updates.end_date === undefined ? existingEmployee.end_date : updates.end_date;
+    if ((updates.start_date !== undefined || updates.end_date !== undefined) && nextStartDate && nextEndDate && nextEndDate < nextStartDate) {
+      return respond(context, 400, { message: 'תאריך הסיום מוקדם מתאריך ההתחלה.', code: 'end_date_before_start_date' });
     }
 
     // Working days are set for every employee type (they decide which leave table applies).

@@ -375,6 +375,17 @@
           "id": "screenshot-financials",
           "action": "screenshot",
           "name": "pay-summary-financials"
+        },
+        {
+          "id": "download-accountant-file",
+          "description": "The Excel file for the accountant: what it holds is proven in tests/payroll-export.test.js",
+          "action": "click",
+          "selector": "[data-payroll-excel]"
+        },
+        {
+          "id": "assert-file-downloaded",
+          "action": "waitForSelector",
+          "selector": "text=הקובץ ירד למחשב."
         }
       ]
     },

@@ -4,7 +4,7 @@
  * or an amount.
  */
 import { DAY_OPTIONS } from '../../../lib/day-of-week.js';
-import { formatCurrency, toShekel } from '../../../lib/currency.js';
+import { formatCurrency, toAgorot, toShekel } from '../../../lib/currency.js';
 import { localDateKey, weekdayOfDateKey } from '../../../lib/local-time.js';
 import { formatDayMonth } from './pay-summary.js';
 import { describeParticipantStatus } from './wallet-statement.js';
@@ -148,13 +148,35 @@ export function exportRows(lines = []) {
     .map((line) => ({
       'שם': line.client_name || '',
       'ת.ז.': line.identity_number || '',
-      'תאריך': formatDayMonth(line.lesson_date),
+      'תאריך': line.lesson_date || '',
       'שירות': line.service_name || '',
       'מדריך': line.instructor_name || '',
       'מספר אישור': line.authorization_reference || '',
       'סכום': toShekel(line.claim_amount || 0),
       'מצב': describeStage(line),
     }));
+}
+
+const EXPORT_COLUMNS = [
+  { key: 'שם', width: 22 },
+  { key: 'ת.ז.', width: 12 },
+  { key: 'תאריך', width: 12, type: 'date' },
+  { key: 'שירות', width: 20 },
+  { key: 'מדריך', width: 20 },
+  { key: 'מספר אישור', width: 16 },
+  { key: 'סכום', width: 14, type: 'money' },
+  { key: 'מצב', width: 16 },
+];
+
+/** The fund's month as an Excel sheet with its total (see fillWorkbook in src/lib/excel-download.js). */
+export function buildClaimSheets(rows = []) {
+  const totalAgorot = rows.reduce((sum, row) => sum + toAgorot(row['סכום']), 0);
+  return [{
+    name: 'הגשה',
+    columns: EXPORT_COLUMNS.map((column) => ({ ...column, header: column.key })),
+    rows,
+    totalRow: { 'שם': 'סה"כ', 'סכום': toShekel(totalAgorot) },
+  }];
 }
 
 const plural = (count, one, many) => (count === 1 ? one : `${count} ${many}`);

@@ -373,7 +373,7 @@ function requireOrgId(orgId, helperName) {
 export async function resolveEmployeeRecord(tenantClient, orgId, { employeeId, userId, canManageAll = false }) {
   const scopedOrgId = requireOrgId(orgId, 'resolveEmployeeRecord');
   let query = withOrgScope(tenantClient, 'Employees', scopedOrgId)
-    .select('id, user_id, first_name, last_name, employee_type, start_date, annual_leave_days, employment_scope, working_days')
+    .select('id, user_id, first_name, last_name, employee_type, start_date, end_date, is_active, annual_leave_days, employment_scope, working_days')
     .limit(1);
 
   if (employeeId) {

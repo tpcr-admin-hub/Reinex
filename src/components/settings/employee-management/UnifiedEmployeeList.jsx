@@ -1067,6 +1067,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         <Row label="טלפון" value={currentEmployee.phone} />
                         <Row label="דוא״ל" value={currentEmployee.email} />
                         <Row label="תאריך התחלה" value={formatDate(currentEmployee.start_date)} />
+                        {currentEmployee.end_date ? <Row label="יום עבודה אחרון" value={formatDate(currentEmployee.end_date)} /> : null}
                         <Row label="מספר עובד" value={currentEmployee.employee_id} />
                         <Row label="סוג עובד" value={getEmployeeTypeLabel(currentEmployee)} />
                       </div>

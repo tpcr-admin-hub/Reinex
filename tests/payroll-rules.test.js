@@ -358,8 +358,6 @@ describe('PAY-F monthly salary', () => {
     assert.equal(unpaid.pay_fraction, 0);
     assert.equal(paid.pay_fraction, 1);
   });
-
-  it.todo('PAY-F1 joining or leaving mid-month pays the share of working days employed');
 });
 
 describe('PAY-G annual leave', () => {
@@ -549,8 +547,6 @@ describe('PAY-G annual leave', () => {
 // so there is no month to close. PAY-H1 PAY-H2 PAY-H3 PAY-H4 PAY-H5 PAY-H6 PAY-I1 PAY-I2 PAY-J4.
 
 describe('PAY-J outputs and access', () => {
-  it.todo('PAY-J1 a monthly summary per employee and in total, with its lines');
-  it.todo('PAY-J2 an Excel / CSV export of a month with farm-chosen columns and the legal disclaimer');
   it.todo('PAY-J3 an employee sees their own month read-only');
 });
 

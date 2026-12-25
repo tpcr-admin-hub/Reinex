@@ -22,6 +22,8 @@ import auditLogHandler from '../../api/audit-log/index.js';
 import billingHandler from '../../api/billing/index.js';
 import authorizationsHandler from '../../api/hmo-authorizations/index.js';
 import adjustmentsHandler from '../../api/payroll-adjustments/index.js';
+import instructorsHandler from '../../api/instructors/index.js';
+import payrollHandler from '../../api/payroll/index.js';
 import BillingLedgerService from '../../api/_shared/BillingLedgerService.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
@@ -60,12 +62,12 @@ after(() => cleanupTestOrgs(cleanup));
 describe('one row per request, also when two arrive together (local stack)', () => {
   const seed = {};
 
-  async function call(handler, method, body) {
+  async function call(handler, method, body, query = {}) {
     const context = { env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY }, log: Object.assign(() => {}, { error: () => {}, warn: () => {}, info: () => {} }), res: null, bindingData: {} };
     await handler(context, {
       method,
       headers: { authorization: `Bearer ${seed.token}`, 'x-org-id': seed.orgId },
-      query: { org_id: seed.orgId },
+      query: { org_id: seed.orgId, ...query },
       params: {},
       body: { org_id: seed.orgId, ...body },
     });
@@ -276,6 +278,32 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.equal(money[3].subject_name, 'שירה יומן');
     assert.equal(money[5].details.other_minutes, 480);
     assert.ok(!JSON.stringify(money).includes('ביט מאמא'), 'the note stays out of the log');
+  });
+
+  it('an employee who left is still in the pay of the months they worked, with a salary up to the last day', async () => {
+    const employee = await insertRow('Employees', { org_id: seed.orgId, employee_id: `L-${RUN_ID}`, first_name: 'עוזב', employee_type: 'office', is_active: true, working_days: [0, 1, 2, 3, 4] });
+    assert.equal((await call(ratesHandler, 'POST', { employee_id: employee.id, pay_basis: 'monthly_salary', rate: 2000000, effective_date: '2026-01-01' })).status, 200);
+    const disabled = await call(instructorsHandler, 'DELETE', { id: employee.id });
+    assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+    assert.match(disabled.body.end_date, /^\d{4}-\d{2}-\d{2}$/, 'the day it was disabled is the last day of work');
+
+    // The office corrects the last day: 12.2.2026. February 2026 has 20 working days, 10 of them up to it.
+    const update = { instructor_id: employee.id, start_date: '2026-01-01', end_date: '2026-02-12' };
+    assert.equal((await call(instructorsHandler, 'PUT', { ...update, end_date: '2025-12-31' })).status, 400);
+    assert.equal((await call(instructorsHandler, 'PUT', update)).status, 200);
+    const payOf = async (month, last) => {
+      const answer = await call(payrollHandler, 'GET', {}, { start_date: `${month}-01`, end_date: `${month}-${last}` });
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      return answer.body.employees.find((row) => row.employee_id === employee.id);
+    };
+    assert.equal((await payOf('2026-01', '31')).total_amount, 2000000);
+    const february = await payOf('2026-02', '28');
+    assert.equal(february.total_amount, 1000000);
+    assert.equal(february.is_active, false);
+    assert.equal(await payOf('2026-03', '31'), undefined, 'a month with nothing of theirs does not list them');
+
+    const enabled = await call(instructorsHandler, 'PUT', { instructor_id: employee.id, is_active: true });
+    assert.equal(enabled.body.end_date, null);
   });
 
 });

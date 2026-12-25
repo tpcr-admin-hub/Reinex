@@ -191,3 +191,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   before `setup-sql.js`, which adds the triggers that keep the status right.
 - `0040_remove_setup_assistant.sql` - drops `setup_assistant_diagnostics` and `organizations.verified_at`. They
   belonged to a setup screen from the days when each customer had a database of their own.
+- `0041_employee_end_date.sql` - `Employees.end_date`, the last day of work: a monthly salary is paid up to it.
+  Run it before `setup-sql.js`, whose `set_employee_active` fills it.

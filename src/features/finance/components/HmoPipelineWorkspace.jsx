@@ -26,6 +26,7 @@ import {
   describeStage,
   describeStepDetail,
   describeTableHint,
+  buildClaimSheets,
   exportRows,
   filterCounts,
   filterLines,
@@ -37,6 +38,7 @@ import {
   STEP_TITLES,
 } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { formatDayMonth, formatMonthKey } from '@/features/finance/lib/pay-summary.js';
+import { downloadExcel } from '@/lib/excel-download.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useHmoOpenMonths } from '@/features/finance/hooks/useHmoOpenMonths.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -87,24 +89,6 @@ const REJECTION_ERRORS = {
   authorization_inactive: 'אין אישור פעיל בתאריך השיעור.',
   not_open: 'השורה כבר טופלה.',
 };
-
-async function downloadWorkbook(rows, fileName) {
-  const { default: ExcelJS } = await import('exceljs');
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('הגשה', { views: [{ rightToLeft: true }] });
-  const columns = Object.keys(rows[0] || {});
-  sheet.columns = columns.map((key) => ({ header: key, key, width: Math.max(10, key.length + 4) }));
-  rows.forEach((row) => sheet.addRow(row));
-  sheet.getRow(1).font = { bold: true };
-  const buffer = await workbook.xlsx.writeBuffer();
-  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 /** A rejected line closed without a new submission: an optional note. */
 function CloseRejectionDialog({ open, onOpenChange, line, onConfirm }) {
@@ -447,7 +431,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
       return;
     }
     try {
-      await downloadWorkbook(rows, `${providerName || 'גורם מממן'} ${monthKey}.xlsx`);
+      await downloadExcel(buildClaimSheets(rows), `${providerName || 'גורם מממן'} ${monthKey}.xlsx`);
       toast.success('הקובץ ירד למחשב.');
     } catch (error) {
       console.error('Failed to export the HMO month', error);

@@ -457,6 +457,18 @@ export async function computeEmployeePay(client, orgId, { employee, ...options }
   return pay;
 }
 
+/**
+ * Whether a date is inside the employment, for a monthly salary: from start_date to end_date, each when
+ * known. A disabled employee with no recorded last day has no salary days: nobody said until when.
+ */
+export function isEmployedOn(employee, dateKey) {
+  const startDate = localDateKey(employee?.start_date);
+  const endDate = localDateKey(employee?.end_date);
+  if (startDate && dateKey < startDate) return false;
+  if (endDate) return dateKey <= endDate;
+  return employee?.is_active !== false;
+}
+
 /** One employee's pay from its loaded facts: no reads. */
 function payFromFacts({
   employee,
@@ -542,7 +554,7 @@ function payFromFacts({
   // What those days took off the salary (the unpaid half of each), in agorot by date, for the leave lines.
   const halfLeaveDeductionByDate = new Map();
   const monthlySalaryAmount = coerceAgorot(enumerateDateKeys(localDateKey(startDate), localDateKey(endDate))
-    .filter((dateKey) => workingDaySet.has(weekdayOfDateKey(dateKey)))
+    .filter((dateKey) => workingDaySet.has(weekdayOfDateKey(dateKey)) && isEmployedOn(employee, dateKey))
     .reduce((sum, dateKey) => {
       const salaryRate = salaryRateOn(dateKey);
       if (!salaryRate) return sum;
@@ -571,7 +583,11 @@ function payFromFacts({
   const result = {
     employee_id: employeeId,
     employee_name: buildDisplayName(employee),
+    employee_number: employee?.employee_id || null,
     employee_type: employee?.employee_type || null,
+    is_active: employee?.is_active !== false,
+    // The dates with a counted lesson or office minutes, for travel and the accountant.
+    worked_day_count: workedDates.size,
     period_start: startDate,
     period_end: endDate,
     base_amount: baseAmount,

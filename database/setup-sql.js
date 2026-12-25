@@ -1211,6 +1211,7 @@ CREATE TABLE IF NOT EXISTS public."Employees" (
   "employment_scope" text,
   "instructor_types" uuid[],
   "metadata" jsonb,
+  "end_date" date, -- the last day of work: a monthly salary is paid up to it
   CONSTRAINT "Employees_pkey" PRIMARY KEY ("id")
 );
 
@@ -8196,7 +8197,8 @@ $function$;
 -- (org_memberships.is_active), in one transaction (api/instructors). The access of an owner or an
 -- admin is never changed here, so an org cannot lose its last manager; the result says so.
 -- Returns 'not_found', 'no_account', 'admin_kept' (a disabled employee whose account keeps its
--- access), 'closed', 'opened' or 'unchanged'.
+-- access), 'closed', 'opened' or 'unchanged'. Disabling fills end_date (the last day of work) with
+-- today unless an earlier one is recorded, and enabling clears it: a monthly salary is paid up to it.
 -- SECURITY INVOKER. Execute privileges: the "Function execute privileges" section at the end.
 -- -----------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.set_employee_active(p_org_id uuid, p_employee_id uuid, p_is_active boolean)
@@ -8214,7 +8216,9 @@ BEGIN
   END IF;
 
   UPDATE public."Employees" AS e
-  SET is_active = p_is_active
+  SET is_active = p_is_active,
+      end_date = CASE WHEN p_is_active THEN NULL
+        ELSE LEAST(e.end_date, (now() AT TIME ZONE 'Asia/Jerusalem')::date) END
   WHERE e.org_id = p_org_id AND e.id = p_employee_id
   RETURNING e.user_id INTO v_user_id;
   IF NOT FOUND THEN

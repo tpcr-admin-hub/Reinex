@@ -48,6 +48,7 @@ function buildInitialState(employee) {
     email: employee?.email || '',
     phone: employee?.phone || '',
     startDate: employee?.start_date || '',
+    endDate: employee?.end_date || '',
     employmentScope: employee?.employment_scope || '',
     notes: employee?.notes || '',
     officeWorkingDays: Array.isArray(employee?.working_days) ? employee.working_days : [],
@@ -244,6 +245,7 @@ export default function EditEmployeeDialog({
         email: form.email || null,
         phone: form.phone || null,
         start_date: form.startDate || null,
+        end_date: form.endDate || null,
         employment_scope: form.employmentScope || null,
         notes: form.notes || null,
       };
@@ -317,6 +319,10 @@ export default function EditEmployeeDialog({
               <div className="space-y-2">
                 <Label htmlFor="start_date" className="text-xs text-slate-600">תאריך התחלה</Label>
                 <Input id="start_date" type="date" value={form.startDate} onChange={(e) => updateField('startDate', e.target.value)} disabled={isSaving} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="end_date" className="text-xs text-slate-600">יום עבודה אחרון</Label>
+                <Input id="end_date" type="date" min={form.startDate || undefined} value={form.endDate} onChange={(e) => updateField('endDate', e.target.value)} disabled={isSaving} />
               </div>
             </div>
             {isRoleConversion ? (

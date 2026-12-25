@@ -66,7 +66,7 @@ The lesson is the source of truth: whatever is recorded on the participant (stat
 
 | ID | Rule | Why | Status | Tests |
 |---|---|---|---|---|
-| PAY-F1 | A full month pays the full salary; joining or leaving mid-month pays the share of working days employed. | — | not built for joining or leaving (a full month is built: `pay-calculation` "a full salaried month adds up to exactly the salary") | `payroll-rules` PAY-F1 (todo) |
+| PAY-F1 | A full month pays the full salary; joining or leaving mid-month pays the share of working days employed, by the start date and the last day of work on the employee's card. Disabling an employee records that day as the last one, and the office can correct it. An employee who left stays in the pay of the months they worked. | What was earned before leaving is still owed. | built | `pay-calculation` PAY-F1; `money-once` "an employee who left…" |
 | PAY-F2 | Unpaid leave reduces the month by the day's share; paid leave does not. | — | built | `payroll-rules` PAY-F2; `pay-calculation` "an unpaid full day on salary takes one daily rate off the salary" |
 
 ### G — Annual leave pay
@@ -81,8 +81,8 @@ The lesson is the source of truth: whatever is recorded on the participant (stat
 
 | ID | Rule | Why | Status | Tests |
 |---|---|---|---|---|
-| PAY-J1 | A monthly summary per employee and in total, with the lines that make up each total. | What the office uses at month end. | not built per the tests (the summary exists, `EmployeePaySummary` and the "שכר" tab; the todo is stale) | `payroll-rules` PAY-J1 (todo); `tests/pay-summary.test.js` |
-| PAY-J2 | An export of a month for the accountant (Excel / CSV), with farm-chosen columns and the legal disclaimer. | PD8: the accountant's software is unknown. | not built | `payroll-rules` PAY-J2 (todo) |
+| PAY-J1 | A monthly summary per employee and in total, with the lines that make up each total. | What the office uses at month end. | built | [`tests/pay-summary.test.js`](../../tests/pay-summary.test.js) |
+| PAY-J2 | An Excel export of a month for the accountant: a sheet with one row per employee and a sheet with every line behind it, what still needs settling, what is not included, and the legal disclaimer. Choosing and ordering columns waits until the accountant has seen the file. | PD8: the accountant's software is unknown. | partly built: the columns are fixed | [`tests/payroll-export.test.js`](../../tests/payroll-export.test.js) |
 | PAY-J3 | An employee sees their own month, read-only. | PD9. | not built | `payroll-rules` PAY-J3 (todo) |
 
 ### K — Legal pay components (Israel)
@@ -132,7 +132,7 @@ Every legal amount is a **dated farm setting** with its source, a legal default 
 | PD5 | A non-instructor hourly employee enters their own hours; the office approves them. | 2026-09-17 | same, follow-up 2 | PAY-E3 (not built) |
 | PD6 | Closing a month is blocked while anything is unmarked or missing, with a list that opens each blocker in a new tab. | 2026-09-17 | same | superseded by PD21 |
 | PD7 | A closed month is never reopened; fixes become pay differences in the next month. | 2026-09-17 | same, the PD7 recommendation | superseded by PD21 |
-| PD8 | Reinex computes gross components only, follows the law as editable settings, and exports for the accountant. | 2026-09-17 | same, follow-up 3 | Scope above; PAY-J2 (not built) |
+| PD8 | Reinex computes gross components only, follows the law as editable settings, and exports for the accountant. | 2026-09-17 | same, follow-up 3 | Scope above; PAY-J2 (fixed columns) |
 | PD9 | An employee may see their own month. | 2026-09-17 | same | PAY-J3 (not built) |
 | PD10 | The office can close a month, as well as owners and admins. | 2026-09-17 | same | superseded by PD21 |
 | PD11 | Every rate is a dated `RateHistory` row of one kind (`pay_basis`: per-service lesson hourly or flat, office hourly, monthly salary, leave day); a lesson reads the rate of its kind in force on its date; there is no fallback between kinds; "once per lesson / per student" stays a service setting. | 2026-09-15 | owner, [`payroll-prerequisites.md`](../plans/payroll/payroll-prerequisites.md) P2 | `api/_shared/rate-history.js`; `tests/dated-settings.test.js` "migration 0002 copies the legacy rates…" |

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { AlertTriangle, BanknoteX, ChevronDown, Loader2, Printer } from 'lucide-react';
+import { AlertTriangle, BanknoteX, ChevronDown, FileSpreadsheet, Loader2, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -7,6 +7,8 @@ import { formatCurrency } from '@/lib/currency.js';
 import { toast } from '@/lib/toast.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { downloadExcel } from '@/lib/excel-download.js';
+import { buildPayrollSheets } from '../lib/payroll-export.js';
 import { buildPayrollTableRows, formatMonthLabel, monthBounds } from '../lib/pay-summary.js';
 import EmployeePaySummary from './EmployeePaySummary.jsx';
 import { PaySummaryPrintSheet, PayrollPrintTable, PrintPortal } from './PaySummaryPrint.jsx';
@@ -63,7 +65,8 @@ export default function PayrollMonthTable({ payroll, loading, ready, failed = fa
   const [openId, setOpenId] = useState(null);
   // What is printed is fixed when the button is pressed: the month on screen may change meanwhile.
   const [printRequest, setPrintRequest] = useState(null);
-  const [loadingDetails, setLoadingDetails] = useState(false);
+  // Which action waits for everyone's details: 'print', 'excel' or null.
+  const [loadingDetails, setLoadingDetails] = useState(null);
   const latestDetails = useLatestRequest();
   const monthLabel = formatMonthLabel(monthDate);
   const { start, end } = useMemo(() => monthBounds(monthDate), [monthDate]);
@@ -74,28 +77,43 @@ export default function PayrollMonthTable({ payroll, loading, ready, failed = fa
     setOpenId(null);
     // Details still on their way belong to the month that was left: they are not printed.
     latestDetails.cancel();
-    setLoadingDetails(false);
+    setLoadingDetails(null);
   }, [latestDetails, orgId, start]);
 
-  async function handlePrintDetailed() {
-    // One page per employee with every row open needs everyone's details: one request, on demand.
+  // Every employee with all the lines needs everyone's details: one request, on demand.
+  async function withDetails(action, consume, failureMessage) {
     const isCurrent = latestDetails.begin();
-    setLoadingDetails(true);
+    setLoadingDetails(action);
     try {
       const payload = await authenticatedFetch('payroll', {
         session,
         params: { org_id: orgId, start_date: start, end_date: end, details: '1' },
       });
       if (!isCurrent()) return;
-      setPrintRequest({ detailed: true, id: Date.now(), monthLabel, payroll: payload });
+      await consume(payload);
     } catch (error) {
       if (!isCurrent()) return;
-      console.error('Failed to load pay details for printing', error);
-      toast.apiError(error, { fallback: 'טעינת פירוט השכר להדפסה נכשלה.' });
+      console.error(`Failed to prepare the pay details (${action})`, error);
+      toast.apiError(error, { fallback: failureMessage });
     } finally {
-      if (isCurrent()) setLoadingDetails(false);
+      if (isCurrent()) setLoadingDetails(null);
     }
   }
+
+  const handlePrintDetailed = () => withDetails(
+    'print',
+    (details) => setPrintRequest({ detailed: true, id: Date.now(), monthLabel, payroll: details }),
+    'טעינת פירוט השכר להדפסה נכשלה.',
+  );
+
+  const handleExcel = () => withDetails(
+    'excel',
+    async (details) => {
+      await downloadExcel(buildPayrollSheets(details, { orgName: org?.name, monthLabel }), `שכר ${monthLabel}.xlsx`);
+      toast.success('הקובץ ירד למחשב.');
+    },
+    'הכנת קובץ השכר נכשלה.',
+  );
 
   if (failed) {
     return <LoadFailedNotice message="לא הצלחנו לטעון את נתוני השכר." onRetry={onChanged} error={error} />;
@@ -117,9 +135,13 @@ export default function PayrollMonthTable({ payroll, loading, ready, failed = fa
           <Printer className="h-4 w-4" aria-hidden="true" />
           סיכום
         </Button>
-        <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!canPrint || loadingDetails} onClick={handlePrintDetailed}>
-          {loadingDetails ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Printer className="h-4 w-4" aria-hidden="true" />}
+        <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!canPrint || Boolean(loadingDetails)} onClick={handlePrintDetailed}>
+          {loadingDetails === 'print' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Printer className="h-4 w-4" aria-hidden="true" />}
           סיכום עם פירוט
+        </Button>
+        <Button size="sm" variant="ghost" className="gap-1 px-2" data-payroll-excel="" disabled={!canPrint || Boolean(loadingDetails)} onClick={handleExcel}>
+          {loadingDetails === 'excel' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />}
+          אקסל לרואה חשבון
         </Button>
       </div>
 

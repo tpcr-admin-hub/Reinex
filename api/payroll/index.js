@@ -25,6 +25,16 @@ function roundCurrency(value) {
   return coerceAgorot(value);
 }
 
+/** Whether a month has anything of the employee's: work, leave, salary or a correction. */
+function hasPayFacts(row) {
+  return row.total_amount !== 0
+    || row.lesson_count > 0
+    || row.attendance_minutes > 0
+    || row.monthly_salary_amount !== 0
+    || row.leave_breakdown.paid_days > 0
+    || row.corrections.length > 0;
+}
+
 export default async function (context, req) {
   const method = String(req.method || 'GET').toUpperCase();
   if (method !== 'GET') {
@@ -86,8 +96,7 @@ export default async function (context, req) {
   const policies = await loadFinancePolicies(supabase, orgId, { asOf: resolvedEnd });
 
   let employeesQuery = withOrgScope(supabase, 'Employees', orgId)
-    .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, annual_leave_days, working_days')
-    .eq('is_active', true)
+    .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, end_date, is_active, annual_leave_days, working_days')
     .order('first_name', { ascending: true });
   if (employeeId) {
     employeesQuery = employeesQuery.eq('id', employeeId);
@@ -120,6 +129,10 @@ export default async function (context, req) {
     context.log?.error?.('payroll failed to compute pay', { message: payError?.message });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_compute_pay', error: payError, orgId, userId });
   }
+
+  // A disabled employee is listed in the months that have something of theirs: what they earned before
+  // leaving is still owed.
+  previews = previews.filter((row) => row.is_active || hasPayFacts(row));
 
   const totals = previews.reduce((acc, row) => ({
     base_amount: roundCurrency(acc.base_amount + row.base_amount),

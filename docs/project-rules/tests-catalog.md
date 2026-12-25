@@ -214,6 +214,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/employee-finance.test.js`](../../api/_shared/employee-finance.test.js) | An instructor's payout for a lesson. |
 | [`tests/pay-calculation.test.js`](../../tests/pay-calculation.test.js) | Pay computed live from facts. |
 | [`tests/payroll-rules.test.js`](../../tests/payroll-rules.test.js) | The product's pay rules (PAY-*, [`../product/payroll.md`](../product/payroll.md)). |
+| [`tests/payroll-export.test.js`](../../tests/payroll-export.test.js) | The Excel files for the accountant and the funds, written and read back: totals, dates, text that looks like a formula. |
 | [`tests/pay-summary.test.js`](../../tests/pay-summary.test.js) | The pay summary on screen. |
 | [`tests/leave-entitlement.test.js`](../../tests/leave-entitlement.test.js) | Leave entitlement by the legal tables. |
 | [`tests/leave-pay-policy.test.js`](../../tests/leave-pay-policy.test.js) | The leave pay policy setting. |

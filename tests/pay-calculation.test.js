@@ -751,6 +751,20 @@ describe('monthly salary coverage per date', () => {
     assert.equal(pay.total_amount, 2000000);
   });
 
+  it('PAY-F1 joining or leaving mid-month pays the share of the working days employed', async () => {
+    // October has 21 working days: ₪21,000 is ₪1,000 a day.
+    const rates = [salary(2100000, '2026-01-01')];
+    const payOf = (employee) => payFor(leaveTables([]), rates, '2026-10-01', '2026-10-31', { ...SALARIED, ...employee });
+    const fromMiddle = await payOf({ start_date: '2026-10-15' });
+    const untilMiddle = await payOf({ end_date: '2026-10-14', is_active: false });
+    assert.equal(fromMiddle.monthly_salary_amount, 1100000, '15, 18-22 and 25-29');
+    assert.equal(untilMiddle.monthly_salary_amount, 1000000);
+    assert.equal(fromMiddle.monthly_salary_amount + untilMiddle.monthly_salary_amount, 2100000);
+    assert.equal((await payOf({ end_date: '2026-09-30', is_active: false })).monthly_salary_amount, 0);
+    assert.equal((await payOf({ is_active: false })).monthly_salary_amount, 0, 'disabled with no last day: nobody said until when');
+    assert.equal((await payOf({ start_date: '2020-01-01', end_date: null, is_active: true })).monthly_salary_amount, 2100000);
+  });
+
   it('a leave day on a salaried date is part of the salary: no leave amount, shown as covered', async () => {
     const pay = await payFor(leaveTables([leaveDay('2026-10-04', 1)]), [salary(2100000, '2026-01-01')]);
     assert.equal(pay.monthly_salary_amount, 2100000);

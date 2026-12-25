@@ -421,6 +421,14 @@ export function validateInstructorUpdate(body, orgPermissions = {}) {
     updates.start_date = result.value;
   }
 
+  if (Object.prototype.hasOwnProperty.call(body, 'end_date')) {
+    const result = coerceOptionalDateString(body.end_date);
+    if (!result.valid) {
+      return { error: 'invalid_end_date' };
+    }
+    updates.end_date = result.value;
+  }
+
   if (Object.prototype.hasOwnProperty.call(body, 'annual_leave_days') || Object.prototype.hasOwnProperty.call(body, 'annualLeaveDays')) {
     const result = coerceOptionalNumberValue(
       Object.prototype.hasOwnProperty.call(body, 'annual_leave_days') ? body.annual_leave_days : body.annualLeaveDays
