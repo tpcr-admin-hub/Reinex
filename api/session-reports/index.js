@@ -940,11 +940,14 @@ async function listReports(context, req, { supabase, orgId, userId, role }) {
   const selectColumns = 'id, form_id, form_version, answers, submitted_at, metadata, lesson_participant_id, student_id, client_profile_id, service_id, is_legacy, reviewed_by, reviewed_at, locked_at, voided_at';
 
   if (studentId) {
+    // The office also reads a voided report whose participant was taken out of the lesson
+    // (remove_lesson_participant): it has no participant any more. An instructor's reports are theirs by the lesson.
+    const join = instructorEmployeeId ? '!inner' : '';
     let query = withOrgScope(supabase, 'form_submissions', orgId)
-      .select(`${selectColumns}, lesson_participants!inner(id, lesson_instance_id, lesson_instances!inner(id, datetime_start, instructor_employee_id))`)
+      .select(`${selectColumns}, lesson_participants${join}(id, lesson_instance_id, lesson_instances${join}(id, datetime_start, instructor_employee_id))`)
       .eq('student_id', studentId)
       .eq('source', 'internal')
-      .not('lesson_participant_id', 'is', null)
+      .or('lesson_participant_id.not.is.null,voided_at.not.is.null')
       .order('submitted_at', { ascending: false });
 
     if (instructorEmployeeId) {

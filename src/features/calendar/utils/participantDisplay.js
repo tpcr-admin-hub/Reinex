@@ -64,3 +64,12 @@ export function resolveParticipantReminderContact(participant) {
     email: person?.email || null,
   };
 }
+
+/** What the office is told before a participant is taken out of a lesson. */
+export function removalDescription({ fromTemplate = false, reminderSent = false } = {}) {
+  return [
+    'לא יירשמו היעדרות, חיוב או שכר, כאילו לא היה שיבוץ לשיעור הזה.',
+    fromTemplate ? 'ההסרה היא מהשיעור הזה בלבד. השיעור הקבוע לא משתנה.' : '',
+    reminderSent ? 'כבר נשלחה תזכורת לשיעור, כדאי לעדכן.' : '',
+  ].filter(Boolean).join(' ');
+}

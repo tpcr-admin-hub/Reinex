@@ -27,6 +27,7 @@ const ACTION_LABELS_HE = {
   'calendar.instance_updated': 'שיעור עודכן ביומן',
   'calendar.instance_cancelled': 'שיעור בוטל ביומן',
   'calendar.lesson_participant.added': 'נוסף משתתף לשיעור',
+  'calendar.lesson_participant.removed': 'משתתף הוסר מהשיעור',
   'calendar.lesson_participant.attendance_updated': 'נוכחות עודכנה',
   'calendar.lesson_participant.attended_by_instance_completion': 'סומנה הגעה עם סיום השיעור',
   'calendar.lesson_participant.cancelled_by_instance': 'ההשתתפות בוטלה עם השיעור',

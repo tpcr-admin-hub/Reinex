@@ -2,7 +2,7 @@
   "meta": {
     "id": "lesson-dialog-regressions",
     "name": "Lesson Dialog — Regression Checks",
-    "description": "Regression checks for LessonInstanceDialog: (A3) edit mode has no status field, (A1) reopening the dialog or opening another lesson always starts in view mode on the first tab, (A2) marking two group participants attended back-to-back (✓ + one-line confirm strip) does not raise a false version-conflict panel, (P3) the history tab loads typed events from GET lesson-instances/{id}?view=history. Fixtures (service price, two dedicated instructors, three students, one single + one group lesson on the first of the current month) are created through the API first, following the hmo-claiming conventions.",
+    "description": "Regression checks for LessonInstanceDialog: (A3) edit mode has no status field, (A1) reopening the dialog or opening another lesson always starts in view mode on the first tab, (A2) marking two group participants attended back-to-back (✓ + one-line confirm strip) does not raise a false version-conflict panel, (P4) a participant added by mistake is taken out, (P3) the history tab loads typed events from GET lesson-instances/{id}?view=history. Fixtures (service price, two dedicated instructors, three students, one single + one group lesson on the first of the current month) are created through the API first, following the hmo-claiming conventions.",
     "version": "1.2.0",
     "last_validated_at": "2026-11-16T10:53:00Z",
     "author": "claude-ai",
@@ -17,7 +17,8 @@
         "POST /api/lesson-instances",
         "GET /api/lesson-instances",
         "GET /api/calendar",
-        "POST /api/calendar-attendance"
+        "POST /api/calendar-attendance",
+        "PATCH /api/lesson-instances"
       ]
     }
   },
@@ -119,7 +120,7 @@
             "org_id": "{{TEST_ORG_ID}}",
             "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "max_students": 1,
+            "max_students": 2,
             "availability_windows": [],
             "metadata": {}
           },
@@ -988,6 +989,34 @@
           "selector": "[role='dialog']",
           "state": "hidden"
         }
+      ]
+    },
+
+    {
+      "id": "p4-remove-participant",
+      "name": "P4 – A participant added by mistake is taken out",
+      "description": "Adds the wrong student to the single lesson and takes the student out from the row's menu, after a question. The only participant left has no such action.",
+      "steps": [
+        { "id": "reset-dialogs", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-no-dialog", "action": "waitForSelector", "selector": "[role='dialog']", "state": "hidden" },
+        { "id": "open-single-lesson", "action": "click", "selector": ".reinex-calendar-event:has-text('יחיד {{RUN_NUMERIC_ID}}')", "first":true },
+        { "id": "open-add", "action": "click", "selector": "[role='dialog'] button:has-text('הוספת משתתף/ת')" },
+        { "id": "search-student", "action": "fill", "selector": "[aria-label='חיפוש לקוח/ה להוספה']", "value": "קבוצה {{RUN_NUMERIC_ID}}" },
+        { "id": "add-student", "description": "Add the wrong student", "action": "click", "selector": "[role='dialog'] button:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
+        { "id": "wait-added", "action": "waitForSelector", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
+        { "id": "open-menu", "action": "click", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}') button[aria-label='פעולות נוספות']" },
+        { "id": "choose-remove", "action": "click", "selector": "[role='menuitem']:has-text('הסרה מהשיעור')" },
+        { "id": "wait-question", "action": "waitForSelector", "selector": "[role='alertdialog']:has-text('כאילו לא היה שיבוץ')" },
+        { "id": "screenshot-remove", "action": "screenshot", "name": "08-remove-participant" },
+        { "id": "confirm-remove", "action": "click", "selector": "[role='alertdialog'] button:has-text('הסרה מהשיעור')" },
+        { "id": "wait-removed", "action": "waitForSelector", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')", "state": "hidden" },
+        { "id": "open-last-menu", "description": "The one who is left cannot be removed", "action": "click", "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='פעולות נוספות']" },
+        { "id": "wait-menu", "action": "waitForSelector", "selector": "[role='menuitem']:has-text('פתיחת כרטיס לקוח')" },
+        { "id": "assert-no-remove", "action": "assert", "type": "exists", "selector": "[role='menuitem']:has-text('הסרה מהשיעור')", "not":true },
+        { "id": "close-menu", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-menu-closed", "action": "waitForSelector", "selector": "[role='menu']", "state": "hidden" },
+        { "id": "close-dialog", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-dialog-closed", "action": "waitForSelector", "selector": "[role='dialog']", "state": "hidden" }
       ]
     },
 

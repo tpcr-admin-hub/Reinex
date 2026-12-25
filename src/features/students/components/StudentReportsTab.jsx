@@ -122,7 +122,8 @@ export default function StudentReportsTab({ studentId }) {
         ) : (
           <div className="space-y-2">
             {reports.map((report) => {
-              const lessonDateTime = report?.lesson_participants?.lesson_instances?.datetime_start;
+              const lessonDateTime = report?.lesson_participants?.lesson_instances?.datetime_start
+                || report?.metadata?.removed_lesson?.datetime_start;
               const displayDate = formatReportDate(lessonDateTime) || formatReportDate(report.submitted_at);
               const serviceName = serviceNameById.get(report.service_id) || null;
               return (

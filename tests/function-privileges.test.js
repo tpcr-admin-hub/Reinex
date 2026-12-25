@@ -61,6 +61,7 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
     'mark_insurance_submissions(uuid,jsonb,uuid)',
     'mark_lesson_attendance(uuid,uuid,uuid,text,integer,text,text,jsonb,text,jsonb,uuid)',
     'purge_org_rows(text,text,uuid,integer)',
+    'remove_lesson_participant(uuid,uuid,uuid,integer,uuid)',
     'resubmit_insurance_submission(uuid,uuid,uuid,uuid)',
     'save_employee_leave_entry(uuid,uuid,jsonb,jsonb,uuid)',
     'save_lesson_template(uuid,uuid,jsonb,uuid[],uuid[],jsonb,text,uuid)',

@@ -14,6 +14,7 @@ import {
   RotateCcw,
   ThumbsDown,
   ThumbsUp,
+  UserMinus,
   XCircle,
 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
@@ -411,6 +412,8 @@ function ParticipantRow(props) {
   const canChangeMark = !isScheduled && (canManageAll || !status.startsWith('cancelled'));
   // Before the lesson's day only the office has something to mark: a cancellation.
   const canOpenAbsence = lessonDayReached || canManageAll;
+  // Someone added by mistake is taken out; a lesson is never left with nobody in it.
+  const canRemove = canManageAll && isScheduled && props.participantCount > 1;
   const showBell = canManageAll && isScheduled;
   const showReport = sessionReportsEnabled && lessonStarted && ['attended', 'scheduled'].includes(status);
   const hasSignals = showBell || showReport;
@@ -497,6 +500,11 @@ function ParticipantRow(props) {
                   <DropdownMenuItem onSelect={() => onRestore(participant)} className="gap-2"><RotateCcw className="h-3.5 w-3.5" /> החזרה למתוכנן</DropdownMenuItem>
                 </>
               ) : null}
+              {canRemove ? (
+                <DropdownMenuItem onSelect={() => props.onRemove(participant)} className="gap-2" data-remove-participant={participant.id}>
+                  <UserMinus className="h-3.5 w-3.5" /> הסרה מהשיעור
+                </DropdownMenuItem>
+              ) : null}
               {contact.phone ? (
                 <DropdownMenuItem asChild className="gap-2">
                   <a href={`tel:${contact.phone}`}><Phone className="h-3.5 w-3.5" /> התקשרות · <bdi dir="ltr">{contact.phone}</bdi></a>
@@ -563,7 +571,7 @@ export function LessonParticipantRoster({ participants, ...rowProps }) {
   return (
     <div className="divide-y divide-slate-100 overflow-visible rounded-2xl border border-slate-200 bg-white">
       {participants.map((participant) => (
-        <ParticipantRow key={participant.id} participant={participant} {...rowProps} />
+        <ParticipantRow key={participant.id} participant={participant} participantCount={participants.length} {...rowProps} />
       ))}
     </div>
   );

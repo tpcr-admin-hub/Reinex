@@ -9,6 +9,8 @@ import {
   normalizeEntityVersion,
   normalizeUuid,
   resolveActorInstructorId,
+  parseExpectedVersion,
+  respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
 import {
   ensureMembership,
@@ -250,6 +252,71 @@ async function loadLessonHistoryEvents(client, orgId, instance, log) {
     clientNamesById: buildPersonNameMap(clientsResult.data),
     lessonsByRequest: new Map([...lessonsOfRequest].map(([requestId, lessons]) => [requestId, lessons.size])),
   });
+}
+
+/** What each refusal of remove_lesson_participant is called in the answer. */
+const REMOVAL_REFUSALS = ['participant_marked', 'participant_has_report', 'participant_sent_to_fund', 'last_participant'];
+
+async function removeParticipant(context, supabase, { orgId, userId, body }) {
+  const instanceId = normalizeUuid(body?.instance_id);
+  const participantId = normalizeUuid(body?.participant_id);
+  if (!instanceId || !participantId) return respond(context, 400, { message: 'missing_participant_id' });
+  const expectedVersion = parseExpectedVersion(body?.expected_version);
+
+  const { data: result, error } = await supabase.rpc('remove_lesson_participant', {
+    p_org_id: orgId,
+    p_instance_id: instanceId,
+    p_participant_id: participantId,
+    p_expected_version: expectedVersion,
+    p_actor_user_id: userId,
+  });
+  if (error) {
+    return respondLessonInstanceError(context, 500, 'failed_to_remove_participant', error, {
+      action: 'remove_participant',
+      lesson_instance_id: instanceId,
+      lesson_participant_id: participantId,
+    });
+  }
+  if (result?.outcome === 'version_conflict') {
+    return respondWithVersionConflict(context, {
+      resourceType: 'lesson_participant',
+      resourceId: participantId,
+      expectedVersion,
+      currentVersion: result.current_version,
+    });
+  }
+  if (REMOVAL_REFUSALS.includes(result?.outcome)) return respond(context, 409, { message: result.outcome });
+  if (result?.outcome !== 'removed') return respond(context, 404, { message: 'participant_not_found' });
+
+  try {
+    await logTenantAuditEvent(supabase, {
+      orgId,
+      actorUserId: userId,
+      eventType: 'calendar.lesson_participant.removed',
+      retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+      resourceType: 'lesson_participant',
+      resourceId: participantId,
+      details: {
+        origin: 'api/lesson-instances',
+        action: 'remove-participant',
+        lesson_instance_id: instanceId,
+        client_profile_id: result.participant.client_profile_id,
+        student_id: result.participant.student_id,
+        lesson_status: result.lesson_status,
+      },
+    });
+  } catch (auditError) {
+    context.log?.warn?.('lesson-instances failed to write audit (remove-participant)', { message: auditError?.message });
+  }
+
+  try {
+    return respond(context, 200, await loadInstanceForResponse(supabase, orgId, instanceId));
+  } catch (refreshError) {
+    return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', refreshError, {
+      action: 'refresh_after_remove_participant',
+      lesson_instance_id: instanceId,
+    });
+  }
 }
 
 export default async function lessonInstances(context, req) {
@@ -605,13 +672,16 @@ export default async function lessonInstances(context, req) {
     }
   }
 
-  // PATCH: add a student to a scheduled lesson (admin and office)
+  // PATCH: add a student to a scheduled lesson, or take out one who was added by mistake (admin and office)
   if (method === 'PATCH') {
     if (!canManageAll) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
     const action = normalizeString(body?.action);
+    if (action === 'remove-participant') {
+      return removeParticipant(context, supabase, { orgId, userId, body });
+    }
     if (action !== 'add-participant') {
       return respond(context, 400, { message: 'invalid_action' });
     }
@@ -737,20 +807,11 @@ export default async function lessonInstances(context, req) {
       context.log?.warn?.('lesson-instances failed to write audit (add-participant)', { message: auditError?.message });
     }
 
-    const { data: addedRefreshed, error: addedRefreshError } = await withOrgScope(supabase, 'lesson_instances', orgId)
-      .select(buildInstanceSelect()).eq('id', instanceId).single();
-    if (addedRefreshError) {
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', addedRefreshError, {
-        action: 'refresh_after_add_participant',
-        lesson_instance_id: instanceId,
-      });
-    }
     try {
-      const [addedEnriched] = await enrichLessonInstanceRecordsForResponse(supabase, orgId, addedRefreshed);
-      return respond(context, 200, addedEnriched || addedRefreshed);
-    } catch (enrichError) {
-      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', enrichError, {
-        action: 'enrich_after_add_participant',
+      return respond(context, 200, await loadInstanceForResponse(supabase, orgId, instanceId));
+    } catch (refreshError) {
+      return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instance', refreshError, {
+        action: 'refresh_after_add_participant',
         lesson_instance_id: instanceId,
       });
     }

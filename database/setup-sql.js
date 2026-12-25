@@ -7388,6 +7388,96 @@ BEGIN
 END;
 $function$;
 
+-- Takes a participant who was added by mistake out of a lesson. The row is deleted (history_log keeps
+-- who and when), so nobody is charged, paid or reminded for it. Refused when the lesson has something
+-- to say about them: a mark, a session report in force, or a line that was ever sent to a fund; and for
+-- the only participant, because a lesson is cancelled, not emptied. A voided report stays in the
+-- student's file: it lets go of the row and keeps the lesson in metadata.removed_lesson.
+CREATE OR REPLACE FUNCTION public.remove_lesson_participant(
+  p_org_id uuid,
+  p_instance_id uuid,
+  p_participant_id uuid,
+  p_expected_version integer,
+  p_actor_user_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_lesson public.lesson_instances%ROWTYPE;
+  v_participant public.lesson_participants%ROWTYPE;
+  v_status text;
+BEGIN
+  -- The same lock order as mark_lesson_attendance.
+  SELECT * INTO v_lesson FROM public.lesson_instances
+  WHERE id = p_instance_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_found');
+  END IF;
+  SELECT * INTO v_participant FROM public.lesson_participants
+  WHERE id = p_participant_id AND lesson_instance_id = p_instance_id AND org_id = p_org_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('outcome', 'not_found');
+  END IF;
+
+  IF p_expected_version IS NOT NULL AND COALESCE(v_participant.version, 1) <> p_expected_version THEN
+    RETURN jsonb_build_object('outcome', 'version_conflict', 'current_version', COALESCE(v_participant.version, 1));
+  END IF;
+  IF v_participant.participant_status <> 'scheduled' THEN
+    RETURN jsonb_build_object('outcome', 'participant_marked');
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.form_submissions AS fs
+    WHERE fs.org_id = p_org_id AND fs.lesson_participant_id = v_participant.id AND fs.voided_at IS NULL
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'participant_has_report');
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.insurance_submissions AS sub
+    WHERE sub.org_id = p_org_id AND sub.lesson_participant_id = v_participant.id
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'participant_sent_to_fund');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.lesson_participants AS lp
+    WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = p_instance_id AND lp.id <> v_participant.id
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'last_participant');
+  END IF;
+
+  UPDATE public.form_submissions
+  SET lesson_participant_id = NULL,
+      metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+        'removed_lesson', jsonb_build_object('lesson_instance_id', v_lesson.id, 'datetime_start', v_lesson.datetime_start)
+      )
+  WHERE org_id = p_org_id AND lesson_participant_id = v_participant.id;
+
+  DELETE FROM public.lesson_participants WHERE id = v_participant.id AND org_id = p_org_id;
+
+  -- The same rule as mark_lesson_attendance: whoever is left decides the lesson's status.
+  SELECT CASE
+    WHEN bool_or(lp.participant_status = 'scheduled') THEN 'scheduled'
+    WHEN bool_or(lp.participant_status = 'attended') THEN 'completed'
+    ELSE 'cancelled'
+  END
+  INTO v_status
+  FROM public.lesson_participants AS lp
+  WHERE lp.lesson_instance_id = p_instance_id AND lp.org_id = p_org_id;
+
+  UPDATE public.lesson_instances
+  SET status = v_status,
+      metadata = COALESCE(metadata, '{}'::jsonb) #- ARRAY['attendance_resolution_snapshots', p_participant_id::text],
+      updated_by = p_actor_user_id
+  WHERE id = v_lesson.id AND org_id = p_org_id;
+
+  RETURN jsonb_build_object('outcome', 'removed', 'participant', to_jsonb(v_participant), 'lesson_status', v_status);
+END;
+$function$;
+
 -- =================================================================
 -- The live charge facts (stage 7 S5): everything api/_shared/billing-facts.js needs to compute
 -- the charges of a client, or of the whole organisation, for a period, filtered here so the API
@@ -8694,6 +8784,8 @@ REVOKE ALL ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.seal_client_pii(uuid, uuid, uuid, jsonb) TO service_role;
 REVOKE ALL ON FUNCTION public.claim_form_access(jsonb, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.claim_form_access(jsonb, text) TO service_role;
+REVOKE ALL ON FUNCTION public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.set_employee_active(uuid, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.set_employee_active(uuid, uuid, boolean) TO service_role;
 `;

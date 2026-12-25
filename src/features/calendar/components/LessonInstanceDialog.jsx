@@ -32,8 +32,9 @@ import {
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName, participantsStillIn, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn, removalDescription, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
@@ -233,6 +234,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   // The saved report that is open: { report, name }.
   const [savedReport, setSavedReport] = useState(null);
+  const [participantToRemove, setParticipantToRemove] = useState(null);
 
   const handleOpenSessionReport = useCallback((participant) => {
     if (!participant?.id) return;
@@ -1118,6 +1120,32 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     }
   }
 
+  async function handleRemoveParticipant(participant) {
+    if (!org?.id || !instance?.id || isSaving) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await authenticatedFetch('lesson-instances', {
+        method: 'PATCH',
+        body: {
+          action: 'remove-participant',
+          org_id: org.id,
+          instance_id: instance.id,
+          participant_id: participant.id,
+          expected_version: getCurrentParticipantVersion(participant.id),
+        },
+      });
+      await syncVersionsFromServer();
+      onUpdate?.();
+      toast.success(`${getParticipantDisplayName(participant, 'המשתתף')}: ההשתתפות הוסרה מהשיעור.`);
+    } catch (removeError) {
+      console.error('Failed to remove a participant from a lesson', removeError);
+      setError(removeError);
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
   async function markReminderSent(participantId) {
     if (!org?.id) return;
     setReminderUpdating(true);
@@ -1663,6 +1691,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             closeAbsenceForm();
             void openRestorePreview(participant);
           }}
+          onRemove={(participant) => {
+            closeAbsenceForm();
+            cancelStatusStrip();
+            setParticipantToRemove(participant);
+          }}
           onSendWhatsApp={handleSendWaReminder}
           onSendEmail={handleSendEmailReminder}
           onConfirmArrival={(participant) => void handleSetReminderConfirmation(participant, true)}
@@ -2118,6 +2151,18 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             recordReport(report);
             void loadSessionReports();
           }}
+        />
+
+        <ConfirmDialog
+          open={Boolean(participantToRemove)}
+          onOpenChange={(next) => { if (!next) setParticipantToRemove(null); }}
+          title={`להסיר את ${getParticipantDisplayName(participantToRemove, 'המשתתף')} מהשיעור?`}
+          description={removalDescription({
+            reminderSent: localReminderState[participantToRemove?.id]?.reminder_sent ?? participantToRemove?.reminder_sent,
+            fromTemplate: Boolean(instance?.template_id),
+          })}
+          confirmLabel="הסרה מהשיעור"
+          onConfirm={() => void handleRemoveParticipant(participantToRemove)}
         />
 
         <Dialog open={Boolean(discardConfirm)} onOpenChange={(openValue) => { if (!openValue) setDiscardConfirm(null); }}>
