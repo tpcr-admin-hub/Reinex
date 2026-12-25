@@ -1027,6 +1027,12 @@
           "selector": "[data-leave-settings-line]:has-text('תשלום: ערך קבוע ליום')"
         },
         {
+          "id": "wait-value-loaded",
+          "description": "The dated value was loaded after the tab opened again",
+          "action": "waitForSelector",
+          "selector": "[data-leave-day-history-toggle]"
+        },
+        {
           "id": "open-change-again",
           "action": "click",
           "selector": "[data-leave-settings-change]"
