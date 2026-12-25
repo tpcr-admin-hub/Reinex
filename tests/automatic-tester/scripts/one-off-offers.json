@@ -254,6 +254,20 @@
           "url": "{{BASE_URL}}/#/waiting-list"
         },
         {
+          "id": "open-last",
+          "description": "The last entry of the list",
+          "action": "click",
+          "selector": "[data-testid='waiting-list-entry'] >> nth=-1 >> button >> nth=0"
+        },
+        {
+          "id": "details-on-screen",
+          "description": "Its details are on the screen without scrolling",
+          "action": "assert",
+          "type": "onScreen",
+          "selector": "main button:has-text('עריכת רשומה')",
+          "timeout_ms": 4000
+        },
+        {
           "id": "open-entry",
           "description": "The entry in the list",
           "action": "click",

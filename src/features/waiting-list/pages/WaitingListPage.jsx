@@ -1311,7 +1311,7 @@ export default function WaitingListPage() {
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)_380px]">
-        {shown.list ? <Card className="max-sm:[--card-space:0.625rem] xl:min-h-[70vh]">
+        {shown.list ? <Card className="max-sm:[--card-space:0.625rem] xl:sticky xl:top-4 xl:max-h-[calc(100vh-6rem)] xl:min-h-[70vh] xl:self-start xl:overflow-y-auto">
           <CardHeader className="pb-3 max-sm:sr-only">
             <CardTitle className="text-base">{statusFilter === 'pending_form' ? 'טפסים ממתינים למילוי' : 'תור טיפול'}</CardTitle>
           </CardHeader>

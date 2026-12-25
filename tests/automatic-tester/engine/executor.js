@@ -172,6 +172,21 @@ async function runAssert(page, params, ctx) {
       }
       break;
     }
+    case 'onScreen': {
+      // Visible without scrolling: a click by the tester scrolls to its target, a person does not.
+      const target = page.locator(selector).first();
+      const deadline = Date.now() + ctx.timeout;
+      for (;;) {
+        const box = await target.boundingBox().catch(() => null);
+        const { width, height } = page.viewportSize();
+        if (box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height) break;
+        if (Date.now() > deadline) {
+          throw new Error(`Assert onScreen failed.\n  Selector: ${selector}\n  Box: ${JSON.stringify(box)}`);
+        }
+        await page.waitForTimeout(100);
+      }
+      break;
+    }
     case 'exists': {
       const n = await page.locator(selector).count();
       if (not ? n > 0 : n === 0) {
