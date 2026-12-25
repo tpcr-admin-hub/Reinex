@@ -14,20 +14,11 @@ import {
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
+import { collectWorkspaceObjects, hasForeignObjectKey } from '../_shared/import-object-keys.js';
 
 // Statuses where live data has already been written — these workspaces keep their
 // staging + audit trail and cannot be deleted.
 const COMMITTED_STATUSES = new Set(['committed', 'partially_committed']);
-
-// Every temporary backup object the workspace owns across its sources.
-function collectWorkspaceObjectKeys(config = {}) {
-  const keys = new Set();
-  const add = (key) => { const k = normalizeString(key); if (k) keys.add(k); };
-  add(config.objectKey);
-  for (const file of Array.isArray(config.files) ? config.files : []) add(file?.objectKey);
-  for (const source of Array.isArray(config.sources) ? config.sources : []) add(source?.file?.objectKey);
-  return [...keys];
-}
 
 // Wraps respondTracked so internal (500-level) failures persist an error_events
 // row and return the support code to the user. Validation/auth/not-found stay
@@ -201,6 +192,10 @@ export default async function importWorkspaces(context, req) {
     ) {
       return respond(context, 400, { message: 'config_must_be_object' });
     }
+    // A new workspace has no folder yet, so its config cannot name a file.
+    if (hasForeignObjectKey(body?.config, orgId, null)) {
+      return respond(context, 400, { message: 'object_not_in_workspace' });
+    }
     const config = mergePlainObjects(buildDefaultWorkspaceConfig(), body?.config || {});
     const { data, error } = await withOrgScope(supabase, 'import_workspaces', orgId)
       .insert({ name, status: normalizedStatus, config })
@@ -252,6 +247,10 @@ export default async function importWorkspaces(context, req) {
       !isPlainObject(configPatch)
     ) {
       return respond(context, 400, { message: 'config_must_be_object' });
+    }
+
+    if (hasForeignObjectKey(configPatch, orgId, workspaceId)) {
+      return respond(context, 400, { message: 'object_not_in_workspace' });
     }
 
     const hasConfig = configPatch !== undefined;
@@ -349,7 +348,7 @@ export default async function importWorkspaces(context, req) {
 
     // Best-effort removal of the temporary backup file(s). A storage failure must
     // not block the DB cleanup — the objects also expire on their own TTL.
-    const objectKeys = collectWorkspaceObjectKeys(workspace.config || {});
+    const objectKeys = [...collectWorkspaceObjects(workspace.config, orgId, workspaceId).keys()];
     let filesDeleted = 0;
     const fileErrors = [];
     if (objectKeys.length > 0) {

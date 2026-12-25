@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { containsFilterValue } from '../_shared/filter-text.js';
 import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -149,7 +150,7 @@ export default async function systemAdminUsers(context, req) {
         supabase
           .from('profiles')
           .select('id')
-          .or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%`)
+          .or(`first_name.ilike.${containsFilterValue(q)},last_name.ilike.${containsFilterValue(q)}`)
           .limit(100),
       ]);
 

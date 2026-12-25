@@ -12,6 +12,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { findAuthUserByEmail, getAuthUserById } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
@@ -70,6 +71,7 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     .select('user_id')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipResult.error) {
@@ -151,7 +153,6 @@ async function logInvitationExpired(supabase, { invitation, actor, reason = 'exp
     resourceType: 'invitation',
     resourceId: invitation.id,
     details: {
-      invited_email: invitation.email ?? null,
       expires_at: invitation.expires_at ?? null,
       reason,
       employee_id: invitation.employee_id ?? null,
@@ -159,7 +160,7 @@ async function logInvitationExpired(supabase, { invitation, actor, reason = 'exp
   });
 }
 
-async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = null, email, employeeId = null, reason, stage }) {
+async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = null, employeeId = null, reason, stage }) {
   await logAuditEvent(supabase, {
     orgId,
     userId: actor.userId,
@@ -170,7 +171,6 @@ async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = 
     resourceType: 'invitation',
     resourceId: invitationId,
     details: {
-      invited_email: email,
       employee_id: employeeId,
       stage,
       reason,
@@ -273,8 +273,8 @@ async function sendInvitationFlow({
   const employeeName = `${employee.first_name || ''} ${employee.last_name || ''}`.trim();
   const inviterName = `${authResult.data.user.user_metadata?.full_name || ''}`.trim() || authResult.data.user.email || '';
   const organizationName = await fetchOrganizationName(supabase, orgId);
-  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite', { fallback: 'https://reinex.thepcrunners.com' });
+  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
+  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
   const invitationPayload = {
     id: invitationId,
     org_id: orgId,
@@ -320,10 +320,9 @@ async function sendInvitationFlow({
           orgId,
           actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
           invitationId,
-          email,
           employeeId,
           stage: 'update_auth_metadata',
-          reason: metadataError.message,
+          reason: auditErrorCode(metadataError),
         });
         throw metadataError;
       }
@@ -350,10 +349,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'send_auth_email',
-        reason: authError.message,
+        reason: auditErrorCode(authError),
       });
       throw new Error(authError.message);
     }
@@ -379,10 +377,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'send_existing_user_email',
-        reason: deliveryError.message,
+        reason: auditErrorCode(deliveryError),
       });
       throw new Error(deliveryError.message);
     }
@@ -400,10 +397,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'rotate_pending_invitation',
-        reason: rotationError.message,
+        reason: auditErrorCode(rotationError),
       });
       throw rotationError;
     }
@@ -417,10 +413,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'persist_invitation',
-        reason: createInvitationError.message,
+        reason: auditErrorCode(createInvitationError),
       });
       throw new Error(createInvitationError.message);
     }
@@ -446,10 +441,9 @@ async function sendInvitationFlow({
       orgId,
       actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
       invitationId,
-      email,
       employeeId,
       stage: 'update_employee_invitation_metadata',
-      reason: updateEmployeeError.message,
+      reason: auditErrorCode(updateEmployeeError),
     });
     throw new Error(`failed_to_update_employee_invitation:${updateEmployeeError.message}`);
   }
@@ -465,8 +459,6 @@ async function sendInvitationFlow({
     resourceId: invitationId,
     details: {
       employee_id: employeeId,
-      employee_name: employeeName,
-      invited_email: email,
       invitation_id: invitationId,
       invitation_token_rotated: Boolean(resendPending),
       link_to_employee_id: employeeId,
@@ -505,6 +497,7 @@ async function directLinkFlow({
     .select('user_id, role')
     .eq('org_id', orgId)
     .eq('user_id', memberUserId)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipLookupError) {
@@ -611,14 +604,7 @@ async function directLinkFlow({
     resourceId: employeeId,
     details: {
       employee_id: employeeId,
-      employee_name: `${employee.first_name || ''} ${employee.last_name || ''}`.trim(),
       member_user_id: memberUserId,
-      member_email: memberAuthUser?.email || null,
-      member_name: buildAccountDisplayName({
-        profile: memberProfile,
-        authUser: memberAuthUser,
-        email: memberAuthUser?.email,
-      }) || null,
     },
   });
 

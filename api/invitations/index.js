@@ -1,11 +1,12 @@
 /* eslint-env node */
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { readEnv, respond as _respond, isAdminRole } from '../_shared/org-bff.js';
+import { readEnv, respond as _respond, ensureMembership, isAdminRole } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { findAuthUserByEmail } from '../_shared/auth-users.js';
-import { buildPublicAppHashRouteUrl, normalizeAbsoluteRedirectUrl } from '../_shared/public-app-url.js';
+import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
 import { deliverInvitationEmail } from '../_shared/invitation-email.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
@@ -95,22 +96,6 @@ function normalizeEmail(value) {
   }
   const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   return emailPattern.test(trimmed) ? trimmed : null;
-}
-
-function normalizeRedirectUrl(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const url = new URL(trimmed);
-    return url.toString();
-  } catch {
-    return null;
-  }
 }
 
 function normalizeExpirationInput(value) {
@@ -313,20 +298,12 @@ async function getAuthenticatedUser(context, req, supabase) {
 }
 
 async function requireAdminForOrg(context, supabase, orgId, userId) {
-  const membershipResult = await supabase
-    .from('org_memberships')
-    .select('role')
-    .eq('org_id', orgId)
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (membershipResult.error) {
-    context.log?.error?.('invitations failed to load membership', {
-      orgId,
-      userId,
-      message: membershipResult.error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', membershipResult.error, {
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (error) {
+    context.log?.error?.('invitations failed to load membership', { orgId, userId, message: error?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', error, {
       action: 'require_admin_for_org',
       orgId,
       userId,
@@ -336,12 +313,12 @@ async function requireAdminForOrg(context, supabase, orgId, userId) {
     return null;
   }
 
-  if (!membershipResult.data || !isAdminRole(membershipResult.data.role)) {
+  if (!isAdminRole(role)) {
     respond(context, 403, { message: 'forbidden' });
     return null;
   }
 
-  return membershipResult.data.role;
+  return role;
 }
 
 async function fetchOrganization(context, supabase, orgId) {
@@ -390,6 +367,7 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     .select('user_id')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipResult.error) {
@@ -438,7 +416,6 @@ async function logInvitationExpired({ supabase, invitation, actor = null, reason
   }
 
   const details = {
-    invited_email: invitation.email ?? null,
     expires_at: invitation.expires_at ?? null,
     reason,
   };
@@ -532,13 +509,7 @@ async function handleCreateInvitation(context, req, supabase) {
     expiresAt = expiration.value;
   }
 
-  // If client didn't provide a redirect, default to the site's complete-registration route
   const env = readEnv(context);
-  const providedRedirect = normalizeAbsoluteRedirectUrl(body.redirectTo ?? body.redirect_to)
-    || normalizeRedirectUrl(body.redirectTo ?? body.redirect_to);
-  const defaultRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const redirectTo = providedRedirect || defaultRedirect;
-  const emailData = body.emailData && typeof body.emailData === 'object' ? { ...body.emailData } : {};
 
   if (!orgId) {
     respond(context, 400, { message: 'missing_orgid' });
@@ -657,9 +628,8 @@ async function handleCreateInvitation(context, req, supabase) {
     expires_at: expiresAt,
   };
 
-  const redirectUrl = redirectTo || null;
-  const authInviteRedirect = redirectUrl || buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite', { fallback: 'https://reinex.thepcrunners.com' });
+  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
+  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
   const invitationId = pendingInvitation?.id || randomUUID();
   const invitationToken = randomUUID();
   const inviterResult = await supabase.auth.admin.getUserById(authUser.id);
@@ -686,7 +656,6 @@ async function handleCreateInvitation(context, req, supabase) {
   }
   const inviterName = resolveUserFullName(inviterResult.data.user) || null;
   const inviteMetadata = {
-    ...emailData,
     orgId,
     orgName: organization.name ?? null,
     organization_name: organization.name ?? null,
@@ -718,9 +687,8 @@ async function handleCreateInvitation(context, req, supabase) {
           resourceType: 'invitation',
           resourceId: invitationId,
           details: {
-            invited_email: email,
             stage: 'update_auth_metadata',
-            reason: metadataError.message,
+            reason: auditErrorCode(metadataError),
           },
         });
         await respondTrackedInvitationError(context, 500, 'failed_to_prepare_invitation_email', metadataError, {
@@ -741,7 +709,7 @@ async function handleCreateInvitation(context, req, supabase) {
         env,
         context,
         email,
-        redirectTo: authInviteRedirect || undefined,
+        redirectTo: authInviteRedirect,
         invitationToken,
         inviteMetadata,
         inviterName,
@@ -768,9 +736,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'send_auth_email',
-          reason: inviteResultError.message,
+          reason: auditErrorCode(inviteResultError),
         },
       });
       await respondTrackedInvitationError(context, 502, 'failed_to_send_invitation_email', inviteResultError, {
@@ -818,9 +785,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'send_existing_user_email',
-          reason: inviteResultError.message,
+          reason: auditErrorCode(inviteResultError),
         },
       });
       await respondTrackedInvitationError(context, 502, 'failed_to_send_invitation_email', inviteResultError, {
@@ -861,9 +827,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'rotate_pending_invitation',
-          reason: rotationError.message,
+          reason: auditErrorCode(rotationError),
         },
       });
       await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', rotationError, {
@@ -901,9 +866,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'persist_invitation',
-          reason: insertResult.error?.message || 'missing invitation row',
+          reason: insertResult.error ? auditErrorCode(insertResult.error) : 'missing_invitation_row',
         },
       });
       await respondTrackedInvitationError(
@@ -946,7 +910,6 @@ async function handleCreateInvitation(context, req, supabase) {
     resourceType: 'invitation',
     resourceId: invitationId,
     details: {
-      invited_email: email,
       expires_at: expiresAt,
       invitation_token_rotated: Boolean(resendPending),
       delivery_provider: deliveryProvider,
@@ -1092,33 +1055,6 @@ async function handleGetByToken(context, supabase, token) {
     return;
   }
 
-  // Enrich with auth state (exists + email_confirmed) using RPC
-  let authState = null;
-  try {
-    const { data: stateData, error: stateError } = await supabase.rpc('user_verification_state', {
-      user_email: String(invitation.email || '').toLowerCase(),
-    });
-    if (!stateError && stateData) {
-      // Function returns a single row/table or JSON depending on implementation. Normalize both.
-      if (Array.isArray(stateData) && stateData.length) {
-        const row = stateData[0];
-        authState = {
-          exists: !!(row.exists ?? row.user_exists),
-          emailConfirmed: !!row.email_confirmed,
-          lastSignInAt: row.last_sign_in_at ?? null,
-        };
-      } else if (typeof stateData === 'object') {
-        authState = {
-          exists: !!(stateData.exists ?? stateData.user_exists),
-          emailConfirmed: !!stateData.email_confirmed,
-          lastSignInAt: stateData.last_sign_in_at ?? null,
-        };
-      }
-    }
-  } catch (e) {
-    context.log?.warn?.('invitations could not load auth state via rpc', { email: invitation.email, message: e?.message });
-  }
-
   respond(context, 200, {
     invitation: {
       id: invitation.id,
@@ -1128,7 +1064,6 @@ async function handleGetByToken(context, supabase, token) {
       status: resolvedStatus,
       createdAt: invitation.created_at ?? null,
       expiresAt: invitation.expires_at ?? null,
-      auth: authState,
     },
   });
 }
@@ -1192,7 +1127,7 @@ async function acceptInvitation(context, req, supabase, invitationId) {
 
   const membershipResult = await supabase
     .from('org_memberships')
-    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: 'member' }, { onConflict: 'org_id,user_id' })
+    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: 'member', is_active: true }, { onConflict: 'org_id,user_id' })
     .select('id')
     .maybeSingle();
 
@@ -1248,7 +1183,6 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     resourceType: 'invitation',
     resourceId: invitation.id,
     details: {
-      invited_email: invitation.email,
       employee_linked: employeeLinkResult.linked,
       employee_id: employeeLinkResult.employeeId,
     },
@@ -1307,7 +1241,6 @@ async function declineInvitation(context, req, supabase, invitationId) {
     actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
     resourceType: 'invitation',
     resourceId: invitation.id,
-    details: { invited_email: invitation.email },
   });
 }
 
@@ -1365,108 +1298,7 @@ async function revokeInvitation(context, req, supabase, invitationId) {
     actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
     resourceType: 'invitation',
     resourceId: invitationId,
-    details: { invited_email: invitation.email },
   });
-}
-
-async function handleCheckAuth(context, req, supabase) {
-  const authUser = await getAuthenticatedUser(context, req, supabase);
-  if (!authUser) {
-    return;
-  }
-
-  const email = normalizeEmail(req.query?.email ?? req.body?.email);
-  if (!email) {
-    respond(context, 400, { message: 'missing_email' });
-    return;
-  }
-
-  // For now, require admin role in at least one org to prevent arbitrary email lookups
-  // Could be tightened further to require admin role in a specific org
-  const membershipResult = await supabase
-    .from('org_memberships')
-    .select('role')
-    .eq('user_id', authUser.id)
-    .in('role', ['admin', 'owner'])
-    .limit(1)
-    .maybeSingle();
-
-  if (membershipResult.error) {
-    context.log?.error?.('invitations failed to verify admin role for auth check', {
-      userId: authUser.id,
-      email,
-      message: membershipResult.error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', membershipResult.error, {
-      action: 'check_auth_verify_admin_role',
-      userId: authUser.id,
-      email,
-      table: 'org_memberships',
-      operation: 'select',
-    });
-    return;
-  }
-
-  if (!membershipResult.data) {
-    respond(context, 403, { message: 'admin_role_required' });
-    return;
-  }
-
-  let authState = null;
-  try {
-    const { data: stateData, error: stateError } = await supabase.rpc('user_verification_state', {
-      user_email: email,
-    });
-    if (stateError) {
-      throw stateError;
-    }
-    if (stateData) {
-      if (Array.isArray(stateData) && stateData.length) {
-        const row = stateData[0];
-        authState = {
-          exists: !!(row.exists ?? row.user_exists),
-          emailConfirmed: !!row.email_confirmed,
-          lastSignInAt: row.last_sign_in_at ?? null,
-        };
-      } else if (typeof stateData === 'object') {
-        authState = {
-          exists: !!(stateData.exists ?? stateData.user_exists),
-          emailConfirmed: !!stateData.email_confirmed,
-          lastSignInAt: stateData.last_sign_in_at ?? null,
-        };
-      }
-    }
-  } catch (error) {
-    context.log?.error?.('invitations failed to check auth state', {
-      email,
-      message: error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_check_auth_state', error, {
-      action: 'check_auth_state',
-      userId: authUser.id,
-      email,
-      rpc: 'user_verification_state',
-    });
-    return;
-  }
-
-  if (!authState) {
-    await respondTrackedInvitationError(
-      context,
-      500,
-      'failed_to_resolve_auth_state',
-      new Error('user_verification_state returned no auth state'),
-      {
-        action: 'resolve_auth_state',
-        userId: authUser.id,
-        email,
-        rpc: 'user_verification_state',
-      },
-    );
-    return;
-  }
-
-  respond(context, 200, { email, auth: authState });
 }
 
 export default async function (context, req) {
@@ -1494,11 +1326,6 @@ export default async function (context, req) {
 
     if (method === 'GET' && segments.length === 2 && segments[0] === 'token') {
       await handleGetByToken(context, supabase, segments[1]);
-      return;
-    }
-
-    if (method === 'GET' && segments.length === 1 && segments[0] === 'check-auth') {
-      await handleCheckAuth(context, req, supabase);
       return;
     }
 

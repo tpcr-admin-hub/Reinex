@@ -4,6 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import { readEnv, respond, parseRequestBody } from '../_shared/org-bff.js';
 import { readBrevoConfig } from '../_shared/brevo.js';
 import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
+import { escapeHtml } from '../_shared/html.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -13,15 +14,6 @@ function normalizeString(value) {
 
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function buildNotificationHtml({ name, orgName, email, phone, message }) {
@@ -143,14 +135,17 @@ export default async function contactRequest(context, req) {
 
   // Rate limit: reject if same email submitted in last 24 hours
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from('contact_requests')
     .select('id')
     .eq('email', email)
     .gte('created_at', cutoff)
-    .maybeSingle();
+    .limit(1);
 
-  if (existing) {
+  if (existingError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_request', error: existingError });
+  }
+  if (existing.length > 0) {
     return respond(context, 429, { message: 'rate_limited' });
   }
 

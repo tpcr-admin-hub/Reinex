@@ -6,6 +6,8 @@
  * System-agnostic - no TutTiud-specific logic.
  */
 
+import { isPublicHttpsUrl } from './public-host.js';
+
 /**
  * Supported BYOS providers
  */
@@ -45,13 +47,8 @@ export function validateByosCredentials(byosConfig) {
     const trimmedEndpoint = byosConfig.endpoint.trim();
     if (!trimmedEndpoint) {
       errors.push('Endpoint URL cannot be empty');
-    } else if (!trimmedEndpoint.startsWith('https://')) {
-      // Security: Require HTTPS to protect credentials in transit
-      if (trimmedEndpoint.startsWith('http://')) {
-        errors.push('Endpoint must use HTTPS (not HTTP) to protect credentials in transit. Only use HTTP for local development.');
-      } else {
-        errors.push('Endpoint must be a valid HTTPS URL');
-      }
+    } else if (!isPublicHttpsUrl(trimmedEndpoint)) {
+      errors.push('Endpoint must be an https:// address on the public internet');
     }
   }
 
@@ -79,23 +76,6 @@ export function validateByosCredentials(byosConfig) {
     errors.push('Secret access key is required');
   } else if (!byosConfig.secret_access_key.trim()) {
     errors.push('Secret access key cannot be empty');
-  }
-
-  // Public URL validation (optional)
-  if (byosConfig.public_url !== undefined && byosConfig.public_url !== null) {
-    if (typeof byosConfig.public_url !== 'string') {
-      errors.push('Public URL must be a string');
-    } else {
-      const trimmedUrl = byosConfig.public_url.trim();
-      if (trimmedUrl && !trimmedUrl.startsWith('https://')) {
-        // Security: Require HTTPS for public URLs
-        if (trimmedUrl.startsWith('http://')) {
-          errors.push('Public URL must use HTTPS (not HTTP) for security. Only use HTTP for local development.');
-        } else {
-          errors.push('Public URL must be a valid HTTPS URL');
-        }
-      }
-    }
   }
 
   return {
@@ -222,11 +202,6 @@ export function normalizeStorageProfile(rawProfile) {
     // Only include region if it's a non-empty string
     if (typeof rawProfile.byos.region === 'string' && rawProfile.byos.region.trim()) {
       byos.region = rawProfile.byos.region.trim();
-    }
-
-    // Only include public_url if it's a non-empty string
-    if (typeof rawProfile.byos.public_url === 'string' && rawProfile.byos.public_url.trim()) {
-      byos.public_url = rawProfile.byos.public_url.trim();
     }
 
     normalized.byos = byos;

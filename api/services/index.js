@@ -14,6 +14,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
 import { todayKey } from '../_shared/local-time.js';
 import {
   SINCE_THE_BEGINNING,
@@ -562,32 +563,43 @@ export default async function services(context, req) {
       }
     }
 
-    let data;
+    const { data: current, error: currentError } = await withOrgScope(supabase, 'Services', orgId)
+      .select(SERVICE_COLUMNS)
+      .eq('id', serviceId)
+      .maybeSingle();
+    if (currentError) {
+      context.log?.error?.('services failed to load service', { message: currentError.message, serviceId });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: currentError, orgId });
+    }
+    if (!current) {
+      return respond(context, 404, { message: 'service_not_found' });
+    }
+
+    // The values the screen loaded for the fields it changes (expected-values.js); the price is the
+    // one in force today, as GET returns it.
+    const currentWithPrice = withPrice(current, priceRows);
+    const stale = staleFields(currentWithPrice, body?.expected);
+    if (stale.length > 0) {
+      return respond(context, 409, { message: 'record_changed', fields: stale, current: currentWithPrice });
+    }
+
+    let data = current;
     if (Object.keys(updates).length > 0) {
-      const { data: updated, error } = await withOrgScope(supabase, 'Services', orgId)
-        .update(updates)
-        .eq('id', serviceId)
+      const { data: updated, error } = await whereUnchanged(
+        withOrgScope(supabase, 'Services', orgId).update(updates).eq('id', serviceId),
+        current,
+        Object.keys(updates),
+      )
         .select(SERVICE_COLUMNS)
         .maybeSingle();
       if (error) {
         context.log?.error?.('services failed to update service', { message: error.message, serviceId });
         return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error, orgId });
       }
-      data = updated;
-    } else {
-      const { data: found, error } = await withOrgScope(supabase, 'Services', orgId)
-        .select(SERVICE_COLUMNS)
-        .eq('id', serviceId)
-        .maybeSingle();
-      if (error) {
-        context.log?.error?.('services failed to load service', { message: error.message, serviceId });
-        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error, orgId });
+      if (!updated) {
+        return respond(context, 409, { message: 'record_changed' });
       }
-      data = found;
-    }
-
-    if (!data) {
-      return respond(context, 404, { message: 'service_not_found' });
+      data = updated;
     }
 
     if (priceVersion) {

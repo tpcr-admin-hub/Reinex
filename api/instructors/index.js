@@ -170,13 +170,28 @@ async function enrichEmployees({ client, orgId, employees }) {
   });
 }
 
+/**
+ * Enables or disables an employee with the access of the linked account (set_employee_active). The
+ * answer goes to the screen: 'admin_kept' means that an admin's or owner's access stays open.
+ */
+async function setEmployeeActive(supabase, orgId, employeeId, isActive) {
+  const { data, error } = await supabase.rpc('set_employee_active', {
+    p_org_id: orgId,
+    p_employee_id: employeeId,
+    p_is_active: isActive,
+  });
+  if (error) throw error;
+  return data;
+}
+
 async function fetchUnlinkedMembers({ supabase, orgId, enrichedEmployees }) {
   const employeeUserIds = new Set(enrichedEmployees.map((employee) => employee.user_id).filter(Boolean));
 
   const { data: memberships, error: membershipError } = await supabase
     .from('org_memberships')
     .select('user_id, role')
-    .eq('org_id', orgId);
+    .eq('org_id', orgId)
+    .eq('is_active', true);
 
   if (membershipError) {
     throw membershipError;
@@ -186,14 +201,13 @@ async function fetchUnlinkedMembers({ supabase, orgId, enrichedEmployees }) {
   let profiles = [];
 
   if (missingMembers.length > 0) {
-    const { data: profileRows, error: profileError } = await supabase
-      .from('profiles')
-      .select('id, first_name, last_name')
-      .in('id', missingMembers.map((member) => member.user_id));
-
-    if (!profileError) {
-      profiles = profileRows || [];
-    }
+    const { data: profileRows, error: profileError } = await selectInChunks(
+      () => supabase.from('profiles').select('id, first_name, last_name'),
+      'id',
+      missingMembers.map((member) => member.user_id),
+    );
+    if (profileError) throw profileError;
+    profiles = profileRows;
   }
 
   const profileMap = new Map(profiles.map((profile) => [profile.id, profile]));
@@ -468,6 +482,7 @@ export default async function (context, req) {
         .select('user_id')
         .eq('org_id', orgId)
         .eq('user_id', validation.userId)
+        .eq('is_active', true)
         .maybeSingle();
 
       if (membershipError) {
@@ -576,18 +591,17 @@ export default async function (context, req) {
 
     if (employeeType === 'instructor' && serviceCapabilitiesInput.provided) {
       try {
-        const beforeCapabilities = [];
         await writeServiceCapabilities(supabase, orgId, data.id, serviceCapabilitiesInput.value);
         await writeTenantAudit(context, supabase, {
+          orgId,
           actorUserId: userId,
           eventType: 'instructor.service_capabilities.updated',
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'employee',
           resourceId: data.id,
-          beforeState: beforeCapabilities,
-          afterState: serviceCapabilitiesInput.value,
           details: {
             origin: 'api/instructors',
+            service_ids: serviceCapabilitiesInput.value.map((capability) => capability.service_id),
             action: 'create',
           },
         });
@@ -615,8 +629,6 @@ export default async function (context, req) {
       resourceType: 'instructor',
       resourceId: data.id,
       details: {
-        instructor_name: `${data.first_name} ${data.last_name || ''}`.trim(),
-        instructor_email: data.email,
         employee_type: data.employee_type,
       },
     });
@@ -755,7 +767,10 @@ export default async function (context, req) {
       }
     }
 
-    let employeeRecord = existingEmployee;
+    // Enabling or disabling also changes the access of the linked account, so it has its own write.
+    const { is_active: nextIsActive } = updates;
+    delete updates.is_active;
+
     if (Object.keys(updates).length > 0) {
       const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
         .update(updates)
@@ -778,7 +793,23 @@ export default async function (context, req) {
       if (!data) {
         return respond(context, 404, { message: 'instructor_not_found' });
       }
-      employeeRecord = data;
+    }
+
+    let accountAccess = null;
+    if (typeof nextIsActive === 'boolean') {
+      try {
+        accountAccess = await setEmployeeActive(supabase, orgId, instructorId, nextIsActive);
+      } catch (activeError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', activeError, {
+          action: 'set_employee_active',
+          orgId,
+          userId,
+          instructorId,
+        });
+      }
+      if (accountAccess === 'not_found') {
+        return respond(context, 404, { message: 'instructor_not_found' });
+      }
     }
 
     if (targetEmployeeType === 'instructor' && body?.break_time_minutes !== undefined) {
@@ -812,15 +843,16 @@ export default async function (context, req) {
         await writeServiceCapabilities(supabase, orgId, instructorId, serviceCapabilitiesInput.value);
         changedFields.push('service_capabilities');
         await writeTenantAudit(context, supabase, {
+          orgId,
           actorUserId: userId,
           eventType: 'instructor.service_capabilities.updated',
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'employee',
           resourceId: instructorId,
-          beforeState: previousCapabilities || [],
-          afterState: serviceCapabilitiesInput.value,
           details: {
             origin: 'api/instructors',
+            previous_service_ids: (previousCapabilities || []).map((capability) => capability.service_id),
+            service_ids: serviceCapabilitiesInput.value.map((capability) => capability.service_id),
             action: 'update',
           },
         });
@@ -863,7 +895,7 @@ export default async function (context, req) {
       resourceId: instructorId,
       details: {
         updated_fields: Array.from(new Set(changedFields)),
-        instructor_name: `${employeeRecord.first_name} ${employeeRecord.last_name || ''}`.trim(),
+        ...(accountAccess ? { is_active: nextIsActive, account_access: accountAccess } : {}),
       },
     });
 
@@ -896,7 +928,10 @@ export default async function (context, req) {
     }
 
     const [enriched] = await enrichEmployees({ client: supabase, orgId, employees: [refreshedEmployee] });
-    return respond(context, 200, enriched || refreshedEmployee);
+    return respond(context, 200, {
+      ...(enriched || refreshedEmployee),
+      ...(accountAccess ? { account_access: accountAccess } : {}),
+    });
   }
 
   if (method === 'DELETE') {
@@ -909,11 +944,20 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'missing_instructor_id' });
     }
 
-    const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
-      .update({ is_active: false })
-      .eq('id', instructorId)
-      .select(EMPLOYEE_SELECT_COLUMNS)
-      .maybeSingle();
+    let accountAccess;
+    let data = null;
+    let error = null;
+    try {
+      accountAccess = await setEmployeeActive(supabase, orgId, instructorId, false);
+      if (accountAccess !== 'not_found') {
+        ({ data, error } = await withOrgScope(supabase, 'Employees', orgId)
+          .select(EMPLOYEE_SELECT_COLUMNS)
+          .eq('id', instructorId)
+          .maybeSingle());
+      }
+    } catch (disableError) {
+      error = disableError;
+    }
 
     if (error) {
       context.log?.error?.('instructors failed to disable instructor', { message: error.message, instructorId });
@@ -930,7 +974,23 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'instructor_not_found' });
     }
 
-    return respond(context, 200, data);
+    await logAuditEvent(supabase, {
+      orgId,
+      userId,
+      userEmail: authResult.data.user.email || '',
+      userRole: role,
+      actionType: AUDIT_ACTIONS.INSTRUCTOR_UPDATED,
+      actionCategory: AUDIT_CATEGORIES.INSTRUCTORS,
+      resourceType: 'instructor',
+      resourceId: instructorId,
+      details: {
+        updated_fields: ['is_active'],
+        is_active: false,
+        account_access: accountAccess,
+      },
+    });
+
+    return respond(context, 200, { ...data, account_access: accountAccess });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' }, { Allow: 'GET,POST,PUT,DELETE' });

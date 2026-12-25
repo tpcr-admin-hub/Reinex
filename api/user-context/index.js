@@ -3,6 +3,7 @@ import { respondWithTracking, respondTrackedError } from '../_shared/error-event
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond as _respond } from '../_shared/org-bff.js';
+import { toPublicStorageProfile } from '../_shared/storage-profile-view.js';
 
 function respond(context, status, body, extraHeaders = {}) {
   return _respond(context, status, body, { 'Cache-Control': 'no-store', ...extraHeaders });
@@ -11,29 +12,6 @@ function respond(context, status, body, extraHeaders = {}) {
 function mapOrganizationRecord(record, membership) {
   if (!record || !membership) {
     return null;
-  }
-
-  // Strip sensitive credentials from storage profile for non-admin users
-  let storageProfile = record.storage_profile ?? null;
-  const userRole = membership?.role || 'member';
-  const isAdmin = userRole === 'admin' || userRole === 'owner';
-  
-  if (storageProfile && !isAdmin && storageProfile.mode === 'byos' && storageProfile.byos) {
-    // Non-admin: Remove sensitive credentials
-    storageProfile = {
-      ...storageProfile,
-      byos: {
-        provider: storageProfile.byos.provider,
-        endpoint: storageProfile.byos.endpoint,
-        bucket: storageProfile.byos.bucket,
-        region: storageProfile.byos.region,
-        validated_at: storageProfile.byos.validated_at,
-        // Credentials intentionally omitted for non-admin users
-      },
-    };
-    // Remove encrypted credentials marker if present
-    delete storageProfile.byos._encrypted;
-    delete storageProfile.byos._credentials;
   }
 
   return {
@@ -53,7 +31,7 @@ function mapOrganizationRecord(record, membership) {
       created_at: membership.created_at,
     },
     permissions: record.permissions ?? {},
-    storage_profile: storageProfile,
+    storage_profile: toPublicStorageProfile(record.storage_profile),
   };
 }
 
@@ -153,6 +131,7 @@ export default async function userContext(context, req) {
       .from('org_memberships')
       .select('id, org_id, user_id, role, created_at')
       .eq('user_id', userId)
+      .eq('is_active', true)
       .order('created_at', { ascending: true });
 
     if (userEmail) {

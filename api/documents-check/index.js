@@ -25,12 +25,16 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  normalizeString,
+  isAdminOrOffice,
+  isAdminRole,
   readEnv,
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { respondTrackedError } from '../_shared/error-events.js';
+import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
+import { checkDocumentAccess } from '../_shared/document-access.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import crypto from 'crypto';
 import multipart from 'parse-multipart-data';
 
@@ -91,58 +95,41 @@ function parseMultipartData(req) {
  */
 async function getEntityNames(client, entityType, entityIds, orgId) {
   if (entityType === 'student') {
-    const { data: students } = await withOrgScope(client, 'students', orgId)
-      .select('id, client_profile:client_profiles(first_name, middle_name, last_name)')
-      .in('id', entityIds);
-    return new Map((students || []).map((row) => [
-      row.id,
-      [row?.client_profile?.first_name, row?.client_profile?.middle_name, row?.client_profile?.last_name].filter(Boolean).join(' ') || 'Unknown',
-    ]));
+    const { data: students, error } = await selectInChunks(
+      () => withOrgScope(client, 'students', orgId)
+        .select('id, client_profile:client_profiles(first_name, middle_name, last_name)'),
+      'id',
+      entityIds,
+    );
+    if (error) throw error;
+    return new Map(students.map((row) => [row.id, buildEmployeeName(row?.client_profile) || 'Unknown']));
   }
-  
+
   if (entityType === 'instructor') {
-    const { data: instructors } = await withOrgScope(client, 'Employees', orgId)
-      .select('id, first_name, middle_name, last_name')
-      .in('id', entityIds);
-    return new Map((instructors || []).map((row) => [row.id, buildEmployeeName(row) || 'Unknown']));
+    const { data: instructors, error } = await selectInChunks(
+      () => withOrgScope(client, 'Employees', orgId).select('id, first_name, middle_name, last_name'),
+      'id',
+      entityIds,
+    );
+    if (error) throw error;
+    return new Map(instructors.map((row) => [row.id, buildEmployeeName(row) || 'Unknown']));
   }
-  
+
   // Organization - org_id is self-identifying, no lookup needed
   return new Map();
 }
 
 /**
- * Validate permissions for entity type and user
+ * The entities whose documents the member may see among the duplicates, or null for all of them.
  */
-async function validateEntityPermissions(client, entityType, entityId, userId, isAdmin, orgId) {
-  // Student documents: All org members can see duplicates across all students
-  if (entityType === 'student') {
-    return true; // All org members can check
+async function listVisibleEntityIds(client, { entityType, entityId, role, userId, orgId }) {
+  if (entityType === 'student' && !isAdminOrOffice(role)) {
+    const { studentIds, error } = await fetchStudentIdsForSignedInInstructor(client, userId, { orgId });
+    if (error) throw error;
+    return new Set(studentIds);
   }
-  
-  // Instructor documents: Admins see all, non-admins only their own
-  if (entityType === 'instructor') {
-    if (isAdmin) {
-      return true;
-    }
-    const { data: instructorRow, error } = await withOrgScope(client, 'Employees', orgId)
-      .select('id, user_id')
-      .eq('id', entityId)
-      .maybeSingle();
-
-    if (error) {
-      throw error;
-    }
-
-    return normalizeString(instructorRow?.user_id) === normalizeString(userId);
-  }
-  
-  // Organization documents: Admin/owner only
-  if (entityType === 'organization') {
-    return isAdmin;
-  }
-  
-  return false;
+  if (entityType === 'instructor' && !isAdminRole(role)) return new Set([entityId]);
+  return null;
 }
 
 export default async function (context, req) {
@@ -226,10 +213,7 @@ export default async function (context, req) {
     context.log?.error?.('documents-check: failed to parse multipart', { 
       message: error?.message 
     });
-    return respond(context, 400, { 
-      message: 'invalid_multipart_data',
-      error: error?.message 
-    });
+    return respond(context, 400, { message: 'invalid_multipart_data' });
   }
 
   const filePart = parts.find(p => p.filename);
@@ -271,36 +255,23 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'not_a_member' });
   }
 
-  const isAdmin = role === 'admin' || role === 'owner';
-
-  let hasPermission;
+  let access;
+  let visibleEntityIds;
   try {
-    hasPermission = await validateEntityPermissions(controlClient, entityType, entityId, userId, isAdmin, orgId);
+    access = await checkDocumentAccess(controlClient, { orgId, userId, role, entityType, entityId, action: 'write' });
+    if (access.allowed) {
+      visibleEntityIds = await listVisibleEntityIds(controlClient, { entityType, entityId, role, userId, orgId });
+    }
   } catch (permissionError) {
     context.log?.error?.('documents-check: failed to validate entity permissions', {
       message: permissionError?.message,
       entityType,
-      entityId,
     });
     return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_validate_permissions', error: permissionError, orgId, userId });
   }
 
-  if (!hasPermission) {
-    context.log?.warn?.('documents-check: insufficient permissions', {
-      entityType,
-      entityId: entityId.substring(0, 8) + '...',
-      userId: userId.substring(0, 8) + '...',
-      isAdmin,
-    });
-
-    let message = 'forbidden';
-    if (entityType === 'instructor') {
-      message = 'can_only_check_own_files';
-    } else if (entityType === 'organization') {
-      message = 'admin_only';
-    }
-
-    return respond(context, 403, { message });
+  if (!access.allowed) {
+    return respondWithTracking(context, req, controlClient, access.status, { message: access.code });
   }
 
   // Calculate file hash
@@ -328,23 +299,20 @@ export default async function (context, req) {
     });
   }
 
-  // Filter results based on permissions
-  let filtersDocuments = allDocuments || [];
-  if (entityType === 'instructor' && !isAdmin) {
-    filtersDocuments = filtersDocuments.filter(doc => doc.entity_id === entityId);
-  }
-  if (entityType === 'organization') {
-    // Organization duplicates are scoped to this org already (by entity_id filter above)
-    // No additional filtering needed
-  }
+  const visibleDocuments = (allDocuments || []).filter((doc) => !visibleEntityIds || visibleEntityIds.has(doc.entity_id));
 
   // Build duplicates array with entity names
   const duplicates = [];
-  if (filtersDocuments.length > 0) {
-    const entityIds = [...new Set(filtersDocuments.map(doc => doc.entity_id))];
-    const nameMap = await getEntityNames(controlClient, entityType, entityIds, orgId);
+  if (visibleDocuments.length > 0) {
+    const entityIds = [...new Set(visibleDocuments.map(doc => doc.entity_id))];
+    let nameMap;
+    try {
+      nameMap = await getEntityNames(controlClient, entityType, entityIds, orgId);
+    } catch (namesError) {
+      return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_check_duplicates', error: namesError, orgId, userId });
+    }
 
-    for (const doc of filtersDocuments) {
+    for (const doc of visibleDocuments) {
       const entityName = entityType === 'organization' 
         ? null // Org documents don't have a "name" for the org
         : (nameMap.get(doc.entity_id) || 'Unknown');

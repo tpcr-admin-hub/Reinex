@@ -8,10 +8,37 @@ import {
   readEnv,
   resolveOrgId,
   respond,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { validateStorageProfile } from '../cross-platform/storage-config/index.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
+import { decryptStorageProfile } from '../_shared/storage-encryption.js';
+import { hasMaskedKeys, restoreMaskedKeys } from '../_shared/storage-profile-view.js';
+
+const CONNECTION_PROBLEMS = {
+  invalid_credentials: 'מפתחות הגישה לאחסון שגויים.',
+  bucket_not_found: 'ה-Bucket לא נמצא. יש לבדוק את השם שלו.',
+  invalid_endpoint: 'לא ניתן להתחבר לכתובת האחסון. יש לבדוק את הכתובת.',
+  insufficient_permissions: 'למפתחות הגישה אין הרשאה להעלות ולמחוק קבצים.',
+  connection_test_failed: 'בדיקת החיבור לאחסון נכשלה.',
+};
+
+const PROBLEM_BY_ERROR = {
+  InvalidAccessKeyId: 'invalid_credentials',
+  SignatureDoesNotMatch: 'invalid_credentials',
+  NoSuchBucket: 'bucket_not_found',
+  AccessDenied: 'insufficient_permissions',
+  ESTORAGEHOST: 'invalid_endpoint',
+  ENOTFOUND: 'invalid_endpoint',
+  EAI_AGAIN: 'invalid_endpoint',
+  ECONNREFUSED: 'invalid_endpoint',
+  ETIMEDOUT: 'invalid_endpoint',
+};
+
+function connectionProblem(error) {
+  return PROBLEM_BY_ERROR[error?.name] || PROBLEM_BY_ERROR[error?.code] || PROBLEM_BY_ERROR[error?.Code] || 'connection_test_failed';
+}
 
 /**
  * Test storage connection by attempting to upload and delete a lightweight test file
@@ -69,9 +96,28 @@ export default async function handler(context, req) {
     return respond(context, 403, { message: 'admin_or_owner_required' });
   }
 
-  const { storage_profile: storageProfile } = body;
+  let { storage_profile: storageProfile } = body;
   if (!storageProfile) {
     return respond(context, 400, { error: 'storage_profile_required' });
+  }
+
+  if (hasMaskedKeys(storageProfile)) {
+    const { data: org, error: loadError } = await supabase
+      .from('organizations')
+      .select('storage_profile')
+      .eq('id', orgId)
+      .maybeSingle();
+    let stored;
+    try {
+      if (loadError) throw loadError;
+      stored = decryptStorageProfile(org?.storage_profile, env);
+    } catch (error) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error, orgId, userId });
+    }
+    storageProfile = restoreMaskedKeys(storageProfile, stored);
+    if (!storageProfile) {
+      return respond(context, 400, { message: 'storage_keys_required' });
+    }
   }
 
   // Validate storage profile structure
@@ -111,18 +157,18 @@ export default async function handler(context, req) {
 
     // Test 1: Upload file
     context.log(`Testing upload to path: ${testPath}`);
-    await driver.uploadFile(testPath, testBuffer, 'text/plain');
+    await driver.upload(testPath, testBuffer, 'text/plain');
     context.log('Upload successful');
 
     // Test 2: Verify file exists (optional, but confirms upload worked)
-    const fileUrl = await driver.getPresignedUrl(testPath, 60); // 1 minute expiry
+    const fileUrl = await driver.getDownloadUrl(testPath, 60); // 1 minute expiry
     if (!fileUrl) {
       throw new Error('Failed to generate presigned URL after upload');
     }
     context.log('Presigned URL generation successful');
 
     // Test 3: Delete test file (cleanup)
-    await driver.deleteFile(testPath);
+    await driver.delete(testPath);
     context.log('Cleanup successful');
 
     return respond(context, 200, {
@@ -135,30 +181,9 @@ export default async function handler(context, req) {
       },
     });
   } catch (error) {
-    context.log.error('Storage connection test failed:', error);
-
-    // Provide helpful error messages
-    let errorMessage = error.message || 'Unknown error occurred';
-    let errorCode = 'connection_test_failed';
-
-    if (errorMessage.includes('credentials')) {
-      errorCode = 'invalid_credentials';
-      errorMessage = 'Invalid storage credentials. Please verify your access keys.';
-    } else if (errorMessage.includes('bucket') || errorMessage.includes('container')) {
-      errorCode = 'bucket_not_found';
-      errorMessage = 'Storage bucket/container not found. Please verify it exists and is accessible.';
-    } else if (errorMessage.includes('endpoint') || errorMessage.includes('ENOTFOUND')) {
-      errorCode = 'invalid_endpoint';
-      errorMessage = 'Cannot connect to storage endpoint. Please verify the URL.';
-    } else if (errorMessage.includes('permission') || errorMessage.includes('Access Denied')) {
-      errorCode = 'insufficient_permissions';
-      errorMessage = 'Insufficient permissions. Ensure credentials have upload/delete access.';
-    }
-
-    return respond(context, 400, {
-      error: errorCode,
-      message: errorMessage,
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
-    });
+    // The storage service's own words stay in the log; the answer names only the kind of problem.
+    context.log.error('Storage connection test failed', { name: error?.name, code: error?.code, message: error?.message });
+    const code = connectionProblem(error);
+    return respond(context, 400, withUserMessage({ error: code, code, message: CONNECTION_PROBLEMS[code] }));
   }
 }

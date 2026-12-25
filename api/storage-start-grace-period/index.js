@@ -132,6 +132,11 @@ export default async function (context, req) {
     return respond(context, 400, { message: 'grace_period_only_for_managed_storage' });
   }
 
+  const currentAccessLevel = orgSettings.permissions?.storage_access_level;
+  const accessLevelBeforeGrace = currentAccessLevel === 'read_only_grace'
+    ? orgSettings.storage_profile.access_level_before_grace || 'managed_only'
+    : currentAccessLevel || false;
+
   // Update org settings to enter grace period
   const updatedPermissions = {
     ...(orgSettings.permissions || {}),
@@ -142,6 +147,11 @@ export default async function (context, req) {
     .from('organizations')
     .update({
       permissions: updatedPermissions,
+      // Read when the storage is connected again (org-settings-storage).
+      storage_profile: {
+        ...orgSettings.storage_profile,
+        access_level_before_grace: accessLevelBeforeGrace,
+      },
       storage_grace_ends_at: graceEndsAt.toISOString(),
       updated_at: new Date().toISOString(),
     })

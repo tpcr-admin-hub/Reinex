@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from './error-events.js';
-import { handleGet } from '../system-admin-error-events/index.js';
+import { listErrorEvents } from '../system-admin-error-events/list-error-events.js';
 
 /** Captures every operational log call by level. */
 function createLogs() {
@@ -226,7 +226,7 @@ function createErrorEventsStore() {
       gte() { return api; },
       lt() { return api; },
       or(expression) {
-        const needle = /support_code\.ilike\.%([^%]*)%/.exec(expression)?.[1] || '';
+        const needle = /support_code\.ilike\."%([^%]*)%"/.exec(expression)?.[1] || '';
         filters.push((row) => String(row.support_code).includes(needle) || String(row.route).includes(needle));
         return api;
       },
@@ -262,7 +262,7 @@ describe('F2: the code the user sees is found by the support search', () => {
     const { error_id: errorId } = JSON.parse(context.res.body);
 
     const exact = {};
-    await handleGet(exact, { query: { support_code: errorId } }, store);
+    await listErrorEvents(exact, { query: { support_code: errorId } }, store);
     const found = JSON.parse(exact.res.body).errors;
     assert.equal(found.length, 1);
     assert.equal(found[0].support_code, errorId);
@@ -270,7 +270,7 @@ describe('F2: the code the user sees is found by the support search', () => {
     assert.equal(found[0].route, 'lesson-templates');
 
     const free = {};
-    await handleGet(free, { query: { q: errorId } }, store);
+    await listErrorEvents(free, { query: { q: errorId } }, store);
     assert.deepEqual(JSON.parse(free.res.body).errors.map((row) => row.support_code), [errorId]);
   });
 

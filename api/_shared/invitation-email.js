@@ -1,16 +1,8 @@
 /* eslint-env node */
 import { readBrevoConfig } from './brevo.js';
 import { sendAndLogBrevoEmail } from './email-log.js';
+import { escapeHtml } from './html.js';
 import { formatInstant } from './local-time.js';
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 function formatInvitationExpiry(value) {
   if (!value) {

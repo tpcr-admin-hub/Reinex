@@ -121,8 +121,11 @@ function logTrackingFailure(context, trackingError, { status, publicMessage, rou
  * Saves a failure to error_events and returns its support code, or null when nothing was saved
  * (no client, or the insert failed). A caller shows a support code to the user only when one is
  * returned, so every code the user sees points to a record that the support search can find.
+ * `savedCode`: the code of this same failure when it was saved a moment ago (/api/health/ready answers
+ * a repeated probe from memory); it is returned and nothing is written again.
  */
 export async function trackErrorEvent(context, req, supabase, options = {}) {
+  if (options.savedCode) return options.savedCode;
   const status = normalizeStatus(options.status);
   const now = options.now instanceof Date ? options.now : new Date();
   const supportCode = options.supportCode || generateSupportCode(now);

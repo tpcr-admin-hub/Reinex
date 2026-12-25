@@ -17,6 +17,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
+import { collectWorkspaceObjects } from '../_shared/import-object-keys.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 
 function respondDownloadUrlError(context, status, message, error, metadata = {}) {
@@ -29,23 +30,6 @@ const PRESIGNED_TTL_SECONDS = 300;
 function normalizeUuid(value) {
   const s = normalizeString(value);
   return UUID_PATTERN.test(s) ? s : '';
-}
-
-// Collect every object key the workspace legitimately owns, mapped to its filename.
-function collectKnownObjects(config = {}) {
-  const byKey = new Map();
-  const add = (key, fileName) => {
-    const normalized = normalizeString(key);
-    if (normalized && !byKey.has(normalized)) byKey.set(normalized, normalizeString(fileName) || null);
-  };
-  add(config.objectKey, config.fileName);
-  for (const file of Array.isArray(config.files) ? config.files : []) {
-    add(file?.objectKey, file?.fileName);
-  }
-  for (const source of Array.isArray(config.sources) ? config.sources : []) {
-    add(source?.file?.objectKey, source?.file?.fileName || source?.label);
-  }
-  return byKey;
 }
 
 export default async function importWorkspacesDownloadUrl(context, req) {
@@ -113,7 +97,7 @@ export default async function importWorkspacesDownloadUrl(context, req) {
   }
 
   const config = workspace.config || {};
-  const knownObjects = collectKnownObjects(config);
+  const knownObjects = collectWorkspaceObjects(config, orgId, workspaceId);
 
   // Default to the workspace's primary backup when no key is supplied.
   const requestedKey = normalizeString(req.query?.objectKey) || normalizeString(config.objectKey);
@@ -146,12 +130,7 @@ export default async function importWorkspacesDownloadUrl(context, req) {
   let downloadUrl;
   try {
     const fileName = knownObjects.get(requestedKey) || 'import-file';
-    // Use 'attachment' (not 'inline') so the driver always returns a *presigned*
-    // URL on the R2 storage domain (*.r2.cloudflarestorage.com), which the app CSP
-    // connect-src allows. The 'inline' path would return the public custom-domain
-    // URL (documents.thepcrunners.com), which CSP blocks — and which a private
-    // backup object would not serve anyway. The browser fetch()es the body, so the
-    // attachment Content-Disposition has no effect on recovery.
+    // The signed URL is on the storage domain, which the app's CSP connect-src allows.
     downloadUrl = await driver.getDownloadUrl(requestedKey, PRESIGNED_TTL_SECONDS, fileName, 'attachment');
   } catch (err) {
     context.log?.error?.('import-workspaces-download-url: presign failed', { message: err?.message });

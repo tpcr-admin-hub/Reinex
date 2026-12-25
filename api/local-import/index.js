@@ -10,6 +10,7 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { analyzeLocalExport, applyLocalImport } from '../_shared/local-export-import.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -81,7 +82,7 @@ export default async function handler(context, req) {
       actionCategory: AUDIT_CATEGORIES.LOCAL_DATA_PORTABILITY,
       resourceType: 'local_import',
       resourceId: orgId,
-      details: { status: 'failed', mode, message: analysis.message },
+      details: { status: 'failed', mode, reason: analysis.message },
     });
     return respond(context, 400, { message: analysis.message });
   }
@@ -154,7 +155,7 @@ export default async function handler(context, req) {
       actionCategory: AUDIT_CATEGORIES.LOCAL_DATA_PORTABILITY,
       resourceType: 'local_import',
       resourceId: orgId,
-      details: { status: 'failed', mode: 'apply', message: error?.message || 'unknown_error' },
+      details: { status: 'failed', mode: 'apply', reason: auditErrorCode(error) },
     });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'local_import_failed', error, orgId });
   }

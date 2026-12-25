@@ -651,15 +651,26 @@ export default async function importCommitChunk(context, req) {
   const committedProfilesByIdentity = new Map();
   let committedCount = 0;
 
+  // The status of a candidate is what a retry and the workspace status are based on: when it cannot
+  // be saved, the call fails instead of reporting an outcome the next call will not see.
+  const saveStatus = (candidateId, nextStatus) => withOrgScope(supabase, 'import_candidates', orgId)
+    .update({ status: nextStatus, updated_at: now })
+    .eq('id', candidateId);
+  const respondStatusNotSaved = (candidateId, statusError) => {
+    context.log?.error?.('import-commit-chunk: candidate status was not saved', { candidateId, message: statusError.message });
+    return respondCommitError(context, 500, 'failed_to_save_candidate_status', statusError, {
+      action: 'save_candidate_status', workspaceId, candidate_id: candidateId,
+    });
+  };
+
   for (const candidate of sorted) {
     const { entity_type, status, blocking_issues_count, decisions = {} } = candidate;
     const action = normalizeString(decisions?.action);
 
     // Skipped — mark and continue
     if (status === 'skipped' || action === 'skip') {
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'skipped', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'skipped');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       results.push({ candidate_id: candidate.id, outcome: 'skipped' });
       continue;
     }
@@ -674,18 +685,16 @@ export default async function importCommitChunk(context, req) {
     // Pre-flight: must be 'ready' (or 'failed' for retry) with no blockers
     if (status !== 'ready' && status !== 'failed') {
       const reason = `candidate_not_ready:${status}`;
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       failures.push({ candidate_id: candidate.id, error: reason });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: reason });
       continue;
     }
     if (Number(blocking_issues_count) > 0) {
       const reason = 'candidate_has_blockers';
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       failures.push({ candidate_id: candidate.id, error: reason });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: reason });
       continue;
@@ -747,9 +756,8 @@ export default async function importCommitChunk(context, req) {
         );
       }
 
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'committed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'committed');
+      if (statusError) throw new Error(`candidate_status_not_saved:${statusError.message}`);
 
       committedCount++;
       results.push({ candidate_id: candidate.id, outcome: 'committed' });
@@ -760,9 +768,8 @@ export default async function importCommitChunk(context, req) {
         message: err?.message,
       });
 
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
 
       failures.push({ candidate_id: candidate.id, error: err?.message || 'unknown_error' });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: err?.message });
@@ -771,15 +778,25 @@ export default async function importCommitChunk(context, req) {
 
   // Flip workspace status: 'committed' only when no non-terminal candidates remain
   const nonTerminalStatuses = ['needs_review', 'ready', 'blocked', 'blocked_by_dependency', 'failed'];
-  const { count: remainingCount } = await withOrgScope(supabase, 'import_candidates', orgId)
+  const { count: remainingCount, error: remainingError } = await withOrgScope(supabase, 'import_candidates', orgId)
     .select('id', { count: 'exact', head: true })
     .eq('workspace_id', workspaceId)
     .in('status', nonTerminalStatuses);
+  if (remainingError) {
+    return respondCommitError(context, 500, 'failed_to_update_workspace', remainingError, {
+      action: 'count_remaining_candidates', workspaceId,
+    });
+  }
 
-  const newWorkspaceStatus = (remainingCount ?? 1) === 0 ? 'committed' : 'needs_review';
-  await withOrgScope(supabase, 'import_workspaces', orgId)
+  const newWorkspaceStatus = remainingCount === 0 ? 'committed' : 'needs_review';
+  const { error: workspaceError } = await withOrgScope(supabase, 'import_workspaces', orgId)
     .update({ status: newWorkspaceStatus, updated_at: now })
     .eq('id', workspaceId);
+  if (workspaceError) {
+    return respondCommitError(context, 500, 'failed_to_update_workspace', workspaceError, {
+      action: 'update_workspace_status', workspaceId,
+    });
+  }
 
   return respond(context, 200, {
     committed: committedCount,

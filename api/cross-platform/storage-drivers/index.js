@@ -9,6 +9,7 @@
 import { createS3Driver } from './s3-adapter.js';
 import { createAzureDriver } from './azure-adapter.js';
 import { createSupabaseDriver } from './supabase-adapter.js';
+import { isPublicHttpsUrl } from '../storage-config/public-host.js';
 
 /**
  * Get storage driver based on mode and configuration
@@ -26,7 +27,6 @@ export function getStorageDriver(mode, config, env = {}) {
       SYSTEM_R2_ACCESS_KEY,
       SYSTEM_R2_SECRET_KEY,
       SYSTEM_R2_BUCKET_NAME,
-      SYSTEM_R2_PUBLIC_URL,
     } = env;
 
     if (!SYSTEM_R2_ENDPOINT || !SYSTEM_R2_ACCESS_KEY || !SYSTEM_R2_SECRET_KEY || !SYSTEM_R2_BUCKET_NAME) {
@@ -39,13 +39,18 @@ export function getStorageDriver(mode, config, env = {}) {
       bucket: SYSTEM_R2_BUCKET_NAME,
       accessKeyId: SYSTEM_R2_ACCESS_KEY,
       secretAccessKey: SYSTEM_R2_SECRET_KEY,
-      publicUrl: SYSTEM_R2_PUBLIC_URL, // Optional: R2 custom domain for public access
     });
   }
 
   if (mode === 'byos') {
     if (!config || !config.provider) {
       throw new Error('BYOS mode requires provider configuration');
+    }
+
+    // The address comes from the org's settings, so it is checked again here, before any connection.
+    const address = config.project_url || config.projectUrl || config.endpoint;
+    if (address && !isPublicHttpsUrl(address)) {
+      throw Object.assign(new Error('The storage address must be https:// on the public internet'), { code: 'ESTORAGEHOST' });
     }
 
     const provider = config.provider.toLowerCase();
@@ -60,7 +65,7 @@ export function getStorageDriver(mode, config, env = {}) {
           bucket: config.bucket,
           accessKeyId: config.access_key_id,
           secretAccessKey: config.secret_access_key,
-          publicUrl: config.public_url, // Optional: Custom domain/CDN for public access
+          publicOnly: true,
         });
 
       case 'r2':
@@ -71,7 +76,7 @@ export function getStorageDriver(mode, config, env = {}) {
           bucket: config.bucket,
           accessKeyId: config.access_key_id,
           secretAccessKey: config.secret_access_key,
-          publicUrl: config.public_url, // Optional: R2 custom domain for public access
+          publicOnly: true,
         });
 
       case 'azure':
@@ -105,7 +110,7 @@ export function getStorageDriver(mode, config, env = {}) {
           bucket: config.bucket,
           accessKeyId: config.access_key_id,
           secretAccessKey: config.secret_access_key,
-          publicUrl: config.public_url, // Optional: Custom domain/CDN for public access
+          publicOnly: true,
         });
 
       default:

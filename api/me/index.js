@@ -64,6 +64,7 @@ async function resolveActorRole(supabase, req, authUser, profile) {
     .select('role')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   return data?.role || 'member';
@@ -135,7 +136,7 @@ async function ensureUniqueIdentityNumber(supabase, userId, identityNumber) {
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, first_name, last_name')
+    .select('id')
     .eq('identity_number', identityNumber)
     .neq('id', userId)
     .maybeSingle();
@@ -182,13 +183,7 @@ async function handlePatch(context, req, supabase, authUser) {
   const existingProfile = await loadAccountProfile(supabase, authUser);
   const conflictingProfile = await ensureUniqueIdentityNumber(supabase, authUser.id, identityResult.value);
   if (conflictingProfile) {
-    return respond(context, 409, {
-      message: 'duplicate_identity_number',
-      conflict: {
-        id: conflictingProfile.id,
-        full_name: [conflictingProfile.first_name, conflictingProfile.last_name].filter(Boolean).join(' ').trim() || null,
-      },
-    });
+    return respond(context, 409, { message: 'duplicate_identity_number' });
   }
 
   const timestamp = new Date().toISOString();

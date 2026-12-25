@@ -126,7 +126,6 @@ export default async function systemAdminUserOrgActions(context, req) {
       details: {
         request_id: requestPayload.request_id,
         reason,
-        target_user_email: targetUserEmail || null,
       },
       metadata: {
         source: 'system-admin-user-org-actions',

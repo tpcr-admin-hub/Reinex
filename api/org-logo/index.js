@@ -72,6 +72,10 @@ export default async function (context, req) {
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
+  if (!role) {
+    return respond(context, 403, { message: 'forbidden' });
+  }
+
   // GET: Anyone in the org can fetch the logo
   if (req.method === 'GET') {
     const { data: orgSettings, error } = await supabase
@@ -101,7 +105,7 @@ export default async function (context, req) {
   }
 
   // POST/DELETE: Admin/Owner only
-  if (!role || !isAdminRole(role)) {
+  if (!isAdminRole(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

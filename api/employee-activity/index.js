@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { loadActorNames } from '../_shared/actor-names.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -37,12 +38,8 @@ function normalizeLimit(value) {
   return Math.min(Math.floor(parsed), MAX_LIMIT);
 }
 
-function getActor(entry) {
-  const email = normalizeString(entry?.actor_email);
-  if (!email) {
-    return 'מערכת';
-  }
-  return email;
+function getActor(entry, names) {
+  return names.get(entry?.actor_user_id) || normalizeString(entry?.actor_email) || 'מערכת';
 }
 
 function isRelevantEntry(entry, employeeId) {
@@ -90,24 +87,16 @@ function buildSubtitle(entry) {
     return [normalizeString(details?.action_label_he), dateTime].filter(Boolean).join(' • ');
   }
 
-  if (actionType === 'member.invited') {
-    return [normalizeString(details?.employee_name), normalizeString(details?.invited_email)].filter(Boolean).join(' • ');
-  }
-
-  if (actionType === 'member.linked_to_employee') {
-    return [normalizeString(details?.employee_name), normalizeString(details?.member_email || details?.member_name)].filter(Boolean).join(' • ');
-  }
-
   if (actionType === 'file.uploaded' || actionType === 'document.updated' || actionType === 'file.deleted') {
-    return normalizeString(details?.file_name) || 'מסמך עובד';
+    return 'מסמך עובד';
   }
 
-  if (actionType === 'instructor.updated') {
-    const fields = Array.isArray(details?.updated_fields) ? details.updated_fields : [];
-    return fields.length > 0 ? `שדות: ${fields.join(', ')}` : normalizeString(details?.instructor_name);
+  const fields = Array.isArray(details?.updated_fields) ? details.updated_fields : [];
+  if (actionType === 'instructor.updated' && fields.length > 0) {
+    return `שדות: ${fields.join(', ')}`;
   }
 
-  return normalizeString(details?.action_label_he) || normalizeString(details?.instructor_name) || '';
+  return normalizeString(details?.action_label_he);
 }
 
 export default async function (context, req) {
@@ -192,7 +181,7 @@ export default async function (context, req) {
   const limit = normalizeLimit(req?.query?.limit || body?.limit);
   const { data: auditRows, error: auditError } = await supabase
     .from('audit_log')
-    .select('id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
+    .select('id, actor_user_id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
     .eq('org_id', orgId)
     .order('created_at', { ascending: false })
     .limit(limit * 4);
@@ -202,9 +191,16 @@ export default async function (context, req) {
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_activity', error: auditError, orgId, userId });
   }
 
-  const items = (auditRows || [])
+  const relevantRows = (auditRows || [])
     .filter((entry) => isRelevantEntry(entry, employeeId))
-    .slice(0, limit)
+    .slice(0, limit);
+  const { names, error: namesError } = await loadActorNames(supabase, relevantRows.map((entry) => entry.actor_user_id));
+  if (namesError) {
+    context.log?.error?.('employee-activity failed to load actor names', { message: namesError.message, employeeId });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_activity', error: namesError, orgId, userId });
+  }
+
+  const items = relevantRows
     .map((entry) => ({
       id: entry.id,
       event_family: mapFamily(entry),
@@ -212,12 +208,13 @@ export default async function (context, req) {
       occurred_at: entry.created_at,
       title: ACTION_TITLES[entry.event_type] || entry.event_type,
       subtitle: buildSubtitle(entry),
-      actor: getActor(entry),
+      actor: getActor(entry, names),
       metadata: {
         action_category: entry.action_category,
         resource_type: entry.resource_type,
         resource_id: entry.resource_id,
-        details: entry.details || {},
+        // Only what the timeline shows: the full details stay in the audit log.
+        details: Array.isArray(entry.details?.updated_fields) ? { updated_fields: entry.details.updated_fields } : {},
       },
     }));
 

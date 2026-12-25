@@ -133,12 +133,11 @@ async function handlePost(context, req, supabase, admin) {
       return respond(context, 400, { message: 'user_id_required' });
     }
 
-    // Look up the user to get their email for the audit log.
+    // The user must exist before their sessions are ended.
     const { data: targetData, error: targetError } = await supabase.auth.admin.getUserById(userId);
     if (targetError || !targetData?.user) {
       return respond(context, 404, { message: 'user_not_found' });
     }
-    const targetEmail = targetData.user.email || userId;
 
     // Sign out all sessions for the target user.
     const { error: signOutError } = await supabase.auth.admin.signOut(userId, 'global');
@@ -160,7 +159,7 @@ async function handlePost(context, req, supabase, admin) {
       actionCategory: 'admin_control',
       resourceType: 'auth_user',
       resourceId: userId,
-      details: { target_user_id: userId, target_email: targetEmail },
+      details: { target_user_id: userId },
     }).catch(() => {});
 
     return respond(context, 200, { message: 'signed_out', target_user_id: userId });

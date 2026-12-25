@@ -5,6 +5,7 @@
 //   ?query=...            → free-text search by student name (any order), phone,
 //                           national id, email, OR linked parent/guardian info
 // Returns up to 10 profiles, each with a short guardian summary for disambiguation.
+import { containsFilterValue } from '../_shared/filter-text.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSingleClient,
@@ -43,13 +44,10 @@ function guardianSearchText(guardian) {
 
 function buildGuardianFilter(searchSpec) {
   if (!searchSpec?.primaryTerm) return '';
-  return [
-    `first_name.ilike.%${searchSpec.primaryTerm}%`,
-    `middle_name.ilike.%${searchSpec.primaryTerm}%`,
-    `last_name.ilike.%${searchSpec.primaryTerm}%`,
-    `phone.ilike.%${searchSpec.primaryTerm}%`,
-    `email.ilike.%${searchSpec.primaryTerm}%`,
-  ].join(',');
+  const value = containsFilterValue(searchSpec.primaryTerm);
+  return ['first_name', 'middle_name', 'last_name', 'phone', 'email']
+    .map((column) => `${column}.ilike.${value}`)
+    .join(',');
 }
 
 function shapeProfile(profile, guardiansByProfileId) {
