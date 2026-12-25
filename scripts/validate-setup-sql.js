@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SETUP_SQL_SCRIPT } from '../database/setup-sql.js';
-import { checkFunctionPrivileges } from '../database/function-privileges.js';
+import { FUNCTION_EXECUTE_GRANTS, checkFunctionPrivileges } from '../database/function-privileges.js';
+import { checkBrowserAccess } from '../database/table-privileges.js';
 
 const sql = String(SETUP_SQL_SCRIPT || '');
 
@@ -13,13 +14,12 @@ const RULES = {
   INDEX_IF_NOT_EXISTS: 'SQL002',
   ADD_COLUMN_IF_NOT_EXISTS: 'SQL003',
   TABLE_RLS_COVERAGE: 'SQL004',
-  TABLE_GRANT_COVERAGE: 'SQL005',
-  TABLE_POLICY_COVERAGE: 'SQL006',
+  BROWSER_ROLE_GRANT: 'SQL005',
+  BROWSER_ROLE_POLICY: 'SQL006',
   UNIQUE_GUARD: 'SQL007',
   APP_USER_ROLE: 'SQL008',
-  PUBLIC_SCHEMA_USAGE: 'SQL009',
   ORG_ID_COLUMN: 'SQL010',
-  GET_ACTIVE_ORG_ID: 'SQL011',
+  BROWSER_ACCESS_CLOSED: 'SQL011',
   FK_REFERENCE_ORDER: 'SQL012',
   CREATE_TABLE_UNIQUE_USING_INDEX: 'SQL013',
   TABLE_OPERATION_ORDER: 'SQL014',
@@ -136,53 +136,21 @@ function collectMatches(pattern, mapper = (match) => match[1]) {
   return unique(Array.from(sql.matchAll(pattern), mapper).filter(Boolean));
 }
 
-function extractArrayTableNames() {
-  const names = [];
-  const arrayBlocks = Array.from(sql.matchAll(/FOREACH\s+tbl\s+IN\s+ARRAY\s+ARRAY\[(.*?)\]\s*LOOP/gs));
-  for (const block of arrayBlocks) {
-    const quoted = block[1].matchAll(/'([^']+)'/g);
-    for (const match of quoted) {
-      names.push(normalizeIdentifier(match[1]));
-    }
-  }
-  return unique(names);
-}
-
-// These tables intentionally have no GRANT to app_user — service_role access
-// only. The hard permission denial is the intended security boundary.
-const TABLES_WITHOUT_APP_USER_GRANT = new Set([
-  'admin_data',
-  'contact_requests',
-  'email_log',
-  'error_events',
-  // Written only by the migration files, which run as the database owner.
-  'schema_migrations',
-]);
-
-// These control-DB tables have hand-written RLS policies and are intentionally
-// excluded from the generated tenant RLS policy loop (SQL006).
-const TABLES_WITH_CUSTOM_RLS = new Set([
+// Tables of the platform itself, which are not one org's data. Every other table is a
+// tenant table and has an org_id column (SQL010).
+const PLATFORM_TABLES = new Set([
   'organizations',
   'profiles',
-  'org_memberships',
-  'org_invitations',
   'permission_registry',
-  'active_routing',
-  'audit_log',
   'impersonation_sessions',
   'admin_data',
   'contact_requests',
-  'email_log',
-  'error_events',
-  // Written only by the migration files, which run as the database owner.
   'schema_migrations',
 ]);
 
 function validatePresenceCoverage() {
   const createdTables = collectMatches(/CREATE TABLE IF NOT EXISTS\s+public\.("?[\w]+"?)/g, (match) => normalizeIdentifier(match[1]));
   const rlsTables = collectMatches(/ALTER TABLE\s+public\.("?[\w]+"?)\s+ENABLE ROW LEVEL SECURITY;/g, (match) => normalizeIdentifier(match[1]));
-  const grantTables = collectMatches(/GRANT ALL ON TABLE\s+public\.("?[\w]+"?)\s+TO app_user;/g, (match) => normalizeIdentifier(match[1]));
-  const policyTables = extractArrayTableNames();
 
   for (const tableName of createdTables) {
     const createMatch = sql.match(new RegExp(`CREATE TABLE IF NOT EXISTS\\s+public\\.${tableName.replace(/"/g, '\\"')}`, 'i'));
@@ -192,13 +160,6 @@ function validatePresenceCoverage() {
       addError(RULES.TABLE_RLS_COVERAGE, `Table "${tableName}" is missing ENABLE ROW LEVEL SECURITY coverage.`, position);
     }
 
-    if (!grantTables.includes(tableName) && !TABLES_WITHOUT_APP_USER_GRANT.has(tableName)) {
-      addError(RULES.TABLE_GRANT_COVERAGE, `Table "${tableName}" is missing GRANT ALL ... TO app_user coverage.`, position);
-    }
-
-    if (!policyTables.includes(tableName) && !TABLES_WITH_CUSTOM_RLS.has(tableName)) {
-      addError(RULES.TABLE_POLICY_COVERAGE, `Table "${tableName}" is missing from the generated RLS policy loop.`, position);
-    }
   }
 }
 
@@ -286,24 +247,17 @@ function validateRlsEngineering() {
     addError(RULES.APP_USER_ROLE, 'The setup SQL does not create the app_user role.');
   }
 
-  const schemaUsageMatch = sql.match(/GRANT USAGE ON SCHEMA public TO app_user;/i);
-  if (!schemaUsageMatch) {
-    addError(RULES.PUBLIC_SCHEMA_USAGE, 'The setup SQL is missing GRANT USAGE ON SCHEMA public TO app_user.');
-  }
-
-  // SQL011: The get_active_org_id() function powers all tenant RLS policies.
-  // If it is missing the entire tenant isolation model silently breaks.
-  if (!sql.match(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.get_active_org_id\s*\(/i)) {
-    addError(RULES.GET_ACTIVE_ORG_ID, 'get_active_org_id() function is not defined. All tenant RLS policies depend on it.');
-  }
+  const problems = checkBrowserAccess(sql, { functionGrants: FUNCTION_EXECUTE_GRANTS });
+  for (const problem of problems.grants) addError(RULES.BROWSER_ROLE_GRANT, problem);
+  for (const problem of problems.policies) addError(RULES.BROWSER_ROLE_POLICY, problem);
+  for (const problem of problems.structure) addError(RULES.BROWSER_ACCESS_CLOSED, problem);
 }
 
-// SQL010: Every table enrolled in the tenant RLS policy loop must declare an
-// org_id column so the generated policies can filter by it.
+// SQL010: every tenant table declares org_id, which the API filters by on every read and write.
 function validateOrgIdOnTenantTables() {
-  const policyTables = extractArrayTableNames();
+  const createdTables = collectMatches(/CREATE TABLE IF NOT EXISTS\s+public\.("?[\w]+"?)/g, (match) => normalizeIdentifier(match[1]));
 
-  for (const tableName of policyTables) {
+  for (const tableName of createdTables.filter((name) => !PLATFORM_TABLES.has(name))) {
     const escapedName = tableName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // Match both quoted (e.g. public."Employees") and unquoted forms.
     const headerRegex = new RegExp(
@@ -311,7 +265,7 @@ function validateOrgIdOnTenantTables() {
       'i',
     );
     const headerMatch = sql.match(headerRegex);
-    if (!headerMatch) continue; // SQL006 already errors when the CREATE TABLE is absent.
+    if (!headerMatch) continue;
 
     const startIdx = headerMatch.index + headerMatch[0].length;
     // Find the closing ");" of this CREATE TABLE block.
@@ -321,7 +275,7 @@ function validateOrgIdOnTenantTables() {
     if (!/\borg_id\b/.test(block)) {
       addError(
         RULES.ORG_ID_COLUMN,
-        `Tenant table "${tableName}" is in the RLS policy loop but its CREATE TABLE block has no "org_id" column. Every tenant table must include org_id for row-level isolation.`,
+        `Tenant table "${tableName}" has no "org_id" column in its CREATE TABLE block. Every tenant table has one; a table of the platform itself is listed in PLATFORM_TABLES.`,
         offsetToPosition(headerMatch.index),
       );
     }

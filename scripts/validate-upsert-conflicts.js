@@ -18,6 +18,7 @@ const EXPECTED_CONFLICTS_BY_TABLE = {
   instructor_service_capabilities: ['org_id,employee_id,service_id'],
   instructor_profiles: ['employee_id'],
   client_guardians: ['org_id,client_profile_id,guardian_id'],
+  instructor_breaks: ['org_id,break_template_id,template_occurrence_date'],
   import_rows: ['workspace_id,source_reference,row_index'],
   import_candidates: ['workspace_id,entity_type,import_key'],
 };
@@ -274,6 +275,8 @@ function collectTenantTables(sqlText) {
 const UNSCOPED_SHARED_READS_ALLOWED = new Map([
   // Public invite links: the row is found by its secret token and carries its own org_id.
   ['api/_shared/form-routing.js:active_routing', 'control-plane routing looked up by an unguessable token'],
+  // The hourly limit on refused attempts from outside an org counts rows that have no org_id.
+  ['api/_shared/tenant-audit.js:audit_log', 'counts one user\'s entries that belong to no org'],
 ]);
 
 /**
