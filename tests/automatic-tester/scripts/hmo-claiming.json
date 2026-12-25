@@ -99,7 +99,7 @@
             "org_id": "{{TEST_ORG_ID}}",
             "first_name": "מדריך",
             "last_name": "בדיקה",
-            "employee_id": "TEST-INST-99",
+            "employee_id": "TEST-HMO-{{RUN_NUMERIC_ID}}",
             "employee_type": "instructor"
           },
           "store": "INSTRUCTOR_ID",

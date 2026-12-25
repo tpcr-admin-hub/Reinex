@@ -2,7 +2,7 @@
   "meta": {
     "id": "billing-from-dates",
     "name": "Billing from dates — a policy from a date, lessons generated for past dates",
-    "description": "Stage 7 S8, from start to end. A billing policy version from 2098-06-08 bills a no-show: a no-show on 2098-06-01 is free and one on 2098-06-08 is charged at the service price (₪100); a later version from 2098-06-15 that stops billing a no-show leaves the 06-08 charge as it was (a policy change never rewrites earlier lessons). Then a weekly template from the first of the previous month is generated through the calendar's \"יצירה מתבניות\" dialog for the first week of that month: the dialog warns that the range starts in the past, the preview counts one lesson, and the lesson is created unmarked; the wallet counts it as an unmarked lesson at its price (balance −₪100).",
+    "description": "Stage 7 S8, from start to end. A billing policy version from 2001-06-08 bills a no-show: a no-show on 2001-06-01 is free and one on 2001-06-08 is charged at the service price (₪100); a later version from 2001-06-15 that stops billing a no-show leaves the 06-08 charge as it was (a policy change never rewrites earlier lessons). Then a weekly template from the first of the previous month is generated through the calendar's \"יצירה מתבניות\" dialog for the first week of that month: the dialog warns that the range starts in the past, the preview counts one lesson, and the lesson is created unmarked; the wallet counts it as an unmarked lesson at its price (balance −₪100).",
     "version": "1.0.0",
     "last_validated_at": "2026-12-23T00:00:00Z",
     "author": "claude-ai",
@@ -32,19 +32,30 @@
     "timeout_ms": 25000,
     "screenshot_on_failure": true,
     "continue_on_step_failure": false,
-    "continue_on_workflow_failure": false
+    "continue_on_workflow_failure": true
   },
   "variables": {
-    "BEFORE_LESSON_START": "2098-06-01T08:00:00.000Z",
-    "ON_DATE_LESSON_START": "2098-06-08T08:00:00.000Z"
+    "BEFORE_LESSON_START": "2001-06-01T08:00:00.000Z",
+    "ON_DATE_LESSON_START": "2001-06-08T08:00:00.000Z"
   },
   "workflows": [
     {
       "id": "login",
       "name": "Login as Admin",
       "steps": [
-        { "id": "do-login", "description": "Sign in with admin credentials", "action": "login", "role": "admin" },
-        { "id": "assert-calendar", "description": "Confirm landing on the calendar", "action": "assert", "type": "url", "pattern": "#/calendar" }
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
       ]
     },
     {
@@ -95,23 +106,53 @@
           "description": "The instructor teaches the service, Sunday to Friday 08:00–18:00 (a template needs working hours)",
           "method": "POST",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
-          "headers": { "apikey": "{{SERVICE_ROLE_KEY}}", "Authorization": "Bearer {{SERVICE_ROLE_KEY}}", "Prefer": "return=minimal" },
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
             "max_students": 1,
             "availability_windows": [
-              { "day": "sunday", "start": "08:00", "end": "18:00" },
-              { "day": "monday", "start": "08:00", "end": "18:00" },
-              { "day": "tuesday", "start": "08:00", "end": "18:00" },
-              { "day": "wednesday", "start": "08:00", "end": "18:00" },
-              { "day": "thursday", "start": "08:00", "end": "18:00" },
-              { "day": "friday", "start": "08:00", "end": "18:00" }
+              {
+                "day": "sunday",
+                "start": "08:00",
+                "end": "18:00"
+              },
+              {
+                "day": "monday",
+                "start": "08:00",
+                "end": "18:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "08:00",
+                "end": "18:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "08:00",
+                "end": "18:00"
+              },
+              {
+                "day": "thursday",
+                "start": "08:00",
+                "end": "18:00"
+              },
+              {
+                "day": "friday",
+                "start": "08:00",
+                "end": "18:00"
+              }
             ],
             "metadata": {}
           },
-          "ignoreStatus": [409]
+          "ignoreStatus": [
+            409
+          ]
         },
         {
           "id": "instructor-rate",
@@ -165,20 +206,25 @@
     },
     {
       "id": "api-policy-from-date",
-      "name": "API – A no-show is billed from 2098-06-08 only",
+      "name": "API – A no-show is billed from 2001-06-08 only",
       "steps": [
         {
           "id": "policy-bill-no-show",
           "action": "apiCall",
-          "description": "A billing policy version from 2098-06-08 that bills a no-show",
+          "description": "A billing policy version from 2001-06-08 that bills a no-show",
           "method": "POST",
           "endpoint": "/api/settings",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "settings": {
               "billing_consumption_policy": {
-                "value": { "attended": true, "no_show": true, "cancelled_student": false, "cancelled_clinic": false },
-                "effective_date": "2098-06-08"
+                "value": {
+                  "attended": true,
+                  "no_show": true,
+                  "cancelled_student": false,
+                  "cancelled_clinic": false
+                },
+                "effective_date": "2001-06-08"
               }
             }
           }
@@ -186,7 +232,7 @@
         {
           "id": "create-before-lesson",
           "action": "apiCall",
-          "description": "A lesson on 2098-06-01, before the version",
+          "description": "A lesson on 2001-06-01, before the version",
           "method": "POST",
           "endpoint": "/api/lesson-instances",
           "body": {
@@ -195,7 +241,9 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{POLICY_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{POLICY_STUDENT_UUID}}"
+            ]
           },
           "store": "BEFORE_INSTANCE_ID",
           "storeField": "id"
@@ -206,14 +254,17 @@
           "description": "Its participant",
           "method": "GET",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?lesson_instance_id=eq.{{BEFORE_INSTANCE_ID}}&select=id",
-          "headers": { "apikey": "{{SERVICE_ROLE_KEY}}", "Authorization": "Bearer {{SERVICE_ROLE_KEY}}" },
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
           "store": "BEFORE_PARTICIPANT_ID",
           "storeField": "0.id"
         },
         {
           "id": "create-on-date-lesson",
           "action": "apiCall",
-          "description": "A lesson on 2098-06-08, the version's first day",
+          "description": "A lesson on 2001-06-08, the version's first day",
           "method": "POST",
           "endpoint": "/api/lesson-instances",
           "body": {
@@ -222,7 +273,9 @@
             "duration_minutes": 45,
             "instructor_employee_id": "{{INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "student_ids": ["{{POLICY_STUDENT_UUID}}"]
+            "student_ids": [
+              "{{POLICY_STUDENT_UUID}}"
+            ]
           },
           "store": "ON_DATE_INSTANCE_ID",
           "storeField": "id"
@@ -233,7 +286,10 @@
           "description": "Its participant",
           "method": "GET",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?lesson_instance_id=eq.{{ON_DATE_INSTANCE_ID}}&select=id",
-          "headers": { "apikey": "{{SERVICE_ROLE_KEY}}", "Authorization": "Bearer {{SERVICE_ROLE_KEY}}" },
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
           "store": "ON_DATE_PARTICIPANT_ID",
           "storeField": "0.id"
         },
@@ -276,7 +332,9 @@
             "participant_id": "{{BEFORE_PARTICIPANT_ID}}",
             "target_participant_status": "no_show"
           },
-          "expectedFields": { "projected.billing_amount_before": 0 }
+          "expectedFields": {
+            "projected.billing_amount_before": 0
+          }
         },
         {
           "id": "on-date-is-charged",
@@ -291,20 +349,27 @@
             "participant_id": "{{ON_DATE_PARTICIPANT_ID}}",
             "target_participant_status": "no_show"
           },
-          "expectedFields": { "projected.billing_amount_before": 10000 }
+          "expectedFields": {
+            "projected.billing_amount_before": 10000
+          }
         },
         {
           "id": "policy-later-version",
           "action": "apiCall",
-          "description": "A later version from 2098-06-15 stops billing a no-show",
+          "description": "A later version from 2001-06-15 stops billing a no-show",
           "method": "POST",
           "endpoint": "/api/settings",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "settings": {
               "billing_consumption_policy": {
-                "value": { "attended": true, "no_show": false, "cancelled_student": false, "cancelled_clinic": false },
-                "effective_date": "2098-06-15"
+                "value": {
+                  "attended": true,
+                  "no_show": false,
+                  "cancelled_student": false,
+                  "cancelled_clinic": false
+                },
+                "effective_date": "2001-06-15"
               }
             }
           }
@@ -322,7 +387,9 @@
             "participant_id": "{{ON_DATE_PARTICIPANT_ID}}",
             "target_participant_status": "no_show"
           },
-          "expectedFields": { "projected.billing_amount_before": 10000 }
+          "expectedFields": {
+            "projected.billing_amount_before": 10000
+          }
         }
       ]
     },
@@ -355,11 +422,38 @@
       "id": "ui-generate-past",
       "name": "UI – Generate the first week of the previous month",
       "steps": [
-        { "id": "open-calendar", "action": "navigate", "url": "{{BASE_URL}}/#/calendar", "description": "Open the calendar" },
-        { "id": "open-generation", "action": "click", "selector": "button:has-text('יצירה מתבניות')", "description": "Open \"יצירה מתבניות\"" },
-        { "id": "wait-dialog", "action": "waitForSelector", "selector": "[role='dialog']:has-text('יצירה ידנית מתבניות')", "description": "The dialog opens" },
-        { "id": "fill-start", "action": "fill", "selector": "#generation-start-date", "value": "{{PREV_MONTH_FIRST_DAY}}", "description": "From the first of the previous month" },
-        { "id": "fill-end", "action": "fill", "selector": "#generation-end-date", "value": "{{PREV_MONTH_SEVENTH_DAY}}", "description": "To its 7th" },
+        {
+          "id": "open-calendar",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar",
+          "description": "Open the calendar"
+        },
+        {
+          "id": "open-generation",
+          "action": "click",
+          "selector": "button:has-text('יצירה מתבניות')",
+          "description": "Open \"יצירה מתבניות\""
+        },
+        {
+          "id": "wait-dialog",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('יצירה ידנית מתבניות')",
+          "description": "The dialog opens"
+        },
+        {
+          "id": "fill-start",
+          "action": "fill",
+          "selector": "#generation-start-date",
+          "value": "{{PREV_MONTH_FIRST_DAY}}",
+          "description": "From the first of the previous month"
+        },
+        {
+          "id": "fill-end",
+          "action": "fill",
+          "selector": "#generation-end-date",
+          "value": "{{PREV_MONTH_SEVENTH_DAY}}",
+          "description": "To its 7th"
+        },
         {
           "id": "assert-past-warning",
           "action": "assert",
@@ -367,22 +461,42 @@
           "selector": "[role='dialog'] :text('הטווח מתחיל בתאריך שעבר')",
           "description": "The dialog warns that the range starts in the past"
         },
-        { "id": "screenshot-warning", "action": "screenshot", "name": "01-past-range-warning", "description": "Capture the warning" },
-        { "id": "click-preview", "action": "click", "selector": "[role='dialog'] button:has-text('תצוגה מקדימה')", "description": "Preview" },
+        {
+          "id": "screenshot-warning",
+          "action": "screenshot",
+          "name": "01-past-range-warning",
+          "description": "Capture the warning"
+        },
+        {
+          "id": "click-preview",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('תצוגה מקדימה')",
+          "description": "Preview"
+        },
         {
           "id": "assert-preview-count",
           "action": "waitForSelector",
           "selector": "[role='dialog'] div:has-text('להוספה: 1')",
           "description": "The preview adds one lesson (the week's Sunday)"
         },
-        { "id": "click-apply", "action": "click", "selector": "[role='dialog'] button:has-text('ביצוע היצירה')", "description": "Generate" },
+        {
+          "id": "click-apply",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('ביצוע היצירה')",
+          "description": "Generate"
+        },
         {
           "id": "assert-created-toast",
           "action": "waitForSelector",
           "selector": "text=נוצרו 1 שיעורים מהתבניות.",
           "description": "One lesson was created"
         },
-        { "id": "screenshot-created", "action": "screenshot", "name": "02-past-lessons-created", "description": "Capture the result" }
+        {
+          "id": "screenshot-created",
+          "action": "screenshot",
+          "name": "02-past-lessons-created",
+          "description": "Capture the result"
+        }
       ]
     },
     {
@@ -401,19 +515,29 @@
             "wallet.balance": -10000
           }
         },
-        { "id": "open-wallet", "action": "navigate", "url": "{{BASE_URL}}/#/students/{{PAST_STUDENT_UUID}}/financial", "description": "Open the student's כספים tab" },
+        {
+          "id": "open-wallet",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/students/{{PAST_STUDENT_UUID}}/financial",
+          "description": "Open the student's כספים tab"
+        },
         {
           "id": "assert-balance",
           "action": "waitForSelector",
           "selector": "[data-testid='wallet-balance']:has-text('-₪100.00')",
           "description": "The balance shows the unmarked lesson"
         },
-        { "id": "screenshot-wallet", "action": "screenshot", "name": "03-wallet-unmarked", "description": "Capture the wallet" }
+        {
+          "id": "screenshot-wallet",
+          "action": "screenshot",
+          "name": "03-wallet-unmarked",
+          "description": "Capture the wallet"
+        }
       ]
     },
     {
       "id": "api-cleanup",
-      "name": "API – End the template and cancel the 2098 policy versions",
+      "name": "API – End the template and remove the 2001 policy versions",
       "steps": [
         {
           "id": "end-template",
@@ -421,26 +545,36 @@
           "description": "End the template, so a later generation in the tester org does not use it",
           "method": "DELETE",
           "endpoint": "/api/lesson-templates/{{PAST_TEMPLATE_ID}}",
-          "body": { "org_id": "{{TEST_ORG_ID}}" },
-          "ignoreStatus": [404]
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}"
+          },
+          "ignoreStatus": [
+            404
+          ]
         },
         {
           "id": "cancel-policy-later",
           "action": "apiCall",
-          "description": "Cancel the 2098-06-15 version",
+          "description": "Remove the 2001-06-15 version (a past version is not cancelled through the API)",
           "method": "DELETE",
-          "endpoint": "/api/settings",
-          "body": { "org_id": "{{TEST_ORG_ID}}", "key": "billing_consumption_policy", "effective_date": "2098-06-15" },
-          "ignoreStatus": [400, 404]
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/SettingsHistory?org_id=eq.{{TEST_ORG_ID}}&key=eq.billing_consumption_policy&employee_id=is.null&effective_date=eq.2001-06-15",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          }
         },
         {
           "id": "cancel-policy-bill-no-show",
           "action": "apiCall",
-          "description": "Cancel the 2098-06-08 version",
+          "description": "Remove the 2001-06-08 version",
           "method": "DELETE",
-          "endpoint": "/api/settings",
-          "body": { "org_id": "{{TEST_ORG_ID}}", "key": "billing_consumption_policy", "effective_date": "2098-06-08" },
-          "ignoreStatus": [400, 404]
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/SettingsHistory?org_id=eq.{{TEST_ORG_ID}}&key=eq.billing_consumption_policy&employee_id=is.null&effective_date=eq.2001-06-08",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          }
         }
       ]
     }

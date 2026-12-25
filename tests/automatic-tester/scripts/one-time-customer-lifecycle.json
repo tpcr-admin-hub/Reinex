@@ -444,10 +444,10 @@
         },
         {
           "id": "fill-date",
-          "description": "A far date",
+          "description": "A day that has passed: who came is marked only from the lesson's day",
           "action": "fill",
           "selector": "[role='dialog'] #date",
-          "value": "2099-02-03"
+          "value": "{{PREV_MONTH_THIRD_DAY}}"
         },
         {
           "id": "open-instructor",

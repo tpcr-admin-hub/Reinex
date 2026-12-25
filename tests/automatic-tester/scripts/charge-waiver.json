@@ -2,7 +2,7 @@
   "meta": {
     "id": "charge-waiver",
     "name": "Charge waiver — one fact on the participant",
-    "description": "The waiver (\"ביטול גבייה\", stage 7 S5, #57) through the real attendance endpoint: a no-show marked with is_excused is not charged, is_excused false removes the waiver and charges the lesson, waiving again reverses the charge, and moving the lesson to attended clears the waiver. The tester org bills only attended lessons, so the scenario adds a billing policy version that bills a no-show on 2099-01-01 only (reverted on 2099-01-02), creates its lesson that day, and cancels both future versions at the end (the cleanup workflow runs even when an earlier one fails).",
+    "description": "The waiver (\"ביטול גבייה\", stage 7 S5, #57) through the real attendance endpoint: a no-show marked with is_excused is not charged, is_excused false removes the waiver and charges the lesson, waiving again reverses the charge, and moving the lesson to attended clears the waiver. The tester org bills only attended lessons, so the scenario adds a billing policy version that bills a no-show on 2001-01-01 only (reverted on 2001-01-02), creates its lesson that day, and removes both versions at the end (the cleanup workflow runs even when an earlier one fails).",
     "version": "1.0.0",
     "last_validated_at": "2026-12-10T00:00:00Z",
     "author": "claude-ai",
@@ -30,7 +30,7 @@
     "continue_on_workflow_failure": true
   },
   "variables": {
-    "WAIVER_LESSON_START": "2099-01-01T08:00:00.000Z"
+    "WAIVER_LESSON_START": "2001-01-01T08:00:00.000Z"
   },
   "workflows": [
     {
@@ -166,12 +166,12 @@
     },
     {
       "id": "api-setup-policy",
-      "name": "API – Bill a no-show on 2099-01-01 only",
+      "name": "API – Bill a no-show on 2001-01-01 only",
       "steps": [
         {
           "id": "policy-bill-no-show",
           "action": "apiCall",
-          "description": "A billing policy version from 2099-01-01 that bills a no-show",
+          "description": "A billing policy version from 2001-01-01 that bills a no-show",
           "method": "POST",
           "endpoint": "/api/settings",
           "body": {
@@ -184,7 +184,7 @@
                   "cancelled_student": false,
                   "cancelled_clinic": false
                 },
-                "effective_date": "2099-01-01"
+                "effective_date": "2001-01-01"
               }
             }
           }
@@ -192,7 +192,7 @@
         {
           "id": "policy-revert",
           "action": "apiCall",
-          "description": "Back to the tester org's policy from 2099-01-02",
+          "description": "Back to the tester org's policy from 2001-01-02",
           "method": "POST",
           "endpoint": "/api/settings",
           "body": {
@@ -205,7 +205,7 @@
                   "cancelled_student": false,
                   "cancelled_clinic": false
                 },
-                "effective_date": "2099-01-02"
+                "effective_date": "2001-01-02"
               }
             }
           }
@@ -214,7 +214,7 @@
     },
     {
       "id": "api-setup-lesson",
-      "name": "API – The lesson on 2099-01-01",
+      "name": "API – The lesson on 2001-01-01",
       "steps": [
         {
           "id": "create-waiver-lesson",
@@ -421,39 +421,31 @@
     },
     {
       "id": "api-cleanup-policy",
-      "name": "API – Cancel the 2099 policy versions",
+      "name": "API – Remove the 2001 policy versions",
       "steps": [
         {
           "id": "cancel-policy-revert",
           "action": "apiCall",
-          "description": "Cancel the 2099-01-02 version",
+          "description": "Remove the 2001-01-02 version (a past version is not cancelled through the API)",
           "method": "DELETE",
-          "endpoint": "/api/settings",
-          "body": {
-            "org_id": "{{TEST_ORG_ID}}",
-            "key": "billing_consumption_policy",
-            "effective_date": "2099-01-02"
-          },
-          "ignoreStatus": [
-            400,
-            404
-          ]
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/SettingsHistory?org_id=eq.{{TEST_ORG_ID}}&key=eq.billing_consumption_policy&employee_id=is.null&effective_date=eq.2001-01-02",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          }
         },
         {
           "id": "cancel-policy-bill-no-show",
           "action": "apiCall",
-          "description": "Cancel the 2099-01-01 version",
+          "description": "Remove the 2001-01-01 version",
           "method": "DELETE",
-          "endpoint": "/api/settings",
-          "body": {
-            "org_id": "{{TEST_ORG_ID}}",
-            "key": "billing_consumption_policy",
-            "effective_date": "2099-01-01"
-          },
-          "ignoreStatus": [
-            400,
-            404
-          ]
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/SettingsHistory?org_id=eq.{{TEST_ORG_ID}}&key=eq.billing_consumption_policy&employee_id=is.null&effective_date=eq.2001-01-01",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          }
         }
       ]
     }
