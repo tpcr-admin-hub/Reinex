@@ -4722,12 +4722,121 @@ ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS legal_hold_at timest
 -- birth date, and client_delete_after needs it.
 ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS minor_records_until date NULL;
 
+-- sealed_client_records: the encrypted copy of a record of a sealed client whose readable columns were
+-- emptied (seal_client_record). One row for each record each time it is sealed.
+CREATE TABLE IF NOT EXISTS public.sealed_client_records (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  org_id uuid NOT NULL REFERENCES public.organizations(id),
+  client_profile_id uuid NOT NULL REFERENCES public.client_profiles(id) ON DELETE CASCADE,
+  source_table text NOT NULL,
+  source_id uuid NOT NULL,
+  sealed text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS sealed_client_records_client_idx
+  ON public.sealed_client_records (org_id, client_profile_id);
+
+ALTER TABLE public.sealed_client_records ENABLE ROW LEVEL SECURITY;
+
+-- The columns sealed in each table of a client's records, and what is left in them. The same list is
+-- SEALED_RECORDS in api/_shared/pii-sealing.js (a test compares them). NULL for any other table.
+CREATE OR REPLACE FUNCTION public.sealed_record_blank(p_table text)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT '{
+    "form_submissions": {"answers": {}, "alert_flags": null, "metadata": null, "otp_metadata": {}},
+    "Documents": {"name": "מסמך אטום", "original_name": "מסמך אטום", "metadata": null},
+    "waiting_list_entries": {"notes": null, "priority_reason": null, "metadata": null},
+    "hmo_authorizations": {"notes": null, "workflow_notes_override": null},
+    "lesson_templates": {"notes_internal": null},
+    "history_log": {"old_values": null, "new_values": null},
+    "import_candidates": {"candidate_data": {}},
+    "import_rows": {"raw_data": {}},
+    "email_log": {"to_email": "", "subject": null, "metadata": {}}
+  }'::jsonb -> p_table;
+$$;
+
+-- Seals one record inside the transaction of seal_client_pii: keeps the ciphertext and empties the
+-- columns. The record must be the client's, and its values the ones the API encrypted. An email has no
+-- link to a client: the API finds it by the address it is about to seal.
+CREATE OR REPLACE FUNCTION public.seal_client_record(p_org_id uuid, p_client_profile_id uuid, p_row jsonb)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_table text := p_row ->> 'table';
+  v_id uuid := (p_row ->> 'id')::uuid;
+  v_blank jsonb := public.sealed_record_blank(p_row ->> 'table');
+  v_owner text;
+  v_columns text;
+  v_current jsonb;
+BEGIN
+  IF v_blank IS NULL THEN
+    RAISE EXCEPTION 'seal_table_unknown';
+  END IF;
+  v_owner := CASE v_table
+    WHEN 'form_submissions' THEN 't.client_profile_id = $3'
+    WHEN 'waiting_list_entries' THEN 't.client_profile_id = $3'
+    WHEN 'Documents' THEN 't.entity_id = ANY (public.client_document_owners($1, $3))'
+    WHEN 'hmo_authorizations' THEN 't.student_id IN (SELECT s.id FROM public.students AS s WHERE s.org_id = $1 AND s.client_profile_id = $3)'
+    WHEN 'lesson_templates' THEN 't.student_id IN (SELECT s.id FROM public.students AS s WHERE s.org_id = $1 AND s.client_profile_id = $3)'
+    WHEN 'history_log' THEN 't.entity_table = ''form_submissions'' AND $3 = ANY (t.related_ids)'
+    WHEN 'import_candidates' THEN 't.id = ANY (public.client_import_candidates($1, $3))'
+    WHEN 'import_rows' THEN 'EXISTS (SELECT 1 FROM public.import_candidates AS c WHERE c.org_id = $1
+      AND c.id = ANY (public.client_import_candidates($1, $3)) AND (c.source_row_id = t.id OR t.id = ANY (c.merged_from_row_ids)))'
+    WHEN 'email_log' THEN '$3 IS NOT NULL'
+  END;
+
+  EXECUTE format('SELECT to_jsonb(t) FROM public.%I AS t WHERE t.org_id = $1 AND t.id = $2 AND %s FOR UPDATE', v_table, v_owner)
+    INTO v_current USING p_org_id, v_id, p_client_profile_id;
+  SELECT jsonb_object_agg(key, v_current -> key), string_agg(quote_ident(key), ', ' ORDER BY key)
+    INTO v_current, v_columns
+    FROM jsonb_object_keys(v_blank) AS key
+    WHERE v_current IS NOT NULL;
+  IF v_current IS NULL OR v_current IS DISTINCT FROM (p_row -> 'expected') THEN
+    RAISE EXCEPTION 'seal_conflict';
+  END IF;
+
+  INSERT INTO public.sealed_client_records (org_id, client_profile_id, source_table, source_id, sealed)
+  VALUES (p_org_id, p_client_profile_id, v_table, v_id, p_row ->> 'sealed');
+
+  IF v_table = 'history_log' THEN
+    PERFORM set_config('reinex.log_maintenance', 'on', true);
+  END IF;
+  EXECUTE format(
+    'UPDATE public.%1$I AS t SET (%2$s) = (SELECT %2$s FROM jsonb_populate_record(t, $3)) WHERE t.org_id = $1 AND t.id = $2',
+    v_table, v_columns
+  ) USING p_org_id, v_id, v_blank;
+  PERFORM set_config('reinex.log_maintenance', 'off', true);
+END;
+$$;
+
+-- The import candidates that became this client, a student of theirs or a guardian of theirs.
+CREATE OR REPLACE FUNCTION public.client_import_candidates(p_org_id uuid, p_client_profile_id uuid)
+RETURNS uuid[]
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
+BEGIN
+  RETURN ARRAY(
+    SELECT DISTINCT l.candidate_id FROM public.import_commit_ledger AS l
+    WHERE l.org_id = p_org_id AND l.live_resource_id = ANY (public.client_document_owners(p_org_id, p_client_profile_id))
+  );
+END;
+$$;
+
 -- seal_client_pii: writes the ciphertexts of one client in one transaction: all rows or none.
 -- p_rows is an array of {"table", "id", "expected", "sealed"}: "expected" holds the values the API
 -- encrypted and "sealed" the ciphertext. A row whose values are no longer the expected ones stops
 -- the whole call (seal_conflict), so a value changed meanwhile is never erased without a copy, and
 -- neither is a column the API did not encrypt. A guardian with another client that is not sealed is
--- refused as well.
+-- refused as well. Rows of the client's other records go to seal_client_record.
 CREATE OR REPLACE FUNCTION public.seal_client_pii(
   p_org_id uuid,
   p_student_id uuid,
@@ -4756,6 +4865,7 @@ BEGIN
   IF v_hold IS NOT NULL THEN
     RAISE EXCEPTION 'legal_hold_active';
   END IF;
+  PERFORM set_config('reinex.actor', 'system:client_sealing', true);
 
   FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
     v_id := (v_row ->> 'id')::uuid;
@@ -4767,8 +4877,8 @@ BEGIN
 
     IF v_row ->> 'table' = 'students' THEN
       SELECT jsonb_build_object(
-        'notes_internal', notes_internal, 'medical_provider', medical_provider, 'metadata', metadata,
-        'pii_encrypted_data', pii_encrypted_data
+        'notes_internal', notes_internal, 'medical_provider', medical_provider, 'medical_flags', medical_flags,
+        'metadata', metadata, 'pii_encrypted_data', pii_encrypted_data
       ) INTO v_current
       FROM public.students
       WHERE org_id = p_org_id AND id = v_id AND id = p_student_id AND client_profile_id = p_client_profile_id
@@ -4778,7 +4888,7 @@ BEGIN
       END IF;
       UPDATE public.students
       SET pii_encrypted_data = v_sealed, privacy_status = 'anonymized',
-        notes_internal = NULL, medical_provider = NULL, metadata = NULL
+        notes_internal = NULL, medical_provider = NULL, medical_flags = NULL, metadata = NULL
       WHERE org_id = p_org_id AND id = v_id;
 
     ELSIF v_row ->> 'table' = 'client_profiles' THEN
@@ -4825,10 +4935,16 @@ BEGIN
       WHERE org_id = p_org_id AND id = v_id;
 
     ELSE
-      RAISE EXCEPTION 'seal_table_unknown';
+      PERFORM public.seal_client_record(p_org_id, p_client_profile_id, v_row);
     END IF;
     v_count := v_count + 1;
   END LOOP;
+
+  -- Emptying a session report wrote its answers to history_log. The entry stays, without the values.
+  PERFORM set_config('reinex.log_maintenance', 'on', true);
+  UPDATE public.history_log SET old_values = NULL, new_values = NULL
+  WHERE org_id = p_org_id AND entity_table = 'form_submissions' AND p_client_profile_id = ANY (related_ids) AND changed_at = now();
+  PERFORM set_config('reinex.log_maintenance', 'off', true);
   RETURN v_count;
 END;
 $$;

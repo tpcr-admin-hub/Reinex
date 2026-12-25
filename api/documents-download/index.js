@@ -161,7 +161,7 @@ export default async function handler(context, req) {
     }
 
     const access = await checkDocumentAccess(supabase, {
-      orgId: org_id, userId, role: userRole, entityType: document.entity_type, entityId: document.entity_id, action: 'read',
+      orgId: org_id, userId, role: userRole, entityType: document.entity_type, entityId: document.entity_id, action: 'open',
     });
     if (!access.allowed) {
       if (access.status === 403) await logRefusedAccess(access.code);

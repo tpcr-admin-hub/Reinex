@@ -3,7 +3,8 @@
  * POST /api/system-admin-pseudonymize { org_id, student_id, reason, actor_confirmation }
  *
  * Seals a client's sensitive details (api/_shared/pii-sealing.js): the student row, the client
- * profile and the guardians no other client needs, all in one transaction (seal_client_pii). A call
+ * profile, the guardians no other client needs, and the client's forms, document details and other
+ * records (SEALED_RECORDS), all in one transaction (seal_client_pii). A call
  * that fails changes nothing and can be sent again; so can a client whose sealing stopped halfway
  * before the transaction existed. The details are read back by api/system-admin-client-privacy.
  */
@@ -21,7 +22,7 @@ import {
 import { fetchClientWallet } from '../_shared/student-billing.js';
 import { withStatusToday } from '../_shared/client-status.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
-import { hasPersonalIdentifiers, loadClientForSealing, readPiiKeys, rowsToSeal } from '../_shared/pii-sealing.js';
+import { hasPersonalIdentifiers, loadClientForSealing, readPiiKeys, recordsToSeal, rowsToSeal } from '../_shared/pii-sealing.js';
 
 // The caller must type this phrase exactly to prevent accidental execution.
 const CONFIRMATION_PHRASE = 'I confirm sealing this client';
@@ -105,7 +106,12 @@ export default async function systemAdminPseudonymize(context, req) {
     return respond(context, 409, { message: 'legal_hold_active' });
   }
 
-  const rows = rowsToSeal(keys, client);
+  let rows;
+  try {
+    rows = [...rowsToSeal(keys, client), ...await recordsToSeal(supabase, org_id, keys, client)];
+  } catch (error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'database_error', error, orgId: org_id, userId: admin.userId });
+  }
   if (rows.length === 0) {
     return respond(context, 409, { message: 'already_anonymized' });
   }

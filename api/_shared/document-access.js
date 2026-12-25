@@ -20,7 +20,8 @@ async function readOne(query) {
 }
 
 /**
- * Whether the member may `action` ('read', 'write', 'edit' or 'delete') documents of this entity.
+ * Whether the member may `action` ('read', 'open', 'write', 'edit' or 'delete') documents of this entity.
+ * 'read' lists them and 'open' gets the file: the same, except that nobody opens a sealed client's file.
  *
  *   student       admin and office: every student of the org. Others: the students they teach
  *                 (fetchStudentIdsForSignedInInstructor), to read and to add ('write'). Changing the
@@ -40,7 +41,7 @@ export async function checkDocumentAccess(client, { orgId, userId, role, entityT
   if (entityType === 'organization') {
     if (entityId !== orgId) return refuse(404, 'entity_not_found');
     if (isAdminRole(role)) return allow();
-    if (action !== 'read') return refuse(403, 'admin_required');
+    if (action !== 'read' && action !== 'open') return refuse(403, 'admin_required');
     const setting = await readOne(withOrgScope(client, 'Settings', orgId)
       .select('settings_value')
       .eq('key', 'org_documents_member_visibility'));
@@ -63,7 +64,10 @@ export async function checkDocumentAccess(client, { orgId, userId, role, entityT
     if (!studentIds.includes(entityId)) return refuse(403, 'permission_denied');
   }
   const student = await readOne(withOrgScope(client, 'students', orgId)
-    .select('id, client_profile:client_profiles(first_name, middle_name, last_name)')
+    .select('id, privacy_status, client_profile:client_profiles(first_name, middle_name, last_name)')
     .eq('id', entityId));
-  return student ? allow(fullName(student.client_profile)) : refuse(404, 'entity_not_found');
+  if (!student) return refuse(404, 'entity_not_found');
+  // The files of a sealed client open only through a recovery (api/system-admin-client-privacy).
+  if (action === 'open' && student.privacy_status === 'anonymized') return refuse(403, 'client_sealed');
+  return allow(fullName(student.client_profile));
 }

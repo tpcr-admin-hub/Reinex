@@ -73,6 +73,7 @@ async function seedRecords(client, lesson, templateMates) {
   });
   const [, group] = await insertRows('lesson_templates', [template(client.studentId), template(client.studentId)]);
   await insertRows('lesson_template_participants', [client, ...templateMates].map((mate) => ({ ...own, template_id: group.id, student_id: mate.studentId })));
+  await insertRows('sealed_client_records', [{ ...own, client_profile_id: client.profileId, source_table: 'form_submissions', source_id: submission.id, sealed: 'PRIVATE' }]);
   const [workspace] = await insertRows('import_workspaces', [{ ...own, name: 'ייבוא' }]);
   const [row] = await insertRows('import_rows', [{ ...own, workspace_id: workspace.id, source_reference: 'r', row_index: 1, raw_data: { name: 'PRIVATE' } }]);
   const [candidate] = await insertRows('import_candidates', [{ ...own, workspace_id: workspace.id, entity_type: 'customer', import_key: 'k', source_row_id: row.id, candidate_data: { name: 'PRIVATE' } }]);
@@ -189,7 +190,7 @@ it('the nightly run deletes a client who is due with everything about them, and 
   assert.deepEqual(templates.map((row) => [row.student_id, row.notes_internal]), [[null, null]]);
 
   // Every table of the org: nothing names the client or keeps what was written about them.
-  const tables = [...new Set([...PURGE_MANIFEST.filter((entry) => entry.orgColumn !== null).map((entry) => entry.table), 'history_log'])];
+  const tables = [...new Set([...PURGE_MANIFEST.map((entry) => entry.table), 'history_log'])];
   assert.ok(tables.length > 25);
   for (const table of tables) {
     const { data, error } = await admin.from(table).select('*').eq('org_id', org.orgId);

@@ -55,6 +55,7 @@ export const API_ERROR_MESSAGES = {
   missing_employee_id: 'חסר עובד לביצוע הפעולה.',
   missing_instance_id: 'חסר שיעור לביצוע הפעולה.',
   missing_org_id: 'חסר ארגון לביצוע הפעולה.',
+  client_sealed: 'פרטי הלקוח נאטמו, והקובץ אינו זמין. בעלי הארגון יכולים לבקש שחזור.',
   missing_orgid: 'חסר ארגון לביצוע הפעולה.',
   missing_service_id: 'חסר שירות לביצוע הפעולה.',
   missing_updates: 'לא נשלחו שינויים לעדכון.',

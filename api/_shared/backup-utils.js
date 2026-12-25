@@ -119,6 +119,8 @@ export const EXPORT_TABLES = [
   'client_profiles',
   // After client_profiles: the dated status and personal price of a client.
   'client_settings_history',
+  // After client_profiles: the encrypted copies of a sealed client's records.
+  'sealed_client_records',
   'shared_form_blocks',
   'Documents',
   'instructor_profiles',

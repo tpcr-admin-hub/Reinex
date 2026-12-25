@@ -161,6 +161,8 @@ async function seedOrg(orgId, { staying, leaving }) {
     ...ofStudent, amount: 18000, direction: 'CREDIT', effective_at: '2027-01-01T00:00:00Z', ledger_account_id: account.id,
   });
 
+  await put('sealed_client_records', { client_profile_id: client.id, source_table: 'form_submissions', source_id: report.id, sealed: 'x' });
+
   const workspace = await put('import_workspaces', { name: 'ייבוא' });
   const ofWorkspace = { workspace_id: workspace.id };
   const row = await put('import_rows', { ...ofWorkspace, source_reference: 'a.csv', row_index: 0, raw_data: { a: 1 } });

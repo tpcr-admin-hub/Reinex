@@ -17,12 +17,28 @@ import { selectInChunks } from './query-chunks.js';
 
 /** The columns sealed in each table. seal_client_pii (database/setup-sql.js) empties the same ones. */
 export const SEALED_FIELDS = Object.freeze({
-  students: Object.freeze(['notes_internal', 'medical_provider', 'metadata']),
+  students: Object.freeze(['notes_internal', 'medical_provider', 'medical_flags', 'metadata']),
   client_profiles: Object.freeze(['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']),
   guardians: Object.freeze(['phone', 'email', 'metadata']),
 });
 
-const JSON_FIELDS = new Set(['metadata']);
+/**
+ * The other records of a client: the columns sealed in each table, and what is left in them
+ * (public.sealed_record_blank is the same list). The encrypted copy goes to sealed_client_records.
+ */
+export const SEALED_RECORDS = Object.freeze({
+  form_submissions: { answers: {}, alert_flags: null, metadata: null, otp_metadata: {} },
+  Documents: { name: 'מסמך אטום', original_name: 'מסמך אטום', metadata: null },
+  waiting_list_entries: { notes: null, priority_reason: null, metadata: null },
+  hmo_authorizations: { notes: null, workflow_notes_override: null },
+  lesson_templates: { notes_internal: null },
+  history_log: { old_values: null, new_values: null },
+  import_candidates: { candidate_data: {} },
+  import_rows: { raw_data: {} },
+  email_log: { to_email: '', subject: null, metadata: {} },
+});
+
+const JSON_FIELDS = new Set(['metadata', 'medical_flags']);
 const FORMAT = 'k1';
 // Values sealed earlier for a row that was filled in again after sealing: the older ciphertext is
 // kept inside the new one, so sealing twice loses nothing.
@@ -180,6 +196,69 @@ export async function loadClientForSealing(supabase, orgId, studentId) {
     profile,
     guardians: linked.map((link) => ({ ...link.guardian, relationship: link.relationship, shared: shared.has(link.guardian.id) })),
   };
+}
+
+/**
+ * The other records of the client that still hold something readable, as entries of
+ * seal_client_pii's p_rows. Throws a database error.
+ */
+export async function recordsToSeal(supabase, orgId, keys, { student, profile, guardians }) {
+  const read = async (table, column, ids, narrow = (query) => query) => {
+    const { data, error } = await selectInChunks(
+      () => narrow(withOrgScope(supabase, table, orgId).select(['id', ...Object.keys(SEALED_RECORDS[table])].join(', '))).order('id'),
+      column,
+      ids.filter(Boolean),
+      { pageSize: 1000 },
+    );
+    if (error) throw error;
+    return data;
+  };
+  const idsFrom = async (name) => {
+    const { data, error } = await supabase.rpc(name, { p_org_id: orgId, p_client_profile_id: profile.id });
+    if (error) throw error;
+    return data ?? [];
+  };
+  const [owners, candidateIds] = await Promise.all([idsFrom('client_document_owners'), idsFrom('client_import_candidates')]);
+  const { data: candidates, error: candidatesError } = await selectInChunks(
+    () => withOrgScope(supabase, 'import_candidates', orgId).select('source_row_id, merged_from_row_ids'), 'id', candidateIds,
+  );
+  if (candidatesError) throw candidatesError;
+  const importRowIds = [...new Set(candidates.flatMap((candidate) => [candidate.source_row_id, ...(candidate.merged_from_row_ids || [])]))];
+
+  const submissions = await read('form_submissions', 'client_profile_id', [profile.id]);
+  const found = {
+    form_submissions: submissions,
+    Documents: await read('Documents', 'entity_id', owners),
+    waiting_list_entries: await read('waiting_list_entries', 'client_profile_id', [profile.id]),
+    hmo_authorizations: await read('hmo_authorizations', 'student_id', [student.id]),
+    lesson_templates: await read('lesson_templates', 'student_id', [student.id]),
+    history_log: await read('history_log', 'entity_id', submissions.map((row) => row.id), (query) => query.eq('entity_table', 'form_submissions')),
+    import_candidates: await read('import_candidates', 'id', candidateIds),
+    import_rows: await read('import_rows', 'id', importRowIds),
+    email_log: await read('email_log', 'to_email', [profile.email, ...guardians.filter((guardian) => !guardian.shared).map((guardian) => guardian.email)]),
+  };
+  return Object.entries(found).flatMap(([table, rows]) => rows.flatMap(({ id, ...values }) => {
+    const blank = SEALED_RECORDS[table];
+    if (Object.keys(blank).every((field) => JSON.stringify(values[field] ?? null) === JSON.stringify(blank[field]))) return [];
+    return [{ table, id, expected: values, sealed: encrypt(keys.current, JSON.stringify(values)) }];
+  }));
+}
+
+/** The original values of every sealed record of a client: { [table]: [{ id, sealed_at, values }] }. */
+export async function openClientRecords(supabase, orgId, keys, clientProfileId) {
+  const { data, error } = await selectInChunks(
+    () => withOrgScope(supabase, 'sealed_client_records', orgId).select('id, source_table, source_id, sealed, created_at').order('created_at').order('id'),
+    'client_profile_id',
+    [clientProfileId],
+    { pageSize: 1000 },
+  );
+  if (error) throw error;
+  const records = {};
+  for (const row of data) {
+    records[row.source_table] = records[row.source_table] || [];
+    records[row.source_table].push({ id: row.source_id, sealed_at: row.created_at, values: decrypt(keys, row.sealed) });
+  }
+  return records;
 }
 
 /** The rows of a client that still hold readable details: all of them, or what a stopped sealing left. */

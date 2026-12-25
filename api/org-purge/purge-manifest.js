@@ -13,7 +13,7 @@
  * See README Section 3.1 for field definitions.
  */
 
-export const MANIFEST_VERSION = 'v1.9';
+export const MANIFEST_VERSION = 'v1.10';
 
 /**
  * Tables that are never touched by the purge tool.
@@ -341,15 +341,21 @@ export const PURGE_MANIFEST = [
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
+    phase: 12, step: '12.5',
+    table: 'sealed_client_records', pgName: 'sealed_client_records',
+    schemaQuoted: 'public.sealed_client_records',
+    strategy: 'hard_delete', orgIdColumn: 'org_id',
+  },
+  {
     // After every tracked table (lessons, participants, HMO authorizations, client_settings_history):
     // their deletions above wrote history rows.
-    phase: 12, step: '12.5',
+    phase: 12, step: '12.6',
     table: 'history_log',            pgName: 'history_log',
     schemaQuoted: 'public.history_log',
     strategy: 'hard_delete', orgIdColumn: 'org_id',
   },
   {
-    phase: 12, step: '12.6',
+    phase: 12, step: '12.7',
     table: 'client_profiles',        pgName: 'client_profiles',
     schemaQuoted: 'public.client_profiles',
     strategy: 'hard_delete', orgIdColumn: 'org_id',

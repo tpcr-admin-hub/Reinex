@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { it } from 'node:test';
 
+import { SETUP_SQL_SCRIPT } from '../../database/setup-sql.js';
+
 import {
   PII_ERRORS,
+  SEALED_RECORDS,
   hasPersonalIdentifiers,
   isRowSealed,
   openRow,
@@ -42,6 +45,11 @@ it('sealed values open to what they were, and the stored text shows none of them
   assert.deepEqual(openRow(keys, 'client_profiles', row).values, {
     identity_number: '000000018', phone: '+972500000000', date_of_birth: '2015-03-04', metadata: profile.metadata,
   });
+});
+
+it('the API and the database empty the same columns of the same tables', () => {
+  const [, list] = SETUP_SQL_SCRIPT.match(/FUNCTION public\.sealed_record_blank[\s\S]*?SELECT '(\{[\s\S]*?\})'::jsonb/);
+  assert.deepEqual(JSON.parse(list), SEALED_RECORDS);
 });
 
 it('a replaced key still opens, also in the format without a key id', () => {

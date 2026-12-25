@@ -33,7 +33,7 @@ const ACTIONS = {
   },
   seal: {
     label: 'Seal details',
-    description: 'Encrypts the identity number, phone, email, birth date and internal notes of the client, and the contact details of guardians with no other active client. The farm no longer sees them. The name, lessons and money stay. A system admin can recover the details for a legal demand.',
+    description: 'Encrypts the identity number, phone, email, birth date and internal notes of the client, the contact details of guardians with no other active client, the answers of forms, document names, waiting list notes and imported source rows. The farm no longer sees them and cannot open the files. The name, lessons and money stay. A system admin can recover the details for a legal demand.',
     reasonLabel: 'Reason or case number',
     severity: 'destructive',
     typedConfirm: 'I confirm sealing this client',
@@ -42,7 +42,7 @@ const ACTIONS = {
   recover_for_farm: {
     requestedBy: 'farm_owner',
     label: "Recover for the farm's owner",
-    description: "Downloads a file with the original details. The client stays sealed. Only after the farm's owner signed the recovery request form and you confirmed who they are. Give the file only to them, and delete it afterwards.",
+    description: "Downloads a file with the original details and links to the documents, which work for one hour. The client stays sealed. Only after the farm's owner signed the recovery request form and you confirmed who they are. Give the file only to them, and delete it afterwards.",
     reasonLabel: 'Number and date of the signed request form',
     severity: 'warning',
     done: 'The file was downloaded.',
@@ -50,7 +50,7 @@ const ACTIONS = {
   recover_for_demand: {
     requestedBy: 'legal_demand',
     label: 'Recover for a legal demand',
-    description: 'Downloads a file with the original details. The client stays sealed. Give the file only to whoever may receive it by law, and delete it afterwards.',
+    description: 'Downloads a file with the original details and links to the documents, which work for one hour. The client stays sealed. Give the file only to whoever may receive it by law, and delete it afterwards.',
     reasonLabel: 'Legal basis (court order, demand or case number)',
     severity: 'warning',
     done: 'The file was downloaded.',

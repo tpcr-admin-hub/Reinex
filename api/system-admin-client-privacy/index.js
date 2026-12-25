@@ -25,18 +25,23 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
+import { decryptStorageProfile } from '../_shared/storage-encryption.js';
+import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { containsFilterValue } from '../_shared/filter-text.js';
 import {
   PiiSealingError,
   hasPersonalIdentifiers,
   loadClientForSealing,
   openClientDetails,
+  openClientRecords,
   readPiiKeys,
 } from '../_shared/pii-sealing.js';
 
 const FIND_LIMIT = 20;
 const MIN_LEGAL_BASIS_LENGTH = 10;
+const FILE_URL_TTL_SECONDS = 60 * 60;
 const REQUESTERS = new Set(['farm_owner', 'legal_demand']);
 
 /** One `or` filter per word of the search: every word is in one of the names. */
@@ -123,6 +128,31 @@ export default async function systemAdminClientPrivacy(context, req) {
     return respond(context, 200, { clients, limit: FIND_LIMIT });
   }
 
+  /** A link for each sealed document, good for an hour. A file that has no link says why. */
+  async function sealedFiles(records = []) {
+    const { data: documents, error } = await selectInChunks(
+      () => withOrgScope(supabase, 'Documents', orgId).select('id, path, storage_provider'), 'id', [...new Set(records.map((record) => record.id))],
+    );
+    if (error) throw error;
+    if (documents.length === 0) return [];
+    const { data: organization, error: organizationError } = await supabase
+      .from('organizations').select('storage_profile').eq('id', orgId).single();
+    if (organizationError) throw organizationError;
+    const names = new Map(records.map((record) => [record.id, record.values.original_name || record.values.name]));
+    return Promise.all(documents.map(async (document) => {
+      const name = names.get(document.id);
+      try {
+        const driver = document.storage_provider === 'byos'
+          ? getStorageDriver('byos', decryptStorageProfile(organization.storage_profile, env).byos, env)
+          : getStorageDriver('managed', null, env);
+        return { id: document.id, name, url: await driver.getDownloadUrl(document.path, FILE_URL_TTL_SECONDS, name, 'attachment') };
+      } catch (fileError) {
+        context.log?.warn?.('system-admin-client-privacy: no link for a sealed document', { documentId: document.id, message: fileError?.message });
+        return { id: document.id, name, url: null, error: 'file_link_failed' };
+      }
+    }));
+  }
+
   async function changeHold(place) {
     const clientProfileId = normalizeString(body?.client_profile_id);
     const reason = normalizeString(body?.reason);
@@ -173,7 +203,9 @@ export default async function systemAdminClientPrivacy(context, req) {
 
     let details;
     try {
-      details = openClientDetails(readPiiKeys(env), client);
+      const keys = readPiiKeys(env);
+      details = { ...openClientDetails(keys, client), records: await openClientRecords(supabase, orgId, keys, client.profile.id) };
+      details.files = await sealedFiles(details.records.Documents);
     } catch (error) {
       if (!(error instanceof PiiSealingError)) return fail('recovery_failed', error);
       return respondTrackedError(context, req, supabase, {

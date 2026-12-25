@@ -13,6 +13,7 @@ import { after, before, it } from 'node:test';
 import clientPrivacy from '../../api/system-admin-client-privacy/index.js';
 import executePurge from '../../api/org-purge/execute/index.js';
 import preparePurge from '../../api/org-purge/prepare/index.js';
+import { checkDocumentAccess } from '../../api/_shared/document-access.js';
 import sealClient from '../../api/system-admin-pseudonymize/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { RUN_ID, admin, cleanup, insertRows, rowsOf, seedOrg, seedUser } from './students-fixture.js';
@@ -73,7 +74,7 @@ async function seedClient(firstName, { active = false } = {}) {
   }]);
   seedClient.count += 1;
   const [student] = await insertRows('students', [{
-    org_id: org.orgId, client_profile_id: profile.id, notes_internal: NOTE, medical_provider: 'קופה', metadata: { level: 3 },
+    org_id: org.orgId, client_profile_id: profile.id, notes_internal: NOTE, medical_provider: 'קופה', medical_flags: ['אלרגיה'], metadata: { level: 3 },
   }]);
   const [guardian] = await insertRows('guardians', [{ org_id: org.orgId, first_name: 'הורה', last_name: firstName, phone: GUARDIAN_PHONE, email: EMAIL }]);
   await insertRows('client_guardians', [{ org_id: org.orgId, client_profile_id: profile.id, guardian_id: guardian.id, relationship: 'mother' }]);
@@ -102,7 +103,7 @@ function assertOriginal({ details }, { profile, student, guardian }) {
   for (const field of ['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']) {
     assert.deepEqual(details.client.values[field], profile[field], field);
   }
-  for (const field of ['notes_internal', 'medical_provider', 'metadata']) assert.deepEqual(details.student.values[field], student[field], field);
+  for (const field of ['notes_internal', 'medical_provider', 'medical_flags', 'metadata']) assert.deepEqual(details.student.values[field], student[field], field);
   assert.equal(details.guardians[0].relationship, 'mother');
   for (const field of ['phone', 'email']) assert.equal(details.guardians[0].values[field], guardian[field], field);
 }
@@ -134,6 +135,67 @@ it('a sealed client looks erased, and a system admin gets every original value b
   assert.equal(audit.find((row) => row.event_type === 'client.sealed_details_recovered').details.legal_basis, 'Court order 12345-06-26');
   for (const value of [...PERSONAL, 'אטום']) assert.ok(!JSON.stringify(audit).includes(value), `${value} is in the audit log`);
 
+  expectAnswer(await seal(client), 409, 'already_anonymized');
+});
+
+const SECRET = 'תוכן רגיש';
+
+/** A form that was edited, a document, a waiting list entry, an import row and an email about the client. */
+async function seedRecords(client) {
+  const own = { org_id: org.orgId };
+  const [service] = await insertRows('Services', [{ ...own, name: `רכיבה ${client.studentId}`, duration_minutes: 45 }]);
+  const [employee] = await insertRows('Employees', [{ ...own, employee_id: client.studentId.slice(0, 12), first_name: 'מדריך', last_name: 'בדיקה', is_active: true }]);
+  const [lesson] = await insertRows('lesson_instances', [{
+    ...own, datetime_start: '2025-03-04T09:00:00Z', duration_minutes: 45, instructor_employee_id: employee.id, service_id: service.id,
+    status: 'completed', documentation_status: 'documented', created_source: 'one_time',
+  }]);
+  const both = { ...own, client_profile_id: client.profileId, student_id: client.studentId };
+  const [participant] = await insertRows('lesson_participants', [{ ...both, lesson_instance_id: lesson.id, participant_status: 'attended' }]);
+  const [form] = await insertRows('forms', [{ ...own, name: 'טופס', form_schema: [] }]);
+  const [report] = await insertRows('form_submissions', [{
+    ...both, form_id: form.id, lesson_participant_id: participant.id, answers: { q1: `${SECRET} א` }, otp_metadata: { to: PHONE }, metadata: { notes: SECRET },
+  }]);
+  const { error } = await admin.from('form_submissions').update({ answers: { q1: `${SECRET} ב` } }).eq('id', report.id);
+  if (error) throw error;
+  const [document] = await insertRows('Documents', [{
+    ...own, entity_type: 'student', entity_id: client.studentId, name: `${SECRET}.pdf`, original_name: `${SECRET}.pdf`, path: 'managed/x/file.pdf', storage_provider: 'managed',
+  }]);
+  await insertRows('waiting_list_entries', [{ ...both, desired_service_id: service.id, notes: SECRET }]);
+  await insertRows('email_log', [
+    { ...own, email_type: 'required_form', to_email: client.original.profile.email, subject: SECRET, status: 'sent' },
+    { ...own, email_type: 'required_form', to_email: 'someone-else@example.test', subject: 'אחר', status: 'sent' },
+  ]);
+  const [workspace] = await insertRows('import_workspaces', [{ ...own, name: 'ייבוא' }]);
+  const [row] = await insertRows('import_rows', [{ ...own, workspace_id: workspace.id, source_reference: 'r', row_index: 1, raw_data: { name: SECRET } }]);
+  const [candidate] = await insertRows('import_candidates', [{ ...own, workspace_id: workspace.id, entity_type: 'customer', import_key: 'k', source_row_id: row.id, candidate_data: { name: SECRET } }]);
+  await insertRows('import_commit_ledger', [{ ...own, workspace_id: workspace.id, candidate_id: candidate.id, live_resource_type: 'client_profiles', live_resource_id: client.profileId, action_taken: 'create' }]);
+  return { report, document };
+}
+
+it('the forms, documents, history, waiting list, import and emails of the client are sealed too, and come back', async () => {
+  const client = await seedClient('מלא');
+  const { report, document } = await seedRecords(client);
+  const sealed = await seal(client);
+  assert.equal(sealed.status, 200, JSON.stringify(sealed.body));
+
+  const tables = ['form_submissions', 'Documents', 'waiting_list_entries', 'history_log', 'import_candidates', 'import_rows', 'email_log', 'sealed_client_records'];
+  const content = JSON.stringify(await Promise.all(tables.map((table) => rowsOf(table, org.orgId))));
+  for (const value of [SECRET, PHONE]) assert.ok(!content.includes(value), `${value} is still readable`);
+  assert.ok(content.includes('someone-else@example.test'), 'an email to someone else was sealed');
+  const history = await rowsOf('history_log', org.orgId, { entity_table: 'form_submissions', entity_id: report.id });
+  assert.ok(history.length >= 2 && history.every((row) => row.old_values === null && row.new_values === null));
+
+  const [access] = await Promise.all([checkDocumentAccess(admin, {
+    orgId: org.orgId, userId: org.userId, role: 'admin', entityType: 'student', entityId: client.studentId, action: 'open',
+  })]);
+  assert.deepEqual([access.status, access.code], [403, 'client_sealed']);
+
+  const { details } = (await recover(client)).body;
+  assert.deepEqual(details.records.form_submissions.map((row) => row.values.answers), [{ q1: `${SECRET} ב` }]);
+  assert.deepEqual(details.records.history_log.map((row) => row.values.old_values.answers), [{ q1: `${SECRET} א` }]);
+  assert.deepEqual(details.records.import_rows.map((row) => row.values.raw_data), [{ name: SECRET }]);
+  assert.deepEqual(details.records.email_log.map((row) => row.values.subject), [SECRET]);
+  assert.deepEqual(details.files.map((file) => [file.id, file.name]), [[document.id, `${SECRET}.pdf`]]);
   expectAnswer(await seal(client), 409, 'already_anonymized');
 });
 
@@ -169,7 +231,7 @@ it('a sealing that fails in the middle writes nothing', async () => {
   const { error } = await admin.rpc('seal_client_pii', {
     p_org_id: org.orgId, p_student_id: client.studentId, p_client_profile_id: client.profileId,
     p_rows: [
-      row('students', before.student, ['notes_internal', 'medical_provider', 'metadata']),
+      row('students', before.student, ['notes_internal', 'medical_provider', 'medical_flags', 'metadata']),
       row('client_profiles', before.profile, ['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']),
       // The guardian was edited after it was read.
       row('guardians', before.guardian, ['phone', 'email', 'metadata'], { phone: '+972500000099' }),

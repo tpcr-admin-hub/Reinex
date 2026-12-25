@@ -265,7 +265,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/org-features.test.js`](../../tests/integration/org-features.test.js) | The Features tab endpoint lists, sets and audits an org feature, and refuses a wrong value or a user who is not a system admin. |
 | [`api/_shared/pii-sealing.test.js`](../../api/_shared/pii-sealing.test.js) | Sealed details open to the same values, a replaced key still opens, and a missing or wrong key fails with a code. |
 | [`tests/integration/client-retention.test.js`](../../tests/integration/client-retention.test.js) | When a client's period ends, and that the nightly run deletes that client from every table and nothing of anyone else. |
-| [`tests/integration/client-privacy.test.js`](../../tests/integration/client-privacy.test.js) | Sealing a client writes all or nothing, a system admin recovers the original values with a legal basis, and a legal hold stops the sealing and the org purge. |
+| [`tests/integration/client-privacy.test.js`](../../tests/integration/client-privacy.test.js) | Sealing a client, with the forms, documents and other records, writes all or nothing, a system admin recovers the original values with a legal basis, and a legal hold stops the sealing and the org purge. |
 
 ### Repository tools ([`00`](00-core-rules.md))
 | Test | What it proves |

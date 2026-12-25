@@ -174,8 +174,9 @@ Phase 1 is empty: the lesson locks and the corrections it deleted were removed i
 | 12.2 | `public.client_guardians` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id)`; `guardian_id → guardians(id)` | Delete before client_profiles and guardians. |
 | 12.3 | `public.guardians` | `org_id → organizations(id)` | After client_guardians and form_submissions deleted. |
 | 12.4 | `public.client_settings_history` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id) ON DELETE CASCADE` | The dated client status and personal price. Delete explicitly before client_profiles to surface the row count. |
-| 12.5 | `public.history_log` | `org_id → organizations(id)` | The entity history (renamed from `money_change_history` by migration 0017). Its triggers write rows while the tracked tables are deleted above (the purge passes the system admin as the actor), so it is deleted after all of them. The table is append-only; the purge client sends `x-reinex-log-delete: org_purge` (`historyLogDeleteOptions`), the only header that lets it delete the org's rows. |
-| 12.6 | `public.client_profiles` | `org_id → organizations(id)` | All FK references deleted in earlier phases. |
+| 12.5 | `public.sealed_client_records` | `org_id → organizations(id)`; `client_profile_id → client_profiles(id) ON DELETE CASCADE` | The encrypted copies of sealed clients' records. Delete explicitly before client_profiles to surface the row count. |
+| 12.6 | `public.history_log` | `org_id → organizations(id)` | The entity history (renamed from `money_change_history` by migration 0017). Its triggers write rows while the tracked tables are deleted above (the purge passes the system admin as the actor), so it is deleted after all of them. The table is append-only; the purge client sends `x-reinex-log-delete: org_purge` (`historyLogDeleteOptions`), the only header that lets it delete the org's rows. |
+| 12.7 | `public.client_profiles` | `org_id → organizations(id)` | All FK references deleted in earlier phases. |
 
 #### Phase 13 — Employee and service roots
 
@@ -249,14 +250,14 @@ The preserved list is `TOMBSTONE_PRESERVED_COLUMNS` in [`api/org-purge/execute-p
 | 9 | 7 | Settings, ledger accounts, import staging |
 | 10 | 5 | Instructor profiles, rates & dated prices |
 | 11 | 2 | HMO provider hierarchy |
-| 12 | 6 | Core client/student entities and the history log |
+| 12 | 7 | Core client/student entities, their sealed records and the history log |
 | 13 | 3 | Employee, service and form roots |
 | 14 | 4 | Org root — 3 hard deletes + 1 tombstone |
-| **Total** | **49 tables touched** | 48 hard-deleted + 1 tombstoned |
+| **Total** | **50 tables touched** | 49 hard-deleted + 1 tombstoned |
 
 **7 platform tables retained:** `profiles`, `permission_registry`, `admin_data`, `email_log`, `error_events` (FK → tombstone), `audit_log` (FK → tombstone), `impersonation_sessions` (FK → tombstone).
 
-Total manifest coverage: **56 tables** = 48 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
+Total manifest coverage: **57 tables** = 49 hard-deleted + 1 tombstoned (`organizations`) + 7 platform.
 
 ---
 
@@ -314,7 +315,7 @@ WHERE kcu.table_schema = 'public'
     'Documents','Settings','ledger_accounts',
     'import_commit_ledger','import_candidates','import_rows','import_workspaces','instructor_service_capabilities',
     'instructor_profiles','RateHistory','hmo_provider_tracks','hmo_providers',
-    'students','client_guardians','guardians','client_settings_history','client_profiles',
+    'students','client_guardians','guardians','client_settings_history','sealed_client_records','client_profiles',
     'Employees','Services','active_routing','org_invitations','org_memberships','organizations',
     -- Platform retain list (these appear in pg_catalog but are intentionally excluded)
     'audit_log','impersonation_sessions','email_log'
@@ -777,6 +778,7 @@ The tool is built (files in Section 12; endpoints also listed in [`95-system-adm
 | v1 | Initial | Full 52-table manifest. 46 tenant tables, 6 platform tables. 14 deletion phases. Hard-delete on organizations root. |
 | v1.1 | 2026-05-03 | **Tombstone pivot.** Phase 14.4 changed from `hard_delete` to `tombstone` UPDATE on organizations row. UUID preserved for FK integrity. Added Phase 14.5 (tombstone SQL contract). Updated platform table classification for audit_log and impersonation_sessions (FK → tombstone, not SET NULL). Added self-identifying archive requirement (original org name in export, filename, and audit entry). Updated API execute response shape (tombstoned_org field). |
 | v1.2 | 2026-05-14 | Added `lesson_template_participants` to Phase 5 as the multi-student template membership table. Classified `error_events` as retained platform/support data pointing to the tombstone while retained. Coverage is now 54 tables: 46 hard-deleted, 1 tombstoned, 7 retained platform tables. |
+| v1.10 | 2026-12-25 | Added `sealed_client_records` (migration 0038) to Phase 12 as step 12.5; `history_log` is 12.6 and `client_profiles` 12.7. Coverage is now 57 tables: 49 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.9 | 2026-12-23 | Order fixed by the foreign keys: `waiting_list_entries` (4.1) and `form_submissions` (4.2) now run before `lesson_participants` (4.3), and `forms` moved to 13.3, after `Services`. Before, a purge failed for an org with a documented lesson, a waiting list entry with a submission, or a service with a report form. `api/org-purge/purge-manifest.test.js` now reads every foreign key in the snapshot and fails on an order that deletes a referenced row first. Stage 7 S8 (migration 0020) removed 5 tables and phase 1. Coverage is now 56 tables: 48 hard-deleted, 1 tombstoned, 7 retained platform tables. |
 | v1.8 | 2026-12-22 | `money_change_history` is now `history_log` (migration 0017), still step 12.5; its only foreign key is `org_id`. The phases run through a client that carries the system admin as the actor. |
 | v1.8 | 2026-12-22 | `history_log` is append-only (migration 0018): the purge client also sends `x-reinex-log-delete: org_purge`. The manifest is unchanged. |
