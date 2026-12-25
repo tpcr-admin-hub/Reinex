@@ -20,11 +20,13 @@ async function readOne(query) {
 }
 
 /**
- * Whether the member may `action` ('read', 'write' or 'delete') documents of this entity.
+ * Whether the member may `action` ('read', 'write', 'edit' or 'delete') documents of this entity.
  *
  *   student       admin and office: every student of the org. Others: the students they teach
- *                 (fetchStudentIdsForSignedInInstructor), to read and write. Delete: admin and office.
- *   instructor    admin: every employee of the org. Others: their own, to read and write. Delete: admin.
+ *                 (fetchStudentIdsForSignedInInstructor), to read and to add ('write'). Changing the
+ *                 details of a document ('edit') and deleting it: admin and office.
+ *   instructor    admin and office: every employee of the org. Others: their own, to read and write.
+ *                 Delete: admin and office.
  *   organization  admin; others only read, and only when the org shows its documents to members.
  *
  * The entity must exist in the org. Throws when the database cannot answer.
@@ -46,16 +48,16 @@ export async function checkDocumentAccess(client, { orgId, userId, role, entityT
   }
 
   if (entityType === 'instructor') {
-    if (action === 'delete' && !isAdminRole(role)) return refuse(403, 'admin_required');
+    if (action === 'delete' && !isAdminOrOffice(role)) return refuse(403, 'admin_required');
     const employee = await readOne(withOrgScope(client, 'Employees', orgId)
       .select('id, user_id, first_name, middle_name, last_name')
       .eq('id', entityId));
-    if (isAdminRole(role)) return employee ? allow(fullName(employee)) : refuse(404, 'entity_not_found');
+    if (isAdminOrOffice(role)) return employee ? allow(fullName(employee)) : refuse(404, 'entity_not_found');
     return employee && employee.user_id === userId ? allow(fullName(employee)) : refuse(403, 'permission_denied');
   }
 
   if (!isAdminOrOffice(role)) {
-    if (action === 'delete') return refuse(403, 'admin_required');
+    if (action === 'delete' || action === 'edit') return refuse(403, 'admin_required');
     const { studentIds, error } = await fetchStudentIdsForSignedInInstructor(client, userId, { orgId });
     if (error) throw error;
     if (!studentIds.includes(entityId)) return refuse(403, 'permission_denied');

@@ -136,14 +136,14 @@ export function useLessonFinancePolicies(orgId, asOfDate = '') {
  * for the absence status being chosen. Results are keyed by participant + status, so a stale answer
  * is never shown for a different selection and callers don't need to reset it by hand.
  */
-export function useAbsenceRequirements({ orgId, instanceId, participantId, status, onError }) {
+export function useAbsenceRequirements({ enabled = true, orgId, instanceId, participantId, status, onError }) {
   const [state, setState] = useState({ key: '', status: 'idle', data: null });
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
   });
 
-  const key = orgId && instanceId && participantId && status ? `${instanceId}:${participantId}:${status}` : '';
+  const key = enabled && orgId && instanceId && participantId && status ? `${instanceId}:${participantId}:${status}` : '';
 
   useEffect(() => {
     if (!key) return undefined;

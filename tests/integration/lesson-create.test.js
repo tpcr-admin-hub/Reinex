@@ -282,7 +282,7 @@ describe('the price of a one-time customer (local stack)', () => {
     ]);
   });
 
-  it('a refused lesson leaves no price behind, and an instructor does not set a price', async () => {
+  it('a refused lesson leaves no price behind, and an instructor does not create a lesson', async () => {
     const id = await customer('רון');
     const start = slot();
     const [student] = await seedStudents(org, 1);
@@ -292,11 +292,7 @@ describe('the price of a one-time customer (local stack)', () => {
 
     const teacher = await seedMember(org.orgId, 'teacher', 'member');
     await admin.from('Employees').update({ user_id: teacher.userId }).eq('id', org.employeeId);
-    const body = { datetime_start: slot(), client_profile_ids: [id] };
-    const refused = await create(org, { ...body, direct_client_charge_amount: 7000 }, { as: teacher });
-    assertStatus(refused, 403);
-    assert.equal(refused.body.code, 'price_change_forbidden');
-    assertStatus(await create(org, body, { as: teacher }), 201);
+    assertStatus(await create(org, { datetime_start: slot(), client_profile_ids: [id] }, { as: teacher }), 403);
   });
 });
 

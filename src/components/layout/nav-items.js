@@ -12,7 +12,7 @@ export const NAV_ITEMS = [
   { key: 'employees', label: 'עובדים', to: '/employees' },
   { key: 'services', label: 'שירותים', to: '/services', access: 'admin' },
   { key: 'financials', label: 'כספים', to: '/financials', access: 'office' },
-  { key: 'forms', label: 'טפסים', to: '/forms', access: 'admin' },
+  { key: 'forms', label: 'טפסים', to: '/forms', access: 'office' },
   { key: 'pending-reports', label: 'דיווחים ממתינים', to: '/pending-reports', sessionReportsOnly: true },
   { key: 'import', label: 'ייבוא נתונים', to: '/import-workspaces', access: 'admin', desktopOnly: true },
   { key: 'settings', label: 'הגדרות', to: '/Settings' },

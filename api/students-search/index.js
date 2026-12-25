@@ -12,7 +12,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { withEmbeddedStatusToday } from '../_shared/client-status.js';
 import {
@@ -115,29 +115,28 @@ export default async function (context, req) {
     return respond(context, 200, []);
   }
 
-  // Managers (admin, owner, office) search every student. An instructor searches the students of
-  // their own active templates; the templates name the employee row, not the user.
-  let instructorEmployeeId = null;
+  // Managers (admin, owner, office) search every student; an instructor, their own students.
+  let onlyStudentIds = null;
   if (!isAdminOrOffice(role)) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
-    if (instructorError) {
-      context.log?.error?.('students-search failed to resolve the signed-in instructor', {
-        message: instructorError.message,
+    const { studentIds, error: scopeError } = await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
+    if (scopeError) {
+      context.log?.error?.('students-search failed to resolve the students of the signed-in instructor', {
+        message: scopeError.message,
         orgId,
         userId,
       });
-      return respondStudentsSearchError(context, 500, 'failed_to_search_students', instructorError, {
+      return respondStudentsSearchError(context, 500, 'failed_to_search_students', scopeError, {
         action: 'resolve_signed_in_instructor',
       });
     }
-    if (!instructorId) {
+    if (studentIds.length === 0) {
       return respond(context, 200, []);
     }
-    instructorEmployeeId = instructorId;
+    onlyStudentIds = studentIds;
   }
 
   // Inactive students: the same rule as the roster list. Managers find every student; an
-  // instructor finds inactive students of their own templates only when the organisation allows it.
+  // instructor finds their own inactive students only when the organisation allows it.
   let instructorsCanViewInactive = false;
   if (!isAdminOrOffice(role)) {
     const { value, error: settingsError } = await readInstructorsCanViewInactiveStudents(supabase, orgId);
@@ -155,7 +154,7 @@ export default async function (context, req) {
     orgId,
     status: resolveSearchRosterStatus({ canManageRoster: isAdminOrOffice(role), instructorsCanViewInactive }),
     search: searchSpec,
-    instructorEmployeeId,
+    onlyStudentIds,
     sort: 'name',
     paginated: true,
     limit: 25,

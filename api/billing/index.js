@@ -20,7 +20,6 @@ import { createActorClient } from '../_shared/history-actor.js';
 import {
   ensureMembership,
   isAdminOrOffice,
-  isAdminRole,
   normalizeString,
   readEnv,
   respond,
@@ -201,10 +200,6 @@ export default async function (context, req) {
     }
 
     return respond(context, 400, { message: 'missing_view' });
-  }
-
-  if (!isAdminRole(role)) {
-    return respond(context, 403, { message: 'forbidden' });
   }
 
   const action = normalizeString(body?.action).toLowerCase();

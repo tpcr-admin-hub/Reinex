@@ -1,5 +1,6 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { withoutLessonMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
@@ -12,7 +13,6 @@ import {
 import {
   ensureMembership,
   isAdminOrOffice,
-  isAdminRole,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -320,11 +320,11 @@ export default async function lessonInstances(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const canManageAll = isAdminOrOffice(role);
   let actorInstructorId = '';
 
 
-  if (!isAdmin) {
+  if (!canManageAll) {
     const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
     if (instructorError) {
       context.log?.error?.('lesson-instances failed to resolve actor instructor', { message: instructorError.message, userId });
@@ -344,7 +344,7 @@ export default async function lessonInstances(context, req) {
     const requestedView = String(req?.query?.view || '').trim().toLowerCase();
 
     if (lessonInstanceId && requestedView === 'history') {
-      if (!isAdminOrOffice(role)) {
+      if (!canManageAll) {
         return respond(context, 403, { message: 'forbidden' });
       }
 
@@ -380,7 +380,7 @@ export default async function lessonInstances(context, req) {
         .select(buildInstanceSelect())
         .eq('id', lessonInstanceId);
 
-      if (!isAdmin) {
+      if (!canManageAll) {
         if (!actorInstructorId) {
           return respond(context, 404, { message: 'lesson_instance_not_found' });
         }
@@ -401,7 +401,7 @@ export default async function lessonInstances(context, req) {
 
       try {
         const [enriched] = await enrichLessonInstanceRecordsForResponse(supabase, orgId, data);
-        return respond(context, 200, enriched || data);
+        return respond(context, 200, canManageAll ? (enriched || data) : withoutLessonMoney(enriched || data));
       } catch (enrichError) {
         context.log?.error?.('lesson-instances failed to enrich lesson instance', {
           message: enrichError?.message,
@@ -433,7 +433,7 @@ export default async function lessonInstances(context, req) {
       .lt('datetime_start', range.end)
       .order('datetime_start', { ascending: true });
 
-    if (!isAdmin) {
+    if (!canManageAll) {
       if (!actorInstructorId) {
         return respond(context, 200, []);
       }
@@ -463,7 +463,7 @@ export default async function lessonInstances(context, req) {
 
     try {
       const enrichedData = await enrichLessonInstanceRecordsForResponse(supabase, orgId, data || []);
-      return respond(context, 200, enrichedData);
+      return respond(context, 200, canManageAll ? enrichedData : enrichedData.map(withoutLessonMoney));
     } catch (enrichError) {
       context.log?.error?.('lesson-instances failed to enrich schedule', { message: enrichError?.message, date });
       return respondLessonInstanceError(context, 500, 'failed_to_load_lesson_instances', enrichError, {
@@ -474,7 +474,7 @@ export default async function lessonInstances(context, req) {
   }
 
   if (method === 'POST') {
-    if (!isAdmin) {
+    if (!canManageAll) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -607,7 +607,7 @@ export default async function lessonInstances(context, req) {
 
   // PATCH: add a student to a scheduled lesson (admin and office)
   if (method === 'PATCH') {
-    if (!isAdmin) {
+    if (!canManageAll) {
       return respond(context, 403, { message: 'forbidden' });
     }
 

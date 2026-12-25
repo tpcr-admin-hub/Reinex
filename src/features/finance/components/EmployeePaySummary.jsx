@@ -8,7 +8,6 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { formatCurrency } from '@/lib/currency.js';
 import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
-import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { AddLessonRateDialog } from '@/components/settings/employee-management/EmployeeRatesPanel.jsx';
 import { buildLessonCalendarPath, buildSummaryRows, formatMonthLabel, monthBounds } from '../lib/pay-summary.js';
 import { PaySummaryPrintSheet, PrintPortal } from './PaySummaryPrint.jsx';
@@ -194,7 +193,6 @@ export default function EmployeePaySummary({
 }) {
   const { currentOrg, activeOrg } = useOrg();
   const org = currentOrg ?? activeOrg;
-  const canManagePay = isAdminOrOffice(org?.membership?.role);
   const { start, end } = useMemo(() => monthBounds(monthDate), [monthDate]);
   const monthLabel = formatMonthLabel(monthDate);
 
@@ -308,7 +306,7 @@ export default function EmployeePaySummary({
       <ul>
         {lines.map((line) => (
           <DetailLine key={line.id} text={`${line.serviceName ? `${line.serviceName} · ` : ''}${lessonText(line)}`} amount={null}>
-            {row.key === 'missing_rate' && canManagePay ? (
+            {row.key === 'missing_rate' ? (
               <Button
                 type="button"
                 size="sm"
@@ -326,9 +324,6 @@ export default function EmployeePaySummary({
             ) : null}
           </DetailLine>
         ))}
-        {row.key === 'missing_rate' && !canManagePay ? (
-          <li className="py-1 text-xs text-slate-600">רק מנהל/ת או משרד יכולים להוסיף תעריף.</li>
-        ) : null}
       </ul>
     );
   }
@@ -415,19 +410,17 @@ export default function EmployeePaySummary({
         </div>
       )}
 
-      {canManagePay ? (
-        <AddLessonRateDialog
-          open={Boolean(rateTarget)}
-          onOpenChange={(open) => { if (!open) setRateTarget(null); }}
-          onLoadingChange={setRatesLoading}
-          orgId={orgId}
-          session={session}
-          employeeId={rateTarget?.employeeId || employeeId}
-          serviceId={rateTarget?.serviceId}
-          rateDate={rateTarget?.date}
-          onSaved={handleRateSaved}
-        />
-      ) : null}
+      <AddLessonRateDialog
+        open={Boolean(rateTarget)}
+        onOpenChange={(open) => { if (!open) setRateTarget(null); }}
+        onLoadingChange={setRatesLoading}
+        orgId={orgId}
+        session={session}
+        employeeId={rateTarget?.employeeId || employeeId}
+        serviceId={rateTarget?.serviceId}
+        rateDate={rateTarget?.date}
+        onSaved={handleRateSaved}
+      />
 
       {printRequest ? (
         <PrintPortal

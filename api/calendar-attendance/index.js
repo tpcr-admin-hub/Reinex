@@ -39,6 +39,7 @@ import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-pri
 import { auditImpacts, buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
+import { instructorMarkRefusal } from '../_shared/instructor-marks.js';
 import { createActorClient } from '../_shared/history-actor.js';
 
 
@@ -274,7 +275,7 @@ export default async function (context, req) {
   });
 }
 
-async function handleUpdateReminder(context, body, dbContext, userId, canManageAllLessons = false) {
+async function handleUpdateReminder(context, body, dbContext, userId) {
   const { client, orgId } = dbContext;
   if (!body.instance_id) {
     return respond(context, 400, { message: 'missing_instance_id' });
@@ -305,18 +306,6 @@ async function handleUpdateReminder(context, body, dbContext, userId, canManageA
   if (!mutationState.instance || !mutationState.participant
     || mutationState.participant.lesson_instance_id !== mutationState.instance.id) {
     return respond(context, 404, { message: 'attendance_target_not_found' });
-  }
-
-  // An instructor changes the reminder marks of their own lessons only; admin and office, of any lesson.
-  if (!canManageAllLessons) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
-    if (instructorError) {
-      context.log?.error?.('calendar/attendance failed to resolve actor instructor (reminder)', { message: instructorError.message, userId });
-      return respondTracked(context, 500, { message: 'failed_to_resolve_actor_instructor' }, undefined, { error: instructorError });
-    }
-    if (!instructorId || instructorId !== mutationState.instance.instructor_employee_id) {
-      return respond(context, 403, { message: 'forbidden_can_only_mark_attendance_for_your_own_lessons' });
-    }
   }
 
 
@@ -739,10 +728,18 @@ async function buildParticipantStatusPreview(client, orgId, body, {
   };
 }
 
+const FINANCE_ACTIONS = new Set(['status-requirements', 'preview-restore-to-scheduled', 'preview-participant-status-change']);
+
 async function handleMarkAttendance(context, body, dbContext, userId, canManageAllLessons, auditContext = {}) {
   const { client, orgId } = dbContext;
   if (body.action === 'update-reminder') {
-    return handleUpdateReminder(context, body, dbContext, userId, canManageAllLessons);
+    // Reminders and arrival confirmations are the office's contact with the family.
+    if (!canManageAllLessons) return respond(context, 403, { message: 'forbidden' });
+    return handleUpdateReminder(context, body, dbContext, userId);
+  }
+  // What a status needs, and what it changes, is about charges and pay.
+  if (!canManageAllLessons && FINANCE_ACTIONS.has(body.action)) {
+    return respond(context, 403, { message: 'forbidden' });
   }
   if (body.action === 'status-requirements') {
     const requestedStatus = typeof body.participant_status === 'string'
@@ -845,6 +842,15 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
     if (!instructorId || instructorId !== instance.instructor_employee_id) {
       return respond(context, 403, { message: 'forbidden_can_only_mark_attendance_for_your_own_lessons' });
     }
+
+    const refusal = instructorMarkRefusal({
+      requestedStatus: hasAttendedFlag ? (body.attended ? 'attended' : 'no_show') : requestedParticipantStatus,
+      participant,
+      sendsDecision: readExcuseField(body) !== undefined
+        || body.instructor_compensation_decision !== undefined
+        || body.instructorCompensationDecision !== undefined,
+    });
+    if (refusal) return respond(context, 403, withUserMessage(refusal));
   }
 
   if (isRestorePreviewAction) {
@@ -1058,7 +1064,7 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
   // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
   let billingWarnings = [];
   try {
-    billingWarnings = await loadLessonBillingWarnings(client, orgId, body.instance_id);
+    if (canManageAllLessons) billingWarnings = await loadLessonBillingWarnings(client, orgId, body.instance_id);
   } catch (warningError) {
     context.log?.warn?.('calendar/attendance failed to read the billing warnings', {
       message: warningError?.message,

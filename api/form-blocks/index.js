@@ -4,7 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   UUID_PATTERN,
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -217,7 +217,7 @@ export default async function formBlocks(context, req) {
     });
   }
 
-  if (!role || !isAdminRole(role)) {
+  if (!role || !isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

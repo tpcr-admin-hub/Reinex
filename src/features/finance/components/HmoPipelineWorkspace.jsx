@@ -37,7 +37,7 @@ import {
   STEP_TITLES,
 } from '@/features/finance/lib/hmo-pipeline-view.js';
 import { formatDayMonth, formatMonthKey } from '@/features/finance/lib/pay-summary.js';
-import { isAdminOrOffice, isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useHmoOpenMonths } from '@/features/finance/hooks/useHmoOpenMonths.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { currentMonthKey } from '@/lib/local-time.js';
@@ -188,7 +188,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
   // Office reads the funds; the actions are admin and owner only, as api/billing accepts them.
   const canView = isAdminOrOffice(membershipRole);
-  const canAct = isAdminRole(membershipRole);
+  const canAct = isAdminOrOffice(membershipRole);
 
   const [funds, setFunds] = useState(null);
   const [fundsLoading, setFundsLoading] = useState(false);

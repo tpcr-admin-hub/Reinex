@@ -313,9 +313,10 @@ function MonthGroup({ groups, services, emptyTitle, emptyBody }) {
 
 export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const { activeOrg, members, updateMemberRole, enableDirectory, disableDirectory } = useOrg();
-  // The server gives anyone but an admin only their own card, to read.
-  const canManage = isAdminRole(activeOrg?.membership?.role);
-  const canManageOps = isAdminOrOffice(activeOrg?.membership?.role);
+  // The office manages the employees; an instructor reads their own card. What opens or closes an
+  // account (linking, inviting, enabling, disabling, the role in the org) is for an admin.
+  const canManage = isAdminOrOffice(activeOrg?.membership?.role);
+  const canManageAccounts = isAdminRole(activeOrg?.membership?.role);
   const sessionAccessToken = session?.access_token || null;
   const authSession = useMemo(() => (sessionAccessToken ? { access_token: sessionAccessToken } : null), [sessionAccessToken]);
 
@@ -341,7 +342,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
   const { instructors, unlinkedMembers, loadingInstructors, instructorsError, refetchInstructors } = useInstructors({
     includeInactive: true,
-    includeUnlinked: canManage,
+    includeUnlinked: canManageAccounts,
     orgId,
     session,
     enabled: canLoad,
@@ -349,12 +350,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const { services } = useServices({ enabled: canLoad, orgId, session });
 
   useEffect(() => {
-    if (!canLoad) return undefined;
+    if (!canLoad || !canManageAccounts) return undefined;
     enableDirectory();
     return () => {
       disableDirectory();
     };
-  }, [canLoad, disableDirectory, enableDirectory]);
+  }, [canLoad, canManageAccounts, disableDirectory, enableDirectory]);
 
   const filteredEmployees = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -414,7 +415,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     : currentEmployeeOrgRole === 'admin'
       ? 'מנהל/ת ארגון'
       : 'חבר/ת ארגון';
-  const canManageCurrentEmployeeRole = Boolean(canManage && currentEmployeeMembership?.id && currentEmployeeOrgRole !== 'owner');
+  const canManageCurrentEmployeeRole = Boolean(canManageAccounts && currentEmployeeMembership?.id && currentEmployeeOrgRole !== 'owner');
 
   useEffect(() => {
     if (currentEmployee?.id && currentEmployee.id !== selectedEmployeeId) {
@@ -915,19 +916,19 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         WhatsApp
                       </Button>
                     ) : null}
-                    {canManage && !currentEmployee.user_id ? (
+                    {canManageAccounts && !currentEmployee.user_id ? (
                       <Button size="sm" variant="outline" onClick={() => setShowLinkDialog(true)} disabled={actionState === REQUEST.loading || unlinkedMembers.length === 0}>
                         <Link2 className="me-2 h-4 w-4" />
                         קישור לחבר ארגון
                       </Button>
                     ) : null}
-                    {canManage && !currentEmployee.user_id ? (
+                    {canManageAccounts && !currentEmployee.user_id ? (
                       <Button size="sm" variant="outline" onClick={() => handleLinkUser(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailPlus className="me-2 h-4 w-4" />
                         הזמנת משתמש
                       </Button>
                     ) : null}
-                    {!canManage ? null : currentEmployee.is_active ? (
+                    {!canManageAccounts ? null : currentEmployee.is_active ? (
                       <Button size="sm" variant="outline" onClick={() => setPendingDeactivate(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <UserX className="me-2 h-4 w-4 text-red-600" />
                         השבתה
@@ -987,7 +988,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                   <TabsTrigger value={TAB_KEYS.overview} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">סקירה</TabsTrigger>
                   <TabsTrigger value={TAB_KEYS.schedule} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">לו״ז</TabsTrigger>
                   <TabsTrigger value={TAB_KEYS.attendance} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">נוכחות</TabsTrigger>
-                  {canManageOps ? <TabsTrigger value={TAB_KEYS.finance} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">פיננסים</TabsTrigger> : null}
+                  {canManage ? <TabsTrigger value={TAB_KEYS.finance} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">פיננסים</TabsTrigger> : null}
                   <TabsTrigger value={TAB_KEYS.documents} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">מסמכים</TabsTrigger>
                   <TabsTrigger value={TAB_KEYS.activity} className="min-h-10 rounded-xl px-4 py-2 text-xs sm:min-h-0">פעילות</TabsTrigger>
                 </TabsList>
@@ -1033,11 +1034,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       <div className="grid gap-x-4 gap-y-0 md:grid-cols-2">
                         <Row label="שם מלא" value={getEmployeeName(currentEmployee)} />
                         <Row label="קישור משתמש" value={currentEmployee.user_id ? 'מחובר לחשבון פעיל' : 'ללא משתמש מקושר'} />
-                        <Row
-                          label="הרשאת ארגון"
-                          value={currentEmployee.user_id ? currentEmployeeRoleLabel : 'אין משתמש מקושר'}
-                          muted={!currentEmployee.user_id || !currentEmployeeMembership}
-                        />
+                        {canManageAccounts ? (
+                          <Row
+                            label="הרשאת ארגון"
+                            value={currentEmployee.user_id ? currentEmployeeRoleLabel : 'אין משתמש מקושר'}
+                            muted={!currentEmployee.user_id || !currentEmployeeMembership}
+                          />
+                        ) : null}
                         <Row label="טלפון" value={currentEmployee.phone} />
                         <Row label="דוא״ל" value={currentEmployee.email} />
                         <Row label="תאריך התחלה" value={formatDate(currentEmployee.start_date)} />
@@ -1292,7 +1295,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
                 <TabsContent value={TAB_KEYS.attendance} className="space-y-3">
                   <EmployeeAttendancePanel
-                    canEdit={canManageOps}
+                    canEdit={canManage}
                     employee={currentEmployee}
                     orgId={orgId}
                     session={session}
@@ -1349,6 +1352,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       <EmployeeWizardDialog
         open={showWizard}
         onOpenChange={setShowWizard}
+        canInvite={canManageAccounts}
         orgId={orgId}
         session={session}
         onSuccess={async () => {

@@ -22,7 +22,7 @@ import InstructorWhatsAppDialog from '../components/InstructorWhatsAppDialog.jsx
 import EditServiceCapabilitiesDialog from '@/components/settings/employee-management/EditServiceCapabilitiesDialog.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
-import { isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { buildCalendarWorkspaceSummary } from '../utils/calendarWorkspace.js';
 import {
   buildInstructorDayMessage,
@@ -66,11 +66,9 @@ export default function CalendarPage() {
 
   const navigate = useNavigate();
   const { activeOrgId, activeOrg } = useOrg();
-  // What the API allows: the office runs the schedule, only admins write breaks, and an instructor
-  // sees and marks their own lessons.
+  // What the API allows: the office runs the schedule, and an instructor sees and marks their own lessons.
   const role = activeOrg?.membership?.role;
   const canManageSchedule = isAdminOrOffice(role);
-  const canManageBreaks = isAdminRole(role);
   const { session } = useAuth();
   const [selectedInstance, setSelectedInstance] = useState(null);
   const [showInstanceDialog, setShowInstanceDialog] = useState(false);
@@ -425,13 +423,14 @@ export default function CalendarPage() {
           <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between 2xl:flex-nowrap">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="shrink-0 text-lg font-semibold text-neutral-900">יומן</h1>
-              {/* Split button: primary = new lesson, dropdown = new break (admins) */}
+              {canManageSchedule ? <>
+              {/* Split button: primary = new lesson, dropdown = new break */}
               <div className="flex">
-                <Button onClick={handleOpenBlankCreateLesson} className={canManageBreaks ? 'gap-2 rounded-e-none border-e-0' : 'gap-2'}>
+                <Button onClick={handleOpenBlankCreateLesson} className="gap-2 rounded-e-none border-e-0">
                   <Plus className="h-4 w-4" />
                   שיעור חדש
                 </Button>
-                {canManageBreaks ? <DropdownMenu>
+                <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button className="rounded-s-none px-2" data-testid="calendar-add-break-trigger" aria-label="פעולות יצירה נוספות">
                       <ChevronDown className="h-4 w-4" />
@@ -443,9 +442,8 @@ export default function CalendarPage() {
                       הוספת הפסקה
                     </DropdownMenuItem>
                   </DropdownMenuContent>
-                </DropdownMenu> : null}
+                </DropdownMenu>
               </div>
-              {canManageSchedule ? <>
               <Button variant="outline" onClick={() => setShowGenerationDialog(true)} className="gap-2">
                 <Wand2 className="h-4 w-4" />
                 יצירה מתבניות
@@ -454,9 +452,9 @@ export default function CalendarPage() {
                 <LayoutTemplate className="h-4 w-4" />
                 תבניות
               </Button>
-              </> : null}
               {/* Dragging a service onto the grid needs a wide screen */}
               <CalendarServicePalette triggerClassName="hidden gap-2 lg:inline-flex" />
+              </> : null}
             </div>
 
             {/* Below 2xl the date takes a row of its own: beside the buttons it wraps over several lines. */}
@@ -574,7 +572,7 @@ export default function CalendarPage() {
                   onBreakUpdated={refetchBreaks}
                   onBreakClick={setSelectedBreak}
                   canMoveLessons={canManageSchedule}
-                  canManageBreaks={canManageBreaks}
+                  canManageBreaks={canManageSchedule}
                 />
               </div>
             </div>

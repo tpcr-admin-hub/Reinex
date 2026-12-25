@@ -7834,6 +7834,7 @@ $function$;
 --   - p_day: the primary day; p_limit NULL returns every row.
 -- SECURITY INVOKER: called by the API's service_role (which bypasses RLS); for any other role RLS
 -- applies. Execute privileges: the "Function execute privileges" section at the end of this script.
+DROP FUNCTION IF EXISTS public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer);
 CREATE OR REPLACE FUNCTION public.list_students_roster(
   p_org_id uuid,
   p_status text DEFAULT 'active',
@@ -7844,7 +7845,8 @@ CREATE OR REPLACE FUNCTION public.list_students_roster(
   p_day text DEFAULT NULL,
   p_sort text DEFAULT 'schedule',
   p_limit integer DEFAULT NULL,
-  p_offset integer DEFAULT 0
+  p_offset integer DEFAULT 0,
+  p_only_student_ids uuid[] DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE sql
@@ -7945,6 +7947,7 @@ AS $function$
     LEFT JOIN primary_schedule AS ps ON ps.student_id = s.id
     LEFT JOIN schedule_summary AS ss ON ss.student_id = s.id
     WHERE s.org_id = p_org_id
+      AND (p_only_student_ids IS NULL OR s.id = ANY(p_only_student_ids))
       AND CASE COALESCE(p_status, 'active')
         WHEN 'all' THEN true
         WHEN 'inactive' THEN cst.is_active = false
@@ -8252,8 +8255,8 @@ REVOKE ALL ON FUNCTION public.setup_assistant_diagnostics() FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.setup_assistant_diagnostics() TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
-REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[]) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[]) TO service_role;
 REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.client_status_in_versions(jsonb, date) FROM PUBLIC, anon, authenticated, service_role, app_user;

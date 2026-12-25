@@ -14,7 +14,7 @@ import {
   canManageEmployeeOps,
   isYmdDate,
   loadFinancePolicies,
-  resolveEmployeeRecord,
+
 } from '../_shared/employee-finance.js';
 import { firstDayOfMonth, lastDayOfMonth, todayKey } from '../_shared/local-time.js';
 import { coerceAgorot } from '../_shared/currency.js';
@@ -71,7 +71,10 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const canManageAll = canManageEmployeeOps(role);
+  // Pay is the office's: an instructor does not see money, their own included.
+  if (!canManageEmployeeOps(role)) {
+    return respond(context, 403, { message: 'forbidden' });
+  }
   const employeeId = normalizeString(req?.query?.employee_id);
   const startDate = normalizeString(req?.query?.start_date);
   const endDate = normalizeString(req?.query?.end_date);
@@ -82,36 +85,19 @@ export default async function (context, req) {
   // leave_pay_policy echoed in the response is the one in force at the end of the period.
   const policies = await loadFinancePolicies(supabase, orgId, { asOf: resolvedEnd });
 
-  let employees = [];
-  if (canManageAll) {
-    let query = withOrgScope(supabase, 'Employees', orgId)
-      .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, annual_leave_days, working_days')
-      .eq('is_active', true)
-      .order('first_name', { ascending: true });
-
-    if (employeeId) {
-      query = query.eq('id', employeeId);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      context.log?.error?.('payroll failed to load employees', { message: error.message });
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error, orgId, userId });
-    }
-    employees = data || [];
-  } else {
-    const employeeResult = await resolveEmployeeRecord(supabase, orgId, {
-      employeeId,
-      userId,
-      canManageAll,
-    });
-
-    if (employeeResult.error) {
-      if (employeeResult.error === 'employee_not_found') return respond(context, 404, { message: 'employee_not_found' });
-      return respond(context, 403, { message: 'forbidden' });
-    }
-    employees = [employeeResult.employee];
+  let employeesQuery = withOrgScope(supabase, 'Employees', orgId)
+    .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, annual_leave_days, working_days')
+    .eq('is_active', true)
+    .order('first_name', { ascending: true });
+  if (employeeId) {
+    employeesQuery = employeesQuery.eq('id', employeeId);
   }
+  const { data: employeeRows, error: employeesError } = await employeesQuery;
+  if (employeesError) {
+    context.log?.error?.('payroll failed to load employees', { message: employeesError.message });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error: employeesError, orgId, userId });
+  }
+  const employees = employeeRows || [];
 
   const rateRows = await loadRateHistoryRows(supabase, orgId, {
     employeeIds: employees.map((row) => row.id),

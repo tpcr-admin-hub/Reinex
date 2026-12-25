@@ -434,10 +434,12 @@ async function handleGet(context, req, client, orgId, userId, canManageAll) {
     policy: {
       annual_leave_days: employee.annual_leave_days ?? null,
       // The method in force today; null = the organisation's. The versions are the history.
-      leave_pay_method: employeeLeavePayMethodOnDate(employee, today) || null,
+      leave_pay_method: (canManageAll && employeeLeavePayMethodOnDate(employee, today)) || null,
     },
-    leave_pay_method_versions: listEmployeeSettingVersions(employee.leave_pay_method_versions, LEAVE_PAY_METHOD_KEY, employee.id)
-      .map(leavePayMethodVersionView),
+    // How a leave day is paid is money: only the office gets it.
+    leave_pay_method_versions: canManageAll
+      ? listEmployeeSettingVersions(employee.leave_pay_method_versions, LEAVE_PAY_METHOD_KEY, employee.id).map(leavePayMethodVersionView)
+      : [],
     today,
     entitlement,
     ledger_status: balanceEvents.length > 0 ? 'employee_leave_balance_events' : 'unavailable',
@@ -449,7 +451,7 @@ async function handleGet(context, req, client, orgId, userId, canManageAll) {
     leave_days: leaveDays,
     summary,
     leave_policy: policies.leavePolicy,
-    leave_pay_policy: policies.leavePayPolicy,
+    leave_pay_policy: canManageAll ? policies.leavePayPolicy : null,
   });
 }
 

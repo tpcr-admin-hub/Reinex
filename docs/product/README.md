@@ -2,7 +2,7 @@
 
 What Reinex must do for the business, and why. A **product rule** stays true even if the code is rewritten; how the code does it belongs in [`../project-rules/`](../project-rules/), and the evidence behind a rule (law, measurements, sources) in [`../research/`](../research/).
 
-**One file per domain:** [`payroll.md`](payroll.md) (pay and leave). Every domain file has the same parts:
+**One file per domain:** [`payroll.md`](payroll.md) (pay and leave), [`roles-and-permissions.md`](roles-and-permissions.md) (who sees and does what). Every domain file has the same parts:
 
 - **Rules**, one row each: `ID · rule · why · status · tests`.
   - `status` is read from the tests: **built** (a real test proves it), **partly built** (a real test proves part, an `it.todo` names the rest) or **not built** (only `it.todo`).

@@ -221,6 +221,7 @@ const PAY_CHOICES = [
 ];
 
 function AbsenceForm({
+  canManageAll,
   participant,
   absenceForm,
   setAbsenceForm,
@@ -234,9 +235,9 @@ function AbsenceForm({
   onClose,
   onContinue,
 }) {
-  const waiverEligible = shouldShowGraceWaiver(billingPolicy, absenceForm.status);
+  const waiverEligible = canManageAll && shouldShowGraceWaiver(billingPolicy, absenceForm.status);
   const waived = waiverEligible && absenceForm.waiveFee === true;
-  const needsCompensation = ABSENCE_STATUSES.includes(absenceForm.status)
+  const needsCompensation = canManageAll && ABSENCE_STATUSES.includes(absenceForm.status)
     && absenceNeedsPayChoice(requirements, waived);
   const unchanged = !hasAttendanceMarkChanged(participant, {
     status: absenceForm.status,
@@ -251,7 +252,7 @@ function AbsenceForm({
 
   return (
     <div className="grid gap-3 border-t border-dashed border-slate-200 bg-slate-50 px-3.5 py-3 sm:grid-cols-2" role="group" aria-label={`סימון היעדרות עבור ${getParticipantDisplayName(participant, 'לקוח/ה')}`}>
-      <div className="sm:col-span-2">
+      {canManageAll ? <div className="sm:col-span-2">
         <div className="mb-1.5 text-xs font-bold text-slate-600">מה קרה?</div>
         <div className="flex flex-wrap gap-1.5" role="radiogroup">
           {ABSENCE_STATUSES.map((status) => (
@@ -270,7 +271,7 @@ function AbsenceForm({
             </button>
           ))}
         </div>
-      </div>
+      </div> : null}
 
       {requirementsLoading ? (
         <div className="flex items-center gap-2 text-xs text-slate-500 sm:col-span-2">
@@ -346,7 +347,7 @@ function AbsenceForm({
             size="sm"
             className="h-8 bg-primary text-xs text-primary-foreground hover:bg-primary/90"
             onClick={() => onContinue()}
-            disabled={unchanged || busy || requirementsLoading || !requirements || (needsCompensation && !absenceForm.instructorCompensationDecision)}
+            disabled={unchanged || busy || requirementsLoading || (canManageAll && !requirements) || (needsCompensation && !absenceForm.instructorCompensationDecision)}
             aria-describedby={unchanged ? unchangedHintId : undefined}
           >
             המשך
@@ -358,12 +359,16 @@ function AbsenceForm({
   );
 }
 
+function absenceMenuLabel(status, canManageAll) {
+  if (!canManageAll) return status === 'attended' ? 'סימון היעדרות' : 'עריכת ההערה';
+  return status === 'attended' ? 'סימון היעדרות / ביטול' : 'שינוי סיבת ההיעדרות';
+}
+
 function ParticipantRow(props) {
   const {
     participant,
     localReminderState,
     lessonStarted,
-    canMarkAttendance,
     canManageAll,
     isMarkingAttendance,
     reminderUpdating,
@@ -399,6 +404,8 @@ function ParticipantRow(props) {
   const busy = isAbsenceOpen || isStripOpen || isMarkingAttendance;
   const cardHref = getParticipantCardHref(participant);
 
+  // A cancellation, and any change of one, is the office's.
+  const canChangeMark = !isScheduled && (canManageAll || !status.startsWith('cancelled'));
   const showBell = canManageAll && isScheduled;
   const showReport = sessionReportsEnabled && lessonStarted && ['attended', 'scheduled'].includes(status);
   const hasSignals = showBell || showReport;
@@ -450,12 +457,12 @@ function ParticipantRow(props) {
           ) : null}
           {hasSignals ? <span className="mx-1.5 h-5 w-px bg-slate-200" aria-hidden="true" /> : null}
 
-          {canMarkAttendance && isScheduled ? (
+          {isScheduled ? (
             <>
               <IconButton label="סימון נוכחות" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
                 <Check className="h-4 w-4" />
               </IconButton>
-              <IconButton label="היעדרות או ביטול" className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
+              <IconButton label={canManageAll ? 'היעדרות או ביטול' : 'סימון היעדרות'} className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
                 <XCircle className="h-4 w-4" />
               </IconButton>
             </>
@@ -469,13 +476,13 @@ function ParticipantRow(props) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {canMarkAttendance && status !== 'attended' && !isScheduled ? (
+              {canChangeMark && status !== 'attended' ? (
                 <DropdownMenuItem onSelect={() => onMarkAttended(participant)} className="gap-2"><Check className="h-3.5 w-3.5" /> סימון נוכחות</DropdownMenuItem>
               ) : null}
-              {canMarkAttendance && !isScheduled ? (
+              {canChangeMark ? (
                 <>
                   <DropdownMenuItem onSelect={() => onOpenAbsence(participant.id, ABSENCE_STATUSES.includes(status) ? { status } : {})} className="gap-2">
-                    <XCircle className="h-3.5 w-3.5" /> {status === 'attended' ? 'סימון היעדרות / ביטול' : 'שינוי סיבת ההיעדרות'}
+                    <XCircle className="h-3.5 w-3.5" /> {absenceMenuLabel(status, canManageAll)}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => onRestore(participant)} className="gap-2"><RotateCcw className="h-3.5 w-3.5" /> החזרה למתוכנן</DropdownMenuItem>
                 </>
@@ -500,6 +507,7 @@ function ParticipantRow(props) {
 
       {isAbsenceOpen ? (
         <AbsenceForm
+          canManageAll={canManageAll}
           participant={participant}
           absenceForm={absenceForm}
           setAbsenceForm={props.setAbsenceForm}
@@ -524,6 +532,7 @@ function ParticipantRow(props) {
           error={statusStrip.error}
           note={statusStrip.note}
           unchanged={statusStrip.unchanged === true}
+          hideImpact={statusStrip.hideImpact === true}
           saving={isMarkingAttendance}
           onConfirm={props.onConfirmStrip}
           onCancel={props.onCancelStrip}

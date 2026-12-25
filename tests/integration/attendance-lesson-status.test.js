@@ -230,19 +230,34 @@ describe('attendance moves the lesson status (local stack)', () => {
     assert.equal((await readLesson(lesson.id)).status, 'scheduled');
   });
 
-  it('an instructor changes the reminder marks of their own lessons only', async () => {
+  it('an instructor marks who came in their own lessons, and nothing the office decides', async () => {
     const teacher = await seedOrg('member');
     await admin.from('Employees').update({ user_id: teacher.userId }).eq('id', teacher.employeeId);
     const own = await seedPastLesson(teacher, 1);
-    const ok = await callAttendance(teacher, {
-      action: 'update-reminder', instance_id: own.lesson.id, participant_id: own.participants[0].id, reminder_sent: true,
-    });
-    assert.ok(ok.status < 300, JSON.stringify(ok.body));
+    const ids = { instance_id: own.lesson.id, participant_id: own.participants[0].id };
+    const mark = async (participant_status, more = {}) => {
+      const result = await callAttendance(teacher, { ...ids, participant_status, ...more });
+      return { status: result.status, body: typeof result.body === 'string' ? JSON.parse(result.body) : result.body };
+    };
+
+    for (const status of ['attended', 'scheduled', 'no_show', 'attended']) {
+      const saved = await mark(status);
+      assert.equal(saved.status, 200, `${status}: ${JSON.stringify(saved.body)}`);
+      assert.equal(saved.body.billing_warnings, undefined);
+    }
+    assert.equal((await mark('cancelled_student')).body.code, 'cancellation_is_for_the_office');
+    assert.equal((await mark('no_show', { instructor_compensation_decision: 'compensated' })).body.code, 'finance_decision_is_for_the_office');
+    for (const action of ['update-reminder', 'status-requirements', 'preview-restore-to-scheduled', 'preview-participant-status-change']) {
+      const refused = await callAttendance(teacher, { ...ids, action, participant_status: 'no_show', target_participant_status: 'no_show', reminder_sent: true });
+      assert.equal(refused.status, 403, action);
+    }
+
+    await admin.from('lesson_participants').update({ participant_status: 'cancelled_student' }).eq('id', ids.participant_id);
+    assert.equal((await mark('attended')).body.code, 'cancellation_is_for_the_office');
+    await admin.from('lesson_participants').update({ participant_status: 'attended' }).eq('id', ids.participant_id);
+
     const other = await insertRow('Employees', { org_id: teacher.orgId, first_name: 'אחר', last_name: 'מדריך', employee_id: `other-${RUN_ID}` });
     await admin.from('lesson_instances').update({ instructor_employee_id: other.id }).eq('id', own.lesson.id);
-    const refused = await callAttendance(teacher, {
-      action: 'update-reminder', instance_id: own.lesson.id, participant_id: own.participants[0].id, reminder_sent: false,
-    });
-    assert.equal(refused.status, 403);
+    assert.equal((await mark('no_show')).status, 403);
   });
 });

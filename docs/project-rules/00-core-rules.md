@@ -29,7 +29,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - All tenant data is in the shared Supabase project; tenant schema is `public`.
 - API route names are domain-based; do not add `reinex` to route paths.
 - For Azure Functions HTTP routes, do not use route names that start with `admin` (reserved by Azure host management routes under `/admin/*`).
-- Instructors are self-scoped unless membership role is `admin` or `owner`.
+- Instructors are self-scoped: only `admin`, `owner` and `office` work on the whole org ([roles](../product/roles-and-permissions.md)).
 - Current instructor shape is split across:
   - [`Employees`](../../api/instructors/index.js): base row, including `working_days`
   - [`instructor_profiles`](../../api/instructors/index.js): `break_time_minutes`, `metadata`

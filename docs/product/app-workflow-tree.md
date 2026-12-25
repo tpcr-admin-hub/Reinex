@@ -81,7 +81,7 @@ Sidebar
 ├── עובדים (Employees; an instructor sees their own card) → /employees
 ├── [admin] שירותים (Services) → /services
 ├── [office, admin] כספים (Financials) → /financials
-├── [admin] טפסים (Forms) → /forms
+├── [office, admin] טפסים (Forms) → /forms
 ├── [session reports on] דיווחים ממתינים (Pending reports) → /pending-reports
 ├── [admin, desktop only] ייבוא נתונים (Import) → /import-workspaces
 └── הגדרות (Settings) → /Settings
@@ -173,7 +173,7 @@ Student Detail `/students/:id/:tab?`
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
 ├── Tab: כספים (Financial) [admin, owner, office]
-│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית" (admins), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית", and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```

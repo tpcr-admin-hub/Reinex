@@ -106,10 +106,10 @@ export default async function instructorBreaksHandler(context, req) {
   }
 
   // ---------------------------------------------------------------
-  // POST — create a break (admin/owner only)
+  // POST — create a break (admin, owner and office)
   // ---------------------------------------------------------------
   if (method === 'POST') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -168,10 +168,10 @@ export default async function instructorBreaksHandler(context, req) {
   }
 
   // ---------------------------------------------------------------
-  // PUT — update a break (admin/owner only)
+  // PUT — update a break (admin, owner and office)
   // ---------------------------------------------------------------
   if (method === 'PUT') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -235,10 +235,10 @@ export default async function instructorBreaksHandler(context, req) {
   }
 
   // ---------------------------------------------------------------
-  // DELETE — hard delete a break (admin/owner only)
+  // DELETE — hard delete a break (admin, owner and office)
   // ---------------------------------------------------------------
   if (method === 'DELETE') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 

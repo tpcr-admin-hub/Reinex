@@ -15,7 +15,7 @@ const STEPS = {
   EMAIL: 'email',
 };
 
-export default function EmployeeWizardDialog({ open, onOpenChange, orgId, session, onSuccess }) {
+export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
   const [formData, setFormData] = useState({
     employeeId: '',
@@ -73,7 +73,12 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
       setCreatedEmployeeId(result.id);
       setInviteEmail(formData.email.trim());
       toast.success('העובד נוצר בהצלחה.');
-      setStep(STEPS.INVITE_OPTION);
+      if (canInvite) {
+        setStep(STEPS.INVITE_OPTION);
+        return;
+      }
+      await onSuccess?.();
+      onOpenChange(false);
     } catch (error) {
       console.error('Failed to create employee', error);
       toast.error('יצירת העובד נכשלה.');

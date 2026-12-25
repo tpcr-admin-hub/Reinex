@@ -4,6 +4,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeString,
   readEnv,
@@ -11,6 +12,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { isMoneySettingKey } from '../_shared/member-view.js';
 import { normalizeSessionFormConfigValue } from '../_shared/settings-utils.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
@@ -461,6 +463,8 @@ export default async function (context, req) {
       context.log?.warn?.('settings GET: ensureOrgPermissions failed (non-fatal)', { message: e?.message });
     }
 
+    // Settings that decide charges and pay are not shown to an instructor, asked for or not.
+    const seesMoney = isAdminOrOffice(role);
     const requestedKeys = collectKeysFromQuery(query);
     const includeMeta = query.include_metadata === '1' || query.include_metadata === 'true';
     const includeVersions = query.include_versions === '1' || query.include_versions === 'true';
@@ -470,7 +474,8 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'invalid_as_of_date' });
     }
     const plainKeys = requestedKeys.filter((key) => !isDatedSettingKey(key));
-    const datedKeys = requestedKeys.length ? requestedKeys.filter(isDatedSettingKey) : [...DATED_SETTING_KEYS];
+    const datedKeys = (requestedKeys.length ? requestedKeys.filter(isDatedSettingKey) : [...DATED_SETTING_KEYS])
+      .filter((key) => seesMoney || !isMoneySettingKey(key));
 
     let data = [];
     if (!requestedKeys.length || plainKeys.length) {

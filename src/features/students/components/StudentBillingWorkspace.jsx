@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import ClientWalletWorkspace from '@/features/finance/components/ClientWalletWorkspace.jsx';
 import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import HmoAuthorizationManager from '@/features/students/components/HmoAuthorizationManager.jsx';
-import { isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useServices } from '@/hooks/useOrgData.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -69,7 +69,7 @@ export default function StudentBillingWorkspace({ studentId, onDataChanged = nul
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const { services } = useServices({ enabled: Boolean(activeOrgId), orgId: activeOrgId, session });
-  const canMutateBilling = isAdminRole(normalizeMembershipRole(activeOrg?.membership?.role));
+  const canMutateBilling = isAdminOrOffice(normalizeMembershipRole(activeOrg?.membership?.role));
   const [intakeNotice, setIntakeNotice] = useState(null);
   const [walletVersion, setWalletVersion] = useState(0);
   const [dismissedKey, setDismissedKey] = useState('');

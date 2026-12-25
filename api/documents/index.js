@@ -414,7 +414,7 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
   }
 
   const access = await checkDocumentAccess(client, {
-    orgId, userId, role: userRole, entityType: existingDoc.entity_type, entityId: existingDoc.entity_id, action: 'write',
+    orgId, userId, role: userRole, entityType: existingDoc.entity_type, entityId: existingDoc.entity_id, action: 'edit',
   });
   if (!access.allowed) return refusedResult(access);
 

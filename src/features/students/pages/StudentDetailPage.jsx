@@ -74,8 +74,9 @@ export default function StudentDetailPage() {
 
   const activeOrgId = activeOrg?.id || null;
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
-  const canEdit = isAdminRole(membershipRole);
-  const canViewFinance = isAdminOrOffice(membershipRole);
+  const canEdit = isAdminOrOffice(membershipRole);
+  const canViewFinance = canEdit;
+  const canViewAuditLog = isAdminRole(membershipRole);
   const sessionReportsEnabled = useSessionReportsEnabled();
 
   const canFetch = Boolean(
@@ -86,7 +87,7 @@ export default function StudentDetailPage() {
   );
 
   const loadCompliance = useCallback(async (resolvedStudentId) => {
-    if (!resolvedStudentId || !canFetch) return;
+    if (!resolvedStudentId || !canFetch || !canEdit) return;
     const isCurrent = latestCompliance.begin();
     try {
       const params = new URLSearchParams();
@@ -103,7 +104,7 @@ export default function StudentDetailPage() {
       setRequiredFormsCompliance([]);
       setComplianceFailed(true);
     }
-  }, [activeOrgId, canFetch, latestCompliance, session]);
+  }, [activeOrgId, canEdit, canFetch, latestCompliance, session]);
 
   // Loads the student with the guardian. A refresh keeps the page and its open tab on screen, and a
   // failed refresh keeps the last loaded student. Returns the fresh student, or null.
@@ -212,7 +213,7 @@ export default function StudentDetailPage() {
     { key: 'overview', label: 'סקירה', content: <StudentOverviewTab student={student} /> },
     { key: 'schedule', label: 'לוח שיעורים', content: <StudentScheduleTab studentId={studentId} /> },
     // The audit log is open to admins and owners only (api/audit-log).
-    ...(canEdit
+    ...(canViewAuditLog
       ? [{ key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} student={student} /> }]
       : []),
     {

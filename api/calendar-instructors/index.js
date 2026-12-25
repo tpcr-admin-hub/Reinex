@@ -3,7 +3,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   readEnv,
   respond,
@@ -75,7 +75,7 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const seesTheTeam = isAdminOrOffice(role);
 
   const query = req.query || {};
   const includeInactive = normalizeString(query.include_inactive).toLowerCase() === 'true';
@@ -89,8 +89,8 @@ export default async function (context, req) {
     instructorsQuery = instructorsQuery.eq('is_active', true);
   }
 
-  // Non-admin users can only see their own instructor record
-  if (!isAdmin) {
+  // An instructor gets only their own record.
+  if (!seesTheTeam) {
     instructorsQuery = instructorsQuery.eq('user_id', userId);
   }
 

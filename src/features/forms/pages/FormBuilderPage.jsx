@@ -24,7 +24,7 @@ import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import SectionedFormRenderer from '@/features/forms/components/SectionedFormRenderer.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import {
   buildInitialAnswers,
   buildSharedBlockMap,
@@ -372,7 +372,7 @@ export default function FormBuilderPage() {
   const { session } = useSupabase();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || null);
-  const isAdmin = isAdminRole(membershipRole);
+  const canManage = isAdminOrOffice(membershipRole);
   const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   const [loading, setLoading] = useState(true);
@@ -400,7 +400,7 @@ export default function FormBuilderPage() {
   const [navigationGuardOpen, setNavigationGuardOpen] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState(null);
 
-  const canLoad = Boolean(session && activeOrgId && formId && isAdmin);
+  const canLoad = Boolean(session && activeOrgId && formId && canManage);
   const sharedBlockMap = useMemo(() => buildSharedBlockMap(sharedBlocks), [sharedBlocks]);
   const resolvedSchema = useMemo(() => resolveSchemaWithSharedBlocks(schema, sharedBlockMap), [schema, sharedBlockMap]);
   const currentSnapshot = useMemo(() => buildFormDraftSnapshot({
@@ -753,15 +753,15 @@ export default function FormBuilderPage() {
     return <PageLayout title="בונה הטפסים"><Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוענים טופס...</span></CardContent></Card></PageLayout>;
   }
 
-  if (!isAdmin) {
+  if (!canManage) {
     return (
       <PageLayout
         title="בונה הטפסים"
-        description="עריכת טפסים זמינה למנהלים בלבד"
+        description="עריכת טפסים זמינה למנהלים ולמשרד"
         actions={<Button variant="outline" onClick={() => navigate('/forms')}>חזרה לטפסים</Button>}
       >
         <Alert>
-          <AlertDescription>הגישה לעריכת טפסים מותרת רק למנהלים בארגון.</AlertDescription>
+          <AlertDescription>הגישה לעריכת טפסים מותרת רק למנהלים ולמשרד.</AlertDescription>
         </Alert>
       </PageLayout>
     );

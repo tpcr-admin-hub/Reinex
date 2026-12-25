@@ -25,7 +25,7 @@ import {
   WALLET_CHANGED_EVENT,
 } from '@/features/finance/lib/wallet-statement.js';
 import { formatDayMonth, formatSignedCurrency } from '@/features/finance/lib/pay-summary.js';
-import { isAdminOrOffice, isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
 import { useServices } from '@/hooks/useOrgData.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -75,7 +75,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
   const { services } = useServices({ enabled: Boolean(activeOrgId), orgId: activeOrgId, session });
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
   const canView = isAdminOrOffice(membershipRole);
-  const canMutate = isAdminRole(membershipRole);
+  const canMutate = isAdminOrOffice(membershipRole);
 
   const [entryMode, setEntryMode] = useState('');
   const [entryResetVersion, setEntryResetVersion] = useState(0);

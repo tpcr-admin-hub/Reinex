@@ -5,7 +5,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   readEnv,
   respond,
@@ -67,8 +67,10 @@ function readTrackPriceVersion(body, track, { isNew }) {
   return checked;
 }
 
-async function respondWithProviders(context, client, orgId) {
-  const providers = await loadHmoProviders(client, { orgId });
+async function respondWithProviders(context, client, orgId, { namesOnly = false } = {}) {
+  const loaded = await loadHmoProviders(client, { orgId });
+  // The tracks of a fund hold what it and the family pay.
+  const providers = namesOnly ? loaded.map(({ id, name }) => ({ id, name })) : loaded;
   return respond(context, 200, { providers }, { 'Cache-Control': 'no-store' });
 }
 
@@ -125,14 +127,14 @@ export default async function (context, req) {
 
   if (method === 'GET') {
     try {
-      return await respondWithProviders(context, supabase, orgId);
+      return await respondWithProviders(context, supabase, orgId, { namesOnly: !isAdminOrOffice(role) });
     } catch (error) {
       context.log?.error?.('settings-medical-providers: failed to load providers', { message: error?.message, code: error?.code });
       return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_providers' }, { error, orgId });
     }
   }
 
-  if (!isAdminRole(role)) {
+  if (!isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

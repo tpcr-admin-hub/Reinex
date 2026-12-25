@@ -10,6 +10,8 @@ const TONE_CLASSES = {
   open: 'border border-dashed border-slate-300 text-slate-500',
 };
 
+const NO_IMPACT = { quiet: false, segments: [], warnings: [], details: [] };
+
 export function ParticipantStatusPill({ status, label, tone }) {
   const display = status ? getParticipantStatusDisplay(status) : { label, tone };
   return (
@@ -22,6 +24,7 @@ export function ParticipantStatusPill({ status, label, tone }) {
 /**
  * One-line confirmation for a participant status change: from → to, the money impact from the
  * server preview, and a single confirm (Enter). Full sentences stay one click away under "פירוט".
+ * `hideImpact` is for an instructor, who does not see money.
  */
 export function LessonImpactStrip({
   fromStatus,
@@ -32,12 +35,13 @@ export function LessonImpactStrip({
   saving,
   note,
   unchanged = false,
+  hideImpact = false,
   onConfirm,
   onCancel,
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const confirmRef = useRef(null);
-  const summary = preview ? summarizePreviewImpacts(preview) : null;
+  const summary = preview && !hideImpact ? summarizePreviewImpacts(preview) : NO_IMPACT;
   const ready = !loading && Boolean(preview);
   const canConfirm = ready && !unchanged;
 

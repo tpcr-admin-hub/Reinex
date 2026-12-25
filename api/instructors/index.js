@@ -97,7 +97,7 @@ function normalizeServiceCapabilitiesInput(value) {
   return { provided: true, valid: true, value: normalized };
 }
 
-async function buildRosterQuery(client, orgId, includeInactive, includeInstructorTypes, isAdmin, userId) {
+async function buildRosterQuery(client, orgId, includeInactive, includeInstructorTypes, seesTheTeam, userId) {
   const selectColumns = includeInstructorTypes
     ? EMPLOYEE_SELECT_COLUMNS
     : EMPLOYEE_SELECT_COLUMNS.replace(', instructor_types', '');
@@ -110,7 +110,7 @@ async function buildRosterQuery(client, orgId, includeInactive, includeInstructo
     query = query.eq('is_active', true);
   }
 
-  if (!isAdmin) {
+  if (!seesTheTeam) {
     query = query.eq('user_id', userId);
   }
 
@@ -395,8 +395,10 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
+  // The office manages the employees. What opens or closes an account stays with an admin: linking a
+  // user, and enabling or disabling an employee.
   const isAdmin = isAdminRole(role);
-  const isOffice = !isAdmin && isAdminOrOffice(role);
+  const canManage = isAdminOrOffice(role);
 
   if (method === 'GET') {
     const colorResult = await ensureInstructorColors(supabase, {
@@ -412,9 +414,9 @@ export default async function (context, req) {
     const includeInactive = normalizeString(req?.query?.include_inactive).toLowerCase() === 'true';
     const includeUnlinkedMembers = normalizeString(req?.query?.include_unlinked_members).toLowerCase() === 'true';
 
-    let rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, true, isAdmin, userId);
+    let rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, true, canManage, userId);
     if (rosterResult.error && rosterResult.error?.code === '42703') {
-      rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, false, isAdmin, userId);
+      rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, false, canManage, userId);
     }
 
     if (rosterResult.error) {
@@ -457,13 +459,16 @@ export default async function (context, req) {
   }
 
   if (method === 'POST') {
-    if (!isAdmin) {
+    if (!canManage) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
     const validation = validateInstructorCreate(body);
     if (validation.error) {
       return respond(context, 400, { message: validation.error });
+    }
+    if (validation.userId && !isAdmin) {
+      return respond(context, 403, { message: 'linking_an_account_requires_admin' });
     }
 
     const workingDaysInput = normalizeWorkingDaysInput(body?.working_days);
@@ -705,23 +710,15 @@ export default async function (context, req) {
     }
 
     const isSelf = existingEmployee.user_id === userId;
-    if (!isAdmin) {
-      if (isOffice) {
-        const officeAllowedKeys = ['__metadata_custom_preanswers'];
-        const officeDisallowed = Object.keys(updates).filter((key) => !officeAllowedKeys.includes(key));
-        const officeConfigOnly = officeDisallowed.length === 0
-          && (serviceCapabilitiesInput.provided || body?.break_time_minutes !== undefined || Boolean(updates.__metadata_custom_preanswers));
-
-        if (!officeConfigOnly) {
-          return respond(context, 403, { message: 'forbidden' });
-        }
-      } else {
-        const allowedKeys = ['__metadata_custom_preanswers'];
-        const disallowed = Object.keys(updates).filter((key) => !allowedKeys.includes(key));
-        if (disallowed.length > 0 || !isSelf) {
-          return respond(context, 403, { message: 'forbidden' });
-        }
+    if (!canManage) {
+      // Anyone else changes only their own answer bank for the session reports.
+      const ownAnswersOnly = Object.keys(updates).every((key) => key === '__metadata_custom_preanswers')
+        && !workingDaysInput.provided && !serviceCapabilitiesInput.provided && body?.break_time_minutes === undefined;
+      if (!isSelf || !ownAnswersOnly) {
+        return respond(context, 403, { message: 'forbidden' });
       }
+    } else if (!isAdmin && Object.prototype.hasOwnProperty.call(updates, 'is_active')) {
+      return respond(context, 403, { message: 'account_access_requires_admin' });
     }
 
     const existingMetadata = existingEmployee.metadata && typeof existingEmployee.metadata === 'object'
@@ -746,9 +743,8 @@ export default async function (context, req) {
       }
     }
 
-    // Working days are set for every employee type (they decide which leave table applies); only an
-    // administrator changes them.
-    if (isAdmin && workingDaysInput.provided) {
+    // Working days are set for every employee type (they decide which leave table applies).
+    if (workingDaysInput.provided) {
       updates.working_days = workingDaysInput.value;
     } else if (Object.prototype.hasOwnProperty.call(updates, 'working_days')) {
       delete updates.working_days;

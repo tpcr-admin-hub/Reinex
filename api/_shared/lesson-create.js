@@ -89,16 +89,16 @@ export async function checkLessonTemplate(client, orgId, templateId) {
     : { message: 'invalid_template_id' };
 }
 
-function joinNames(rows, namesClients) {
-  const names = namesClients ? rows.map((row) => normalizeString(row?.name)).filter(Boolean) : [];
+function joinNames(rows) {
+  const names = rows.map((row) => normalizeString(row?.name)).filter(Boolean);
   return names.length > 0 ? names.join(', ') : 'לקוח/ה';
 }
 
 /** The body of the 409 for an RPC outcome that refused, or null when the lesson exists. */
-export function lessonCreateRefusal(result, { namesClients = true } = {}) {
+export function lessonCreateRefusal(result) {
   if (result?.outcome === 'suspended') {
     return withUserMessage({
-      message: `אי אפשר לקבוע שיעור בתאריך הזה: יש השהיה בתוקף ל${joinNames(result.clients, namesClients)}.`,
+      message: `אי אפשר לקבוע שיעור בתאריך הזה: יש השהיה בתוקף ל${joinNames(result.clients)}.`,
       code: 'client_suspended_on_date',
     });
   }
@@ -108,7 +108,7 @@ export function lessonCreateRefusal(result, { namesClients = true } = {}) {
       code: 'lesson_overlap',
       conflicts: (result.conflicts || []).map(({ name, ...conflict }) => ({
         ...conflict,
-        message: describeLessonOverlap(conflict.type, conflict.type === 'instructor_overlap' || namesClients ? name : ''),
+        message: describeLessonOverlap(conflict.type, name),
       })),
     });
   }
@@ -118,8 +118,7 @@ export function lessonCreateRefusal(result, { namesClients = true } = {}) {
 /**
  * Writes the lesson. `lesson` holds the lesson_instances fields the RPC takes, all checked by the
  * caller. A participant's `agreed_price_agorot` is the price typed for this lesson, or null.
- * `namesClients` is false for an instructor: a refusal does not name clients. Returns
- * `{ lesson, created }` or `{ refusal }`, the body of a 409; throws on a database error, and then
+ * Returns `{ lesson, created }` or `{ refusal }`, the body of a 409; throws on a database error, and then
  * nothing was written.
  */
 export async function createLessonWithParticipants(client, orgId, {
@@ -128,7 +127,6 @@ export async function createLessonWithParticipants(client, orgId, {
   idempotencyKey = null,
   acknowledgedInstanceIds = [],
   userId,
-  namesClients = true,
 }) {
   const { data, error } = await client.rpc('create_lesson_with_participants', {
     p_org_id: orgId,
@@ -139,7 +137,7 @@ export async function createLessonWithParticipants(client, orgId, {
     p_actor_user_id: userId,
   });
   if (error) throw error;
-  const refusal = lessonCreateRefusal(data, { namesClients });
+  const refusal = lessonCreateRefusal(data);
   if (refusal) return { refusal };
   if (!data?.lesson?.id) throw new Error('create_lesson_with_participants returned no lesson');
   return { lesson: data.lesson, created: data.outcome === 'created' };

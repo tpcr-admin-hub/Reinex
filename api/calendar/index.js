@@ -1,5 +1,6 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { withoutLessonMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import {
@@ -357,7 +358,7 @@ async function loadActiveServiceForCalendar(client, orgId, serviceId, { onDate =
  * `{ agreedPrice }` in agorot, saved on their participants of this lesson only, or null when none was
  * typed and the price in force on the lesson's date applies.
  */
-async function resolveDirectClientPrice(client, orgId, { body, service, clientProfileIds, lessonDate, canSetPrice }) {
+async function resolveDirectClientPrice(client, orgId, { body, service, clientProfileIds, lessonDate }) {
   if (clientProfileIds.length === 0) return { agreedPrice: null };
   const rawAmount = body.direct_client_charge_amount ?? body.directClientChargeAmount ?? null;
   const amount = rawAmount === null || rawAmount === '' ? null : Number(rawAmount);
@@ -367,31 +368,19 @@ async function resolveDirectClientPrice(client, orgId, { body, service, clientPr
     };
   }
 
+  if (amount !== null) return { agreedPrice: amount };
+
   const priceRows = await loadClientPriceRows(client, orgId, clientProfileIds);
-  const priceInForce = (clientProfileId) => (
-    clientPriceOnDate(priceRows, clientProfileId, lessonDate) ?? service.default_customer_charge_amount ?? null
+  const hasPrice = (clientProfileId) => (
+    (clientPriceOnDate(priceRows, clientProfileId, lessonDate) ?? service.default_customer_charge_amount ?? null) !== null
   );
-
-  if (amount === null) {
-    if (clientProfileIds.every((id) => priceInForce(id) !== null)) return { agreedPrice: null };
-    return {
-      refusal: withUserMessage({
-        message: canSetPrice
-          ? 'לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.'
-          : 'לשירות אין מחיר בתאריך הזה. קביעת מחיר נעשית על ידי המשרד.',
-        code: 'missing_direct_client_charge_amount',
-      }),
-    };
-  }
-
-  if (canSetPrice) return { agreedPrice: amount };
-  if (clientProfileIds.some((id) => priceInForce(id) !== amount)) {
-    return {
-      forbidden: true,
-      refusal: withUserMessage({ message: 'קביעת מחיר לשיעור נעשית על ידי המשרד.', code: 'price_change_forbidden' }),
-    };
-  }
-  return { agreedPrice: null };
+  if (clientProfileIds.every(hasPrice)) return { agreedPrice: null };
+  return {
+    refusal: withUserMessage({
+      message: 'לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.',
+      code: 'missing_direct_client_charge_amount',
+    }),
+  };
 }
 
 async function validateLessonInstanceAvailability(client, orgId, {
@@ -517,6 +506,8 @@ export default async function (context, req) {
   }
 
   if (method === 'POST') {
+    // Scheduling is the office's: an instructor does not put a student in the calendar.
+    if (!canManageAll) return respond(context, 403, { message: 'forbidden' });
     return await handleCreateInstance(context, body, { client: supabase, orgId }, supabase, {
       orgId,
       userId,
@@ -865,13 +856,14 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     };
   });
 
+  if (!canManageAll) return respond(context, 200, transformedInstances.map(withoutLessonMoney));
   const enrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
   return respond(context, 200, enrichedInstances);
 }
 
 async function handleCreateInstance(context, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll: isAdmin } = authContext;
+  const { userId, userEmail, role } = authContext;
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
@@ -906,19 +898,6 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
   }
   if (!['weekly_generation', 'one_time', 'manual_reschedule', 'migration'].includes(createdSource)) {
     return respond(context, 400, { message: 'invalid_created_source' });
-  }
-
-  // Non-admin users can only create lessons for themselves
-  if (!isAdmin) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
-    if (instructorError) {
-      context.log?.error?.('calendar/instances failed to resolve actor instructor', { message: instructorError.message, userId });
-      return respondTracked(context, 500, { message: 'failed_to_resolve_actor_instructor' }, undefined, { error: instructorError });
-    }
-
-    if (!instructorId || instructorId !== body.instructor_employee_id) {
-      return respond(context, 403, { message: 'forbidden_can_only_create_lessons_for_yourself' });
-    }
   }
 
   // Verify instructor exists
@@ -976,9 +955,8 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       service,
       clientProfileIds,
       lessonDate: localDateKey(body.datetime_start),
-      canSetPrice: isAdmin,
     });
-    if (price.refusal) return respond(context, price.forbidden ? 403 : 400, price.refusal);
+    if (price.refusal) return respond(context, 400, price.refusal);
     participants = participants.map((participant) => ({
       ...participant,
       agreed_price_agorot: clientProfileIds.includes(participant.client_profile_id) ? price.agreedPrice : null,
@@ -1047,7 +1025,6 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       idempotencyKey: createOptions.idempotencyKey,
       acknowledgedInstanceIds: createOptions.acknowledgedInstanceIds,
       userId,
-      namesClients: isAdmin,
     });
   } catch (createError) {
     context.log?.error?.('calendar/instances failed to create instance', {
@@ -1786,6 +1763,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
   return respond(context, 200, {
     message: 'instance_updated_successfully',
-    ...(billingWarnings.length > 0 ? { billing_warnings: billingWarnings } : {}),
+    ...(canManageAll && billingWarnings.length > 0 ? { billing_warnings: billingWarnings } : {}),
   });
 }

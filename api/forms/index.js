@@ -4,7 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   UUID_PATTERN,
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -300,7 +300,7 @@ export default async function forms(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const canManage = isAdminOrOffice(role);
 
   // ── GET: Fetch form templates ──
   if (method === 'GET') {
@@ -309,7 +309,7 @@ export default async function forms(context, req) {
     const selectionMode = normalizeSelectionMode(req?.query?.selection_mode ?? req?.query?.selectionMode ?? body?.selection_mode ?? body?.selectionMode);
 
     if (formId) {
-      if (!isAdmin) {
+      if (!canManage) {
         return respond(context, 403, { message: 'forbidden' });
       }
 
@@ -349,7 +349,7 @@ export default async function forms(context, req) {
       }
     }
 
-    if (!isAdmin && !selectionMode) {
+    if (!canManage && !selectionMode) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -361,7 +361,7 @@ export default async function forms(context, req) {
       .order('created_at', { ascending: false });
 
     const isActiveParam = normalizeString(req?.query?.is_active ?? req?.query?.isActive);
-    if (selectionMode || !isAdmin || isActiveParam === 'true') {
+    if (selectionMode || !canManage || isActiveParam === 'true') {
       query.eq('is_active', true);
     }
     if (usageFilter) {
@@ -396,7 +396,7 @@ export default async function forms(context, req) {
   }
 
   // All write operations require admin
-  if (!isAdmin) {
+  if (!canManage) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

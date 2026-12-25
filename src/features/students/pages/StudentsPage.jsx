@@ -31,7 +31,7 @@ import { studentSaveErrorMessage } from '@/features/students/utils/student-updat
 import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
 import { STUDENT_SORT_OPTIONS } from '@/features/students/utils/sorting.js';
 import { saveFilterState, loadFilterState } from '@/features/students/utils/filter-state.js';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import ReturnFollowUpDialog from '@/features/students/components/ReturnFollowUpDialog.jsx';
 import MyPendingReportsCard from '@/features/sessions/components/MyPendingReportsCard.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
@@ -115,10 +115,11 @@ export default function StudentsPage() {
   // Determine user role
   const membershipRole = activeOrg?.membership?.role;
   const normalizedRole = useMemo(() => normalizeMembershipRole(membershipRole), [membershipRole]);
+  const canManage = isAdminOrOffice(normalizedRole);
   const isAdmin = isAdminRole(normalizedRole);
 
   // Filter mode for state persistence
-  const filterMode = isAdmin ? 'admin' : 'instructor';
+  const filterMode = canManage ? 'admin' : 'instructor';
 
   const canFetch = Boolean(
     session &&
@@ -126,15 +127,15 @@ export default function StudentsPage() {
   );
 
   // Instructors need to load visibility permission
-  const canFetchVisibility = canFetch && !isAdmin;
+  const canFetchVisibility = canFetch && !canManage;
 
   const { instructors } = useInstructors({
-    enabled: canFetch && isAdmin,
+    enabled: canFetch && canManage,
     orgId: activeOrgId,
   });
 
   // Determine effective status for API call
-  const effectiveStatus = isAdmin 
+  const effectiveStatus = canManage 
     ? (statusFilter === 'all' ? 'all' : statusFilter)
     : (canViewInactive ? statusFilter : 'active');
 
@@ -155,7 +156,7 @@ export default function StudentsPage() {
   });
 
   const fetchComplianceSummary = useCallback(async () => {
-    if (!canFetch || !isAdmin) {
+    if (!canFetch || !canManage) {
       return;
     }
 
@@ -172,7 +173,7 @@ export default function StudentsPage() {
       setComplianceSummary({});
       setComplianceFailed(true);
     }
-  }, [canFetch, isAdmin, activeOrgId, latestCompliance, session]);
+  }, [canFetch, canManage, activeOrgId, latestCompliance, session]);
 
   const fetchPendingReportsCount = useCallback(async () => {
     const isCurrent = latestPendingCount.begin();
@@ -184,7 +185,7 @@ export default function StudentsPage() {
     try {
       const payload = await authenticatedFetch('session-reports', {
         session,
-        params: { org_id: activeOrgId, mode: 'pending', scope: isAdmin ? 'all' : 'mine', page: 1 },
+        params: { org_id: activeOrgId, mode: 'pending', scope: canManage ? 'all' : 'mine', page: 1 },
       });
       if (!isCurrent()) return;
       const items = Array.isArray(payload?.items) ? payload.items : [];
@@ -195,7 +196,7 @@ export default function StudentsPage() {
       console.error('Failed to load pending reports count', error);
       setPendingReportsCount(null);
     }
-  }, [canFetch, activeOrgId, latestPendingCount, session, sessionReportsEnabled, isAdmin]);
+  }, [canFetch, activeOrgId, latestPendingCount, session, sessionReportsEnabled, canManage]);
 
   const refreshRoster = useCallback(async () => {
     await Promise.all([refetchStudents(), fetchComplianceSummary()]);
@@ -225,7 +226,7 @@ export default function StudentsPage() {
       if (savedFilters.currentPage !== undefined) setCurrentPage(savedFilters.currentPage);
       
       // Admin-only filters
-      if (isAdmin && savedFilters.statusFilter !== undefined) {
+      if (canManage && savedFilters.statusFilter !== undefined) {
         setStatusFilter(savedFilters.statusFilter);
       }
       // Instructor statusFilter will be restored after permission check
@@ -233,7 +234,7 @@ export default function StudentsPage() {
     
     // Mark filters as restored so fetching can proceed
     setFiltersRestored(true);
-  }, [activeOrgId, filterMode, isAdmin]);
+  }, [activeOrgId, filterMode, canManage]);
 
   // Load visibility setting for instructors and handle statusFilter restoration
   useEffect(() => {
@@ -291,10 +292,10 @@ export default function StudentsPage() {
 
   // Separate effect: force statusFilter to 'active' when permission is revoked (instructors only)
   useEffect(() => {
-    if (!isAdmin && !canViewInactive && statusFilter !== 'active') {
+    if (!canManage && !canViewInactive && statusFilter !== 'active') {
       setStatusFilter('active');
     }
-  }, [isAdmin, canViewInactive, statusFilter]);
+  }, [canManage, canViewInactive, statusFilter]);
 
   // The list itself is loaded by useStudents on every change of its filters. What stands beside it
   // does not depend on the filters and is loaded once.
@@ -335,7 +336,7 @@ export default function StudentsPage() {
 
       saveFilterState(activeOrgId, filterMode, filterState);
     }
-  }, [activeOrgId, filterMode, isAdmin, searchQuery, dayFilter, tagFilter, sortBy, statusFilter, pageSize, currentPage]);
+  }, [activeOrgId, filterMode, canManage, searchQuery, dayFilter, tagFilter, sortBy, statusFilter, pageSize, currentPage]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -390,11 +391,11 @@ export default function StudentsPage() {
       tagFilter !== ''
     );
     
-    if (isAdmin) {
+    if (canManage) {
       return commonFilters || statusFilter !== 'active';
     }
     return commonFilters || (canViewInactive && statusFilter !== 'active');
-  }, [isAdmin, searchQuery, dayFilter, tagFilter, statusFilter, canViewInactive]);
+  }, [canManage, searchQuery, dayFilter, tagFilter, statusFilter, canViewInactive]);
 
   const handleOpenAddDialog = () => {
     setCreateError('');
@@ -520,8 +521,8 @@ export default function StudentsPage() {
   const hasNoResults = listIsKnown && students.length === 0;
 
   // Page title and description based on role
-  const pageTitle = isAdmin ? 'ניהול תלמידים' : 'התלמידים שלי';
-  const pageDescription = isAdmin 
+  const pageTitle = canManage ? 'ניהול תלמידים' : 'התלמידים שלי';
+  const pageDescription = canManage 
     ? 'ניהול רשימת התלמידים, הוספת תלמידים חדשים, ושיוך תלמידים למדריכים.'
     : 'רשימת התלמידים שהוקצו לך בארגון הנוכחי.';
 
@@ -545,10 +546,10 @@ export default function StudentsPage() {
           <CardHeader className="space-y-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base font-semibold text-foreground">
-                {isAdmin ? 'רשימת תלמידים' : 'רשימת התלמידים שלי'}
+                {canManage ? 'רשימת תלמידים' : 'רשימת התלמידים שלי'}
               </CardTitle>
               <div className="flex flex-wrap items-center gap-2">
-                {isAdmin && sessionReportsEnabled && (
+                {canManage && sessionReportsEnabled && (
                   <Button
                     type="button"
                     variant="outline"
@@ -560,7 +561,7 @@ export default function StudentsPage() {
                     <PendingReportsBadge count={pendingReportsCount} className="bg-amber-500 text-white hover:bg-amber-600" />
                   </Button>
                 )}
-                {!isAdmin && sessionReportsEnabled && (
+                {!canManage && sessionReportsEnabled && (
                   <Button
                     type="button"
                     variant="outline"
@@ -572,15 +573,17 @@ export default function StudentsPage() {
                     <PendingReportsBadge count={pendingReportsCount} className="bg-amber-100 text-amber-800" />
                   </Button>
                 )}
-                {isAdmin && (
+                {canManage && (
                   <>
-                    <DataMaintenanceMenu
-                      instructors={instructors}
-                      tags={tagOptions}
-                      onImportClick={() => setIsMaintenanceOpen(true)}
-                      onBulkCreateClick={() => setIsBulkCreateOpen(true)}
-                      onImportCompleted={handleMaintenanceCompleted}
-                    />
+                    {isAdmin ? (
+                      <DataMaintenanceMenu
+                        instructors={instructors}
+                        tags={tagOptions}
+                        onImportClick={() => setIsMaintenanceOpen(true)}
+                        onBulkCreateClick={() => setIsBulkCreateOpen(true)}
+                        onImportCompleted={handleMaintenanceCompleted}
+                      />
+                    ) : null}
                     <Button onClick={handleOpenAddDialog} className="gap-2">
                       <Plus className="h-4 w-4" />
                       <span>הוספת תלמיד</span>
@@ -605,7 +608,7 @@ export default function StudentsPage() {
               onResetFilters={handleResetFilters}
               tags={tagOptions}
               showInstructorFilter={false}
-              showStatusFilter={isAdmin || canViewInactive}
+              showStatusFilter={canManage || canViewInactive}
             />
           </CardHeader>
 
@@ -776,7 +779,7 @@ export default function StudentsPage() {
                                     <User className="h-4 w-4" aria-hidden="true" />
                                   </Link>
                                 </Button>
-                                {isAdmin && (
+                                {canManage && (
                                   <Button
                                     variant="ghost"
                                     size="icon"
@@ -850,8 +853,8 @@ export default function StudentsPage() {
         </Card>
       ) : null}
 
-      {/* Admin-only: Add Student Dialog */}
-      {isAdmin && (
+      {/* Admin and office: Add Student Dialog */}
+      {canManage && (
         <Dialog open={isAddDialogOpen} onOpenChange={(next) => { if (!next) requestCloseAdd(); }}>
           <DialogContent
             className="sm:max-w-2xl"
@@ -902,8 +905,8 @@ export default function StudentsPage() {
       )}
       {addDiscardDialog}
 
-      {/* Admin-only: Edit Student Modal */}
-      {isAdmin && studentForEdit && (
+      {/* Admin and office: Edit Student Modal */}
+      {canManage && studentForEdit && (
         <EditStudentModal
           open={Boolean(studentForEdit)}
           student={studentForEdit}
@@ -942,7 +945,7 @@ export default function StudentsPage() {
       )}
 
       {/* Instructor-only: Pending Reports Dialog */}
-      {!isAdmin && sessionReportsEnabled && (
+      {!canManage && sessionReportsEnabled && (
         <Dialog open={pendingReportsDialogOpen} onOpenChange={setPendingReportsDialogOpen}>
           <DialogContent className="sm:max-w-4xl">
             <DialogHeader>

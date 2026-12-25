@@ -150,7 +150,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     orgId: org?.id,
     instanceId: instance?.id,
   });
-  const { billingPolicy, instructorEarningsPolicy } = useLessonFinancePolicies(org?.id, localDateKey(instance?.datetime_start) || '');
+  const { billingPolicy, instructorEarningsPolicy } = useLessonFinancePolicies(canManageAll ? org?.id : null, localDateKey(instance?.datetime_start) || '');
   const {
     getCurrentInstanceVersion,
     getCurrentParticipantVersion,
@@ -180,6 +180,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const [absenceForm, setAbsenceForm] = useState(null);
   const [absenceFormError, setAbsenceFormError] = useState('');
   const { requirements: absenceRequirements, loading: absenceRequirementsLoading } = useAbsenceRequirements({
+    enabled: canManageAll,
     orgId: org?.id,
     instanceId: instance?.id,
     participantId: absenceForm?.participantId,
@@ -812,6 +813,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   async function confirmAbsenceForm() {
     if (!absenceForm) return;
     setAbsenceFormError('');
+    if (!canManageAll) {
+      const participant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
+      if (participant) await openAttendancePreview(participant, 'no_show', { notes: absenceForm.notes });
+      return;
+    }
     if (absenceRequirementsLoading) {
       setAbsenceFormError('טוענים את דרישות הסטטוס, נסו שוב בעוד רגע.');
       return;
@@ -1003,6 +1009,21 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     const requestId = latestPreviewRequestIdRef.current + 1;
     latestPreviewRequestIdRef.current = requestId;
     setAttendancePreviewTarget({ participantId: participant.id, targetStatus });
+    if (!canManageAll) {
+      // An instructor confirms the mark only: what it does to charges and pay is not shown to them.
+      setRestorePreviewError('');
+      setRestorePreview({
+        participantId: participant.id,
+        participantName: getParticipantDisplayName(participant, 'לקוח/ה'),
+        targetStatus,
+        notes: options.notes || '',
+        instructorCompensationDecision: null,
+        isExcused: false,
+        preview: {},
+      });
+      setAbsenceForm(null);
+      return;
+    }
     setRestorePreview(null);
     setRestorePreviewLoading(true);
     setError(null);
@@ -1205,7 +1226,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const isReportable = displayInstance?.status === 'scheduled';
   // A lesson has no closed or locked state (stage 7 decisions): it stays editable.
   const canEdit = canManageAll;
-  const canMarkAttendance = true;
   const canQuickReport = isReportable;
   const lessonStarted = displayInstance?.datetime_start
     ? new Date(displayInstance.datetime_start).getTime() <= Date.now()
@@ -1368,6 +1388,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       pendingPreview?.instructorCompensationDecision === 'not_compensated' ? 'ללא שכר על המפגש' : '',
     ].filter(Boolean).join(' · '),
     unchanged: isPendingMarkUnchanged(pendingPreview),
+    hideImpact: !canManageAll,
   } : null;
 
   // Footer: one quiet line that says what is still open (details on hover).
@@ -1609,7 +1630,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           participants={displayParticipants}
           localReminderState={localReminderState}
           lessonStarted={lessonStarted}
-          canMarkAttendance={canMarkAttendance}
           canManageAll={canManageAll}
           isMarkingAttendance={isMarkingAttendance}
           reminderUpdating={reminderUpdating}

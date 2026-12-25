@@ -110,7 +110,10 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/client-status.test.js`](../../tests/client-status.test.js) | A client's status on a date from its dated versions. |
 | [`tests/student-status.test.js`](../../tests/student-status.test.js) | How a student's status reads on screen. |
 | [`tests/students-roster.test.js`](../../tests/students-roster.test.js) | The roster's parameters, search and order. |
-| [`tests/instructor-student-scope.test.js`](../../tests/instructor-student-scope.test.js) | An instructor sees only their own students. |
+| [`tests/instructor-student-scope.test.js`](../../tests/instructor-student-scope.test.js) | An instructor sees only their own students: of their templates, and of a single lesson until 30 days after it. |
+| [`tests/integration/roles.test.js`](../../tests/integration/roles.test.js) | What an instructor, the office and an admin may do; no answer to an instructor carries money. |
+| [`roles`](../../tests/automatic-tester/scripts/roles.json) (scenario) | An instructor marks attendance with no word about money and has no scheduling, finance or adding buttons; the office has the schedule, team, forms and finances without the account actions. |
+| [`api/_shared/instructor-marks.test.js`](../../api/_shared/instructor-marks.test.js) | Which marks an instructor may save, and which are the office's. |
 | [`tests/integration/client-status.test.js`](../../tests/integration/client-status.test.js) | A suspension removes (except documented lessons and ones sent to a fund) and a return restores lessons; generation skips an inactive client. |
 | [`tests/integration/students-write.test.js`](../../tests/integration/students-write.test.js) | Creating and editing a student is all or nothing, once per request, and refuses a stale edit; tags by id; guardians for the office only. |
 | [`tests/integration/students-return.test.js`](../../tests/integration/students-return.test.js) | A return from a suspension reports the full, overlapping and missing lessons. |

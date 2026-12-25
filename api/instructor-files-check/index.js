@@ -12,7 +12,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   readEnv,
   respond,
   withOrgScope,
@@ -140,10 +140,10 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'not_a_member' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const canManage = isAdminOrOffice(role);
 
   // Permission check: Non-admin users can only check their own files
-  if (!isAdmin) {
+  if (!canManage) {
     const { data: instructorRow, error: instructorError } = await withOrgScope(controlClient, 'Employees', orgId)
       .select('id, user_id')
       .eq('id', instructorId)
@@ -175,7 +175,7 @@ export default async function (context, req) {
     .eq('entity_type', 'instructor')
     .eq('hash', fileHash);
   
-  if (!isAdmin) {
+  if (!canManage) {
     // Non-admins can only see their own duplicates
     documentsQuery = documentsQuery.eq('entity_id', userId);
   }

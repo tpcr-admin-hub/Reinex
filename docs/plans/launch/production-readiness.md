@@ -2,8 +2,8 @@
 
 ## Resume here
 - **Stage:** 2, going live. The code is on `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`), local only.
-- **Next:** the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then the branch is pushed as a draft pull request into the stage 7 branch.
-- **Blocked on:** the owner's decisions listed under "Open questions".
+- **Next:** build the approved privacy rules ("Approved, to build"), and show the week view mockup for approval. For going live: the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then the branch is pushed as a draft pull request into the stage 7 branch.
+- **Blocked on:** the owner's approval of the week view mockup; imported lessons (#61) wait for the owner on 2026-12-27/28.
 
 ## Goal
 The first farm works in Reinex every day: up to 500 students and 30 employees, with the calendar, attendance, students, billing, HMO, payroll and session reports. Order of importance: security, reliability, synchronisation, ease of use, looks.
@@ -24,6 +24,7 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - [x] Correctness review of money and calendar, and its follow-up: the price typed for one lesson belongs to that lesson (migration 0034).
 - [x] Audit log holds no personal values, in every writer.
 - [x] Design review of the main screens at desktop and phone width.
+- [x] Roles as the owner decided: instructor, office, admin ([rules](../../product/roles-and-permissions.md), migration 0036).
 - [x] Final check: unit, integration, tester scenarios, a phone-width pass, a clean upgrade from an old schema.
 
 ## Decisions taken with the owner (2026-12-24)
@@ -32,6 +33,19 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - Removing or encrypting data must never prevent handing it over under a legal demand.
 - Imported lessons (#61): options first, in [`../../research/imported-lessons-cutover.md`](../../research/imported-lessons-cutover.md). Nothing is built before the choice.
 - Export to PDF will be done in the browser (#94); the server path is removed.
+
+## Decisions taken with the owner (2026-12-25)
+- Roles: [`../../product/roles-and-permissions.md`](../../product/roles-and-permissions.md).
+- Week view with four or more instructors: a minimum column width with sideways scroll, after a mockup is approved.
+- Privacy: option B (active, sealed archive, deletion at the end of the period) with the periods of the table in [`../../product/privacy-retention-options.md`](../../product/privacy-retention-options.md); when a farm leaves, option D.
+- Imported lessons (#61): postponed to 2026-12-27/28.
+
+## Approved, to build
+- [ ] A retention schedule that seals and later deletes by the approved periods, and respects a legal hold.
+- [ ] Sealing covers forms, documents, change history and the email log, and can be recovered.
+- [ ] A farm that leaves: an export is delivered before deletion, and the farm signs that keeping the data is now its responsibility and releases Reinex from liability for a leak. The backup is kept 45 days.
+- [ ] A request to recover sealed details, by the farm's owner, with a request document.
+- [ ] The week view, after the mockup is approved.
 
 ## Decisions taken without the owner, to confirm
 - The price typed for a one-time customer's lesson is stored on that lesson and moves with it.
@@ -42,14 +56,12 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - A support session is logged under the user it opened, and its own row says who opened it.
 
 ## Open questions
-- May an instructor waive a charge and answer the presence question for their own lesson (today: yes)?
-- May an instructor add any student of the farm to their own lesson (today: yes)?
-- Should office see every employee, or only their own card (today: own card)?
 - Imported lessons and the switch date: see the research document above.
-- Week view with four or more instructors shows lessons too narrow to read: a minimum column width with sideways scroll, or one instructor at a time.
-- Retention periods and answers to deletion requests: see [`../../product/privacy-retention-options.md`](../../product/privacy-retention-options.md).
+- The details chosen while building the roles ("Needs confirmation" in the roles document).
+- The legal wording of the privacy documents: a lawyer checks it before it is used.
 
 ## Progress log
 - 2026-12-25: branch opened; five read-only reviews done (screens, usability, money and reliability, operations, privacy law); implementation split into packages with separate files.
 - 2026-12-25 morning: the packages are done and every tester scenario that runs locally passed; the final reviews and the full validation follow.
 - 2026-12-25 noon: final validation passed (unit, integration, migrations, 24 tester scenarios, linters, build). `backup-lifecycle` needs file storage and did not run locally; backup and restore are covered by `tests/integration/backup-restore.test.js`.
+- 2026-12-25 afternoon: the owner answered the open questions; the roles are built and tested (unit, integration, migrations from older databases, the `roles` tester scenario).

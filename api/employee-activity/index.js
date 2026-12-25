@@ -5,7 +5,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   readEnv,
   respond,
@@ -174,7 +174,7 @@ export default async function (context, req) {
     return respond(context, 404, { message: 'employee_not_found' });
   }
 
-  if (!isAdminRole(role) && employee.user_id !== userId) {
+  if (!isAdminOrOffice(role) && employee.user_id !== userId) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

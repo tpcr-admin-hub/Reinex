@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { todayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { withoutTemplateMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
@@ -791,7 +792,7 @@ export default async function lessonTemplates(context, req) {
       orgId,
       data.map(normalizeTemplateRecord).map((template) => (visibleStudentIds
         ? {
-            ...template,
+            ...withoutTemplateMoney(template),
             student_id: visibleStudentIds.has(template.student_id) ? template.student_id : null,
             participants: template.participants.filter((participant) => visibleStudentIds.has(participant.student_id)),
           }

@@ -1406,9 +1406,9 @@ export default function ReinexFullCalendar({
           editable={canMoveLessons}
           eventDurationEditable={false}
           eventOverlap={(stillEvent) => !stillEvent.extendedProps?.isBreak}
-          droppable
+          droppable={canMoveLessons}
           dropAccept=".calendar-service-drag-item"
-          selectable
+          selectable={canMoveLessons}
           selectMirror
           selectAllow={handleSelectAllow}
           select={handleDateSelect}

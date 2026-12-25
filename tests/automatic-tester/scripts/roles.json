@@ -1,0 +1,600 @@
+{
+  "meta": {
+    "id": "roles",
+    "name": "Roles — what the instructor and the office see and do",
+    "description": "An instructor sees their single lesson and its student, marks no-show and attendance with no word about money, and has no scheduling, finance or editing buttons. The office has the forms, the finances and the whole team, without the account actions. Rules: docs/product/roles-and-permissions.md.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-25T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/calendar",
+        "/students-list",
+        "/employees",
+        "/forms",
+        "/financials"
+      ],
+      "api_endpoints": [
+        "GET /api/services",
+        "POST /api/instructors",
+        "POST /api/students-list",
+        "POST /api/lesson-instances",
+        "POST /api/calendar/attendance"
+      ]
+    }
+  },
+  "config": {
+    "viewport": {
+      "width": 1366,
+      "height": 900
+    },
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "api-setup",
+      "name": "API – An instructor with a login and a single lesson",
+      "steps": [
+        {
+          "id": "get-service",
+          "action": "apiCall",
+          "description": "Fetch the first available service",
+          "method": "GET",
+          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "stores": [
+            {
+              "variable": "SERVICE_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "SERVICE_MINUTES",
+              "field": "0.duration_minutes"
+            }
+          ]
+        },
+        {
+          "id": "ensure-service-price",
+          "action": "apiCall",
+          "description": "The service costs ₪100 from 2000-01-01 (the same fixture as client-wallet)",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        },
+        {
+          "id": "create-instructor",
+          "action": "apiCall",
+          "description": "Create an instructor of this scenario",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "תפקיד",
+            "employee_id": "TEST-ROLE-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "instructor-user",
+          "action": "apiCall",
+          "description": "The user id of the instructor login",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/org_memberships?org_id=eq.{{TEST_ORG_ID}}&role=eq.member&select=user_id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "store": "INSTRUCTOR_USER_ID",
+          "storeField": "0.user_id"
+        },
+        {
+          "id": "unlink-user",
+          "action": "apiCall",
+          "description": "The login leaves any employee card of an earlier run",
+          "method": "PATCH",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?org_id=eq.{{TEST_ORG_ID}}&user_id=eq.{{INSTRUCTOR_USER_ID}}",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "user_id": null
+          }
+        },
+        {
+          "id": "link-user",
+          "action": "apiCall",
+          "description": "The login is this scenario's instructor",
+          "method": "PATCH",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/Employees?id=eq.{{INSTRUCTOR_ID}}",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "user_id": "{{INSTRUCTOR_USER_ID}}"
+          }
+        },
+        {
+          "id": "instructor-capability",
+          "action": "apiCall",
+          "description": "The instructor teaches the service every day 06:00–22:00",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 3,
+            "availability_windows": [
+              {
+                "day": "sunday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "monday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "thursday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "friday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "saturday",
+                "start": "06:00",
+                "end": "22:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "instructor-rate",
+          "action": "apiCall",
+          "description": "The instructor's lesson rate for the service from 2000-01-01",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-student-uuid",
+          "action": "apiCall",
+          "description": "Create the student 'תפקיד <run>'",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "תפקיד",
+            "last_name": "{{RUN_NUMERIC_ID}}",
+            "identity_number": "982{{RUN_NUMERIC_ID}}",
+            "phone": "0501234519"
+          },
+          "store": "STUDENT_UUID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-lesson",
+          "action": "apiCall",
+          "description": "A lesson on the first of the current month",
+          "method": "POST",
+          "endpoint": "/api/lesson-instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "{{CURRENT_MONTH_START}}",
+            "duration_minutes": 45,
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "student_ids": [
+              "{{STUDENT_UUID}}"
+            ]
+          },
+          "store": "INSTANCE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-other-student",
+          "action": "apiCall",
+          "description": "A student the instructor has no lesson with",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "זר",
+            "last_name": "{{RUN_NUMERIC_ID}}",
+            "identity_number": "983{{RUN_NUMERIC_ID}}",
+            "phone": "0501234520"
+          }
+        }
+      ]
+    },
+    {
+      "id": "instructor",
+      "name": "UI – The instructor",
+      "steps": [
+        {
+          "id": "leave-admin",
+          "action": "logout",
+          "description": "Sign out"
+        },
+        {
+          "id": "login-instructor",
+          "action": "login",
+          "role": "instructor",
+          "description": "Sign in as the instructor"
+        },
+        {
+          "id": "instructor-day",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-instructor-day#/calendar?date={{CURRENT_MONTH_FIRST_DAY}}",
+          "description": "Open the day of the lesson"
+        },
+        {
+          "id": "own-lesson",
+          "action": "waitForSelector",
+          "selector": ".reinex-calendar-event:has-text('תפקיד {{RUN_NUMERIC_ID}}')",
+          "description": "The instructor sees their lesson"
+        },
+        {
+          "id": "no-new-lesson",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('שיעור חדש')",
+          "description": "No scheduling"
+        },
+        {
+          "id": "no-services-palette",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('תבניות')",
+          "description": "No templates"
+        },
+        {
+          "id": "shot-calendar",
+          "action": "screenshot",
+          "name": "01-instructor-calendar",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "open-lesson",
+          "action": "click",
+          "selector": ".reinex-calendar-event:has-text('תפקיד {{RUN_NUMERIC_ID}}')",
+          "description": "Open the lesson",
+          "first": true
+        },
+        {
+          "id": "roster",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}')",
+          "description": "The roster shows the student"
+        },
+        {
+          "id": "no-reminder",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button[aria-label^='תזכורת']",
+          "description": "Reminders are the office's"
+        },
+        {
+          "id": "open-absence",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button[aria-label='סימון היעדרות']",
+          "description": "Mark an absence"
+        },
+        {
+          "id": "no-cancel-choice",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='dialog'] >> text=מה קרה?",
+          "description": "No cancellation reasons"
+        },
+        {
+          "id": "no-waiver",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='dialog'] >> text=/חיוב|שכר|ויתור/",
+          "description": "No waiver and no pay question"
+        },
+        {
+          "id": "shot-absence",
+          "action": "screenshot",
+          "name": "02-instructor-absence",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "escape-absence",
+          "action": "click",
+          "selector": "[role='dialog'] button:text-is('ביטול')",
+          "description": "Close the form",
+          "first": true
+        },
+        {
+          "id": "mark-attended",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button[data-mark-attended]",
+          "description": "Mark attendance"
+        },
+        {
+          "id": "strip",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [role='group'][aria-label='אישור שינוי סטטוס']",
+          "description": "The confirmation is shown"
+        },
+        {
+          "id": "strip-no-money",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='dialog'] [role='group'][aria-label='אישור שינוי סטטוס'] >> text=/השפעה|חיוב|שכר|₪/",
+          "description": "The confirmation says nothing about money"
+        },
+        {
+          "id": "shot-confirm",
+          "action": "screenshot",
+          "name": "03-instructor-confirm",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "confirm",
+          "action": "click",
+          "selector": "[role='dialog'] [role='group'][aria-label='אישור שינוי סטטוס'] button:has-text('אישור')",
+          "description": "Confirm"
+        },
+        {
+          "id": "attended",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') span:text-is('נכח/ה')",
+          "description": "The mark is saved"
+        },
+        {
+          "id": "students",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-students#/students-list",
+          "description": "Open the students"
+        },
+        {
+          "id": "own-student",
+          "action": "waitForSelector",
+          "selector": "text=תפקיד {{RUN_NUMERIC_ID}}",
+          "description": "The student of the single lesson is listed"
+        },
+        {
+          "id": "no-other-student",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "text=זר {{RUN_NUMERIC_ID}}",
+          "description": "No other student"
+        },
+        {
+          "id": "no-add-student",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('הוספת תלמיד')",
+          "description": "No adding"
+        },
+        {
+          "id": "shot-students",
+          "action": "screenshot",
+          "name": "04-instructor-students",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "student-page",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-student-page#/students/{{STUDENT_UUID}}",
+          "description": "Open the student"
+        },
+        {
+          "id": "student-name",
+          "action": "waitForSelector",
+          "selector": "text=תפקיד {{RUN_NUMERIC_ID}}",
+          "description": "The details are shown"
+        },
+        {
+          "id": "no-finance-tab",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='tab']:has-text('כספים')",
+          "description": "No finance tab"
+        },
+        {
+          "id": "shot-student",
+          "action": "screenshot",
+          "name": "05-instructor-student",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "no-finance-menu",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "a[href*='/financials']",
+          "description": "No finance page"
+        }
+      ]
+    },
+    {
+      "id": "office",
+      "name": "UI – The office",
+      "steps": [
+        {
+          "id": "leave-instructor",
+          "action": "logout",
+          "description": "Sign out"
+        },
+        {
+          "id": "login-office",
+          "action": "login",
+          "role": "office",
+          "description": "Sign in as the office"
+        },
+        {
+          "id": "office-day",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-office-day#/calendar?date={{CURRENT_MONTH_FIRST_DAY}}",
+          "description": "Open the calendar"
+        },
+        {
+          "id": "new-lesson",
+          "action": "waitForSelector",
+          "selector": "button:has-text('שיעור חדש')",
+          "description": "The office schedules"
+        },
+        {
+          "id": "new-break",
+          "action": "waitForSelector",
+          "selector": "[data-testid='calendar-add-break-trigger']",
+          "description": "And adds breaks"
+        },
+        {
+          "id": "team",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-team#/employees",
+          "description": "Open the employees"
+        },
+        {
+          "id": "add-employee",
+          "action": "waitForSelector",
+          "selector": "button:has-text('עובד חדש')",
+          "description": "The office adds employees"
+        },
+        {
+          "id": "whole-team",
+          "action": "waitForSelector",
+          "selector": "button:has-text('מדריך תפקיד') >> nth=0",
+          "description": "The team is listed"
+        },
+        {
+          "id": "edit-employee",
+          "action": "waitForSelector",
+          "selector": "button:has-text('עריכת עובד')",
+          "description": "And edits them"
+        },
+        {
+          "id": "no-disable",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('השבתה')",
+          "description": "Disabling is an admin's"
+        },
+        {
+          "id": "no-invite",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "button:has-text('הזמנת משתמש')",
+          "description": "Inviting is an admin's"
+        },
+        {
+          "id": "shot-team",
+          "action": "screenshot",
+          "name": "06-office-team",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "forms",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-forms#/forms",
+          "description": "Open the forms"
+        },
+        {
+          "id": "new-form",
+          "action": "waitForSelector",
+          "selector": "button:has-text('טופס')",
+          "description": "The office manages forms"
+        },
+        {
+          "id": "shot-forms",
+          "action": "screenshot",
+          "name": "07-office-forms",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "finance",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}-finance#/financials",
+          "description": "Open the finances"
+        },
+        {
+          "id": "finance-page",
+          "action": "waitForSelector",
+          "selector": "h1:has-text('כספים')",
+          "description": "The finance page opens"
+        },
+        {
+          "id": "shot-finance",
+          "action": "screenshot",
+          "name": "08-office-finance",
+          "description": "Capture the screen"
+        }
+      ]
+    }
+  ]
+}

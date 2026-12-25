@@ -10,7 +10,6 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
-import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { describeLessonOverlap } from '../_shared/lesson-create.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
@@ -84,22 +83,15 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  // An instructor checks their own lessons only.
-  const seesWholeOrg = isAdminOrOffice(role);
-  if (!seesWholeOrg) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
-    if (instructorError) {
-      return respondTracked(context, 500, { message: 'failed_to_check_conflicts' }, undefined, { error: instructorError });
-    }
-    if (!instructorId || instructorId !== body.instructor_employee_id) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
+  // The check is part of scheduling a lesson, which the office does.
+  if (!isAdminOrOffice(role)) {
+    return respond(context, 403, { message: 'forbidden' });
   }
 
-  return await handleConflictCheck(context, body, supabase, orgId, seesWholeOrg);
+  return await handleConflictCheck(context, body, supabase, orgId);
 }
 
-async function handleConflictCheck(context, body, supabase, orgId, seesWholeOrg) {
+async function handleConflictCheck(context, body, supabase, orgId) {
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
@@ -198,9 +190,6 @@ async function handleConflictCheck(context, body, supabase, orgId, seesWholeOrg)
       });
     }
 
-    // A lesson of another instructor is reported to an instructor without the client's name.
-    const namesClients = seesWholeOrg || instance.instructor_employee_id === body.instructor_employee_id;
-
     // Someone who cancelled is free at that time, as in create_lesson_with_participants.
     const activeParticipants = (instance.lesson_participants || [])
       .filter((participant) => ['scheduled', 'attended'].includes(participant.participant_status));
@@ -221,7 +210,7 @@ async function handleConflictCheck(context, body, supabase, orgId, seesWholeOrg)
           type: 'student_overlap',
           instance_id: instance.id,
           student_id: studentId,
-          message: describeLessonOverlap('student_overlap', namesClients ? studentName : ''),
+          message: describeLessonOverlap('student_overlap', studentName),
           datetime_start: instance.datetime_start,
           duration_minutes: instance.duration_minutes,
         });
@@ -243,7 +232,7 @@ async function handleConflictCheck(context, body, supabase, orgId, seesWholeOrg)
           type: 'client_profile_overlap',
           instance_id: instance.id,
           client_profile_id: clientProfileId,
-          message: describeLessonOverlap('client_profile_overlap', namesClients ? clientName : ''),
+          message: describeLessonOverlap('client_profile_overlap', clientName),
           datetime_start: instance.datetime_start,
           duration_minutes: instance.duration_minutes,
         });

@@ -29,7 +29,7 @@ import { toast } from '@/lib/toast.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
@@ -79,7 +79,7 @@ export default function FormsListPage() {
   const { session } = useSupabase();
 
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || null);
-  const isAdmin = isAdminRole(membershipRole);
+  const canManage = isAdminOrOffice(membershipRole);
   // A session report form is offered only where the org can document lessons (session_reports_enabled).
   const sessionReportsEnabled = useSessionReportsEnabled();
 
@@ -92,7 +92,7 @@ export default function FormsListPage() {
   const [newDescription, setNewDescription] = useState('');
   const [newUsage, setNewUsage] = useState('general');
 
-  const canFetch = Boolean(session && activeOrgId && isAdmin);
+  const canFetch = Boolean(session && activeOrgId && canManage);
 
   const loadForms = useCallback(async () => {
     if (!canFetch) return;
@@ -258,13 +258,13 @@ export default function FormsListPage() {
     );
   }
 
-  if (!isAdmin) {
+  if (!canManage) {
     return (
-      <PageLayout title="טפסים" description="ניהול טפסים זמין למנהלים בלבד">
+      <PageLayout title="טפסים" description="ניהול טפסים זמין למנהלים ולמשרד">
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-3 p-12 text-center">
             <AlertCircle className="h-8 w-8 text-amber-500" />
-            <p className="text-sm text-slate-700">הגישה לניהול טפסים וספריית הבלוקים המשותפים מותרת רק למנהלים בארגון.</p>
+            <p className="text-sm text-slate-700">הגישה לניהול טפסים וספריית הבלוקים המשותפים מותרת רק למנהלים ולמשרד.</p>
           </CardContent>
         </Card>
       </PageLayout>
@@ -276,7 +276,7 @@ export default function FormsListPage() {
       title="טפסים"
       description="ניהול טפסים ושאלונים עבור תלמידי הארגון"
       actions={
-        isAdmin ? (
+        canManage ? (
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={() => navigate('/forms/shared-blocks')}>
               ספריית בלוקים משותפים
@@ -303,7 +303,7 @@ export default function FormsListPage() {
           <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <FileText className="h-12 w-12 text-neutral-300" />
             <p className="text-neutral-500">לא נמצאו טפסים</p>
-            {isAdmin && (
+            {canManage && (
               <Button
                 variant="outline"
                 size="sm"
@@ -333,7 +333,7 @@ export default function FormsListPage() {
                 <TableHead className="hidden text-center sm:table-cell">גרסה</TableHead>
                 <TableHead className="text-center">סטטוס</TableHead>
                 <TableHead className="hidden sm:table-cell">נוצר</TableHead>
-                {isAdmin && <TableHead className="w-10" />}
+                {canManage && <TableHead className="w-10" />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -365,7 +365,7 @@ export default function FormsListPage() {
                   <TableCell className="hidden text-sm text-neutral-500 sm:table-cell">
                     {formatDate(form.created_at)}
                   </TableCell>
-                  {isAdmin && (
+                  {canManage && (
                     <TableCell>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>

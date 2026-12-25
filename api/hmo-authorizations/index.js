@@ -5,7 +5,6 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   ensureMembership,
   isAdminOrOffice,
-  isAdminRole,
   normalizeNullableId,
   normalizeString,
   readEnv,
@@ -135,10 +134,6 @@ export default async function (context, req) {
       context.log?.error?.('hmo-authorizations failed to load records', { message: error?.message, code: error?.code });
       return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_load_hmo_authorizations' }, { error, orgId, userId });
     }
-  }
-
-  if (!isAdminRole(role)) {
-    return respond(context, 403, { message: 'forbidden' });
   }
 
   try {

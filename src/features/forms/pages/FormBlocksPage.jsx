@@ -15,7 +15,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
 import { QUESTION_TYPE_DEFINITIONS, SHARED_BLOCK_TYPES, TEXT_BLOCK_VARIANTS } from '@/features/forms/lib/form-schema.js';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 function createDraft(blockType = SHARED_BLOCK_TYPES.QUESTION) {
@@ -95,7 +95,7 @@ export default function FormBlocksPage() {
   const { session } = useSupabase();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || null);
-  const isAdmin = isAdminRole(membershipRole);
+  const canManage = isAdminOrOffice(membershipRole);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -107,7 +107,7 @@ export default function FormBlocksPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
 
-  const canLoad = Boolean(session && activeOrgId && isAdmin);
+  const canLoad = Boolean(session && activeOrgId && canManage);
 
   const loadBlocks = useCallback(async () => {
     if (!canLoad) return;
@@ -310,15 +310,15 @@ export default function FormBlocksPage() {
   const questionOptions = Array.isArray(draft.content_schema?.options) ? draft.content_schema.options : [];
   const blockIsInUse = Number(draft.usage_count || 0) > 0;
 
-  if (!isAdmin) {
+  if (!canManage) {
     return (
       <PageLayout
         title="ספריית בלוקים משותפים"
-        description="ניהול בלוקים משותפים זמין למנהלים בלבד"
+        description="ניהול בלוקים משותפים זמין למנהלים ולמשרד"
         actions={<Button variant="outline" onClick={() => navigate('/forms')}>חזרה לטפסים</Button>}
       >
         <Alert>
-          <AlertDescription>הגישה לספריית הבלוקים המשותפים מותרת רק למנהלים בארגון.</AlertDescription>
+          <AlertDescription>הגישה לספריית הבלוקים המשותפים מותרת רק למנהלים ולמשרד.</AlertDescription>
         </Alert>
       </PageLayout>
     );

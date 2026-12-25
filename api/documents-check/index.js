@@ -26,7 +26,6 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   ensureMembership,
   isAdminOrOffice,
-  isAdminRole,
   readEnv,
   respond,
   withOrgScope,
@@ -128,7 +127,7 @@ async function listVisibleEntityIds(client, { entityType, entityId, role, userId
     if (error) throw error;
     return new Set(studentIds);
   }
-  if (entityType === 'instructor' && !isAdminRole(role)) return new Set([entityId]);
+  if (entityType === 'instructor' && !isAdminOrOffice(role)) return new Set([entityId]);
   return null;
 }
 

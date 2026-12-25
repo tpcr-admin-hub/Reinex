@@ -23,6 +23,7 @@ test('roster params: defaults are the active roster, schedule order, every row',
     p_sort: 'schedule',
     p_limit: null,
     p_offset: 0,
+    p_only_student_ids: null,
   });
 });
 

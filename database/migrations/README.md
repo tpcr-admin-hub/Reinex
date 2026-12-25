@@ -181,3 +181,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   `setup-sql.js` right after it, or no lesson can be created.
 - `0035_remove_unused_bulk_cancel.sql` - drops `cancel_selected_scheduled_participants_and_reconcile_instance`,
   which nothing calls.
+- `0036_roster_only_students.sql` - `list_students_roster` takes `p_only_student_ids`, the students a signed-in
+  instructor may see. It drops the old signature: run `setup-sql.js` right after it, or no student list opens.

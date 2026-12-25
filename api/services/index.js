@@ -6,6 +6,7 @@ import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import {
   UUID_PATTERN,
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeString,
   parseRequestBody,
@@ -14,6 +15,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { withoutServiceMoney } from '../_shared/member-view.js';
 import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
 import { todayKey } from '../_shared/local-time.js';
 import {
@@ -272,6 +274,7 @@ export default async function services(context, req) {
   });
 
   const isAdmin = isAdminRole(role);
+  const seesMoney = isAdminOrOffice(role);
 
   if (method === 'GET') {
     const { data, error } = await withOrgScope(supabase, 'Services', orgId)
@@ -282,6 +285,7 @@ export default async function services(context, req) {
       context.log?.error?.('services failed to load catalog', { message: error.message });
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_services', error, orgId });
     }
+    if (!seesMoney) return respond(context, 200, (data || []).map(withoutServiceMoney));
 
     let priceRows;
     try {

@@ -18,7 +18,9 @@ export const ROSTER_SORTS = Object.freeze(['schedule', 'name']);
  * @param {string|null} [options.tagId] the first tag of the request (a uuid)
  * @param {{ hasQuery: boolean, primaryTerm: string, searchTerms: string[], requiresRefinement: boolean }} [options.search]
  *   the result of parseStudentSearchQuery
- * @param {string|null} [options.instructorEmployeeId]
+ * @param {string|null} [options.instructorEmployeeId] the students of this employee's active templates
+ * @param {string[]|null} [options.onlyStudentIds] no other student is listed: what a signed-in
+ *   instructor may see (fetchStudentIdsForSignedInInstructor)
  * @param {string|null} [options.day] a day token from normalizeDayToken
  * @param {'schedule'|'name'} [options.sort]
  * @param {boolean} [options.paginated] false returns every row
@@ -31,6 +33,7 @@ export function buildRosterRpcParams({
   tagId = null,
   search = null,
   instructorEmployeeId = null,
+  onlyStudentIds = null,
   day = null,
   sort = 'schedule',
   paginated = false,
@@ -49,6 +52,7 @@ export function buildRosterRpcParams({
     p_sort: ROSTER_SORTS.includes(sort) ? sort : 'schedule',
     p_limit: paginated ? limit : null,
     p_offset: paginated ? offset : 0,
+    p_only_student_ids: onlyStudentIds,
   };
 }
 

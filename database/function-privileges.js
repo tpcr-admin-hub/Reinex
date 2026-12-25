@@ -83,7 +83,7 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/org-purge/execute-phases.js; it deletes an org\'s rows from the table it is given.',
   },
   {
-    signature: 'public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer)',
+    signature: 'public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[])',
     grants: ['service_role'],
     reason: 'api/students-list (the list GET) after ensureMembership and the instructor scope; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
   },

@@ -13,8 +13,8 @@ describe('the main menu', () => {
 
   it('gives the office the finance page and not the admin pages', () => {
     const office = keys({ role: 'office' });
-    for (const key of ['financials', 'waiting-list', 'one-time-customers']) assert.ok(office.includes(key), key);
-    for (const key of ['services', 'forms', 'import']) assert.ok(!office.includes(key), key);
+    for (const key of ['financials', 'forms', 'waiting-list', 'one-time-customers']) assert.ok(office.includes(key), key);
+    for (const key of ['services', 'import']) assert.ok(!office.includes(key), key);
   });
 
   it('hides pending reports where session reports are off, and the import on a phone', () => {

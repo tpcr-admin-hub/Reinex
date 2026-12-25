@@ -25,7 +25,7 @@ import {
   readInstructorsCanViewInactiveStudents,
 } from '../_shared/students-roster.js';
 import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
-import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { withoutStudentMoney } from '../_shared/member-view.js';
 import {
   coerceBooleanFlag,
   coerceIdentityNumber,
@@ -1004,7 +1004,7 @@ export default async function handler(context, req) {
       }
 
       await logRecordAccess(supabase, { orgId, userId, resourceType: 'student', resourceId: singleStudentId, action: 'viewed' });
-      return respond(context, 200, singleStudent);
+      return respond(context, 200, canManageRoster ? singleStudent : withoutStudentMoney(singleStudent));
     }
 
     // ── List GET: filtered, sorted and paged in Postgres (public.list_students_roster) ──
@@ -1049,21 +1049,21 @@ export default async function handler(context, req) {
     }
 
     let instructorFilterId = '';
+    let onlyStudentIds = null;
 
-    // Non-admin users (instructors) can only see the students of their own active templates. The
-    // templates name the employee ("Employees".id), so resolve the signed-in user's employee row.
+    // An instructor sees their own students only.
     if (!canManageRoster) {
-      const { instructorId, error: instructorError } = await resolveActorInstructorId(supabase, orgId, userId);
-      if (instructorError) {
-        context.log?.error?.('students-list failed to resolve the signed-in instructor', { message: instructorError.message });
-        return respondStudentsListError(context, 500, 'failed_to_load_students', instructorError, {
+      const { studentIds, error: scopeError } = await fetchStudentIdsForSignedInInstructor(supabase, userId, { orgId });
+      if (scopeError) {
+        context.log?.error?.('students-list failed to resolve the students of the signed-in instructor', { message: scopeError.message });
+        return respondStudentsListError(context, 500, 'failed_to_load_students', scopeError, {
           action: 'resolve_signed_in_instructor',
         });
       }
-      if (!instructorId) {
+      if (studentIds.length === 0) {
         return respondEmptyRoster();
       }
-      instructorFilterId = instructorId;
+      onlyStudentIds = studentIds;
     } else {
       // Admins can optionally filter by instructor
       const assignedInstructorId = normalizeString(req?.query?.assigned_instructor_id);
@@ -1095,6 +1095,7 @@ export default async function handler(context, req) {
       tagId: firstTag || null,
       search: studentSearch,
       instructorEmployeeId: instructorFilterId || null,
+      onlyStudentIds,
       day: dayFilter,
       sort: sortOrder,
       paginated: paginationRequested,
@@ -1183,7 +1184,9 @@ export default async function handler(context, req) {
 
     let responseRows = normalizedData;
     try {
-      responseRows = await attachPaymentSources(supabase, orgId, responseRows);
+      responseRows = canManageRoster
+        ? await attachPaymentSources(supabase, orgId, responseRows)
+        : responseRows.map(withoutStudentMoney);
     } catch (paymentSourceError) {
       context.log?.warn?.('students-list failed to load payment source tags', { message: paymentSourceError?.message });
       responseRows = responseRows.map((student) => ({

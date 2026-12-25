@@ -57,7 +57,7 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
     'hmo_moved_submissions(uuid,date,date,text)',
     'list_client_profiles(uuid,text,boolean,text[],integer,integer)',
     'list_documented_unconfirmed_reports(uuid,uuid,integer)',
-    'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer)',
+    'list_students_roster(uuid,text,uuid,text,text[],uuid,text,text,integer,integer,uuid[])',
     'mark_insurance_submissions(uuid,jsonb,uuid)',
     'mark_lesson_attendance(uuid,uuid,uuid,text,integer,text,text,jsonb,text,jsonb,uuid)',
     'purge_org_rows(text,text,uuid,integer)',

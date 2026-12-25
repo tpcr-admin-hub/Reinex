@@ -1,0 +1,180 @@
+/* eslint-env node */
+/**
+ * What an instructor, the office and an admin may do (docs/product/roles-and-permissions.md), against a
+ * real local Supabase: which students an instructor sees, that no answer to an instructor carries
+ * money, and what the office manages.
+ *
+ * How to run: docs/project-rules/tests-catalog.md. Every org and user it creates is removed at the end.
+ */
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+
+import calendar from '../../api/calendar/index.js';
+import billing from '../../api/billing/index.js';
+import calendarInstructors from '../../api/calendar-instructors/index.js';
+import employeeActivity from '../../api/employee-activity/index.js';
+import employeeLeave from '../../api/employee-leave/index.js';
+import forms from '../../api/forms/index.js';
+import hmoAuthorizations from '../../api/hmo-authorizations/index.js';
+import instructorBreaks from '../../api/instructor-breaks/index.js';
+import instructors from '../../api/instructors/index.js';
+import lessonInstances from '../../api/lesson-instances/index.js';
+import lessonTemplates from '../../api/lesson-templates/index.js';
+import medicalProviders from '../../api/settings-medical-providers/index.js';
+import payroll from '../../api/payroll/index.js';
+import services from '../../api/services/index.js';
+import settings from '../../api/settings/index.js';
+import studentsList from '../../api/students-list/index.js';
+import studentsSearch from '../../api/students-search/index.js';
+import { addDays, todayKey } from '../../api/_shared/local-time.js';
+import { SINGLE_LESSON_VISIBLE_DAYS } from '../../api/_shared/instructor-student-scope.js';
+import { cleanupTestOrgs } from './cleanup-test-orgs.js';
+import { admin, assertStatus, call, cleanup, insertRows, seedMember, seedOrg, seedStudents, seedTemplates } from './calendar-fixture.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const MONEY_FIELD = /price|charge|agorot|rate(_|$)|payment|hmo|pay_method|salary|billing/i;
+const today = () => todayKey();
+
+let org;
+let teacher;
+let office;
+let assigned;
+let single;
+let past;
+let hidden;
+
+after(() => cleanupTestOrgs(cleanup));
+
+/** The names of the fields that hold money, anywhere in an answer. */
+function moneyFields(value, path = '') {
+  if (Array.isArray(value)) return value.flatMap((entry) => moneyFields(entry, `${path}[]`));
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, entry]) => [
+    ...(MONEY_FIELD.test(key) && entry !== null && !(Array.isArray(entry) && entry.length === 0) ? [`${path}.${key}`] : []),
+    ...moneyFields(entry, `${path}.${key}`),
+  ]);
+}
+
+async function seedLesson(student, daysFromNow, { hour = 8, status = 'scheduled' } = {}) {
+  const start = new Date(Date.now() + daysFromNow * DAY);
+  start.setUTCHours(hour, 0, 0, 0);
+  const [lesson] = await insertRows('lesson_instances', [{
+    org_id: org.orgId, instructor_employee_id: org.employeeId, service_id: org.serviceId,
+    datetime_start: start.toISOString(), duration_minutes: 45, status, created_source: 'one_time',
+  }]);
+  const [participant] = await insertRows('lesson_participants', [{
+    org_id: org.orgId, lesson_instance_id: lesson.id, student_id: student.studentId, client_profile_id: student.clientProfileId,
+    participant_status: 'scheduled', agreed_price_agorot: 12300, metadata: { notes: 'הערה', instructor_compensation: { decision: 'unknown' } },
+  }]);
+  return { lesson, participant };
+}
+
+before(async () => {
+  org = await seedOrg('roles', { instructors: 2 });
+  teacher = await seedMember(org.orgId, 'roles-teacher', 'member');
+  office = await seedMember(org.orgId, 'roles-office', 'office');
+  await admin.from('Employees').update({ user_id: teacher.userId }).eq('id', org.employeeId);
+  [assigned, single, past, hidden] = await seedStudents(org, 4);
+  await admin.from('students').update({ special_rate: 90 }).eq('org_id', org.orgId);
+  await seedTemplates(org, [
+    { day: 'sunday', time: '09:00', students: [assigned] },
+    { day: 'monday', time: '09:00', students: [hidden], employeeId: org.employeeIds[1] },
+  ]);
+  await seedLesson(single, 3);
+  await seedLesson(past, -(SINGLE_LESSON_VISIBLE_DAYS + 2));
+  await seedLesson(hidden, 5, { status: 'cancelled' });
+});
+
+describe('the students an instructor sees', () => {
+  const expected = () => [assigned.studentId, single.studentId].sort();
+  const rows = (body) => (Array.isArray(body) ? body : body.students || body.items || body.data || []);
+
+  it('are those of their templates and of their single lessons, until some days after the lesson', async () => {
+    for (const handler of [studentsList, studentsSearch]) {
+      const result = await call(handler, org, { method: 'GET', as: teacher, query: { status: 'active', q: 'תלמיד', search: 'תלמיד' } });
+      assertStatus(result, 200);
+      assert.deepEqual(rows(result.body).map((row) => row.id).sort(), expected());
+      assert.deepEqual(moneyFields(result.body), []);
+    }
+    const all = await call(studentsList, org, { method: 'GET', as: office, query: { status: 'active' } });
+    assert.equal(rows(all.body).length, 4);
+  });
+
+  it('are read, not changed', async () => {
+    const body = { first_name: 'שם', last_name: 'חדש' };
+    assertStatus(await call(studentsList, org, { method: 'PUT', as: teacher, bindingData: { studentId: assigned.studentId }, body }), 403);
+    assertStatus(await call(studentsList, org, { method: 'POST', as: teacher, body }), 403);
+  });
+});
+
+describe('an instructor and money', () => {
+  it('no answer of the schedule, the services or the settings carries money', async () => {
+    const range = { start_date: addDays(todayKey(), -60), end_date: addDays(todayKey(), 10) };
+    const reads = [
+      [calendar, range], [lessonInstances, { date: addDays(todayKey(), 3) }], [lessonTemplates, { student_id: assigned.studentId }], [services, {}],
+      [calendarInstructors, {}], [medicalProviders, {}],
+      [employeeLeave, { employee_id: org.employeeId, start_date: range.start_date, end_date: range.end_date }],
+      [settings, { keys: 'billing_policy,leave_pay_policy' }],
+    ];
+    const found = [];
+    for (const [handler, query] of reads) {
+      const result = await call(handler, org, { method: 'GET', as: teacher, query });
+      assert.equal(result.status, 200, `${reads.findIndex((read) => read[0] === handler)} ${JSON.stringify(result.body)}`);
+      found.push(...moneyFields(result.body));
+    }
+    assert.deepEqual([...new Set(found)], []);
+  });
+
+  it('finance and pay are closed, their own pay too', async () => {
+    const closed = [
+      [payroll, { employee_id: org.employeeId, start_date: today(), end_date: today() }],
+      [billing, { student_id: assigned.studentId }],
+      [hmoAuthorizations, { student_id: assigned.studentId }],
+    ];
+    for (const [handler, query] of closed) assertStatus(await call(handler, org, { method: 'GET', as: teacher, query }), 403);
+  });
+});
+
+describe('the office', () => {
+  it('manages the schedule, the forms, the funds and the breaks', async () => {
+    const lesson = { instructor_employee_id: org.employeeIds[1], service_id: org.serviceId, duration_minutes: 45, student_ids: [assigned.studentId] };
+    const start = new Date(Date.now() + 6 * DAY);
+    start.setUTCHours(12, 0, 0, 0);
+    assertStatus(await call(calendar, org, { as: teacher, body: { ...lesson, instructor_employee_id: org.employeeId, datetime_start: start.toISOString() } }), 403);
+    assertStatus(await call(calendar, org, { as: office, body: { ...lesson, datetime_start: start.toISOString() } }), 201);
+
+    const breakBody = { instructor_employee_id: org.employeeId, datetime_start: new Date(start.getTime() + DAY).toISOString(), duration_minutes: 10 };
+    assertStatus(await call(instructorBreaks, org, { as: teacher, body: breakBody }), 403);
+    assert.ok((await call(instructorBreaks, org, { as: office, body: breakBody })).status < 300);
+
+    for (const [handler, body] of [[forms, { name: 'טופס משרד' }], [medicalProviders, { name: 'קופה' }]]) {
+      assertStatus(await call(handler, org, { as: teacher, body }), 403);
+      const saved = await call(handler, org, { as: office, body });
+      assert.ok(saved.status < 300, JSON.stringify(saved.body));
+    }
+  });
+
+  it('sees and manages the whole team, and does not open or close accounts', async () => {
+    const list = await call(instructors, org, { method: 'GET', as: office });
+    assert.equal(list.body.length, 2, JSON.stringify(list.body).slice(0, 300));
+    assert.equal((await call(calendarInstructors, org, { method: 'GET', as: office })).body.length, 2);
+    assertStatus(await call(employeeActivity, org, { method: 'GET', as: office, query: { employee_id: org.employeeId } }), 200);
+
+    const id = org.employeeIds[1];
+    const change = (as, body) => call(instructors, org, { method: 'PUT', as, body: { id, ...body } });
+    assertStatus(await change(office, { phone: '0501234567' }), 200);
+    assertStatus(await change(teacher, { phone: '0501234567' }), 403);
+    const created = await call(instructors, org, { as: office, body: { employee_id: `new-${Date.now()}`, first_name: 'עובד', employee_type: 'instructor' } });
+    assert.ok(created.status < 300, JSON.stringify(created.body));
+
+    assertStatus(await change(office, { is_active: false }), 403);
+    const linked = { employee_id: `linked-${Date.now()}`, first_name: 'עובד', employee_type: 'instructor', user_id: teacher.userId };
+    assert.equal((await call(instructors, org, { as: office, body: linked })).body.message, 'linking_an_account_requires_admin');
+    assertStatus(await call(instructors, org, { method: 'DELETE', as: office, body: { id } }), 403);
+  });
+
+  it('leaves the services and the organisation settings to an admin', async () => {
+    assertStatus(await call(services, org, { as: office, body: { name: 'שירות', duration_minutes: 30 } }), 403);
+    assertStatus(await call(settings, org, { as: office, body: { settings: { leave_pay_policy: 'legal' } } }), 403);
+  });
+});

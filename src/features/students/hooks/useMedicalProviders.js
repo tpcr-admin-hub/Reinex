@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 
 const EMPTY_ARRAY = [];
 
@@ -19,7 +19,7 @@ export function useMedicalProviders() {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
-  const canManageProviders = isAdminRole(membershipRole);
+  const canManageProviders = isAdminOrOffice(membershipRole);
 
   const [providers, setProviders] = useState(EMPTY_ARRAY);
   const [loadingProviders, setLoadingProviders] = useState(false);

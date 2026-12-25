@@ -277,17 +277,14 @@ describe('an instructor\'s own scope', () => {
     }
   });
 
-  it('conflicts: only for their own lessons, and without the name of a colleague\'s client', async () => {
+  it('conflicts are checked by whoever schedules: the office, not an instructor', async () => {
     const lesson = await insertRow('lesson_instances', {
       org_id: orgs.own.id, instructor_employee_id: employees.colleague.id, service_id: services.own.id,
       datetime_start: '2026-02-03T08:00:00Z', duration_minutes: 30, status: 'scheduled', created_source: 'one_time',
     });
     await insertRow('lesson_participants', { org_id: orgs.own.id, lesson_instance_id: lesson.id, student_id: students.notMine.id, client_profile_id: students.notMine.profile.id, participant_status: 'scheduled' });
     const body = { datetime_start: '2026-02-03T08:00:00Z', duration_minutes: 30, student_ids: [students.notMine.id] };
-    assert.equal((await call(calendarConflicts, 'POST', 'instructor', { body: { ...body, instructor_employee_id: employees.colleague.id } })).status, 403);
-    const own = await call(calendarConflicts, 'POST', 'instructor', { body: { ...body, instructor_employee_id: employees.instructor.id } });
-    assert.equal(own.body.conflicts.length, 1, JSON.stringify(own.body));
-    assert.doesNotMatch(own.body.conflicts[0].message, /יואב/);
+    assert.equal((await call(calendarConflicts, 'POST', 'instructor', { body: { ...body, instructor_employee_id: employees.instructor.id } })).status, 403);
     const office = await call(calendarConflicts, 'POST', 'office', { body: { ...body, instructor_employee_id: employees.instructor.id } });
     assert.match(office.body.conflicts[0].message, /יואב/);
   });
