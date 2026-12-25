@@ -90,7 +90,7 @@ export default function OneTimeCustomerHeader({
       className: 'text-slate-900',
     },
     {
-      label: 'יתרה',
+      label: 'זכות',
       value: formatCurrency(summary.balance),
       className: summary.balance > 0 ? 'text-emerald-700' : 'text-slate-900',
     },

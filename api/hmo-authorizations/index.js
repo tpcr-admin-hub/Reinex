@@ -20,7 +20,7 @@ import {
   loadHmoTrackMap,
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
-import { todayKey } from '../_shared/local-time.js';
+import { localDateKey, todayKey } from '../_shared/local-time.js';
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
@@ -68,6 +68,23 @@ async function hasActiveSubmissions(supabase, orgId, authorizationId) {
     .limit(1);
   if (error) throw error;
   return (data || []).length > 0;
+}
+
+/**
+ * Whether the submitted lines still fit the authorization after an edit: not fewer lessons than
+ * were submitted, and every submitted lesson inside its dates. A line left outside loses its fund's
+ * amount and charges the client in full, although the fund was already billed for it.
+ */
+async function submittedLinesFit(supabase, orgId, authorizationId, { authorizedLessons, validFrom, expiresAt }) {
+  const { data, error } = await withOrgScope(supabase, 'insurance_submissions', orgId)
+    .select('id, lesson_participants(lesson_instances(datetime_start))')
+    .eq('hmo_authorization_id', authorizationId)
+    .is('voided_at', null)
+    .is('rejected_at', null);
+  if (error) throw error;
+  const days = (data || []).map((row) => localDateKey(row.lesson_participants.lesson_instances.datetime_start));
+  return days.length <= authorizedLessons
+    && days.every((day) => day >= validFrom && (!expiresAt || day <= expiresAt));
 }
 
 export default async function (context, req) {
@@ -227,6 +244,11 @@ export default async function (context, req) {
       }
       if (method === 'PUT' && status === 'cancelled' && await hasActiveSubmissions(supabase, orgId, authorizationId)) {
         return respond(context, 409, { message: 'authorization_has_submissions' });
+      }
+      if (method === 'PUT' && !await submittedLinesFit(supabase, orgId, authorizationId, {
+        authorizedLessons, validFrom: proposedWindow.valid_from, expiresAt: proposedWindow.expires_at,
+      })) {
+        return respond(context, 409, { message: 'submitted_lessons_outside_authorization' });
       }
 
       const payload = {

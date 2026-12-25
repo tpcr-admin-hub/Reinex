@@ -192,7 +192,7 @@ export function describeStepDetail(key, month) {
     return parts.join(' · ');
   }
   if (key === 'payment') {
-    if (payment.status === 'nothing_submitted') return 'אין סכום צפוי';
+    if (payment.status === 'nothing_submitted') return totals.ready?.count ? 'אחרי ההגשה' : 'אין סכום צפוי';
     if (payment.status === 'not_paid') return `צפוי ${formatCurrency(payment.expected)} · לא התקבל`;
     if (payment.status === 'paid') return `התקבל ${formatCurrency(payment.received)}`;
     const rejected = totals.rejected?.count ? ` · ${plural(totals.rejected.count, 'נדחתה אחת', 'נדחו')}` : '';

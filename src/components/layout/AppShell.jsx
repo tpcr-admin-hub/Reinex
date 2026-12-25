@@ -9,6 +9,7 @@ import ChangelogModal from "@/components/ChangelogModal"
 import PageLayout from "@/components/ui/PageLayout.jsx"
 import AppErrorBoundary from "@/components/AppErrorBoundary.jsx"
 import { useLeaveGuard } from "@/hooks/useLeaveGuard.jsx"
+import { noteHistoryEntry, setBackQuestion } from "@/lib/back-guard.js"
 import { useAuth } from "@/auth/AuthContext.jsx"
 import { useOrg } from "@/org/OrgContext.jsx"
 import NewSessionModal from "@/features/sessions/components/NewSessionModal.jsx"
@@ -114,6 +115,18 @@ export default function AppShell({ children }) {
     } : null,
   }), [openSessionReportModal, closeSessionReportModal, sessionModalState])
 
+  // The back button asks too, like the menu. The report window lives here and not in the page, so it
+  // is closed with it.
+  const location = useLocation()
+  useEffect(() => {
+    setBackQuestion((leave) => confirmLeave(() => {
+      closeSessionReportModal()
+      leave()
+    }))
+    return () => setBackQuestion(null)
+  }, [closeSessionReportModal, confirmLeave])
+  useEffect(() => { noteHistoryEntry() }, [location])
+
   const handleSignOut = async () => {
     try {
       await signOut()
@@ -187,7 +200,6 @@ export default function AppShell({ children }) {
     }
   }, [])
 
-  const location = useLocation()
   const isCalendarPage = location.pathname === '/calendar'
 
   useEffect(() => {

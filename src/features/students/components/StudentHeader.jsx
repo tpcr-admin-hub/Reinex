@@ -196,7 +196,7 @@ export default function StudentHeader({
     },
     ...(canViewBalance ? [
       {
-        label: 'יתרה',
+        label: 'זכות',
         value: balance === null ? '—' : formatCurrency(Math.max(balance, 0)),
         className: balance > 0 ? 'text-emerald-700' : 'text-slate-900',
       },

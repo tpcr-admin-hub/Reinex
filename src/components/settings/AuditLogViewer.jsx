@@ -182,13 +182,16 @@ function shortenIdentifier(value) {
   return `${normalized.slice(0, 8)}...${normalized.slice(-6)}`;
 }
 
+/** The code's own record of the change; what it did is in the other details. */
+const TECHNICAL_DETAILS = new Set(['origin', 'projected', 'changes']);
+
 function extractDetails(details) {
   if (!details || typeof details !== 'object' || Array.isArray(details)) {
     return [];
   }
 
   return Object.entries(details)
-    .filter(([key, value]) => key && value !== null && typeof value !== 'undefined')
+    .filter(([key, value]) => key && !TECHNICAL_DETAILS.has(key) && value !== null && typeof value !== 'undefined')
     .slice(0, 4)
     .map(([key, value]) => ({
       label: getAuditDetailLabel(key),

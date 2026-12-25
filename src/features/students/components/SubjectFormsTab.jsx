@@ -22,7 +22,7 @@ import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
 import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contact.js';
-import { findQuestionLabel, normalizeFormSchema } from '@/features/forms/lib/form-schema.js';
+import { alertSeverityLabel, findQuestionLabel, normalizeFormSchema } from '@/features/forms/lib/form-schema.js';
 import {
   buildFormAccessWhatsAppMessage,
   buildFormSubmissionLink,
@@ -358,6 +358,7 @@ function renderAnswerValue(value) {
   if (value && typeof value === 'object' && value._type === 'signature') {
     return <SignaturePreview value={value} />;
   }
+  if (typeof value === 'boolean') return <p className="text-zinc-800">{value ? 'כן' : 'לא'}</p>;
   if (Array.isArray(value)) {
     return <p className="text-zinc-800 break-words whitespace-pre-wrap">{value.join(', ')}</p>;
   }
@@ -619,7 +620,15 @@ export default function SubjectFormsTab({
                         <TableRow>
                           <TableCell className="font-medium">
                             <div className="flex flex-col gap-0.5">
-                              <span>{submission.form_name || 'טופס ללא שם'}</span>
+                              {/* The name opens the answers too: on a phone the last column is off the screen. */}
+                              <button
+                                type="button"
+                                className="min-h-10 text-start text-primary underline-offset-2 hover:underline"
+                                aria-expanded={isExpanded}
+                                onClick={() => setExpandedId((prev) => (prev === submission.id ? null : submission.id))}
+                              >
+                                {submission.form_name || 'טופס ללא שם'}
+                              </button>
                               {isRequiredForm && (
                                 <Badge className="w-fit border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-100 text-xs" variant="outline">חובה</Badge>
                               )}
@@ -707,10 +716,10 @@ export default function SubjectFormsTab({
                                       {submission.alert_flags.hits.map((hit, index) => (
                                         <div key={`${submission.id}_hit_${index}`} className="rounded-md border border-amber-200 bg-white p-2 text-sm">
                                           <div className="flex items-center gap-2">
-                                            <Badge variant="outline">{String(hit?.severity || 'medium')}</Badge>
+                                            <Badge variant="outline">{alertSeverityLabel(hit?.severity)}</Badge>
                                             <span className="font-medium text-zinc-800">{String(hit?.question_label || hit?.question_id || 'דגל')}</span>
                                           </div>
-                                          <p className="mt-1 text-zinc-700">תשובה: {typeof hit?.answer_value === 'string' ? hit.answer_value : JSON.stringify(hit?.answer_value)}</p>
+                                          <p className="mt-1 text-zinc-700">תשובה: {typeof hit?.answer_value === 'boolean' ? (hit.answer_value ? 'כן' : 'לא') : typeof hit?.answer_value === 'string' ? hit.answer_value : JSON.stringify(hit?.answer_value)}</p>
                                           {hit?.note ? <p className="mt-1 text-xs text-zinc-500">{hit.note}</p> : null}
                                         </div>
                                       ))}
@@ -784,6 +793,7 @@ export default function SubjectFormsTab({
                                   </div>
                                 )}
 
+                                {canEdit ? (
                                 <div className="pt-2 border-t border-border">
                                   <p className="text-xs text-muted-foreground mb-1.5">כתובות הגישה (IP)</p>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
@@ -810,6 +820,7 @@ export default function SubjectFormsTab({
                                     )}
                                   </div>
                                 </div>
+                                ) : null}
                               </div>
                             </TableCell>
                           </TableRow>

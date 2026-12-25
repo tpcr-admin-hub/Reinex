@@ -94,7 +94,10 @@ describe('the code of a sent form', () => {
     const saved = await submit(form, CODE);
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     assert.deepEqual(await routesOf(form), []);
-    assert.equal((await submit(form, CODE)).status, 401);
+    const again = await submit(form, CODE);
+    assert.equal(again.status, 409);
+    assert.match(JSON.stringify(again.body), /submission_already_finalized/);
+    assert.deepEqual(await routesOf(form), []);
   });
 
   it('counts wrong codes that arrive together one by one and locks the link after five', async () => {

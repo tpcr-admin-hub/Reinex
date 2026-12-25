@@ -36,6 +36,7 @@ import {
   createTextBlock,
   findItemByIdRaw,
   getAvailableSourceQuestions,
+  alertSeverityLabel,
   getRequiredFormBuiltInQuestions,
   getWaitingListBuiltInQuestions,
   isBuiltInRequiredFormQuestion,
@@ -361,7 +362,7 @@ function AlertRulesEditor({ selectedQuestion, alertRules, updateAlertRule }) {
         <h4 className="text-sm font-semibold text-slate-900">דגלים אדומים</h4>
         {getQuestionOptions(selectedQuestion).map((option) => {
           const existingRule = alertRules.find((rule) => rule.question_id === selectedQuestion.id && String(rule.value) === String(option.value));
-          return <div key={`${selectedQuestion.id}_${String(option.value)}`} className="space-y-2 rounded-2xl border border-slate-200 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-medium">{option.label}</p><p className="text-xs text-slate-500">סימון תשובה זו כרגישה קלינית / תפעולית.</p></div><Checkbox aria-label={`דגל אדום לתשובה "${option.label}"`} checked={Boolean(existingRule)} onCheckedChange={(checked) => updateAlertRule(selectedQuestion.id, option, checked === true, existingRule?.severity || 'medium', existingRule?.note || '')} /></div>{existingRule ? <div className="space-y-2"><Select value={existingRule.severity} onValueChange={(value) => updateAlertRule(selectedQuestion.id, option, true, value, existingRule.note || '')}><SelectTrigger aria-label="רמת חומרה"><SelectValue /></SelectTrigger><SelectContent>{ALERT_SEVERITIES.map((severity) => <SelectItem key={severity} value={severity}>{severity}</SelectItem>)}</SelectContent></Select><Textarea aria-label="הערה לצוות" rows={2} placeholder="הערה לצוות" value={existingRule.note || ''} onChange={(event) => updateAlertRule(selectedQuestion.id, option, true, existingRule.severity, event.target.value)} /></div> : null}</div>;
+          return <div key={`${selectedQuestion.id}_${String(option.value)}`} className="space-y-2 rounded-2xl border border-slate-200 p-3"><div className="flex items-center justify-between"><div><p className="text-sm font-medium">{option.label}</p><p className="text-xs text-slate-500">סימון תשובה זו כרגישה קלינית / תפעולית.</p></div><Checkbox aria-label={`דגל אדום לתשובה "${option.label}"`} checked={Boolean(existingRule)} onCheckedChange={(checked) => updateAlertRule(selectedQuestion.id, option, checked === true, existingRule?.severity || 'medium', existingRule?.note || '')} /></div>{existingRule ? <div className="space-y-2"><Select value={existingRule.severity} onValueChange={(value) => updateAlertRule(selectedQuestion.id, option, true, value, existingRule.note || '')}><SelectTrigger aria-label="רמת חומרה"><SelectValue /></SelectTrigger><SelectContent>{ALERT_SEVERITIES.map((severity) => <SelectItem key={severity} value={severity}>{alertSeverityLabel(severity)}</SelectItem>)}</SelectContent></Select><Textarea aria-label="הערה לצוות" rows={2} placeholder="הערה לצוות" value={existingRule.note || ''} onChange={(event) => updateAlertRule(selectedQuestion.id, option, true, existingRule.severity, event.target.value)} /></div> : null}</div>;
         })}
       </div>
     </>

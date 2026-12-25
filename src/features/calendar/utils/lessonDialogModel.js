@@ -491,6 +491,9 @@ export function summarizePreviewImpacts(preview) {
       case 'instructor_earning_update':
         segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount_before)} ← ${formatAgorotCompact(impact.amount_after)}` });
         break;
+      case 'submitted_to_fund':
+        warnings.push(impact.message);
+        break;
       case 'billing_blocked':
         warnings.push(impact.message || 'החיוב דורש בדיקה לפני שיתבצע.');
         break;

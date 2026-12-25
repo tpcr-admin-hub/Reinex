@@ -355,6 +355,7 @@ const VALUE_LABELS_BY_KEY = {
     hmo_split_detail: 'חלוקת התשלום עם הגורם המממן',
     post_coverage_charge: 'חיוב לאחר ניצול הזכאות',
     billing_blocked: 'החיוב נעצר',
+    submitted_to_fund: 'השיעור כבר הוגש לקופה',
     instructor_compensation_decision: 'החלטת פיצוי למדריך',
   },
   role: {

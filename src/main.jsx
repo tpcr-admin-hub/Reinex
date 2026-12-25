@@ -15,6 +15,7 @@ import '@fontsource/arimo/700.css';
 import './index.css';
 import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
 import { installLeavePrompt } from './lib/leave-prompt.js';
+import { installBackGuard } from './lib/back-guard.js';
 import { lazyPage } from './lib/lazy-page.jsx';
 import AppErrorBoundary from './components/AppErrorBoundary.jsx';
 import AppShell from './components/layout/AppShell.jsx';
@@ -147,6 +148,7 @@ export function renderApp(config = null) {
 
   installNumberInputWheelGuard();
   installLeavePrompt();
+  installBackGuard();
   const root = ReactDOM.createRoot(document.getElementById('root'));
 
   root.render(

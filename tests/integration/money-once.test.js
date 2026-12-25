@@ -15,6 +15,7 @@ import { after, before, describe, it } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
 import leaveHandler from '../../api/employee-leave/index.js';
+import markHandler from '../../api/calendar-attendance/index.js';
 import attendanceHandler from '../../api/employee-attendance/index.js';
 import ratesHandler from '../../api/employee-rates/index.js';
 import auditLogHandler from '../../api/audit-log/index.js';
@@ -169,6 +170,32 @@ describe('one row per request, also when two arrive together (local stack)', () 
       const refused = await call(authorizationsHandler, method, body);
       assert.deepEqual([refused.status, refused.body.message], [409, 'authorization_has_submissions']);
     }
+    // An edit that leaves a submitted lesson out would take back an amount the fund was billed for.
+    const lesson = await insertRow('lesson_instances', {
+      org_id: seed.orgId, datetime_start: '2026-02-17T10:00:00+02:00', duration_minutes: 45, instructor_employee_id: seed.employeeId,
+      service_id: seed.serviceId, status: 'completed', created_source: 'one_time',
+    });
+    const second = await insertRow('lesson_participants', {
+      org_id: seed.orgId, lesson_instance_id: lesson.id, client_profile_id: seed.profileId, student_id: seed.studentId, participant_status: 'attended',
+    });
+    const submission = await insertRow('insurance_submissions', {
+      org_id: seed.orgId, lesson_participant_id: second.id, hmo_authorization_id: seed.authorizationId, created_by: seed.userId,
+    });
+    for (const change of [{ authorized_lessons: 1 }, { valid_from: '2026-02-11' }, { expires_at: '2026-02-16' }]) {
+      const refused = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, ...change }));
+      assert.deepEqual([refused.status, refused.body.message], [409, 'submitted_lessons_outside_authorization'], JSON.stringify(change));
+    }
+    const enough = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, authorized_lessons: 2 }));
+    assert.equal(enough.status, 200, JSON.stringify(enough.body));
+    const preview = async (status) => call(markHandler, 'POST', {
+      action: 'preview-participant-status-change', instance_id: lesson.id, participant_id: second.id, target_participant_status: status,
+    });
+    const absent = await preview('no_show');
+    assert.equal(absent.status, 200, JSON.stringify(absent.body));
+    const warning = absent.body.impacts.find((impact) => impact.type === 'submitted_to_fund');
+    assert.ok(warning.message.includes(`קופה ${RUN_ID}`), 'the office is told before saving');
+    assert.ifError((await admin.from('insurance_submissions').update({ voided_at: new Date().toISOString(), voided_by: seed.userId }).eq('id', submission.id)).error);
+    assert.ok(!(await preview('no_show')).body.impacts.some((impact) => impact.type === 'submitted_to_fund'));
     const open = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, status: 'completed', expires_at: null }));
     assert.deepEqual([open.status, open.body.message], [400, 'ended_authorization_needs_past_end_date']);
     const completed = await call(authorizationsHandler, 'PUT', authorization({ id: seed.authorizationId, status: 'completed' }));

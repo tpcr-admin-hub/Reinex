@@ -403,6 +403,20 @@ function readExcuseField(body) {
   return undefined;
 }
 
+/** A lesson the fund was billed for: the change is allowed, and the office is told to update the fund. */
+async function submittedToFundImpact(client, orgId, participantId) {
+  const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
+    .select('id, hmo_authorizations(hmo_providers(name))')
+    .eq('lesson_participant_id', participantId)
+    .is('voided_at', null)
+    .is('rejected_at', null)
+    .limit(1);
+  if (error) throw error;
+  if (!data?.length) return [];
+  const fund = data[0].hmo_authorizations?.hmo_providers?.name || 'הקופה';
+  return [{ type: 'submitted_to_fund', message: `השיעור כבר הוגש ל${fund}. אחרי השינוי יש לעדכן את הקופה.` }];
+}
+
 async function buildParticipantStatusPreview(client, orgId, body, {
   targetStatus,
   requestedInstructorCompensationDecision = 'unknown',
@@ -902,6 +916,9 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
       });
       if (!preview) {
         return respond(context, 404, { message: 'instance_not_found' });
+      }
+      if (canManageAllLessons && previewTargetStatus !== 'attended') {
+        preview.impacts = [...await submittedToFundImpact(client, orgId, body.participant_id), ...(preview.impacts || [])];
       }
       return respond(context, 200, preview);
     } catch (error) {

@@ -887,3 +887,9 @@ export function validateVisibleAnswers(visibleSections, answers) {
 
   return errors;
 }
+
+const ALERT_SEVERITY_LABELS = { low: 'חומרה נמוכה', medium: 'חומרה בינונית', high: 'חומרה גבוהה' };
+
+export function alertSeverityLabel(severity) {
+  return ALERT_SEVERITY_LABELS[severity] || ALERT_SEVERITY_LABELS.medium;
+}

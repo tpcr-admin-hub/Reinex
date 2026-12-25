@@ -448,6 +448,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
     }
     try {
       await downloadWorkbook(rows, `${providerName || 'גורם מממן'} ${monthKey}.xlsx`);
+      toast.success('הקובץ ירד למחשב.');
     } catch (error) {
       console.error('Failed to export the HMO month', error);
       toast.apiError(error, { fallback: 'הייצוא לאקסל נכשל.' });
