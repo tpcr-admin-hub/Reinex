@@ -168,7 +168,8 @@ export async function ensureAccountProfileRow(supabase, authUser) {
         updated_at: new Date().toISOString(),
       });
 
-    if (error) {
+    // The first screens of a new account ask for it at the same moment; the other request made the row.
+    if (error && error.code !== '23505') {
       throw error;
     }
   } else if ((!existing.first_name && nameParts.firstName) || (!existing.last_name && nameParts.lastName)) {

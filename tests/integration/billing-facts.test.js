@@ -220,7 +220,7 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     });
     const [paid] = await insertRows('ledger_transactions', [money('CREDIT', 50000, 'manual_payment')]);
     const [cancelled] = await insertRows('ledger_transactions', [money('CREDIT', 10000, 'manual_payment')]);
-    await insertRows('ledger_transactions', [money('DEBIT', 10000, 'reversal', { reverses_transaction_id: cancelled.id })]);
+    await insertRows('ledger_transactions', [money('DEBIT', 10000, 'reversal', { reverses_transaction_id: cancelled.id, created_at: '2027-01-22T08:00:00Z' })]);
     await insertRows('ledger_transactions', [money('DEBIT', 2000, 'manual_adjustment')]);
     const facts = await loadBillingFacts(admin, orgId, { clientProfileId });
     assert.deepEqual(facts.moneyEvents.map((row) => row.amount).sort((a, b) => a - b), [2000, 10000, 10000, 50000]);
@@ -239,7 +239,7 @@ describe('live charges from billing_charge_facts (local stack)', () => {
     assert.equal(screen.wallet.unmarked_count, 1);
     assert.equal(screen.client.id, clientProfileId);
     const cancelledLine = screen.lines.find((line) => line.id === cancelled.id);
-    assert.equal(cancelledLine.cancelled_on, '2027-01-20');
+    assert.equal(cancelledLine.cancelled_on, '2027-01-22');
     assert.ok(screen.lines.some((line) => line.kind === 'lesson' && line.service_name), 'a lesson line names its service');
 
     const overview = await fetchClientsOverview(admin, { orgId, month: '2027-01', now: NOW });

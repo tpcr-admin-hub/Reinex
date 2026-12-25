@@ -25,6 +25,7 @@ import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contac
 import { findQuestionLabel, normalizeFormSchema } from '@/features/forms/lib/form-schema.js';
 import {
   buildFormAccessWhatsAppMessage,
+  buildFormSubmissionLink,
   buildWaitingListInviteWhatsAppMessage,
 } from '@/lib/whatsapp-message-templates.js';
 import { formatInstant } from '@/lib/local-time.js';
@@ -50,26 +51,13 @@ const WAITING_LIST_HMO_APPROVAL_LABELS = {
 
 const DAYS_OF_WEEK = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
-function buildSubmissionLink({ accessIdentifier = '', otp = '' } = {}) {
-  const origin = window?.location?.origin || '';
-  const params = new URLSearchParams();
-  const normalizedIdentifier = String(accessIdentifier || '').trim();
-  const normalizedOtp = String(otp || '').trim();
-
-  if (normalizedIdentifier) params.set('identity_number', normalizedIdentifier);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${origin}/#/submit${query ? `?${query}` : ''}`;
-}
-
-function buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, formName, expiresAt, organizationName) {
+function buildWhatsAppLink(phone, otp, submitLink, clientFirstName, formName, expiresAt, organizationName) {
   const normalizedPhone = normalizeFormDeliveryPhone(phone);
   const expiryText = formatDateTime(expiresAt);
   const message = buildFormAccessWhatsAppMessage({
     formName,
     submitLink,
-    accessIdentifier,
+    clientFirstName,
     otp,
     expiresText: expiryText,
     organizationName,
@@ -493,13 +481,12 @@ export default function SubjectFormsTab({
         const otp = String(response?.otp || '');
         const phone = String(response?.phone || '');
         const expiresAt = String(response?.expires_at || '');
-        const accessIdentifier = String(response?.access_identifier || subject?.identity_number || subject?.national_id || '');
         if (!otp || !phone) {
           throw new Error('response_missing_whatsapp_payload');
         }
 
-        const submitLink = buildSubmissionLink({ accessIdentifier, otp });
-        const wa = buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, submission?.form_name || 'טופס', expiresAt, activeOrg?.name);
+        const submitLink = buildFormSubmissionLink(window.location.origin, { submissionId: response.submission_id, otp });
+        const wa = buildWhatsAppLink(phone, otp, submitLink, subject?.first_name, submission?.form_name || 'טופס', expiresAt, activeOrg?.name);
         window.open(wa.url, '_blank', 'noopener,noreferrer');
         toast.success('נוצר קוד חדש, ונפתחה הודעת וואטסאפ');
       }
@@ -515,7 +502,7 @@ export default function SubjectFormsTab({
     } finally {
       setResendState({ submissionId: '', deliveryMethod: '' });
     }
-  }, [activeOrg?.name, activeOrgId, loadSubmissions, session, subject?.identity_number, subject?.national_id]);
+  }, [activeOrg?.name, activeOrgId, loadSubmissions, session, subject?.first_name]);
 
   const submissionsWithMeta = useMemo(() => submissions.map((submission) => ({
     ...submission,

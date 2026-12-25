@@ -90,6 +90,13 @@ export function describeMoneyLine(line) {
  * The lines grouped by the month of their date, newest month first, with the month's sums:
  * the lessons charged and the payments received (a cancelled payment counts in neither).
  */
+/** Whether a payment or an adjustment of the same date and amount is already in the wallet, not cancelled. */
+export function hasSameMoneyLine(lines, { mode, effectiveAt }, amount) {
+  const kind = mode === 'adjustment' ? 'adjustment' : 'payment';
+  return lines.some((line) => line.kind === kind && !line.cancelled_on
+    && line.date === effectiveAt && Math.abs(line.amount) === amount);
+}
+
 export function groupStatementByMonth(lines = []) {
   const months = new Map();
   for (const line of lines || []) {

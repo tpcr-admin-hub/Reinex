@@ -38,6 +38,7 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'search',
   'service_id',
   'service_name',
+  'submission',
   'source_template_id',
   'student',
   'student_id',

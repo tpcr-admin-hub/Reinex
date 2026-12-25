@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { coerceAgorot, formatCurrency, isValidCurrencyInput, toShekel } from '@/lib/currency.js';
-import { clearSheetDraft, readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
+import { readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
 import { todayKey } from '@/lib/local-time.js';
 
 function buildEntryForm() {
@@ -57,7 +57,6 @@ function getServiceName(services, serviceId) {
 
 export default function ManualEntryForm({
   open = false,
-  resetVersion = 0,
   saving = false,
   availableServices = [],
   showCreditCalculator = false,
@@ -70,7 +69,6 @@ export default function ManualEntryForm({
   const [form, setForm] = useState(() => buildEntryForm());
   const [errors, setErrors] = useState(() => buildInitialErrors());
   const [draftReady, setDraftReady] = useState(false);
-  const lastResetVersionRef = useRef(resetVersion);
 
   useEffect(() => {
     if (!open) {
@@ -84,17 +82,6 @@ export default function ManualEntryForm({
     setErrors(buildInitialErrors());
     setDraftReady(true);
   }, [draftStorageKey, initialMode, open]);
-
-  useEffect(() => {
-    if (lastResetVersionRef.current === resetVersion) {
-      return;
-    }
-    lastResetVersionRef.current = resetVersion;
-    clearSheetDraft(draftStorageKey);
-    setForm(buildEntryForm());
-    setErrors(buildInitialErrors());
-    setDraftReady(false);
-  }, [draftStorageKey, open, resetVersion]);
 
   useEffect(() => {
     if (!open || !draftReady) {

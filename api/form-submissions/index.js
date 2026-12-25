@@ -350,6 +350,17 @@ async function claimFormAccess(controlClient, match, otpCode) {
   return data;
 }
 
+/** Whether a form was already received; its code stops working then. A failed read leaves the general refusal. */
+async function wasSubmitted(controlClient, submissionId) {
+  const { data, error } = await controlClient
+    .from('form_submissions')
+    .select('id')
+    .eq('id', submissionId)
+    .contains('metadata', { workflow_status: 'submitted' })
+    .maybeSingle();
+  return !error && Boolean(data);
+}
+
 async function resolveOrganizationSenderName(controlClient, orgId, context) {
   try {
     const { data, error } = await controlClient
@@ -1449,10 +1460,13 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
 
 async function verifySubmissionAccess(context, req, { controlClient }) {
   const body = parseRequestBody(req);
+  // A link names the submission; a person who types the details gives the access number.
+  const linkedSubmissionId = normalizeString(body?.submission_id);
+  const byLink = UUID_PATTERN.test(linkedSubmissionId);
   const identityNumber = normalizeIdentityNumber(body?.identity_number || body?.identityNumber);
   const otpCode = normalizeOtp(body?.otp);
 
-  if (!identityNumber || otpCode.length !== OTP_DIGITS) {
+  if ((!byLink && !identityNumber) || otpCode.length !== OTP_DIGITS) {
     return respond(context, 401, invalidVerifyBody());
   }
 
@@ -1460,7 +1474,7 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
 
   let access;
   try {
-    access = await claimFormAccess(controlClient, { access_identity_number: identityNumber }, otpCode);
+    access = await claimFormAccess(controlClient, byLink ? { submission_id: linkedSubmissionId } : { access_identity_number: identityNumber }, otpCode);
   } catch (error) {
     context.log?.error?.('form-submissions verify failed checking the access code', { message: error?.message });
     return respondFormSubmissionError(context, 500, 'failed_to_verify_otp', error, {
@@ -1472,6 +1486,7 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
     return respond(context, 429, verifyLockdownBody());
   }
   if (access.result !== 'ok') {
+    if (byLink && await wasSubmitted(controlClient, linkedSubmissionId)) return respond(context, 409, { message: 'submission_already_finalized' });
     return respond(context, 401, invalidVerifyBody());
   }
 
@@ -1531,7 +1546,7 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
     });
   }
 
-  if (!subject.profile || subject.identityNumber !== identityNumber) {
+  if (!subject.profile || (!byLink && subject.identityNumber !== identityNumber)) {
     return respond(context, 401, invalidVerifyBody());
   }
 
@@ -1606,6 +1621,8 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
   return respond(context, 200, {
     submission_id: submission.id,
     org_id: orgId,
+    organization_name: await resolveOrganizationSenderName(controlClient, orgId, context),
+    client_first_name: subject.profile.first_name || '',
     form_name: form.name || '',
     form_description: form.description || '',
     form_schema: publicFormState.form_schema,
@@ -1639,6 +1656,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     return respond(context, 429, verifyLockdownBody());
   }
   if (access.result !== 'ok') {
+    if (await wasSubmitted(controlClient, submissionId)) return respond(context, 409, { message: 'submission_already_finalized' });
     return respond(context, 401, invalidVerifyBody());
   }
 

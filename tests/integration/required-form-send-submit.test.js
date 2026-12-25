@@ -5,9 +5,10 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
+import formSubmissions from '../../api/form-submissions/index.js';
 import requiredForms from '../../api/student-required-forms/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
-import { call, cleanup, explain, insertRows, rowsOf, seedOrg } from './students-fixture.js';
+import { admin, call, cleanup, explain, insertRows, rowsOf, seedOrg } from './students-fixture.js';
 
 let org;
 let form;
@@ -62,4 +63,43 @@ test('of two submits at the same moment one is kept', async () => {
   assert.deepEqual(results.map((result) => result.status).sort(), [200, 409], results.map(explain).join('\n'));
   const [row] = await rowsOf('form_submissions', org.orgId, { client_profile_id: client.clientProfileId });
   assert.equal(row.answers.q1, results[0].status === 200 ? 'א' : 'ב');
+});
+
+test('a form sent from the general dialog opens by its own link and counts as the required form', async () => {
+  const client = await addStudent(org, 'רביעי');
+  await admin.from('client_profiles').update({ identity_number: '10004', phone: '0500000012' }).eq('id', client.clientProfileId);
+  await insertRows('lesson_templates', [{
+    org_id: org.orgId, student_id: client.studentId, instructor_employee_id: (await insertRows('Employees', [{
+      org_id: org.orgId, first_name: 'מדריך', last_name: 'א', employee_id: 'rf-1', employee_type: 'instructor',
+    }]))[0].id,
+    service_id: service.id, day_of_week: 'sunday', time_of_day: '09:00', duration_minutes: 45, valid_from: '2026-01-01', is_active: true,
+  }]);
+  const status = async () => {
+    const result = await call(requiredForms, org, 'GET', { params: { action: 'compliance' }, query: { student_id: client.studentId } });
+    assert.equal(result.status, 200, explain(result));
+    return result.body.map((entry) => entry.status);
+  };
+  assert.deepEqual(await status(), ['missing']);
+
+  const sent = await call(formSubmissions, org, 'POST', {
+    body: { form_id: form.id, client_profile_id: client.clientProfileId, student_id: client.studentId, delivery_method: 'whatsapp' },
+  });
+  assert.ok(sent.status < 300, explain(sent));
+  assert.deepEqual(await status(), ['pending']);
+
+  const { submission_id: submissionId, otp } = sent.body;
+  const verify = (code) => call(formSubmissions, org, 'POST', { params: { action: 'verify' }, body: { submission_id: submissionId, otp: code } });
+  assert.equal((await verify(otp === '111111' ? '222222' : '111111')).status, 401);
+  const opened = await verify(otp);
+  assert.equal(opened.status, 200, explain(opened));
+  assert.equal(opened.body.client_first_name, 'רביעי');
+  assert.ok(opened.body.organization_name);
+
+  const submit = () => call(formSubmissions, org, 'PUT', { params: { action: 'submit' }, body: { submission_id: submissionId, otp, answers: { q1: 'א' } } });
+  const submitted = await submit();
+  assert.equal(submitted.status, 200, explain(submitted));
+  assert.deepEqual(await status(), ['submitted']);
+  for (const again of [await verify(otp), await submit()]) {
+    assert.deepEqual([again.status, again.body.message], [409, 'submission_already_finalized'], explain(again));
+  }
 });

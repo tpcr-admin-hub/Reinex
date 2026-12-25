@@ -202,7 +202,14 @@ function resolvePublicApiErrorMessage(payload, status, mapMessage) {
 
 // An answer of the server, already in words for the person filling the form. Any other failure is a
 // request that never reached it.
-class PublicFormError extends Error {}
+class PublicFormError extends Error {
+  constructor(message, payload) {
+    super(message);
+    this.alreadySent = payload?.message === 'submission_already_finalized';
+  }
+}
+
+const ALREADY_SENT_MESSAGE = 'הטופס כבר נשלח, ואין צורך לשלוח אותו שוב. לעדכון פרטים יש לפנות לארגון.';
 
 function publicErrorText(error) {
   return error instanceof PublicFormError
@@ -242,6 +249,7 @@ export default function SubmitFormPage() {
   const [visibilityRules, setVisibilityRules] = useState([]);
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
+  const [formFor, setFormFor] = useState(''); // the organization and the client the form is about
   const [answers, setAnswers] = useState({});
   const [customValidationErrors, setCustomValidationErrors] = useState({});
   const [inviteToken, setInviteToken] = useState('');
@@ -280,20 +288,23 @@ export default function SubmitFormPage() {
   // screen to the first field to complete, or to the message at the top.
   const [refusedSubmits, setRefusedSubmits] = useState(0);
   const messageRef = useRef(null);
+  const openFormRef = useRef(null);
 
   const canVerify = Boolean(identityNumber.trim() && otp.trim().length === 6);
 
   const title = useMemo(() => {
     if (step === 'done') return 'הטופס נשלח בהצלחה';
+    if (step === 'sent') return 'הטופס כבר נשלח';
     if (step === 'form') {
       if (submissionMode === 'invite') return formName || (inviteFlow === 'required_form' ? 'טופס חובה' : 'טופס הצטרפות לרשימת המתנה');
-      return 'מילוי טופס';
+      return formName || 'מילוי טופס';
     }
     return 'אימות פרטי תלמיד';
   }, [formName, inviteFlow, step, submissionMode]);
 
   const description = useMemo(() => {
     if (step === 'done') return 'תודה רבה, הטופס התקבל במערכת.';
+    if (step === 'sent') return '';
     if (step === 'form') {
       if (submissionMode === 'invite') {
         if (inviteFlow === 'required_form') return formDescription || 'נא למלא את הטופס ולשלוח.';
@@ -458,7 +469,28 @@ export default function SubmitFormPage() {
     if (prefilledOtp) {
       setOtp((prev) => prev || prefilledOtp);
     }
+
+    // A link that names its form opens it at once. The code must be typed only when that fails.
+    const linkedSubmission = String(searchParams.get('submission') || '').trim();
+    if (linkedSubmission && prefilledOtp.length === 6) {
+      void openFormRef.current({ submission_id: linkedSubmission, otp: prefilledOtp });
+    }
   }, [searchParams]);
+
+  // Answers are kept nowhere until they are sent, so leaving a started form asks first.
+  const startedFrom = useRef('');
+  const filled = JSON.stringify([answers, intakeValues]);
+  useEffect(() => {
+    if (step === 'form') startedFrom.current = filled;
+    // Only the values the form opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+  useEffect(() => {
+    if (step !== 'form' || startedFrom.current === filled) return undefined;
+    const askFirst = (event) => event.preventDefault();
+    window.addEventListener('beforeunload', askFirst);
+    return () => window.removeEventListener('beforeunload', askFirst);
+  }, [filled, step]);
 
   const dismissLegalNotice = () => {
     setShowLegalNotice(false);
@@ -469,10 +501,17 @@ export default function SubmitFormPage() {
     }
   };
 
-  const handleVerify = async (event) => {
-    event.preventDefault();
-    if (!canVerify) return;
+  const showAlreadySent = () => {
+    setSuccessMessage(ALREADY_SENT_MESSAGE);
+    setStep('sent');
+  };
 
+  const handleVerify = (event) => {
+    event.preventDefault();
+    if (canVerify) void openForm({ identity_number: identityNumber, otp });
+  };
+
+  const openForm = async (access) => {
     setLoading(true);
     setError('');
 
@@ -480,15 +519,12 @@ export default function SubmitFormPage() {
       const response = await fetch('/api/form-submissions/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identity_number: identityNumber,
-          otp,
-        }),
+        body: JSON.stringify(access),
       });
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapOtpErrorMessage));
+        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapOtpErrorMessage), payload);
       }
 
       setSubmissionId(String(payload?.submission_id || submissionId || ''));
@@ -498,14 +534,21 @@ export default function SubmitFormPage() {
       setAnswers(buildInitialAnswers(normalizedSchema));
       setFormName(String(payload?.form_name || ''));
       setFormDescription(String(payload?.form_description || ''));
+      setFormFor([payload?.organization_name, payload?.client_first_name && `הטופס עבור ${payload.client_first_name}`].filter(Boolean).join(' · '));
       setStep('form');
     } catch (verifyError) {
+      if (verifyError?.alreadySent) {
+        showAlreadySent();
+        return;
+      }
       console.error('Verify failed', verifyError);
       setError(publicErrorText(verifyError));
     } finally {
       setLoading(false);
     }
   };
+
+  openFormRef.current = openForm;
 
   const refuseSubmit = (message) => {
     setError(message);
@@ -639,12 +682,16 @@ export default function SubmitFormPage() {
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapPublicFormSubmitErrorMessage));
+        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapPublicFormSubmitErrorMessage), payload);
       }
 
       setSuccessMessage('הטופס נקלט בהצלחה. אפשר לסגור את החלון.');
       setStep('done');
     } catch (submitError) {
+      if (submitError?.alreadySent) {
+        showAlreadySent();
+        return;
+      }
       console.error('Submit failed', submitError);
       refuseSubmit(publicErrorText(submitError));
     } finally {
@@ -741,7 +788,8 @@ export default function SubmitFormPage() {
               {step === 'form' ? <FileCheck2 className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
               {title}
             </CardTitle>
-            <CardDescription>{description}</CardDescription>
+            {step === 'form' && formFor ? <p className="text-sm font-medium text-slate-700">{formFor}</p> : null}
+            {description ? <CardDescription>{description}</CardDescription> : null}
           </CardHeader>
 
           <CardContent className="space-y-4">
@@ -1257,7 +1305,7 @@ export default function SubmitFormPage() {
               </div>
             )}
 
-            {step === 'done' && (
+            {(step === 'done' || step === 'sent') && (
               <Alert>
                 <AlertDescription className="text-emerald-700">{successMessage}</AlertDescription>
               </Alert>

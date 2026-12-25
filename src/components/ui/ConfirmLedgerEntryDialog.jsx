@@ -41,6 +41,7 @@ function formatDisplayDate(value) {
  *     accountName?: string,
  *     effectiveAt?: string,
  *     notes?: string,
+ *     alreadySaved?: boolean, // the wallet already holds the same date and amount
  *   } | null,
  * }} props
  */
@@ -107,6 +108,12 @@ export default function ConfirmLedgerEntryDialog({
                   </div>
                 ) : null}
               </div>
+
+              {entry.alreadySaved ? (
+                <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+                  {isDebit ? 'כבר רשומה התאמה' : 'כבר רשום תשלום'} באותו סכום ובאותו תאריך. לשמור פעם נוספת?
+                </p>
+              ) : null}
 
               <p className="text-xs text-muted-foreground">
                 {isDebit

@@ -823,12 +823,15 @@ const requiredFormsOf = (service) => (
 
 const submissionKey = (clientProfileId, formId, serviceId) => `${clientProfileId}|${formId}|${serviceId}`;
 
-/** The latest required-form submission of each client, form and service. */
+/**
+ * The latest submission of each client, form and service. A form sent from the general form dialog has
+ * no service (`service_id` null) and counts for every service that requires it.
+ */
 async function loadLatestSubmissions(client, orgId, clientProfileIds) {
   const rows = await readRows(selectInChunks(
     () => withOrgScope(client, 'form_submissions', orgId)
       .select('id, client_profile_id, form_id, service_id, submitted_at, metadata')
-      .contains('metadata', { workflow_kind: WORKFLOW_KIND })
+      .or(`metadata->>workflow_kind.eq.${WORKFLOW_KIND},and(service_id.is.null,lesson_participant_id.is.null)`)
       .order('submitted_at', { ascending: false })
       .order('id', { ascending: true }),
     'client_profile_id',
@@ -841,6 +844,12 @@ async function loadLatestSubmissions(client, orgId, clientProfileIds) {
     if (!latest.has(key)) latest.set(key, row);
   }
   return latest;
+}
+
+/** What a service's required form counts as answered by: a submitted answer, else the latest one sent. */
+function submissionFor(submissions, clientProfileId, formId, serviceId) {
+  const sent = [serviceId, null].map((id) => submissions.get(submissionKey(clientProfileId, formId, id))).filter(Boolean);
+  return sent.find((row) => row.metadata?.workflow_status === 'submitted') || sent[0];
 }
 
 async function loadFormNames(client, orgId, services) {
@@ -932,7 +941,7 @@ async function getCompliance(context, req, { controlClient, orgId }) {
         service,
         requiredForm,
         formNames,
-        submission: submissions.get(submissionKey(student.client_profile_id, requiredForm.form_id, service.id)),
+        submission: submissionFor(submissions, student.client_profile_id, requiredForm.form_id, service.id),
       }))
     )));
   } catch (error) {
@@ -990,7 +999,7 @@ async function getComplianceBulk(context, req, { controlClient, orgId }) {
           service,
           requiredForm,
           formNames,
-          submission: submissions.get(submissionKey(clientProfileId, requiredForm.form_id, service.id)),
+          submission: submissionFor(submissions, clientProfileId, requiredForm.form_id, service.id),
         });
         if (described.status === 'submitted') continue;
         result[participant.template_id] ??= [];

@@ -70,7 +70,7 @@ export function LessonImpactStrip({
         {ready && summary.quiet ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
             <Check className="h-3.5 w-3.5" />
-            אין השפעה כספית — רק עדכון סטטוס
+            הסכומים לא משתנים
           </span>
         ) : null}
 

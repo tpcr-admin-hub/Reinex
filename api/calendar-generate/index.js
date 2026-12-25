@@ -11,6 +11,7 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { dayTokenForDate, normalizeDayToken } from '../_shared/day-of-week.js';
@@ -613,7 +614,7 @@ export default async function calendarGenerate(context, req) {
 
   const rangeDays = enumerateDates(startDate, endDate).length;
   if (rangeDays > MAX_GENERATION_DAYS) {
-    return respond(context, 400, { message: 'date_range_too_large' });
+    return respond(context, 400, withUserMessage({ message: `אפשר ליצור שיעורים לטווח של עד ${MAX_GENERATION_DAYS} ימים בכל פעם.`, code: 'date_range_too_large' }));
   }
 
   let role;

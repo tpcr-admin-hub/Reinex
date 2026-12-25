@@ -21,21 +21,8 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
 import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contact.js';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
-import { buildFormAccessWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
+import { buildFormAccessWhatsAppMessage, buildFormSubmissionLink } from '@/lib/whatsapp-message-templates.js';
 import { formatInstant } from '@/lib/local-time.js';
-
-function buildSubmissionLink({ accessIdentifier = '', otp = '' } = {}) {
-  const origin = window?.location?.origin || '';
-  const params = new URLSearchParams();
-  const normalizedIdentifier = String(accessIdentifier || '').trim();
-  const normalizedOtp = String(otp || '').trim();
-
-  if (normalizedIdentifier) params.set('identity_number', normalizedIdentifier);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${origin}/#/submit${query ? `?${query}` : ''}`;
-}
 
 function formatDateTime(value) {
   if (!value) return '—';
@@ -45,13 +32,13 @@ function formatDateTime(value) {
   }) || String(value);
 }
 
-function buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, formName, expiresAt, organizationName) {
+function buildWhatsAppLink(phone, otp, submitLink, clientFirstName, formName, expiresAt, organizationName) {
   const normalizedPhone = normalizeFormDeliveryPhone(phone);
   const expiryText = formatDateTime(expiresAt);
   const message = buildFormAccessWhatsAppMessage({
     formName,
     submitLink,
-    accessIdentifier,
+    clientFirstName,
     otp,
     expiresText: expiryText,
     organizationName,
@@ -187,10 +174,9 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
         throw new Error('response_missing_whatsapp_payload');
       }
 
-      const accessIdentifier = String(response?.access_identifier || subject?.identity_number || subject?.national_id || '');
       const expiresAt = String(response?.expires_at || '');
-      const submitLink = buildSubmissionLink({ accessIdentifier, otp });
-      const wa = buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, selectedTemplate?.name || 'טופס', expiresAt, activeOrg?.name);
+      const submitLink = buildFormSubmissionLink(window.location.origin, { submissionId: response.submission_id, otp });
+      const wa = buildWhatsAppLink(phone, otp, submitLink, subject?.first_name, selectedTemplate?.name || 'טופס', expiresAt, activeOrg?.name);
       setResult({
         mode: 'whatsapp',
         otp,

@@ -25,10 +25,15 @@ export function appendOrganizationSignature(linesOrMessage, organizationName) {
   ].join('\n').trim();
 }
 
+/** The link of a sent form: it names the submission and holds its code, and nothing about the client. */
+export function buildFormSubmissionLink(origin, { submissionId, otp }) {
+  return `${origin}/#/submit?${new URLSearchParams({ submission: submissionId, otp })}`;
+}
+
 export function buildFormAccessWhatsAppMessage({
   formName,
   submitLink,
-  accessIdentifier,
+  clientFirstName = '',
   otp,
   expiresText,
   organizationName,
@@ -37,12 +42,12 @@ export function buildFormAccessWhatsAppMessage({
     'שלום,',
     '',
     `שם הטופס למילוי: ${formName || 'טופס'}`,
+    ...(clientFirstName ? [`הטופס עבור: ${clientFirstName}`] : []),
     '',
     'מצורף קישור למילוי טופס:',
     submitLink,
     '',
-    `מזהה גישה: ${accessIdentifier}`,
-    `קוד אימות: ${otp}`,
+    `קוד אימות, רק אם הקישור מבקש אותו: ${otp}`,
     `תוקף הקישור עד: ${expiresText || '—'}`,
     '',
     'אפשר לפתוח את הקישור ולשלוח את הטופס.',

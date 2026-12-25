@@ -20,10 +20,12 @@ import {
   describeWaiver,
   formatLineDate,
   groupStatementByMonth,
+  hasSameMoneyLine,
   lineActions,
   listUnmarkedLessons,
   WALLET_CHANGED_EVENT,
 } from '@/features/finance/lib/wallet-statement.js';
+import { clearSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
 import { formatDayMonth, formatSignedCurrency } from '@/features/finance/lib/pay-summary.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
@@ -78,7 +80,6 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
   const canMutate = isAdminOrOffice(membershipRole);
 
   const [entryMode, setEntryMode] = useState('');
-  const [entryResetVersion, setEntryResetVersion] = useState(0);
   const [confirmEntry, setConfirmEntry] = useState(null);
   const [cancelLine, setCancelLine] = useState(null);
   const [notChargeLine, setNotChargeLine] = useState(null);
@@ -127,6 +128,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       accountName: client?.name || '',
       effectiveAt: formData.effectiveAt,
       notes: formData.notes,
+      alreadySaved: hasSameMoneyLine(lines, formData, toAgorot(formData.amount)),
       // One key per confirmed entry: a second click or a retry of this entry saves nothing new.
       idempotencyKey: crypto.randomUUID(),
       _formData: { ...formData },
@@ -156,7 +158,8 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
       });
       toast.success(confirmEntry.type === 'debit' ? 'ההתאמה נשמרה.' : 'התשלום נשמר.');
       setConfirmEntry(null);
-      setEntryResetVersion((value) => value + 1);
+      // Cleared here and not in the form: closing the panel unmounts the form before it could do it.
+      clearSheetDraft(draftKey);
       setEntryMode('');
       await refresh();
     } catch (error) {
@@ -318,7 +321,6 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
                 <ManualEntryForm
                   open={Boolean(entryMode)}
                   initialMode={entryMode}
-                  resetVersion={entryResetVersion}
                   saving={saving}
                   availableServices={services}
                   showCreditCalculator

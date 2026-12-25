@@ -389,6 +389,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
       || selectedService.default_customer_charge_amount === ''
       || priceAskedFor === priceSelection)
   );
+  // A service with a price: the field is optional, for a price agreed for this lesson.
+  const hasAgreedPrice = hasDirectClientParticipants && directClientChargeAmount !== '';
   const hasValidDirectClientChargeAmount = directClientChargeAmount !== ''
     && Number.isFinite(Number(directClientChargeAmount))
     && Number(directClientChargeAmount) >= 0;
@@ -519,10 +521,10 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
 
   // When first student is selected, auto-populate service and only fill instructor if the form does not already have one.
   useEffect(() => {
-    if (!requiresDirectClientChargeAmount) {
+    if (!hasDirectClientParticipants) {
       setDirectClientChargeAmount('');
     }
-  }, [requiresDirectClientChargeAmount]);
+  }, [hasDirectClientParticipants]);
 
   useEffect(() => {
     if (participantTokens.length === 0) {
@@ -671,8 +673,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('יש למלא סיבת חריגה לפני יצירת שיעור חד-פעמי מחוץ לזמינות.');
         return;
       }
-      if (requiresDirectClientChargeAmount && !hasValidDirectClientChargeAmount) {
-        setError('לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.');
+      if ((requiresDirectClientChargeAmount || hasAgreedPrice) && !hasValidDirectClientChargeAmount) {
+        setError(hasAgreedPrice ? 'המחיר לשיעור אינו תקין.' : 'לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.');
         return;
       }
       if (clockChangeNotice?.blocking) {
@@ -694,7 +696,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         service_id: formData.service_id,
         student_ids: formData.student_ids,
         client_profile_ids: formData.client_profile_ids,
-        ...(requiresDirectClientChargeAmount
+        ...(hasAgreedPrice
           ? { direct_client_charge_amount: toAgorot(directClientChargeAmount) }
           : {}),
         created_source: 'one_time',
@@ -1070,6 +1072,21 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת שיעור.</AlertDescription>
             </Alert>
+          ) : null}
+
+          {hasDirectClientParticipants && selectedService && !requiresDirectClientChargeAmount ? (
+            <div className="max-w-xs space-y-2">
+              <Label htmlFor="direct-client-charge-amount">מחיר שסוכם לשיעור זה (לא חובה)</Label>
+              <Input
+                id="direct-client-charge-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={directClientChargeAmount}
+                onChange={(event) => setDirectClientChargeAmount(event.target.value)}
+                placeholder="ריק: לפי המחירון"
+              />
+            </div>
           ) : null}
 
           {requiresDirectClientChargeAmount ? (

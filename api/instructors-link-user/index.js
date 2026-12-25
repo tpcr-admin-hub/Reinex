@@ -10,9 +10,11 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { auditErrorCode } from '../_shared/audit-content.js';
+import { coerceEmail } from '../_shared/student-validation.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { findAuthUserByEmail, getAuthUserById } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
@@ -709,6 +711,9 @@ export default async function (context, req) {
 
   const employeeId = normalizeString(body?.employee_id || body?.instructor_id);
   const email = normalizeString(body?.email).toLowerCase();
+  if (email && !coerceEmail(email).valid) {
+    return respond(context, 400, withUserMessage({ message: 'כתובת הדוא"ל אינה תקינה.', code: 'invalid_email' }));
+  }
   const memberUserId = normalizeString(body?.member_user_id || body?.memberUserId);
   const resendPending = normalizeBoolean(body?.resend_pending ?? body?.resendPending ?? body?.resend);
 

@@ -35,7 +35,7 @@ describe('the client statement', () => {
       moneyEvents: [
         { id: 'pay-1', client_profile_id: 'cp-1', direction: 'CREDIT', amount: 50000, source_type: 'manual_payment', effective_at: '2027-01-10T10:00:00Z', external_reference: '1043' },
         { id: 'pay-2', client_profile_id: 'cp-1', direction: 'CREDIT', amount: 10000, source_type: 'manual_payment', effective_at: '2027-01-11T10:00:00Z' },
-        { id: 'rev-2', client_profile_id: 'cp-1', direction: 'DEBIT', amount: 10000, source_type: 'reversal', reverses_transaction_id: 'pay-2', effective_at: '2027-01-12T10:00:00Z' },
+        { id: 'rev-2', client_profile_id: 'cp-1', direction: 'DEBIT', amount: 10000, source_type: 'reversal', reverses_transaction_id: 'pay-2', effective_at: '2027-01-11T10:00:00Z', created_at: '2027-01-12T10:00:00Z' },
         { id: 'other', client_profile_id: 'cp-9', direction: 'CREDIT', amount: 1, source_type: 'manual_payment', effective_at: '2027-01-10T10:00:00Z' },
       ],
     };

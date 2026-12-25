@@ -15,6 +15,7 @@ import { createClient } from '@supabase/supabase-js';
 import auditLog from '../../api/audit-log/index.js';
 import directory from '../../api/directory/index.js';
 import employeeActivity from '../../api/employee-activity/index.js';
+import instructors from '../../api/instructors/index.js';
 import instructorsLinkUser from '../../api/instructors-link-user/index.js';
 import invitations from '../../api/invitations/index.js';
 import me from '../../api/me/index.js';
@@ -206,6 +207,27 @@ describe('the role in the org', () => {
     } finally {
       mailServer.close();
     }
+  });
+
+  it('an address without a domain is not invited, and an employee number belongs to one employee', async () => {
+    const add = (number) => call(instructors, 'POST', {
+      person: people.admin, body: { org_id: orgs.own.id, employee_id: number, first_name: 'ג', last_name: 'ד', employee_type: 'office' },
+    });
+    const first = await add(`${RUN_ID}-n`);
+    assert.ok(first.status < 300, JSON.stringify(first.body));
+    const second = await add(`${RUN_ID}-n`);
+    assert.deepEqual([second.status, second.body.code], [409, 'duplicate_employee_id'], JSON.stringify(second.body));
+    const invited = await call(instructorsLinkUser, 'POST', {
+      person: people.admin, body: { org_id: orgs.own.id, employee_id: first.body.id, email: 'someone@example' },
+    });
+    assert.deepEqual([invited.status, invited.body.code], [400, 'invalid_email'], JSON.stringify(invited.body));
+  });
+
+  it('two first requests of a new account at the same moment both answer', async () => {
+    await createPerson('fresh');
+    await db.from('profiles').delete().eq('id', people.fresh.id);
+    const answers = await Promise.all([1, 2, 3, 4].map(() => call(me, 'GET', { person: people.fresh, org: null })));
+    assert.deepEqual(answers.map((answer) => answer.status), [200, 200, 200, 200]);
   });
 
   it('an admin gives and takes the office role; a member cannot, and an admin does not demote an admin to it', async () => {

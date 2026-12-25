@@ -10,6 +10,7 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { parseJsonBodyWithLimit, validateInstructorCreate, validateInstructorUpdate } from '../_shared/validation.js';
@@ -22,6 +23,24 @@ import { buildAccountDisplayName } from '../_shared/account-profile.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
+
+/** The refusal when another employee of the org, active or not, already has this number; else null. */
+async function refuseTakenEmployeeNumber(client, orgId, employeeNumber, exceptEmployeeId = null) {
+  if (!employeeNumber) return null;
+  const { data, error } = await withOrgScope(client, 'Employees', orgId)
+    .select('id, first_name, last_name, is_active')
+    .eq('employee_id', employeeNumber)
+    .order('id', { ascending: true })
+    .limit(2);
+  if (error) throw error;
+  const other = (data || []).find((row) => row.id !== exceptEmployeeId);
+  if (!other) return null;
+  const name = [other.first_name, other.last_name].filter(Boolean).join(' ');
+  return withUserMessage({
+    message: `המספר הזה כבר רשום בכרטיס של ${name}${other.is_active === false ? ' (מושבת)' : ''}.`,
+    code: 'duplicate_employee_id',
+  });
+}
 
 async function respondTrackedInstructorError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -555,6 +574,15 @@ export default async function (context, req) {
       insertPayload.annual_leave_days = validation.annualLeaveDays;
     }
 
+    try {
+      const refusal = await refuseTakenEmployeeNumber(supabase, orgId, validation.employeeId);
+      if (refusal) return respond(context, 409, refusal);
+    } catch (numberError) {
+      return respondTrackedInstructorError(context, 500, 'failed_to_save_instructor', numberError, {
+        action: 'check_employee_number', orgId, userId, table: 'Employees', operation: 'select',
+      });
+    }
+
     const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
       .insert(insertPayload)
       .select(EMPLOYEE_SELECT_COLUMNS)
@@ -766,6 +794,17 @@ export default async function (context, req) {
     // Enabling or disabling also changes the access of the linked account, so it has its own write.
     const { is_active: nextIsActive } = updates;
     delete updates.is_active;
+
+    if (changedFields.includes('employee_id')) {
+      try {
+        const refusal = await refuseTakenEmployeeNumber(supabase, orgId, updates.employee_id, instructorId);
+        if (refusal) return respond(context, 409, refusal);
+      } catch (numberError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', numberError, {
+          action: 'check_employee_number', orgId, userId, instructorId, table: 'Employees', operation: 'select',
+        });
+      }
+    }
 
     if (Object.keys(updates).length > 0) {
       const { data, error } = await withOrgScope(supabase, 'Employees', orgId)

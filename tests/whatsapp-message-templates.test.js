@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildFormAccessWhatsAppMessage,
+  buildFormSubmissionLink,
   buildWaitingListInviteWhatsAppMessage,
 } from '../src/lib/whatsapp-message-templates.js';
 import {
@@ -32,8 +33,8 @@ function lesson(id, datetimeStart, durationMinutes, serviceName, studentName) {
 test('form WhatsApp messages append the organization signature at the bottom', () => {
   const message = buildFormAccessWhatsAppMessage({
     formName: 'טופס קבלה',
-    submitLink: 'https://app.test/#/submit',
-    accessIdentifier: '123456789',
+    submitLink: buildFormSubmissionLink('https://app.test', { submissionId: 's-1', otp: '123456' }),
+    clientFirstName: 'נועה',
     otp: '123456',
     expiresText: '27.5.2026, 12:00',
     organizationName: 'חוות בדיקה',
@@ -41,6 +42,8 @@ test('form WhatsApp messages append the organization signature at the bottom', (
 
   assert.match(message, /^שלום,/);
   assert.match(message, /שם הטופס למילוי: טופס קבלה/);
+  assert.match(message, /הטופס עבור: נועה/);
+  assert.match(message, /https:\/\/app\.test\/#\/submit\?submission=s-1&otp=123456/);
   assert.match(message, /\n\nבברכה, חוות בדיקה$/);
 });
 

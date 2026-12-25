@@ -11,6 +11,7 @@ import {
   filterOverviewRows,
   formatLineDate,
   groupStatementByMonth,
+  hasSameMoneyLine,
   lineActions,
   listUnmarkedLessons,
   walletPath,
@@ -69,6 +70,20 @@ describe('the wallet statement on screen', () => {
     assert.equal(months[1].lessonCount, 1);
     assert.match(describeMonthSums(months[0]), /^שיעור אחד .*150\.00 · שולם .*500\.00$/);
     assert.match(describeMonthSums({ lessonCount: 0, charged: 0, paid: 15000 }), /^שולם .*150\.00$/);
+  });
+
+  it('the same payment again is noticed; a cancelled one, another day or another sum is not', () => {
+    const lines = [
+      { kind: 'payment', date: '2027-01-11', amount: 10000, cancelled_on: null },
+      { kind: 'payment', date: '2027-01-12', amount: 10000, cancelled_on: '2027-01-13' },
+      { kind: 'adjustment', date: '2027-01-14', amount: -5000 },
+    ];
+    const same = (mode, effectiveAt, amount) => hasSameMoneyLine(lines, { mode, effectiveAt }, amount);
+    assert.equal(same('payment', '2027-01-11', 10000), true);
+    assert.equal(same('payment', '2027-01-12', 10000), false);
+    assert.equal(same('payment', '2027-01-11', 9900), false);
+    assert.equal(same('adjustment', '2027-01-14', 5000), true);
+    assert.equal(same('payment', '2027-01-14', 5000), false);
   });
 
   it('the unmarked list holds only charged unmarked lessons, oldest first', () => {

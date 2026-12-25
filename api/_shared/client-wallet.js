@@ -29,11 +29,14 @@ function indexBy(rows, key) {
   return map;
 }
 
-/** The cancelled money rows: the id of each reversed row → the local date of its reversal. */
+/**
+ * The cancelled money rows: the id of each reversed row → the local date it was cancelled on. That is
+ * the day the reversal was written; its `effective_at` is the date of the row it cancels.
+ */
 function cancelledRows(moneyEvents) {
   const cancelled = new Map();
   for (const row of moneyEvents || []) {
-    if (row?.reverses_transaction_id) cancelled.set(row.reverses_transaction_id, localDateKey(row.effective_at || row.created_at));
+    if (row?.reverses_transaction_id) cancelled.set(row.reverses_transaction_id, localDateKey(row.created_at || row.effective_at));
   }
   return cancelled;
 }
