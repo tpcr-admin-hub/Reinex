@@ -64,7 +64,8 @@
 | [#67](https://github.com/yosefshaked/Reinex/issues/67) רישום ביקורת באחסון | פתור |
 | [#71](https://github.com/yosefshaked/Reinex/issues/71) מחיקת ארגון חסומה | פתור: המחיקה נכתבה מחדש ונבדקת על מסד אמיתי |
 | [#72](https://github.com/yosefshaked/Reinex/issues/72) `validate:api` | פתור: 0 שגיאות, והוא רץ עם בדיקות היחידה. הוא מצא שלוש נקודות שבהן כשל בבדיקת החברות לא נרשם, ותוקנו |
-| [#86](https://github.com/yosefshaked/Reinex/issues/86) בדיקות Node נכשלות | פתור: 1,158 עוברות |
+| [#74](https://github.com/yosefshaked/Reinex/issues/74) תשתית "מסד לכל לקוח" | חלקי: מסך "חיבור למסד" בקונסולה, הבדיקה שמאחוריו והעמודה `verified_at` הוסרו (מיגרציה 0040), ושגיאה בהגדרות נרשמת עם קוד תמיכה כמו כל שגיאה. נשארו שני ניקויים פנימיים: הסכימה כקובץ SQL, והתפקיד `app_user` שאין לו עוד הרשאות |
+| [#86](https://github.com/yosefshaked/Reinex/issues/86) בדיקות Node נכשלות | פתור: כולן עוברות (1,163) |
 | [#89](https://github.com/yosefshaked/Reinex/issues/89) "בדיקת חיבור" לאחסון | פתור |
 | [#93](https://github.com/yosefshaked/Reinex/issues/93) גיבוי בקבוצות | פתור |
 | [#42](https://github.com/yosefshaked/Reinex/issues/42), [#43](https://github.com/yosefshaked/Reinex/issues/43), [#44](https://github.com/yosefshaked/Reinex/issues/44) טבלאות לא בשימוש | פתור: הטבלאות הוסרו במיגרציות |

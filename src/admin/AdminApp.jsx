@@ -6,7 +6,6 @@ import { adminGateView } from './admin-gate.js';
 import { adminAuthProvider } from './authProvider.js';
 import MfaPage from './MfaPage.jsx';
 import SystemHealthView from './SystemHealthView.jsx';
-import SupabaseConnectionView from './SupabaseConnectionView.jsx';
 import GlobalSettingsView from './modules/GlobalSettingsView.jsx';
 import ProductAnalyticsView from './modules/ProductAnalyticsView.jsx';
 import UsersView from './modules/UsersView.jsx';
@@ -79,7 +78,6 @@ function AdminGate() {
 const LIVE_ELEMENTS = {
   'dashboard': <DashboardView />,
   'system-health': <SystemHealthView />,
-  'supabase-connection': <SupabaseConnectionView />,
   'mfa': <MfaPage />,
   'global-settings': <GlobalSettingsView />,
   'product-analytics': <ProductAnalyticsView />,
@@ -238,7 +236,6 @@ export default function AdminApp() {
         <Route index element={<Navigate to="/system-admin/dashboard" replace />} />
         <Route path="dashboard" element={LIVE_ELEMENTS['dashboard']} />
         <Route path="system-health" element={LIVE_ELEMENTS['system-health']} />
-        <Route path="supabase-connection" element={LIVE_ELEMENTS['supabase-connection']} />
         <Route path="mfa" element={LIVE_ELEMENTS['mfa']} />
         <Route path="global-settings" element={LIVE_ELEMENTS['global-settings']} />
         <Route path="product-analytics" element={LIVE_ELEMENTS['product-analytics']} />

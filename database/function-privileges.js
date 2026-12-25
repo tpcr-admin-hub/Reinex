@@ -72,11 +72,6 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/session-reports after ensureMembership; it takes p_org_id and has no access check of its own.',
   },
   {
-    signature: 'public.setup_assistant_diagnostics()',
-    grants: ['authenticated', 'service_role'],
-    reason: 'src/components/settings/SetupAssistant.jsx (signed-in admin console) and api/settings; it reports only which schema objects exist.',
-  },
-  {
     signature: 'public.schema_introspection_v1()',
     grants: ['service_role'],
     reason: 'api/org-purge/drift-check.js.',
@@ -214,6 +209,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
  * names the file that drops them (without CASCADE) and checks that they are gone.
  */
 export const REMOVED_FUNCTIONS = Object.freeze([
+  {
+    signature: 'public.setup_assistant_diagnostics()',
+    migration: '0040',
+    reason: 'The setup screen for a database per customer is gone; a failure of the settings is tracked like any other.',
+  },
   {
     signature: 'public.get_active_org_id()',
     migration: '0030',

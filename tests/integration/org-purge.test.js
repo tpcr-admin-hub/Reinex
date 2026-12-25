@@ -158,7 +158,7 @@ describe('org purge on a real database (local stack)', () => {
     assert.ok(org.purged_at, 'purged_at is set');
     assert.deepEqual(org.backup_history, []);
     assert.deepEqual(org.permissions, {});
-    for (const column of ['verified_at', 'logo_url', 'policy_links', 'legal_settings', 'metadata', 'storage_grace_ends_at']) {
+    for (const column of ['logo_url', 'policy_links', 'legal_settings', 'metadata', 'storage_grace_ends_at']) {
       assert.equal(org[column], null, `${column} is wiped`);
     }
     for (const column of TOMBSTONE_PRESERVED_COLUMNS) {

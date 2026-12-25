@@ -33,7 +33,7 @@ test('the snapshot passes the function privileges check', () => {
 
 test('every SECURITY DEFINER signature in the snapshot has exactly one entry', () => {
   const definers = [...findSecurityDefinerFunctions(SETUP_SQL_SCRIPT)].sort();
-  assert.equal(definers.length, 11);
+  assert.equal(definers.length, 10);
   for (const key of definers) {
     assert.ok(byKey.has(key), key);
   }
@@ -99,12 +99,13 @@ test('the removed functions are not in the snapshot and not in the matrix', () =
     'get_my_org_ids()',
     'schema_execute_statements_v1(text[],boolean,text)',
     'schema_run_selects_v1(text[])',
+    'setup_assistant_diagnostics()',
     'update_commitment_and_record_delta(uuid,uuid,uuid,uuid,text,integer,integer,uuid,text,boolean,timestamp with time zone,jsonb)',
   ]);
   for (const key of removedKeys) {
     assert.ok(!byKey.has(key), key);
   }
-  assert.doesNotMatch(SETUP_SQL_SCRIPT, /FUNCTION\s+public\.(schema_run_selects_v1|schema_execute_statements_v1|get_my_org_ids|get_active_org_id|create_commitment_transfer_atomic|ensure_hmo_authorization_and_link_commitment|create_commitment_and_ledger_entry|update_commitment_and_record_delta|batch_sync_lesson_ledger_entries|get_student_remaining_balance)\s*\(/i);
+  assert.doesNotMatch(SETUP_SQL_SCRIPT, /FUNCTION\s+public\.(schema_run_selects_v1|schema_execute_statements_v1|get_my_org_ids|get_active_org_id|setup_assistant_diagnostics|create_commitment_transfer_atomic|ensure_hmo_authorization_and_link_commitment|create_commitment_and_ledger_entry|update_commitment_and_record_delta|batch_sync_lesson_ledger_entries|get_student_remaining_balance)\s*\(/i);
 });
 
 test('no SECURITY DEFINER function is granted to anon, PUBLIC or app_user', () => {
@@ -126,7 +127,6 @@ test('server-only functions are granted to service_role alone; browser functions
   for (const name of ['ensure_my_profile_exists', 'create_organization']) {
     assert.deepEqual(grantsOf(name), ['authenticated'], name);
   }
-  assert.deepEqual(grantsOf('setup_assistant_diagnostics'), ['authenticated', 'service_role']);
 });
 
 // ------------------------------------------------------------------ migration 0006

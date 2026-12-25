@@ -442,15 +442,6 @@ export function OrgProvider({ children }) {
     [requireAuthClient, userId, refreshOrganizations, selectOrg],
   );
 
-  const recordVerification = useCallback(
-    async (orgId) => {
-      if (!orgId) throw new Error('זיהוי ארגון חסר.');
-      await authenticatedFetch('organizations', { method: 'PATCH', body: { org_id: orgId, verified: true } });
-      await refreshOrganizations();
-    },
-    [refreshOrganizations],
-  );
-
   const removeMember = useCallback(
     async (membershipId) => {
       if (!membershipId) return;
@@ -526,7 +517,6 @@ export function OrgProvider({ children }) {
       selectOrg,
       refreshOrganizations,
       createOrganization,
-      recordVerification,
       removeMember,
       updateMemberRole,
       updateMemberName,
@@ -548,7 +538,6 @@ export function OrgProvider({ children }) {
       selectOrg,
       refreshOrganizations,
       createOrganization,
-      recordVerification,
       removeMember,
       updateMemberRole,
       updateMemberName,

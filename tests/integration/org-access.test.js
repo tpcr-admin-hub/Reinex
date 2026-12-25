@@ -204,15 +204,9 @@ describe('PATCH /api/organizations', () => {
     assert.deepEqual(await permissionsOf(orgs.other), { logo_enabled: true });
   });
 
-  it('an admin records the setup check with the server time', async () => {
-    const result = await call(organizations, 'PATCH', { person: people.admin, body: { verified: true, verified_at: '2001-01-01T00:00:00Z' } });
-    assert.equal(result.status, 200);
-    assert.ok(Math.abs(new Date(result.body.verified_at) - Date.now()) < 60_000);
-  });
-
   it('an unknown request changes nothing, and no token is 401', async () => {
     assert.equal((await call(organizations, 'PATCH', { person: people.admin, body: { name: 'x' } })).status, 400);
-    assert.equal((await call(organizations, 'PATCH', { body: { verified: true } })).status, 401);
+    assert.equal((await call(organizations, 'PATCH', { body: { add_default_permissions: true } })).status, 401);
   });
 });
 

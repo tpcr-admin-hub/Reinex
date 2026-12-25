@@ -61,13 +61,6 @@ export const ADMIN_NAV = [
         description: 'Live probes, error rates, and infrastructure status.',
       },
       {
-        to: '/system-admin/supabase-connection',
-        label: 'Supabase Connection',
-        icon: Database,
-        status: 'live',
-        description: 'Validate the database connection and configuration.',
-      },
-      {
         to: '/system-admin/release-migrations',
         label: 'Release & Migrations',
         icon: Rocket,

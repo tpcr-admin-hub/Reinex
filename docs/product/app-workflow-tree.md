@@ -341,7 +341,6 @@ System Admin
 ├── Overview
 │   ├── Dashboard → /system-admin/dashboard
 │   ├── System Health → /system-admin/system-health
-│   └── Supabase Connection → /system-admin/supabase-connection
 ├── Platform
 │   ├── Global Settings → /system-admin/global-settings
 │   ├── Feature Flags → /system-admin/feature-flags

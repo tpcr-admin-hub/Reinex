@@ -703,26 +703,10 @@ async function findExistingTestOrg(supabaseUrl, serviceKey) {
   }
 }
 
-async function ensureOrgVerified(supabaseUrl, serviceKey, orgId) {
-  const now = new Date().toISOString();
-  const res = await fetch(`${supabaseUrl}/rest/v1/organizations?id=eq.${orgId}`, {
-    method: 'PATCH',
-    headers: supabaseHeaders(serviceKey, { 'Prefer': 'return=minimal' }),
-    body: JSON.stringify({ verified_at: now, updated_at: now }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    warn(`Could not set verified_at on org: ${res.status} ${text.slice(0, 200)}`);
-  } else {
-    ok('Organisation verified_at set');
-  }
-}
-
 async function createOrg(supabaseUrl, serviceKey, adminUserId) {
   const existing = await findExistingTestOrg(supabaseUrl, serviceKey);
   if (existing) {
     ok(`Organisation already exists  ${C.grey('(id: ' + existing.slice(0, 8) + '...)')}`);
-    await ensureOrgVerified(supabaseUrl, serviceKey, existing);
     return existing;
   }
 
@@ -731,7 +715,6 @@ async function createOrg(supabaseUrl, serviceKey, adminUserId) {
   const res = await supabaseUpsert(supabaseUrl, serviceKey, '/rest/v1/organizations', {
     name: TEST_ORG_NAME,
     slug,
-    verified_at: now,
     created_by: adminUserId,
     created_at: now,
     updated_at: now,
@@ -951,21 +934,15 @@ function findOrCreateOrgViaSQL(dbContainer, adminUserId) {
 
   if (orgId) {
     ok(`Organisation already exists  ${C.grey('(id: ' + orgId.slice(0, 8) + '...)')}`);
-    // Ensure the org is marked ready with the current verified_at flag.
-    psqlQuery(dbContainer,
-      `UPDATE public.organizations SET verified_at = NOW(), updated_at = NOW()
-        WHERE id = '${e(orgId)}';`
-    );
-    ok('Organisation verified_at set');
     return orgId;
   }
 
   const slug = TEST_ORG_NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   orgId = psqlQuery(
     dbContainer,
-    `INSERT INTO public.organizations (name, slug, verified_at, created_by, created_at, updated_at)
+    `INSERT INTO public.organizations (name, slug, created_by, created_at, updated_at)
       VALUES (
-        '${e(TEST_ORG_NAME)}', '${e(slug)}', NOW(),
+        '${e(TEST_ORG_NAME)}', '${e(slug)}',
         '${e(adminUserId)}', NOW(), NOW()
       ) RETURNING id::text;`
   ).trim();

@@ -128,7 +128,6 @@ async function applyTombstone(client, orgId, originalName, phaseErrors) {
       name:                  tombstoneName,
       slug:                  tombstoneSlug,
       purged_at:             now,
-      verified_at:           null,
       permissions:           {},
       logo_url:              null,
       storage_profile:       {},

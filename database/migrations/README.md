@@ -189,3 +189,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   forms, document details and other records. Run it before `setup-sql.js`; the API seals and recovers with it.
 - `0039_import_workspace_status.sql` - sets the status of import workspaces that already have imported rows. Run it
   before `setup-sql.js`, which adds the triggers that keep the status right.
+- `0040_remove_setup_assistant.sql` - drops `setup_assistant_diagnostics` and `organizations.verified_at`. They
+  belonged to a setup screen from the days when each customer had a database of their own.

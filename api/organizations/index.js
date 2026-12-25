@@ -8,8 +8,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
  * PATCH /api/organizations: the organisation's own row, for its admins and owner. The body names what to do:
  * - add_default_permissions: true - permissions missing from the organisation get their registry default;
  *   a permission that is already set keeps its value.
- * - verified: true - the setup check passed now.
- * Returns the resulting { permissions } and/or { verified_at }. No value of a permission can be sent here.
+ * Returns the resulting { permissions }. No value of a permission can be sent here.
  */
 export default async function organizations(context, req) {
   const adminConfig = readSupabaseAdminConfig(readEnv(context));
@@ -50,32 +49,12 @@ export default async function organizations(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const addPermissions = body?.add_default_permissions === true;
-  const verified = body?.verified === true;
-  if (!addPermissions && !verified) {
+  if (body?.add_default_permissions !== true) {
     return respond(context, 400, { message: 'nothing_to_update' });
   }
-
-  const result = {};
-  if (addPermissions) {
-    const { data, error } = await supabase.rpc('initialize_org_permissions', { p_org_id: orgId });
-    if (error) {
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_permissions', error, orgId, userId });
-    }
-    result.permissions = data;
+  const { data, error } = await supabase.rpc('initialize_org_permissions', { p_org_id: orgId });
+  if (error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_permissions', error, orgId, userId });
   }
-  if (verified) {
-    const now = new Date().toISOString();
-    const { data, error } = await supabase
-      .from('organizations')
-      .update({ verified_at: now, updated_at: now })
-      .eq('id', orgId)
-      .select('verified_at')
-      .single();
-    if (error) {
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_record_verification', error, orgId, userId });
-    }
-    result.verified_at = data.verified_at;
-  }
-  return respond(context, 200, result);
+  return respond(context, 200, { permissions: data });
 }

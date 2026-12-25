@@ -205,7 +205,6 @@ SET
   name                 = 'PURGED: ' || name,
   slug                 = 'purged-' || id::text,
   purged_at            = now(),
-  verified_at          = NULL,
   permissions          = '{}'::jsonb,
   logo_url             = NULL,
   storage_profile      = '{}'::jsonb,

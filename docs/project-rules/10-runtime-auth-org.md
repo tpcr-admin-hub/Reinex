@@ -43,7 +43,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - An invited employee gets the setup form filled from the employee file of the open invitation (`setup_suggestions` in `GET /api/me`, `api/_shared/pending-invitation.js`). They fill empty fields only, go only to the confirmed address that was invited, and are saved only when the user submits. **Why:** the profile belongs to the person across farms, so a farm may suggest its content and never write it.
 - Disabled accounts are enforced at the app-account layer: authenticated disabled users are redirected to `/account/reactivate` until they reactivate themselves.
 - Auth emails should not be sent directly from the frontend runtime client. Invitation and password-reset emails should go through backend endpoints that use Brevo for delivery, while the frontend continues to use Supabase only for session/token verification and password update.
-- `organizations.setup_completed` is intentionally retained as an onboarding/readiness flag. Do not remove it as "legacy" even in single-DB mode.
 - Frontend API calls carry org context using `x-org-id` (via [`../../src/lib/api-client.js`](../../src/lib/api-client.js)).
 - If you need org-aware frontend data, use `useOrg()` and existing wrappers instead of rebuilding org/session lookup.
 - Personal account management is a first-class header action under `/account`; org switching moved to the logo click target rather than living in org settings.

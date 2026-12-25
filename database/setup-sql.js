@@ -129,7 +129,6 @@ CREATE TABLE IF NOT EXISTS public.organizations (
   name text NOT NULL,
   slug text NOT NULL UNIQUE,
   created_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
-  verified_at timestamptz NULL,
   -- Merged from org_settings
   permissions jsonb NOT NULL DEFAULT '{}'::jsonb,
   logo_url text NULL,
@@ -3827,8 +3826,9 @@ AS $$
     AND table_type = 'BASE TABLE';
 $$;
 
--- Remove deprecated setup_completed column (replaced by verified_at)
+-- Setup flags of the days when each customer had a database of their own.
 ALTER TABLE public.organizations DROP COLUMN IF EXISTS setup_completed;
+ALTER TABLE public.organizations DROP COLUMN IF EXISTS verified_at;
 
 -- When the org was purged (api/org-purge, the tombstone). A purged org gets no new backups, and its
 -- last backups are deleted 30 days after this time (owner decision 2026-12-17).
@@ -4212,103 +4212,6 @@ BEGIN
   WHERE id = p_org_id;
 
   RETURN merged_permissions;
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.setup_assistant_diagnostics()
-RETURNS TABLE (check_name text, success boolean, details text)
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  required_tables constant text[] := array[
-    'organizations',
-    'profiles',
-    'org_memberships',
-    'org_invitations',
-    'permission_registry',
-    'active_routing',
-    'audit_log',
-    'students',
-    'guardians',
-    'client_profiles',
-    'client_guardians',
-    'Employees',
-    'Services',
-    'RateHistory',
-    'employee_attendance_records',
-    'employee_leave_entries',
-    'employee_leave_days',
-    'employee_leave_balance_events',
-    'finance_corrections',
-    'instructor_profiles',
-    'instructor_service_capabilities',
-    'lesson_templates',
-    'lesson_template_overrides',
-    'lesson_template_participants',
-    'lesson_instances',
-    'lesson_participants',
-    'ledger_transactions',
-    'forms',
-    'form_submissions',
-    'otp_challenges',
-    'waiting_list_entries',
-    'Settings',
-    'SettingsHistory',
-    'client_settings_history',
-    'service_price_history',
-    'hmo_track_price_history',
-    'insurance_submissions',
-    'hmo_month_closures',
-    'history_log',
-    'Documents'
-  ];
-  table_name text;
-BEGIN
-  success := EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = 'public');
-  check_name := 'Schema "public" exists';
-  details := CASE WHEN success THEN 'OK' ELSE 'Schema "public" not found.' END;
-  RETURN NEXT;
-
-  success := EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'app_user');
-  check_name := 'Role "app_user" exists';
-  details := CASE WHEN success THEN 'OK' ELSE 'Role "app_user" not found.' END;
-  RETURN NEXT;
-
-  FOREACH table_name IN ARRAY required_tables LOOP
-    success := to_regclass('public.' || quote_ident(table_name)) IS NOT NULL;
-    check_name := 'Table "' || table_name || '" exists';
-    details := CASE WHEN success THEN 'OK' ELSE 'Table public.' || table_name || ' is missing.' END;
-    RETURN NEXT;
-  END LOOP;
-
-  FOREACH table_name IN ARRAY required_tables LOOP
-    success := EXISTS(
-      SELECT 1
-      FROM pg_class c
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public'
-        AND c.relname = table_name
-        AND c.relrowsecurity = true
-    );
-    check_name := 'RLS enabled on "' || table_name || '"';
-    details := CASE WHEN success THEN 'OK' ELSE 'RLS is not enabled on public.' || table_name || '.' END;
-    RETURN NEXT;
-  END LOOP;
-
-  -- A signed-in user reads their own profile row; everything else goes through the API.
-  FOREACH table_name IN ARRAY required_tables LOOP
-    success := COALESCE((
-      SELECT NOT has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE')
-         AND NOT has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')
-         AND (table_name = 'profiles' OR NOT has_table_privilege('authenticated', c.oid, 'SELECT'))
-      FROM pg_class c
-      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = table_name
-    ), false);
-    check_name := 'Table "' || table_name || '" is reached only through the API';
-    details := CASE WHEN success THEN 'OK' ELSE 'Browser roles hold privileges on public.' || table_name || '.' END;
-    RETURN NEXT;
-  END LOOP;
 END;
 $$;
 
@@ -8729,8 +8632,6 @@ REVOKE ALL ON FUNCTION public.get_public_base_tables() FROM PUBLIC, anon, authen
 GRANT EXECUTE ON FUNCTION public.get_public_base_tables() TO service_role;
 REVOKE ALL ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.list_pending_session_reports(uuid, uuid, integer, integer) TO service_role;
-REVOKE ALL ON FUNCTION public.setup_assistant_diagnostics() FROM PUBLIC, anon, authenticated, service_role, app_user;
-GRANT EXECUTE ON FUNCTION public.setup_assistant_diagnostics() TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.schema_introspection_v1() FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.schema_introspection_v1() TO service_role;
 REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[]) FROM PUBLIC, anon, authenticated, service_role, app_user;
