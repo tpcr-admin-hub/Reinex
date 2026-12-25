@@ -7,10 +7,10 @@ export const BACKUP_FILE_SUFFIX = '.enc';
 /** A live org keeps the backups of the last 14 days. */
 export const BACKUP_RETENTION_DAYS = 14;
 /**
- * A purged org keeps its last backups for 30 days after the purge, so a purge made by mistake can be
+ * A purged org keeps its last backups for 45 days after the purge, so a purge made by mistake can be
  * restored, and then they are deleted (owner decision 2026-12-17).
  */
-export const PURGED_ORG_BACKUP_RETENTION_DAYS = 30;
+export const PURGED_ORG_BACKUP_RETENTION_DAYS = 45;
 /** The newest good nightly backups of a live org are kept whatever their age. */
 export const MIN_KEPT_BACKUPS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -168,7 +168,7 @@ export function selectExpiredOrgBackups({ files, history, orgId, verifiedKey, no
 }
 
 /**
- * The backup files of purged orgs that may be deleted: 30 days after organizations.purged_at, whatever
+ * The backup files of purged orgs that may be deleted: 45 days after organizations.purged_at, whatever
  * the file's date. A file of an org that is not in `purgedAtByOrg` is never returned.
  */
 export function selectExpiredPurgedOrgBackups({ files, purgedAtByOrg, now = Date.now() }) {

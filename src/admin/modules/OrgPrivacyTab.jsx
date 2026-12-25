@@ -39,8 +39,17 @@ const ACTIONS = {
     typedConfirm: 'I confirm sealing this client',
     done: 'Details sealed.',
   },
-  recover: {
-    label: 'Recover details',
+  recover_for_farm: {
+    requestedBy: 'farm_owner',
+    label: "Recover for the farm's owner",
+    description: "Downloads a file with the original details. The client stays sealed. Only after the farm's owner signed the recovery request form and you confirmed who they are. Give the file only to them, and delete it afterwards.",
+    reasonLabel: 'Number and date of the signed request form',
+    severity: 'warning',
+    done: 'The file was downloaded.',
+  },
+  recover_for_demand: {
+    requestedBy: 'legal_demand',
+    label: 'Recover for a legal demand',
     description: 'Downloads a file with the original details. The client stays sealed. Give the file only to whoever may receive it by law, and delete it afterwards.',
     reasonLabel: 'Legal basis (court order, demand or case number)',
     severity: 'warning',
@@ -50,7 +59,7 @@ const ACTIONS = {
 
 const ERRORS = {
   reason_required: 'Write a reason.',
-  legal_basis_required: 'Write the legal basis (at least 10 characters).',
+  legal_basis_required: 'Write the request or its legal basis (at least 10 characters).',
   reason_has_personal_details: 'Do not write an identity number, phone or email here. Use a case number.',
   legal_hold_active: 'This client is under a legal hold.',
   no_legal_hold: 'This client is not under a legal hold.',
@@ -73,7 +82,7 @@ function actionsOf(client) {
   return [
     client.legal_hold_at ? 'release_hold' : 'place_hold',
     client.privacy_state !== 'sealed' && !client.legal_hold_at ? 'seal' : null,
-    client.privacy_state !== 'active' ? 'recover' : null,
+    ...(client.privacy_state !== 'active' ? ['recover_for_farm', 'recover_for_demand'] : []),
   ].filter(Boolean);
 }
 
@@ -93,11 +102,12 @@ async function runAction(orgId, client, action, reason) {
       body: { org_id: orgId, student_id: client.student_id, reason, actor_confirmation: ACTIONS.seal.typedConfirm },
     });
   }
-  const target = action === 'recover'
-    ? { student_id: client.student_id, legal_basis: reason }
-    : { client_profile_id: client.client_profile_id, reason };
-  const answer = await authenticatedFetch('system-admin-client-privacy', { method: 'POST', body: { org_id: orgId, action, ...target } });
-  if (action === 'recover') downloadDetails(client, answer);
+  const { requestedBy } = ACTIONS[action];
+  const target = requestedBy
+    ? { action: 'recover', student_id: client.student_id, legal_basis: reason, requested_by: requestedBy }
+    : { action, client_profile_id: client.client_profile_id, reason };
+  const answer = await authenticatedFetch('system-admin-client-privacy', { method: 'POST', body: { org_id: orgId, ...target } });
+  if (requestedBy) downloadDetails(client, answer);
   return answer;
 }
 

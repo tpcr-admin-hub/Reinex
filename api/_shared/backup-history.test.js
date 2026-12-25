@@ -205,10 +205,10 @@ test('the copy a restore takes first is a backup file, expires after 14 days and
   }), [key]);
 });
 
-test('the last backups of a purged org go 30 days after the purge; a live or unknown org\'s files are not touched', () => {
+test('the last backups of a purged org go 45 days after the purge; a live or unknown org\'s files are not touched', () => {
   const now = Date.parse('2026-12-31T03:00:00Z');
   const files = [fileOf('2026-11-28'), fileOf('2020-01-01', OTHER_ORG_ID)];
   const expired = (purgedAt) => selectExpiredPurgedOrgBackups({ files, now, purgedAtByOrg: new Map([[ORG_ID, purgedAt]]) });
-  assert.deepEqual(expired('2026-12-10T08:00:00Z'), []);
-  assert.deepEqual(expired('2026-12-01T03:00:00Z'), [fileOf('2026-11-28').key]);
+  assert.deepEqual(expired('2026-11-17T08:00:00Z'), []);
+  assert.deepEqual(expired('2026-11-16T03:00:00Z'), [fileOf('2026-11-28').key]);
 });

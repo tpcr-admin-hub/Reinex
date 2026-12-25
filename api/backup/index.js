@@ -17,7 +17,7 @@ function getHeaderValue(req, name) {
   return headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()] || '';
 }
 
-/** Deletes the last backups of orgs purged 30 days ago or more. */
+/** Deletes the last backups of orgs purged 45 days ago or more. */
 async function deletePurgedOrgBackups(supabase, storageDriver) {
   const files = await storageDriver.listByPrefix(BACKUP_FILE_PREFIX);
   const orgIds = [...new Set(files.map((file) => String(file.key).split('/')[1]).filter(isValidOrgId))];

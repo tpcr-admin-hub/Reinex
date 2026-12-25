@@ -319,7 +319,7 @@ export const legalPages = [
             ['Security logs', '24 חודשים', 'כולל רישום גישה למידע רגיש'],
             ['Audit logs רגישים', '7 שנים', 'אירועים שסומנו כקריטיים, כגון פעולות ניהול מערכת'],
             ['PostHog analytics/performance', 'הקצר המעשי, למשל 6-24 חודשים', 'תלוי configuration; לפני השקה חיצונית לוודא consent/preferences, region, retention, autocapture ו-sensitive data masking'],
-            ['Backups', '14 ימים; 30 ימים לאחר מחיקת ארגון', 'שלושת הגיבויים התקינים האחרונים נשמרים גם מעבר לכך. TODO: לא לתאר כ-guaranteed לפני verification'],
+            ['Backups', '14 ימים; 45 ימים לאחר מחיקת ארגון', 'שלושת הגיבויים התקינים האחרונים נשמרים גם מעבר לכך. TODO: לא לתאר כ-guaranteed לפני verification'],
           ],
         },
       },

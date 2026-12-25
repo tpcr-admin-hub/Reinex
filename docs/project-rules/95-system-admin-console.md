@@ -60,13 +60,13 @@ The organization drawer has three tabs: **Overview** (details, members, activity
 
 ## Sealing, recovery and legal hold — Organizations → Privacy
 
-A client's sensitive details can be sealed: encrypted into `pii_encrypted_data`, with the readable columns emptied. The name, lessons and money stay. It is a restricted archive, not a deletion. **Why:** the details must stay recoverable under a legal demand (owner direction, 2026-12-25); the open choices are in [`../product/privacy-retention-options.md`](../product/privacy-retention-options.md).
+A client's sensitive details can be sealed: encrypted into `pii_encrypted_data`, with the readable columns emptied. The name, lessons and money stay. It is a restricted archive, not a deletion. **Why:** the details must stay recoverable under a legal demand (owner direction, 2026-12-25). The approved rules: [`../product/privacy-retention-options.md`](../product/privacy-retention-options.md).
 
 - **One module.** [`../../api/_shared/pii-sealing.js`](../../api/_shared/pii-sealing.js) holds the sealed columns, the format and the reading. A new sensitive column of `students`, `client_profiles` or `guardians` goes into `SEALED_FIELDS` and into the function `seal_client_pii`, together.
 - **All or nothing.** `seal_client_pii` writes every row of the client in one transaction, compares each with what was read (`seal_conflict`) and refuses a client on hold. A client with readable details left can be sealed again.
 - **Who is refused:** an active client, a client with an open balance, a client on hold, and everyone when `STUDENT_PII_ENCRYPTION_KEY` is missing or malformed. A guardian of another client that is not sealed stays readable.
 - **Keys.** The stored value names its key. A replaced key moves to `STUDENT_PII_ENCRYPTION_KEY_OLD` and is never removed ([lost or replaced key](../runbooks/lost-key.md)).
-- **Recovery** (`system-admin-client-privacy`, action `recover`) needs a written legal basis and returns the original values, and changes no row. A missing key answers `pii_key_missing`, a value that does not open `pii_data_unreadable`; never a partial answer.
+- **Recovery** (`system-admin-client-privacy`, action `recover`) needs who asked (`requested_by`: `farm_owner`, with the signed form 2 of [`../product/privacy-documents.md`](../product/privacy-documents.md), or `legal_demand`) and a written basis. It returns the original values and changes no row. A missing key answers `pii_key_missing`, a value that does not open `pii_data_unreadable`; never a partial answer.
 - **Legal hold** (`client_profiles.legal_hold_at`; actions `place_hold`, `release_hold`) blocks sealing the client and purging the whole org ([`org-purge.md`](org-purge.md), check C8).
 - **Audit first.** A hold or a recovery whose audit row cannot be written does not happen. The reason names a case, never a person: an identity number, a phone or an email in it is refused. **Why:** the row is kept for 7 years and cannot be edited.
 - **A restore** brings back the rows as they were on the day of the backup, holds and sealing included: check both after restoring an org.

@@ -6,6 +6,8 @@
  *
  * Responsibilities:
  *   1. Verify the caller is an AAL2 system admin.
+ *      Say why the org is deleted: for a farm that leaves, the dates its export was delivered and its
+ *      agreement was signed (../departure.js). A refusal leaves the plan usable.
  *   2. Fetch the plan from active_routing by plan_id + category='org_purge_plan'.
  *   3. Enforce expiry (expires_at check).
  *   4. Verify the challenge: SHA-256(incoming_token) must match routing_info.challenge_hash.
@@ -39,6 +41,7 @@ import {
 import { logAuditEvent } from '../../_shared/audit-log.js';
 import { runDriftChecks } from '../drift-check.js';
 import { executePhases } from '../execute-phases.js';
+import { readDeparture } from '../departure.js';
 import { MANIFEST_VERSION } from '../purge-manifest.js';
 import { createActorClient, historyLogDeleteOptions } from '../../_shared/history-actor.js';
 
@@ -85,6 +88,11 @@ export default async function executePurge(context, req) {
   }
   if (!challengeToken || !orgNameConfirm) {
     return respond(context, 400, { error: 'EXECUTE_VALIDATION_FAILED', reason: 'MISSING_FIELDS' });
+  }
+
+  const { departure, error: departureError } = readDeparture(body?.departure);
+  if (departureError) {
+    return respond(context, 400, { error: 'EXECUTE_VALIDATION_FAILED', reason: departureError });
   }
 
   const challengeSecret = env.ORG_PURGE_CHALLENGE_SECRET;
@@ -243,6 +251,7 @@ export default async function executePurge(context, req) {
       resourceId:     orgId,
       details: {
         reason:               typeof body.reason === 'string' ? body.reason.trim() : null,
+        departure,
         original_org_name:    orgName,
         tombstone_name:       tombstonedOrg.tombstoneName,
         tombstone_slug:       tombstonedOrg.tombstoneSlug,

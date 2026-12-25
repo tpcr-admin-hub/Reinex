@@ -198,12 +198,14 @@ describe('org purge on a real database (local stack)', () => {
     };
 
     const first = await prepare();
-    const wrong = await call(executePurge, { plan_id: first.plan_id, challenge: first.challenge, org_name_confirm: 'אחר', reason: 'test' });
+    const unsaid = await call(executePurge, { plan_id: first.plan_id, challenge: first.challenge, org_name_confirm: seed.kept.name, reason: 'test' });
+    assert.equal(unsaid.body.reason, 'DEPARTURE_KIND_REQUIRED', 'the plan stays usable');
+    const wrong = await call(executePurge, { plan_id: first.plan_id, challenge: first.challenge, org_name_confirm: 'אחר', reason: 'test', departure: { kind: 'not_a_farm' } });
     assert.deepEqual([wrong.status, wrong.body.reason], [400, 'ORG_NAME_MISMATCH']);
     assert.ok((await countsOf(seed.kept.orgId)).students > 0);
 
     const plan = await prepare();
-    const request = { plan_id: plan.plan_id, challenge: plan.challenge, org_name_confirm: seed.kept.name, reason: 'test' };
+    const request = { plan_id: plan.plan_id, challenge: plan.challenge, org_name_confirm: seed.kept.name, reason: 'test', departure: { kind: 'not_a_farm' } };
     const answers = await Promise.all([call(executePurge, request), call(executePurge, request)]);
     assert.equal(answers.filter((answer) => answer.status === 200 && answer.body.status === 'done').length, 1, JSON.stringify(answers));
     const left = Object.entries(await countsOf(seed.kept.orgId)).filter(([, count]) => count > 0);

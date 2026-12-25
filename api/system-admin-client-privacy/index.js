@@ -5,7 +5,8 @@
  *   find          { query }                          clients by name, with their privacy state
  *   place_hold    { client_profile_id, reason }      blocks sealing the client and purging the org
  *   release_hold  { client_profile_id, reason }
- *   recover       { student_id, legal_basis }        returns the sealed details for a legal demand
+ *   recover       { student_id, legal_basis, requested_by }  returns the sealed details: to the farm's owner,
+ *                 with a signed request (docs/product/privacy-documents.md, form 2), or for a legal demand
  *
  * Recovery changes no row: the client stays sealed. A hold and a recovery are written to audit_log
  * before they happen, and stop when that write fails, so neither exists without its record.
@@ -36,6 +37,7 @@ import {
 
 const FIND_LIMIT = 20;
 const MIN_LEGAL_BASIS_LENGTH = 10;
+const REQUESTERS = new Set(['farm_owner', 'legal_demand']);
 
 /** One `or` filter per word of the search: every word is in one of the names. */
 function nameFilters(query) {
@@ -155,6 +157,7 @@ export default async function systemAdminClientPrivacy(context, req) {
     const studentId = normalizeString(body?.student_id);
     const legalBasis = normalizeString(body?.legal_basis);
     if (!UUID_PATTERN.test(studentId)) return respond(context, 400, { message: 'invalid_student_id' });
+    if (!REQUESTERS.has(body?.requested_by)) return respond(context, 400, { message: 'requested_by_required' });
     if (legalBasis.length < MIN_LEGAL_BASIS_LENGTH) return respond(context, 400, { message: 'legal_basis_required' });
     if (hasPersonalIdentifiers(legalBasis)) return respond(context, 400, { message: 'reason_has_personal_details' });
 
@@ -182,6 +185,7 @@ export default async function systemAdminClientPrivacy(context, req) {
       client_profile_id: client.profile.id,
       guardian_ids: client.guardians.map((guardian) => guardian.id),
       legal_basis: legalBasis,
+      requested_by: body.requested_by,
     });
     if (!auditId) return fail('audit_log_write_failed', new Error('sealed details not returned: audit_log write failed'));
 

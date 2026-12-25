@@ -43,8 +43,8 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 ## Approved, to build
 - [ ] A retention schedule that seals and later deletes by the approved periods, and respects a legal hold.
 - [ ] Sealing covers forms, documents, change history and the email log, and can be recovered.
-- [ ] A farm that leaves: an export is delivered before deletion, and the farm signs that keeping the data is now its responsibility and releases Reinex from liability for a leak. The backup is kept 45 days.
-- [ ] A request to recover sealed details, by the farm's owner, with a request document.
+- [x] A farm that leaves: an export is delivered before deletion, and the farm signs that keeping the data is now its responsibility and releases Reinex from liability for a leak. The backup is kept 45 days.
+- [x] A request to recover sealed details, by the farm's owner, with a request document.
 - [ ] The week view, after the mockup is approved.
 
 ## Decisions taken without the owner, to confirm

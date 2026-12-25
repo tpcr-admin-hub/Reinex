@@ -61,7 +61,7 @@ const seal = (client, options) => call(sealClient, {
   student_id: client.studentId, reason: 'family request, case 12', actor_confirmation: 'I confirm sealing this client',
 }, options);
 const recover = (client, options, legalBasis = 'Court order 12345-06-26') => call(clientPrivacy, {
-  action: 'recover', student_id: client.studentId, legal_basis: legalBasis,
+  action: 'recover', student_id: client.studentId, legal_basis: legalBasis, requested_by: 'legal_demand',
 }, options);
 const hold = (client, action) => call(clientPrivacy, { action, client_profile_id: client.profileId, reason: 'claim 7' });
 
@@ -142,6 +142,7 @@ it('recovery needs a written legal basis and the right key', async () => {
   expectAnswer(await recover(client), 409, 'client_not_sealed');
   assert.equal((await seal(client)).status, 200);
   expectAnswer(await recover(client, {}, ''), 400, 'legal_basis_required');
+  expectAnswer(await call(clientPrivacy, { action: 'recover', student_id: client.studentId, legal_basis: 'Request 12345' }), 400, 'requested_by_required');
   expectAnswer(await recover(client, {}, `order about ${IDENTITY}`), 400, 'reason_has_personal_details');
   expectAnswer(await recover(client, { env: { STUDENT_PII_ENCRYPTION_KEY: NEW_KEY } }), 500, 'pii_key_missing');
   expectAnswer(await recover(client, { env: { STUDENT_PII_ENCRYPTION_KEY: '' } }), 500, 'pii_key_not_configured');
@@ -200,7 +201,7 @@ it('a legal hold stops the sealing and the deletion of the whole org', async () 
   const client = await seedClient('עצירה');
   const orgName = (await admin.from('organizations').select('name').eq('id', org.orgId).single()).data.name;
   const prepare = () => call(preparePurge, { force_skip_backup_check: true });
-  const execute = (plan) => call(executePurge, { plan_id: plan.plan_id, challenge: plan.challenge, org_name_confirm: orgName, reason: 'test' });
+  const execute = (plan) => call(executePurge, { plan_id: plan.plan_id, challenge: plan.challenge, org_name_confirm: orgName, reason: 'test', departure: { kind: 'not_a_farm' } });
 
   const planBeforeHold = await prepare();
   assert.equal(planBeforeHold.status, 200, JSON.stringify(planBeforeHold.body));

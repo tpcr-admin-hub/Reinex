@@ -566,7 +566,12 @@ Admin UI                           /api/org-purge/prepare          /api/org-purg
 {
   "plan_id": "uuid",                     // Required. Must match a valid unexpired prepare response.
   "challenge": "string",                 // Required. The HMAC token from prepare.
-  "org_name_confirm": "string"           // Required. Must exactly match organizations.name (case-sensitive).
+  "org_name_confirm": "string",          // Required. Must exactly match organizations.name (case-sensitive).
+  "departure": {                         // Required (api/org-purge/departure.js). Kept in the audit row.
+    "kind": "farm_left",                 // or "not_a_farm" (a test, a duplicate), which needs no dates
+    "export_delivered_on": "YYYY-MM-DD", // The farm received its export.
+    "agreement_signed_on": "YYYY-MM-DD"  // On that day or later: docs/product/privacy-documents.md, form 1.
+  }
 }
 ```
 
@@ -652,7 +657,7 @@ The org's files live in managed storage (R2), under two prefixes:
 
 Not deleted:
 - documents in the org's own storage (BYOS, `storage_provider = 'byos'`): they belong to the customer, as in `api/storage-cleanup-expired`; the count is `storage.byos_files_kept`;
-- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7). They stay 30 days after the purge, so a purge made by mistake can be restored, and then the nightly backup run (`api/backup`) deletes them; a purged org (`organizations.purged_at` set) gets no new backups (owner decision 2026-12-17). The rule is `selectExpiredPurgedOrgBackups` in [`api/_shared/backup-history.js`](../../api/_shared/backup-history.js).
+- the backups (`backups/{orgId}/`): the purge requires a recent one (check C7). They stay 45 days after the purge, so a purge made by mistake can be restored, and then the nightly backup run (`api/backup`) deletes them; a purged org (`organizations.purged_at` set) gets no new backups (owner decisions 2026-12-17 and 2026-12-25). The rule is `selectExpiredPurgedOrgBackups` in [`api/_shared/backup-history.js`](../../api/_shared/backup-history.js).
 
 ---
 

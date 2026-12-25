@@ -241,6 +241,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/local-export-import.test.js`](../../api/_shared/local-export-import.test.js) | The local export's format and import rows, over 1000 rows a table too, and ids remapped in columns and JSON settings. |
 | [`api/_shared/import-relations.test.js`](../../api/_shared/import-relations.test.js) | How imported records are linked. |
 | [`api/org-purge/purge-manifest.test.js`](../../api/org-purge/purge-manifest.test.js) | Every table with an org id is in the purge manifest, and the purge deletes a row that references another before the row it references. |
+| [`api/org-purge/departure.test.js`](../../api/org-purge/departure.test.js) | A farm that leaves is deleted only after its export was delivered and it signed. |
 | [`api/org-purge/execute-phases.test.js`](../../api/org-purge/execute-phases.test.js) | The purge phases, the tombstone and the org's files. |
 | [`tests/integration/org-purge.test.js`](../../tests/integration/org-purge.test.js) | A purge removes one org and leaves the other. |
 | [`tests/integration/storage-endpoints.test.js`](../../tests/integration/storage-endpoints.test.js) | The storage connection test runs for an org admin only; the grace period is audited, reconnecting ends it, and the cleanup deletes only disconnected managed storage; the access keys are shown masked. |

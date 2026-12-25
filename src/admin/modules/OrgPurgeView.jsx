@@ -329,6 +329,9 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
   const [challenge, setChallenge] = React.useState('');
   const [orgNameConfirm, setOrgNameConfirm] = React.useState('');
   const [reason, setReason] = React.useState('');
+  const [kind, setKind] = React.useState('farm_left');
+  const [exportDeliveredOn, setExportDeliveredOn] = React.useState('');
+  const [agreementSignedOn, setAgreementSignedOn] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [deletedSoFar, setDeletedSoFar] = React.useState(0);
@@ -336,7 +339,9 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
   const orgName = plan?.org_name ?? '';
   const planId = plan?.plan_id ?? '';
 
+  const farmLeft = kind === 'farm_left';
   const formValid =
+    (!farmLeft || (exportDeliveredOn && agreementSignedOn >= exportDeliveredOn)) &&
     challenge.trim() &&
     orgNameConfirm === orgName &&
     reason.trim().length >= 3;
@@ -351,6 +356,9 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
         challenge: challenge.trim(),
         org_name_confirm: orgNameConfirm,
         reason: reason.trim(),
+        departure: farmLeft
+          ? { kind, export_delivered_on: exportDeliveredOn, agreement_signed_on: agreementSignedOn }
+          : { kind },
       };
       // A big organization takes several requests; each one goes on where the last one stopped.
       let data;
@@ -367,7 +375,7 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
     } finally {
       setLoading(false);
     }
-  }, [formValid, planId, challenge, orgNameConfirm, reason, orgName, onSuccess]);
+  }, [formValid, planId, challenge, orgNameConfirm, reason, farmLeft, kind, exportDeliveredOn, agreementSignedOn, orgName, onSuccess]);
 
   return (
     <div className="space-y-4">
@@ -391,6 +399,31 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
 
       <SectionCard className="border-rose-200">
         <div className="space-y-5">
+          <fieldset className="space-y-2" disabled={loading}>
+            <legend className="mb-1.5 text-xs font-semibold text-rose-700">Why is this organization deleted?</legend>
+            {[
+              ['farm_left', 'A farm that leaves'],
+              ['not_a_farm', 'Not a farm that leaves (a test or a duplicate)'],
+            ].map(([value, label]) => (
+              <label key={value} className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="radio" name="departure-kind" value={value} checked={kind === value} onChange={() => setKind(value)} />
+                {label}
+              </label>
+            ))}
+            {farmLeft ? (
+              <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="departure-export" className="text-xs text-slate-600">Export delivered to the farm on</Label>
+                  <Input id="departure-export" type="date" value={exportDeliveredOn} onChange={(e) => setExportDeliveredOn(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="departure-agreement" className="text-xs text-slate-600">Departure form signed on (that day or later)</Label>
+                  <Input id="departure-agreement" type="date" min={exportDeliveredOn} value={agreementSignedOn} onChange={(e) => setAgreementSignedOn(e.target.value)} />
+                </div>
+              </div>
+            ) : null}
+          </fieldset>
+
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-rose-700">
               Paste challenge token
