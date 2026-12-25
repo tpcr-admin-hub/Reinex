@@ -49,7 +49,7 @@ function FundRow({ fund, summary, onPickMonth }) {
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-bold text-slate-900">{`${fund.provider.name} · חודשים פתוחים`}</span>
           <span className="flex-1" />
-          <button type="button" onClick={() => setOpen(false)} className="text-sm text-slate-400 hover:text-slate-600" aria-label="סגירה">✕</button>
+          <button type="button" onClick={() => setOpen(false)} className="grid h-10 w-10 place-items-center text-sm text-slate-500 hover:text-slate-700" aria-label="סגירה">✕</button>
         </div>
         {summary.months.map((item) => {
           const month = describeOpenMonth(item);
@@ -73,7 +73,7 @@ function FundRow({ fund, summary, onPickMonth }) {
             </button>
           );
         })}
-        <div className="text-xs text-slate-400">מהישן לחדש. בחירה פותחת את הקופה באותו חודש.</div>
+        <div className="text-xs text-slate-500">מהישן לחדש. בחירה פותחת את הקופה באותו חודש.</div>
       </PopoverContent>
     </Popover>
   );
@@ -144,7 +144,7 @@ export default function HmoOpenMonths({ candidates, results, candidatesFailed, o
       )}
 
       {!loading && !failed && visible.length === 0 && (
-        <div className="px-1 text-xs text-slate-400">אין חודשים פתוחים מחודשים קודמים ✓</div>
+        <div className="px-1 text-xs text-slate-500">אין חודשים פתוחים מחודשים קודמים ✓</div>
       )}
     </section>
   );

@@ -21,8 +21,10 @@ import {
   resolveEmployeeRecord,
 } from '../_shared/employee-finance.js';
 import { assertAgorot, FINANCE_LIMITS } from '../_shared/currency.js';
+import { insertOnceByKey } from '../_shared/insert-once.js';
 
 const MAX_BODY_BYTES = 48 * 1024;
+const CORRECTION_COLUMNS = 'id, employee_id, correction_type, amount, effective_date, notes, created_by, updated_by, created_at, updated_at, metadata';
 
 function normalizeCorrectionType(value) {
   const normalized = normalizeString(value).toLowerCase();
@@ -129,9 +131,6 @@ export default async function (context, req) {
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: targetEmployee.error, orgId, userId });
     }
 
-    const idempotencyKey = normalizeString(body?.idempotency_key) || null;
-    const metadataBase = body?.metadata && typeof body.metadata === 'object' ? body.metadata : {};
-
     const payload = {
       employee_id: employeeId,
       correction_type: correctionType,
@@ -140,35 +139,23 @@ export default async function (context, req) {
       notes: normalizeString(body?.notes) || null,
       updated_by: userId,
       updated_at: new Date().toISOString(),
-      metadata: idempotencyKey ? { ...metadataBase, idempotency_key: idempotencyKey } : metadataBase,
+      metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
     };
 
     if (method === 'POST') {
-      // Idempotency: return existing record if the same key was already processed
-      if (idempotencyKey) {
-        const { data: existing } = await withOrgScope(supabase, 'finance_corrections', orgId)
-          .select('id, employee_id, correction_type, amount, effective_date, notes, created_by, updated_by, created_at, updated_at, metadata')
-          .filter('metadata->>idempotency_key', 'eq', idempotencyKey)
-          .eq('employee_id', employeeId)
-          .maybeSingle();
-        if (existing) {
-          return respond(context, 200, existing);
-        }
-      }
-
       payload.created_by = userId;
       payload.created_at = new Date().toISOString();
-      const { data, error } = await withOrgScope(supabase, 'finance_corrections', orgId)
-        .insert(payload)
-        .select('id, employee_id, correction_type, amount, effective_date, notes, created_by, updated_by, created_at, updated_at, metadata')
-        .single();
-
-      if (error) {
-        context.log?.error?.('payroll-adjustments failed to create correction', { message: error.message });
+      try {
+        // One bonus or deduction per key the form sends: a retry gets the row already saved.
+        const { row, duplicate } = await insertOnceByKey(supabase, orgId, 'finance_corrections', payload, {
+          idempotencyKey: normalizeString(body?.idempotency_key) || null,
+          columns: CORRECTION_COLUMNS,
+        });
+        return respond(context, duplicate ? 200 : 201, row);
+      } catch (error) {
+        context.log?.error?.('payroll-adjustments failed to create correction', { message: error?.message });
         return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_adjustment', error, orgId, userId });
       }
-
-      return respond(context, 201, data);
     }
 
     const id = normalizeString(body?.id);
@@ -179,7 +166,7 @@ export default async function (context, req) {
     const { data, error } = await withOrgScope(supabase, 'finance_corrections', orgId)
       .update(payload)
       .eq('id', id)
-      .select('id, employee_id, correction_type, amount, effective_date, notes, created_by, updated_by, created_at, updated_at, metadata')
+      .select(CORRECTION_COLUMNS)
       .maybeSingle();
 
     if (error) {

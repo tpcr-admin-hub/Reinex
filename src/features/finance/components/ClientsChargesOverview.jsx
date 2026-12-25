@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Input } from '@/components/ui/input.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { formatCurrency } from '@/lib/currency.js';
 import { formatMonthKey, formatSignedCurrency } from '@/features/finance/lib/pay-summary.js';
@@ -13,30 +14,41 @@ const FILTERS = [
   { value: 'unmarked', label: 'רק עם שיעורים שלא סומנו' },
 ];
 
-const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_7rem_7rem] gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem_8rem_8rem]';
+const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_5.5rem_3.25rem] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem_8rem_8rem]';
 
 /**
  * Financials › "חיובי לקוחות" (stage 7 S6): the amount to collect over all clients, how much of it
  * comes from unmarked lessons, the month's charges and payments, and one row per client.
  */
-export default function ClientsChargesOverview({ overview = null, loading = false }) {
+export default function ClientsChargesOverview({ overview = null, loading = false, failed = false, error = null, onRetry = null }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const rows = useMemo(() => filterOverviewRows(overview?.clients, { search, filter }), [filter, overview?.clients, search]);
   const totals = overview?.totals || {};
   const monthLabel = formatMonthKey(overview?.month) || 'החודש';
 
-  if (loading && !overview) {
+  if (failed) {
     return (
-      <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-10 text-sm text-slate-500">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        טוען...
+      <LoadFailedNotice
+        message="לא הצלחנו לטעון את נתוני החיובים."
+        onRetry={onRetry}
+        error={error}
+        className="rounded-2xl border border-slate-200 bg-white"
+      />
+    );
+  }
+
+  if (!overview) {
+    return (
+      <div role="status" className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white py-10 text-sm text-slate-500">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        טוענים את נתוני החיובים...
       </div>
     );
   }
 
   return (
-    <div className="space-y-3" dir="rtl">
+    <div className={`space-y-3 ${loading ? 'opacity-60' : ''}`} dir="rtl" aria-busy={loading || undefined}>
       <section className="flex flex-wrap items-end gap-8 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
         <div>
           <div className="text-xs text-slate-500">יתרות לגבייה</div>
@@ -45,7 +57,7 @@ export default function ClientsChargesOverview({ overview = null, loading = fals
             <button
               type="button"
               onClick={() => setFilter('unmarked')}
-              className="mt-0.5 text-xs text-amber-800 underline underline-offset-4 hover:text-amber-950"
+              className="mt-0.5 min-h-10 text-start text-xs text-amber-800 underline sm:min-h-0 underline-offset-4 hover:text-amber-950"
             >
               {describeUnmarkedIncluded(totals.receivable_unmarked_amount, totals.receivable_unmarked_count)}
             </button>
@@ -68,7 +80,7 @@ export default function ClientsChargesOverview({ overview = null, loading = fals
             onChange={(event) => setSearch(event.target.value)}
             placeholder="חיפוש לפי שם"
             aria-label="חיפוש לפי שם"
-            className="h-9 w-56"
+            className="h-10 w-full sm:h-9 sm:w-56"
           />
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="סינון">
             {FILTERS.map((option) => (
@@ -78,7 +90,7 @@ export default function ClientsChargesOverview({ overview = null, loading = fals
                 role="radio"
                 aria-checked={filter === option.value}
                 onClick={() => setFilter(option.value)}
-                className={`rounded-full px-3 py-1.5 text-xs ${filter === option.value
+                className={`min-h-10 rounded-full px-3 py-1.5 text-xs sm:min-h-0 ${filter === option.value
                   ? 'bg-indigo-50 font-semibold text-indigo-800'
                   : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
               >
@@ -101,14 +113,21 @@ export default function ClientsChargesOverview({ overview = null, loading = fals
             to={walletPath(row)}
             className={`${COLUMNS} border-t border-slate-100 px-5 py-2.5 text-sm text-slate-900 hover:bg-slate-50`}
           >
-            <span className="truncate">{row.name || 'ללא שם'}</span>
+            <span className="min-w-0 break-words sm:truncate">{row.name || 'ללא שם'}</span>
             <span
               dir="ltr"
               className={`text-right font-semibold ${row.balance < 0 ? 'text-red-700' : row.balance > 0 ? 'text-emerald-700' : 'text-slate-600'}`}
             >
               {row.balance === 0 ? formatCurrency(0) : formatSignedCurrency(row.balance)}
             </span>
-            <span className="text-amber-800">{row.unmarked_count > 0 ? `${row.unmarked_count} · ${formatCurrency(row.unmarked_amount)}` : '—'}</span>
+            <span className="text-amber-800">
+              {row.unmarked_count > 0 ? (
+                <>
+                  {row.unmarked_count}
+                  <span className="hidden sm:inline">{` · ${formatCurrency(row.unmarked_amount)}`}</span>
+                </>
+              ) : '—'}
+            </span>
             <span className="hidden sm:block">{formatCurrency(row.charged_in_month)}</span>
             <span className="hidden text-slate-500 sm:block">{row.last_payment_on ? formatDateKey(row.last_payment_on) : '—'}</span>
           </Link>

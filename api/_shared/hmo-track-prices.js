@@ -38,6 +38,7 @@ export async function loadTrackPriceRows(client, orgId) {
     const { data, error } = await withOrgScope(client, 'hmo_track_price_history', orgId)
       .select(PRICE_COLUMNS)
       .order('effective_date', { ascending: true })
+      .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw error;
     rows.push(...(data || []));

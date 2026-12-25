@@ -382,13 +382,13 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
         <AlertDialogHeader>
           <AlertDialogTitle>מחיקת גורם מממן</AlertDialogTitle>
           <AlertDialogDescription>
-            פעולה זו תמחק את הגורם המממן לצמיתות. לא ניתן לשחזר. האם להמשיך?
+            פעולה זו תמחק את הגורם המממן לצמיתות, ואי אפשר לשחזר אותו.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>ביטול</AlertDialogCancel>
           <AlertDialogAction onClick={() => { handleDeleteProvider(deleteProviderTargetId); setDeleteProviderTargetId(''); }}>
-            מחק
+            מחיקה
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -405,7 +405,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
         <AlertDialogFooter>
           <AlertDialogCancel>ביטול</AlertDialogCancel>
           <AlertDialogAction onClick={() => { handleDeleteTrack(deleteTrackTargetId); setDeleteTrackTargetId(''); }}>
-            מחק
+            מחיקה
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -452,14 +452,14 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     {canManageProviders ? (
                       <>
                         <Button type="button" size="sm" variant="outline" onClick={() => startProviderEdit(provider)} disabled={saving}>
-                          ערוך
+                          עריכה
                         </Button>
                         <Button type="button" size="sm" variant="outline" onClick={() => startTrackCreate(provider.id)} disabled={saving}>
                           מסלול חדש
                         </Button>
                         {provider.tracks.length === 0 ? (
                           <Button type="button" size="sm" variant="outline" onClick={() => setDeleteProviderTargetId(provider.id)} disabled={saving}>
-                            מחק
+                            מחיקה
                           </Button>
                         ) : null}
                       </>
@@ -485,15 +485,15 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                           {canManageProviders ? (
                             <>
                               <Button type="button" size="sm" variant="outline" onClick={() => startTrackEdit(provider, track)} disabled={saving}>
-                                ערוך
+                                עריכה
                               </Button>
                               {track.in_use ? (
                                 <Button type="button" size="sm" variant="outline" onClick={() => handleDisableTrack(track)} disabled={saving || track.is_active === false}>
-                                  השבת
+                                  השבתה
                                 </Button>
                               ) : (
                                 <Button type="button" size="sm" variant="outline" onClick={() => setDeleteTrackTargetId(track.id)} disabled={saving}>
-                                  מחק
+                                  מחיקה
                                 </Button>
                               )}
                             </>
@@ -567,7 +567,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setProviderForm((current) => ({ ...current, is_active: value === 'active' }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="סטטוס">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -592,10 +592,10 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" onClick={handleSaveProvider} disabled={saving}>
                     {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-                    {providerForm.id ? 'עדכן גורם מממן' : 'צור גורם מממן'}
+                    {providerForm.id ? 'עדכון הגורם המממן' : 'יצירת גורם מממן'}
                   </Button>
                   <Button type="button" variant="outline" onClick={() => setProviderForm(buildEmptyProviderForm())} disabled={saving}>
-                    נקה
+                    ניקוי
                   </Button>
                 </div>
               ) : null}
@@ -612,11 +612,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, providerId: value === '__none__' ? '' : value }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר גורם מממן" />
+                  <SelectTrigger aria-label="גורם מממן">
+                    <SelectValue placeholder="בחירת גורם מממן" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">בחר גורם מממן</SelectItem>
+                    <SelectItem value="__none__">בחירת גורם מממן</SelectItem>
                     {activeProviders.map((provider) => (
                       <SelectItem key={provider.id} value={provider.id}>{provider.name}</SelectItem>
                     ))}
@@ -631,11 +631,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, serviceId: value === '__none__' ? '' : value }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר שירות" />
+                  <SelectTrigger aria-label="שירות המסלול">
+                    <SelectValue placeholder="בחירת שירות" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">בחר שירות</SelectItem>
+                    <SelectItem value="__none__">בחירת שירות</SelectItem>
                     {services.map((service) => (
                       <SelectItem key={service.id} value={service.id}>{service.service_name || service.name}</SelectItem>
                     ))}
@@ -646,7 +646,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
               <div className="space-y-2">
                 <Label className="text-xs text-slate-600">הצעה להתחלה</Label>
                 <Select value={trackForm.suggestionId} onValueChange={applySuggestion} disabled={!canManageProviders || saving}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="הצעה להתחלה">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -674,7 +674,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => withTrackPaymentMode(current, value))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="מודל תשלום">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -726,7 +726,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     onValueChange={(value) => setTrackForm((current) => ({ ...current, defaultPostCoveragePolicy: value }))}
                     disabled={!canManageProviders || saving}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="מדיניות אחרי מיצוי זכאות">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -799,7 +799,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, is_active: value === 'active' }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="סטטוס">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -813,10 +813,10 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" onClick={handleSaveTrack} disabled={saving}>
                     {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-                    {trackForm.id ? 'עדכן מסלול' : 'צור מסלול'}
+                    {trackForm.id ? 'עדכון המסלול' : 'יצירת מסלול'}
                   </Button>
                   <Button type="button" variant="outline" onClick={() => setTrackForm(buildEmptyTrackForm(trackForm.providerId))} disabled={saving}>
-                    נקה
+                    ניקוי
                   </Button>
                 </div>
               ) : null}

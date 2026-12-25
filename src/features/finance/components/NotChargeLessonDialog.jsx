@@ -9,6 +9,11 @@ import { formatCurrency } from '@/lib/currency.js';
 import { toast } from '@/lib/toast.jsx';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { returnsHmoSlot } from '@/features/finance/lib/wallet-statement.js';
+import {
+  INSTRUCTOR_PRESENCE_ANSWERS,
+  INSTRUCTOR_PRESENCE_QUESTION,
+  INSTRUCTOR_PRESENCE_REQUIRED,
+} from '@/features/calendar/utils/lessonDialogModel.js';
 
 const ABSENCE_OPTIONS = [
   { value: 'no_show', label: 'היעדרות' },
@@ -18,25 +23,33 @@ const ABSENCE_OPTIONS = [
 /**
  * "לא לחייב על השיעור" (stage 7 S6): marks the lesson as an absence with a waiver and a reason.
  * It saves through the calendar attendance route, like the lesson dialog, so the attendance, the
- * instructor's pay and the bill change together. A waived absence pays the instructor nothing
- * (payroll PD4, PD20), so the dialog asks no pay question and says so.
+ * instructor's pay and the bill change together. The answer whether the instructor was already there
+ * decides the pay (payroll PD20).
  */
 export default function NotChargeLessonDialog({ open, onOpenChange, line, clientName = '', session, orgId, onSaved }) {
   const [status, setStatus] = useState('no_show');
   const [reason, setReason] = useState('');
+  const [payDecision, setPayDecision] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [payError, setPayError] = useState('');
 
   useEffect(() => {
     if (!open || !line) return;
     setStatus(ABSENCE_OPTIONS.some((option) => option.value === line.participant_status) ? line.participant_status : 'no_show');
     setReason('');
+    setPayDecision('');
     setError('');
+    setPayError('');
   }, [line, open]);
 
   async function handleConfirm() {
     if (!reason.trim()) {
       setError('יש לכתוב סיבה.');
+      return;
+    }
+    if (!payDecision) {
+      setPayError(INSTRUCTOR_PRESENCE_REQUIRED);
       return;
     }
     setSaving(true);
@@ -50,6 +63,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
           participant_id: line.id,
           participant_status: status,
           is_excused: true,
+          instructor_compensation_decision: payDecision,
           reason: reason.trim(),
         },
       });
@@ -96,6 +110,27 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
           </div>
 
           <div className="space-y-2">
+            <div id="not-charge-presence" className="text-xs font-semibold text-slate-700">{INSTRUCTOR_PRESENCE_QUESTION}</div>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="not-charge-presence">
+              {INSTRUCTOR_PRESENCE_ANSWERS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={payDecision === option.value}
+                  onClick={() => { setPayDecision(option.value); setPayError(''); }}
+                  className={`rounded-full border px-3.5 py-2 text-sm ${payDecision === option.value
+                    ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-800'
+                    : 'border-slate-300 bg-white text-slate-700'}`}
+                >
+                  {option.label} <span className="text-xs text-slate-500">· {option.hint}</span>
+                </button>
+              ))}
+            </div>
+            {payError ? <p className="text-xs text-red-600" role="alert">{payError}</p> : null}
+          </div>
+
+          <div className="space-y-2">
             <Label htmlFor="not-charge-reason">סיבה (חובה)</Label>
             <Input
               id="not-charge-reason"
@@ -111,9 +146,6 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
             {returnsHmoSlot(line) ? (
               <span className="block text-xs text-slate-500">שיעור בכיסוי קופה: גם הניצול מהאישור יחזור.</span>
             ) : null}
-            <span className="block text-xs text-slate-500">
-              {line?.instructor_name ? `ללא שכר ל${line.instructor_name} על השיעור.` : 'ללא שכר על השיעור.'}
-            </span>
           </div>
         </div>
 

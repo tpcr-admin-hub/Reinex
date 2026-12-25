@@ -206,9 +206,9 @@ export async function loadRateHistoryRows(tenantClient, orgId, { employeeIds = [
 
   const bases = Array.isArray(payBases) ? payBases.filter((basis) => PAY_BASES.has(basis)) : null;
   const { data, error } = await selectInChunks(() => {
-    const query = withOrgScope(tenantClient, 'RateHistory', orgId).select(RATE_HISTORY_COLUMNS);
+    const query = withOrgScope(tenantClient, 'RateHistory', orgId).select(RATE_HISTORY_COLUMNS).order('id', { ascending: true });
     return bases && bases.length > 0 ? query.in('pay_basis', bases) : query;
-  }, 'employee_id', ids);
+  }, 'employee_id', ids, { pageSize: 1000 });
   if (error) {
     throw error;
   }

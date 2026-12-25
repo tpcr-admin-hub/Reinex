@@ -9,7 +9,7 @@
  * never disagree and there is no copy to keep in step.
  */
 import { normalizeString, withOrgScope } from './org-bff.js';
-import { chunkArray, selectInChunks } from './query-chunks.js';
+import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
 import { roundTo2 } from './round.js';
 import { extractScheduleSlotFromIso } from './instructor-availability.js';
@@ -40,7 +40,6 @@ import {
   legalLeaveHistoryStart,
   listFinanceCorrections,
   loadFinancePolicies,
-  loadWaivedParticipantIds,
   loadLeavePayMethodVersions,
   priceAttendanceRecords,
   resolveCompensationEligibleParticipants,
@@ -59,9 +58,8 @@ import {
 export { collectWorkedDates };
 
 const PAGE_SIZE = 1000;
-const ID_CHUNK_SIZE = 100;
 const LESSON_COLUMNS = 'id, org_id, instructor_employee_id, service_id, datetime_start, duration_minutes, status';
-const PARTICIPANT_COLUMNS = 'id, lesson_instance_id, student_id, participant_status, metadata';
+const PARTICIPANT_COLUMNS = 'id, lesson_instance_id, student_id, participant_status, metadata, charge_waived_at';
 
 /** Reads every row of a query, a page at a time; one request returns at most 1000 rows. */
 async function fetchAllRows(buildQuery) {
@@ -223,23 +221,19 @@ export function summarizeLessons(lessons = []) {
   };
 }
 
-async function loadRowsByIds(client, orgId, table, columns, column, ids) {
-  const { data, error } = await selectInChunks(
-    () => withOrgScope(client, table, orgId).select(columns).order('id', { ascending: true }),
-    column,
-    ids,
-    { size: ID_CHUNK_SIZE, pageSize: PAGE_SIZE },
-  );
+function rowsOrThrow({ data, error }) {
   if (error) throw error;
   return data;
 }
 
 /**
- * The lessons that count for pay between two dates (inclusive), for one instructor or for all, as
- * they stand.
+ * The lessons that count for pay between two dates (inclusive), for one instructor (`employeeId`),
+ * for several (`employeeIds`) or for all, as they stand. Each lesson is read with its participants,
+ * so a year of lessons is a few pages and not hundreds of reads by id.
  */
 export async function loadCountedLessons(client, orgId, {
   employeeId = '',
+  employeeIds = null,
   startDate,
   endDate,
   policies = null,
@@ -251,43 +245,30 @@ export async function loadCountedLessons(client, orgId, {
   const bounds = startKey && endKey && startKey <= endKey ? localDateRangeUtc(startKey, endKey) : null;
   if (!normalizeString(orgId) || !bounds) return [];
   const targetEmployeeId = normalizeString(employeeId);
+  const instructorFilter = targetEmployeeId ? [targetEmployeeId] : employeeIds;
 
-  const lessonRows = await fetchAllRows(() => {
-    let query = withOrgScope(client, 'lesson_instances', orgId)
-      .select(LESSON_COLUMNS)
-      .gte('datetime_start', bounds.startIso)
-      .lt('datetime_start', bounds.endExclusiveIso);
-    if (targetEmployeeId) {
-      query = query.eq('instructor_employee_id', targetEmployeeId);
-    }
-    return query.order('id', { ascending: true });
-  });
-  const lessonsById = new Map(lessonRows.map((row) => [row.id, row]));
-  const lessonIds = lessonRows.map((row) => row.id);
-  if (lessonIds.length === 0) return [];
+  const buildQuery = () => withOrgScope(client, 'lesson_instances', orgId)
+    .select(`${LESSON_COLUMNS}, participants:lesson_participants(${PARTICIPANT_COLUMNS})`)
+    .eq('participants.org_id', orgId)
+    .gte('datetime_start', bounds.startIso)
+    .lt('datetime_start', bounds.endExclusiveIso)
+    .order('id', { ascending: true })
+    .order('id', { ascending: true, referencedTable: 'participants' });
+  const lessonRows = instructorFilter
+    ? rowsOrThrow(await selectInChunks(buildQuery, 'instructor_employee_id', instructorFilter, { pageSize: PAGE_SIZE }))
+    : await fetchAllRows(buildQuery);
+  if (lessonRows.length === 0) return [];
 
-  const participantRows = await loadRowsByIds(client, orgId, 'lesson_participants', PARTICIPANT_COLUMNS, 'lesson_instance_id', lessonIds);
-  const participantsByLesson = new Map();
-  for (const row of participantRows) {
-    if (!participantsByLesson.has(row.lesson_instance_id)) participantsByLesson.set(row.lesson_instance_id, []);
-    participantsByLesson.get(row.lesson_instance_id).push(row);
-  }
-
-  const effectiveLessons = lessonIds.map((id) => ({
-    instance: lessonsById.get(id),
-    participants: participantsByLesson.get(id) || [],
-  }));
-
-  const participantIds = effectiveLessons.flatMap((lesson) => lesson.participants.map((row) => row?.id)).filter(Boolean);
-  const waivedParticipantIds = new Set();
-  for (const idChunk of chunkArray(participantIds, ID_CHUNK_SIZE)) {
-    for (const id of await loadWaivedParticipantIds(client, orgId, idChunk)) waivedParticipantIds.add(id);
-  }
+  const effectiveLessons = lessonRows.map(({ participants, ...instance }) => ({ instance, participants: participants || [] }));
+  const waivedParticipantIds = new Set(effectiveLessons
+    .flatMap((lesson) => lesson.participants)
+    .filter((row) => row.charge_waived_at)
+    .map((row) => row.id));
 
   const serviceIds = Array.from(new Set(effectiveLessons.map((lesson) => lesson.instance.service_id).filter(Boolean)));
   const instructorIds = Array.from(new Set(effectiveLessons.map((lesson) => lesson.instance.instructor_employee_id).filter(Boolean)));
   const [serviceRows, resolvedRateRows, resolvedPolicies] = await Promise.all([
-    loadRowsByIds(client, orgId, 'Services', 'id, name, payment_model', 'id', serviceIds),
+    selectInChunks(() => withOrgScope(client, 'Services', orgId).select('id, name, payment_model'), 'id', serviceIds).then(rowsOrThrow),
     rateRows || loadRateHistoryRows(client, orgId, { employeeIds: instructorIds, payBases: [...LESSON_PAY_BASES] }),
     policies || loadFinancePolicies(client, orgId, { asOf: endKey }),
   ]);
@@ -428,19 +409,22 @@ export async function computeEmployeesPay(client, orgId, {
   ]));
   const earliestStart = Array.from(historyStartOf.values()).sort()[0];
 
-  const [attendanceRows, lessonRows] = await Promise.all([
+  const lessonOptions = { policies: resolvedPolicies, rateRows: resolvedRateRows, now };
+  // The months before the period are read only for the employees whose leave needs them.
+  const [attendanceRows, earlierLessons, periodLessons] = await Promise.all([
     fetchAttendanceRecordsOf(client, orgId, { employeeIds: ids, startDate: earliestStart, endDate }),
-    loadCountedLessons(client, orgId, {
-      employeeId: ids.length === 1 ? ids[0] : '',
-      startDate: earliestStart,
-      endDate,
-      policies: resolvedPolicies,
-      rateRows: resolvedRateRows,
-      now,
-    }),
+    earliestStart < startKey
+      ? loadCountedLessons(client, orgId, {
+        ...lessonOptions,
+        employeeIds: ids.filter((id) => historyStartOf.get(id) < startKey),
+        startDate: earliestStart,
+        endDate: addDays(startKey, -1),
+      })
+      : [],
+    loadCountedLessons(client, orgId, { ...lessonOptions, employeeId: ids.length === 1 ? ids[0] : '', startDate, endDate }),
   ]);
   const attendanceByEmployee = groupBy(attendanceRows, 'employee_id');
-  const lessonsByEmployee = groupBy(lessonRows, 'employee_id');
+  const lessonsByEmployee = groupBy([...earlierLessons, ...periodLessons], 'employee_id');
   // Each employee's pay reads only its own rates (the lessons above were priced with everyone's).
   const ratesByEmployee = groupBy(resolvedRateRows, 'employee_id');
 

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button.jsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import ConfirmLedgerEntryDialog from '@/components/ui/ConfirmLedgerEntryDialog.jsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet.jsx';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import ManualEntryForm from '@/features/finance/components/ManualEntryForm.jsx';
@@ -25,6 +26,7 @@ import {
 } from '@/features/finance/lib/wallet-statement.js';
 import { formatDayMonth, formatSignedCurrency } from '@/features/finance/lib/pay-summary.js';
 import { isAdminOrOffice, isAdminRole, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
+import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
 import { useServices } from '@/hooks/useOrgData.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { formatCurrency, toAgorot } from '@/lib/currency.js';
@@ -39,7 +41,7 @@ const TAG_TONES = {
   warning: 'bg-amber-50 text-amber-900',
 };
 
-const GRID = 'grid grid-cols-[4.5rem_minmax(0,1fr)_auto_auto_2rem] items-center gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_9rem_7rem_6.5rem_2rem]';
+const GRID = 'grid grid-cols-[4.5rem_minmax(0,1fr)_auto_auto_2.5rem] items-center gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_9rem_7rem_6.5rem_2.5rem]';
 
 function LineTag({ line }) {
   const tag = describePriceSource(line);
@@ -58,7 +60,7 @@ function LineTag({ line }) {
 
 function amountClass(line) {
   if (line.kind === 'lesson') return line.amount < 0 ? 'font-semibold text-slate-900' : 'text-slate-500';
-  if (line.cancelled_on) return 'text-slate-400 line-through';
+  if (line.cancelled_on) return 'text-slate-500 line-through';
   return line.amount >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-900';
 }
 
@@ -75,8 +77,6 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
   const canView = isAdminOrOffice(membershipRole);
   const canMutate = isAdminRole(membershipRole);
 
-  const [loading, setLoading] = useState(false);
-  const [statement, setStatement] = useState(null);
   const [entryMode, setEntryMode] = useState('');
   const [entryResetVersion, setEntryResetVersion] = useState(0);
   const [confirmEntry, setConfirmEntry] = useState(null);
@@ -84,44 +84,33 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
   const [notChargeLine, setNotChargeLine] = useState(null);
   const [unmarkedOpen, setUnmarkedOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if ((!studentId && !clientProfileId) || !activeOrgId || !canView) return;
-    setLoading(true);
-    try {
-      const payload = await authenticatedFetch('billing', {
-        session,
-        params: {
-          org_id: activeOrgId,
-          view: 'wallet',
-          student_id: studentId || undefined,
-          client_profile_id: studentId ? undefined : clientProfileId,
-        },
-      });
-      setStatement(payload || null);
-      setLoadFailed(false);
-      if (typeof onLoaded === 'function') onLoaded(payload || null);
-    } catch (error) {
-      console.error('Failed to load the client wallet', error);
-      // The balance is unknown, not zero: the screen says so and offers no entry until it loads.
-      setStatement(null);
-      setLoadFailed(true);
-      toast.apiError(error, { fallback: 'טעינת הארנק נכשלה.' });
-    } finally {
-      setLoading(false);
-    }
-  }, [activeOrgId, canView, clientProfileId, onLoaded, session, studentId]);
+  // Keyed by the client: a late answer never shows one client's balance under another's name.
+  const load = useCallback(() => authenticatedFetch('billing', {
+    session,
+    params: {
+      org_id: activeOrgId,
+      view: 'wallet',
+      student_id: studentId || undefined,
+      client_profile_id: studentId ? undefined : clientProfileId,
+    },
+  }), [activeOrgId, clientProfileId, session, studentId]);
+  // After a failed load the balance is unknown, not zero: the screen says so and offers no entry.
+  const { data: statement, loading, failed, error: loadError, reload } = useKeyedLoad({
+    loadKey: `${activeOrgId || ''}:${studentId || clientProfileId}`,
+    load,
+    enabled: Boolean((studentId || clientProfileId) && activeOrgId && canView),
+  });
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (statement && typeof onLoaded === 'function') onLoaded(statement);
+  }, [onLoaded, statement]);
 
   const refresh = useCallback(async () => {
-    await loadData();
+    await reload();
     window.dispatchEvent(new CustomEvent(WALLET_CHANGED_EVENT));
     if (typeof onDataChanged === 'function') await onDataChanged();
-  }, [loadData, onDataChanged]);
+  }, [onDataChanged, reload]);
 
   const client = statement?.client || null;
   const wallet = statement?.wallet || {};
@@ -239,16 +228,13 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           {loading && !statement ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              טוען...
+            <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              טוענים את הארנק...
             </div>
           ) : null}
-          {loadFailed && !loading ? (
-            <div className="flex flex-col items-center gap-2 py-10 text-sm text-slate-600">
-              <span>לא הצלחנו לטעון את הארנק, ולכן היתרה לא ידועה.</span>
-              <Button type="button" variant="outline" size="sm" onClick={() => void loadData()}>נסו שוב</Button>
-            </div>
+          {failed ? (
+            <LoadFailedNotice message="לא הצלחנו לטעון את הארנק, ולכן היתרה לא ידועה." onRetry={reload} error={loadError} />
           ) : null}
           {statement && months.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">עדיין אין שיעורים או תשלומים.</div>
@@ -288,7 +274,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
                       {actions.length > 0 ? (
                         <DropdownMenu dir="rtl">
                           <DropdownMenuTrigger asChild>
-                            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="פעולות">
+                            <Button type="button" variant="ghost" size="icon" className="h-10 w-10" aria-label="פעולות">
                               <MoreHorizontal className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>

@@ -16,8 +16,9 @@
  *      stays claimable.
  *   4. The price: a covered lesson charges the authorization's copay; a no-show of a covered student
  *      follows `hmo_non_attendance_billing_policy` (the private price, or only the copay); after the
- *      quota, the authorization's post-coverage policy; otherwise the customer's own price on the
- *      lesson date, or the service price on that date.
+ *      quota, the authorization's post-coverage policy; otherwise the regular price: the price agreed
+ *      for this lesson (`agreed_price_agorot` on the participant), else the customer's own price on
+ *      the lesson date, else the service price on that date.
  * Amounts are agorot.
  */
 import { coerceAgorot } from './currency.js';
@@ -51,13 +52,55 @@ export function resolveBillingStatus(instance, participant, now = new Date()) {
   return { status: 'scheduled', unmarked: false, ended };
 }
 
-function isAuthorizationValidOn(authorization, dateKey) {
-  if (text(authorization?.status).toLowerCase() !== 'active') return false;
+// An authorization that ended ('completed': its lessons were used; 'expired') still covers the lessons
+// inside its dates: ending it must not re-price lessons that were covered, submitted or paid. Only
+// 'cancelled' (entered by mistake) covers nothing. Booking a new lesson needs an active one.
+const ACTIVE = 'active';
+const COVERING_STATUSES = new Set([ACTIVE, 'completed', 'expired']);
+
+const authorizationStatus = (authorization) => text(authorization?.status).toLowerCase();
+
+/** Whether an authorization can cover a lesson that took place (see resolveCoveringAuthorization). */
+export function isCoveringAuthorization(authorization) {
+  return COVERING_STATUSES.has(authorizationStatus(authorization));
+}
+
+/** Whether a new lesson can be booked on an authorization: only an active one. */
+export function isBookableAuthorization(authorization) {
+  return authorizationStatus(authorization) === ACTIVE;
+}
+
+/** Whether a day is inside an authorization's dates (both ends included). */
+export function isInsideAuthorizationDates(authorization, dateKey) {
   const from = text(authorization?.valid_from);
   const to = text(authorization?.expires_at);
   if (from && dateKey < from) return false;
   if (to && dateKey > to) return false;
   return true;
+}
+
+/**
+ * The authorization that covers a lesson date, among the authorizations of the lesson's student and
+ * service: `{ authorization, conflict }`. The one the lesson was submitted against wins when it
+ * ended (a submitted line keeps its slot); then the active one, two active ones being a conflict;
+ * then, among the ended ones, the one that started last.
+ */
+export function resolveCoveringAuthorization(authorizations, dateKey, { submittedAuthorizationId = '' } = {}) {
+  const covering = (authorizations || []).filter((row) => isCoveringAuthorization(row) && isInsideAuthorizationDates(row, dateKey));
+  const active = covering.filter(isBookableAuthorization);
+  if (active.length > 1) return { authorization: null, conflict: true };
+  const submitted = submittedAuthorizationId
+    ? covering.find((row) => text(row.id) === text(submittedAuthorizationId))
+    : null;
+  const [lastEnded] = covering.filter((row) => !isBookableAuthorization(row)).sort((left, right) => (
+    text(right.valid_from).localeCompare(text(left.valid_from)) || text(left.id).localeCompare(text(right.id))
+  ));
+  return { authorization: submitted || active[0] || lastEnded || null, conflict: false };
+}
+
+/** The lesson's local date; computeLiveCharges gives it with the row, already computed. */
+function lessonDateOf(instance) {
+  return instance?.lesson_date ?? localDateKey(instance?.datetime_start);
 }
 
 function rowKey(row) {
@@ -73,7 +116,8 @@ function rowKey(row) {
  *   - `covered`: the lesson takes a slot; `slot` is its number (1 to the authorized lessons);
  *   - `post_coverage`: the quota was used up before it;
  *   - `non_attendance`: a no-show or cancellation inside the authorization; it never takes a slot;
- *   - `blocked` (`reason: 'authorization_conflict'`): more than one active authorization covers it;
+ *   - `blocked` (`reason: 'authorization_conflict'`): more than one active authorization covers it
+ *     (which authorization covers a date: resolveCoveringAuthorization);
  *   - `rejected`: the fund rejected its submission and it was not submitted again; it takes no slot,
  *     and `client_charge` ('copay' or 'full') says what the client pays for it.
  * A lesson that has not ended, and one with no authorization on its date, is not in the Map.
@@ -84,8 +128,8 @@ function rowKey(row) {
  */
 export function assignHmoCoverage({ rows = [], authorizations = [], submissions = [], now = new Date() } = {}) {
   const result = new Map();
-  const submittedByAuthorization = new Map();
-  const activeParticipants = new Set();
+  // The authorization each participant's active submission is against.
+  const submittedAuthorizationOf = new Map();
   const rejectedByParticipant = new Map();
   for (const submission of submissions || []) {
     const authorizationId = text(submission?.hmo_authorization_id);
@@ -97,17 +141,22 @@ export function assignHmoCoverage({ rows = [], authorizations = [], submissions 
       if (!previous || text(previous.submitted_at) <= text(submission.submitted_at)) rejectedByParticipant.set(participantId, submission);
       continue;
     }
-    activeParticipants.add(participantId);
-    if (!submittedByAuthorization.has(authorizationId)) submittedByAuthorization.set(authorizationId, new Set());
-    submittedByAuthorization.get(authorizationId).add(participantId);
+    submittedAuthorizationOf.set(participantId, authorizationId);
   }
-  const authorizationById = new Map((authorizations || []).map((authorization) => [text(authorization?.id), authorization]));
+  const authorizationById = new Map();
+  const authorizationsByStudentService = new Map();
+  for (const authorization of authorizations || []) {
+    authorizationById.set(text(authorization?.id), authorization);
+    const key = `${text(authorization?.student_id)}|${text(authorization?.service_id)}`;
+    if (!authorizationsByStudentService.has(key)) authorizationsByStudentService.set(key, []);
+    authorizationsByStudentService.get(key).push(authorization);
+  }
 
   const candidatesByAuthorization = new Map();
   for (const row of rows || []) {
     const participantId = rowKey(row);
     if (!participantId) continue;
-    const rejection = activeParticipants.has(participantId) ? null : rejectedByParticipant.get(participantId);
+    const rejection = submittedAuthorizationOf.has(participantId) ? null : rejectedByParticipant.get(participantId);
     if (rejection) {
       const authorization = authorizationById.get(text(rejection.hmo_authorization_id)) || null;
       result.set(participantId, {
@@ -117,23 +166,22 @@ export function assignHmoCoverage({ rows = [], authorizations = [], submissions 
       });
       continue;
     }
-    const dateKey = localDateKey(row?.instance?.datetime_start);
+    const dateKey = lessonDateOf(row?.instance);
     const studentId = text(row?.participant?.student_id);
     const serviceId = text(row?.instance?.service_id);
     if (!dateKey || !studentId || !serviceId) continue;
-    const matching = (authorizations || []).filter((authorization) => (
-      text(authorization?.student_id) === studentId
-      && text(authorization?.service_id) === serviceId
-      && isAuthorizationValidOn(authorization, dateKey)
-    ));
-    if (matching.length === 0) continue;
-    if (matching.length > 1) {
+    const { authorization, conflict } = resolveCoveringAuthorization(
+      authorizationsByStudentService.get(`${studentId}|${serviceId}`),
+      dateKey,
+      { submittedAuthorizationId: submittedAuthorizationOf.get(participantId) },
+    );
+    if (conflict) {
       result.set(participantId, { status: 'blocked', reason: 'authorization_conflict', authorization: null });
       continue;
     }
-    const [authorization] = matching;
+    if (!authorization) continue;
     const { status, unmarked, ended } = resolveBillingStatus(row.instance, row.participant, now);
-    const submitted = submittedByAuthorization.get(text(authorization.id))?.has(participantId) || false;
+    const submitted = submittedAuthorizationOf.get(participantId) === text(authorization.id);
     if (!submitted && NON_ATTENDANCE_STATUSES.has(status)) {
       result.set(participantId, { status: 'non_attendance', authorization });
       continue;
@@ -164,7 +212,8 @@ export function assignHmoCoverage({ rows = [], authorizations = [], submissions 
   return result;
 }
 
-function privatePrice({ servicePriceRows, clientPriceRows, clientProfileId, serviceId, lessonDate }) {
+function privatePrice({ agreedPrice, servicePriceRows, clientPriceRows, clientProfileId, serviceId, lessonDate }) {
+  if (agreedPrice !== null && agreedPrice !== undefined) return { amount: coerceAgorot(agreedPrice), source: 'agreed' };
   const personal = clientPriceOnDate(clientPriceRows, clientProfileId, lessonDate);
   if (personal !== null && personal !== undefined) return { amount: coerceAgorot(personal), source: 'personal' };
   const service = servicePriceOnDate(servicePriceRows, serviceId, lessonDate);
@@ -176,7 +225,7 @@ function privatePrice({ servicePriceRows, clientPriceRows, clientProfileId, serv
  * What one participant of a lesson charges, and why.
  *
  * `counted` says the student is charged for the lesson. `amount` is the charge (0 when not counted).
- * `price_source` is `service`, `personal`, `hmo_copay` or `hmo_post_coverage`. `unmarked` flags a
+ * `price_source` is `agreed`, `service`, `personal`, `hmo_copay` or `hmo_post_coverage`. `unmarked` flags a
  * charge that rests on the assumption that an unmarked lesson took place. `missing_price` says the
  * lesson is charged but has no price on its date; `blocked` names why coverage cannot be decided.
  * `hmo_claimable` says the fund can be billed for it (a covered lesson marked attended), with
@@ -192,7 +241,7 @@ export function resolveParticipantCharge({
   waivedParticipantIds = new Set(),
   now = new Date(),
 } = {}) {
-  const lessonDate = localDateKey(instance?.datetime_start);
+  const lessonDate = lessonDateOf(instance);
   const serviceId = text(instance?.service_id);
   const clientProfileId = text(participant?.client_profile_id);
   const participantId = text(participant?.id);
@@ -246,7 +295,9 @@ export function resolveParticipantCharge({
   if (waived) return { ...base, unmarked };
 
   const charged = { ...base, counted: true, unmarked };
-  const priceInput = { servicePriceRows, clientPriceRows, clientProfileId, serviceId, lessonDate };
+  const priceInput = {
+    agreedPrice: participant?.agreed_price_agorot, servicePriceRows, clientPriceRows, clientProfileId, serviceId, lessonDate,
+  };
   const withPrice = ({ amount, source }) => (amount === null
     ? { ...charged, amount: 0, missing_price: true }
     : { ...charged, amount, price_source: source });

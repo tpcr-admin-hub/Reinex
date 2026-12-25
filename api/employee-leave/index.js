@@ -41,6 +41,7 @@ import {
 import { loadWorkedDates } from '../_shared/pay-calculation.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
+import { insertOnceByKey } from '../_shared/insert-once.js';
 import { OFFERED_BALANCE_EVENT_TYPES, readBalanceReason } from '../_shared/leave-balance-reason.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -723,16 +724,12 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
     if (!existingEvent) {
       payload.created_by = userId;
       payload.created_at = new Date().toISOString();
-      const { data, error } = await withOrgScope(client, 'employee_leave_balance_events', orgId)
-        .insert(payload)
-        .select('id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata')
-        .single();
-
-      if (error) {
-        throw error;
-      }
-
-      return respond(context, 201, data);
+      // One balance change per key the form sends: a retry gets the row already saved.
+      const { row, duplicate } = await insertOnceByKey(client, orgId, 'employee_leave_balance_events', payload, {
+        idempotencyKey: normalizeString(body?.idempotency_key) || null,
+        columns: 'id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata',
+      });
+      return respond(context, duplicate ? 200 : 201, row);
     }
 
     const { data, error } = await withOrgScope(client, 'employee_leave_balance_events', orgId)

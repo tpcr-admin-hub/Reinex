@@ -182,7 +182,7 @@ export default function LeaveDefaultSettings({ session, orgId, canEdit, onClose 
   if (loadState === 'loading') {
     return (
       <div className="flex items-center gap-2 text-sm text-slate-500">
-        <Loader2 className="h-4 w-4 animate-spin" /> טוען...
+        <Loader2 className="h-4 w-4 animate-spin" /> טוענים...
       </div>
     );
   }

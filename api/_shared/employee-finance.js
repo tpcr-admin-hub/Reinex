@@ -3,7 +3,7 @@
 import { isAdminOrOffice, normalizeString, withOrgScope, withUserMessage } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
-import { shouldParticipantTriggerInstructorCompensation } from './calendar-workflow-decisions.js';
+import { readParticipantWorkflowMetadata, shouldParticipantTriggerInstructorCompensation } from './calendar-workflow-decisions.js';
 import {
   addMonths,
   dateKeyFromParts,
@@ -475,14 +475,13 @@ export function normalizeServicePaymentModel(value) {
 export async function loadWaivedParticipantIds(tenantClient, orgId, participantIds = []) {
   const scopedOrgId = requireOrgId(orgId, 'loadWaivedParticipantIds');
   const ids = Array.from(new Set((participantIds || []).map((participantId) => normalizeString(participantId)).filter(Boolean)));
-  if (ids.length === 0) {
-    return new Set();
-  }
-
-  const { data: waivedRows, error: waivedRowsError } = await withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
-    .select('id')
-    .in('id', ids)
-    .not('charge_waived_at', 'is', null);
+  const { data: waivedRows, error: waivedRowsError } = await selectInChunks(
+    () => withOrgScope(tenantClient, 'lesson_participants', scopedOrgId)
+      .select('id')
+      .not('charge_waived_at', 'is', null),
+    'id',
+    ids,
+  );
 
   if (waivedRowsError) {
     throw waivedRowsError;
@@ -496,14 +495,19 @@ export async function loadWaivedParticipantIds(tenantClient, orgId, participantI
 const EXCUSABLE_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 
 /**
- * The participants that pay their instructor. A waived non-attendance is an excused absence and pays
- * nothing (PD4, PD20); a waived lesson that took place still pays (stage 7, rule 6).
+ * The participants that pay their instructor. A waived non-attendance ("ביטול גבייה") pays only when
+ * the person who waived it answered that the instructor was already there: the stored decision
+ * 'compensated' (PD20). With another answer, or none, it pays nothing, whatever the earnings policy
+ * says. A waived lesson that took place still pays (stage 7, rule 6).
  */
 export function resolveCompensationEligibleParticipants(participants = [], policies = null, waivedParticipantIds = new Set()) {
   return (participants || []).filter((participant) => {
     const excused = waivedParticipantIds.has(normalizeString(participant?.id))
       && EXCUSABLE_STATUSES.has(normalizeString(participant?.participant_status).toLowerCase());
-    return !excused && shouldParticipantTriggerInstructorCompensation(participant, policies);
+    if (excused) {
+      return readParticipantWorkflowMetadata(participant?.metadata).instructor_compensation.decision === 'compensated';
+    }
+    return shouldParticipantTriggerInstructorCompensation(participant, policies);
   });
 }
 

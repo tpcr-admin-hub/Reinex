@@ -23,6 +23,7 @@
 import { buildAccountDisplayName } from './account-profile.js';
 import { coerceAgorot } from './currency.js';
 import { currentMonthKey, diffDays, localDateKey, localMonthKey, resolveOrgTimeZone, todayKey } from './local-time.js';
+import { isCoveringAuthorization, resolveCoveringAuthorization } from './billing-calculation.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
@@ -173,7 +174,8 @@ function indexHistory(rows = []) {
 
 /**
  * Whether a rejected line can be submitted again now, and against which authorization: the fund's
- * one active authorization of the student and service whose dates hold the lesson, as it is today.
+ * authorization of the student and service that covers the lesson date as it is today
+ * (resolveCoveringAuthorization: the active one, else one that was completed or expired since).
  * It is computed again on every load, so a quota the fund raised, or a new authorization that
  * replaced the old one, opens the line. `reasons` is empty when it can be submitted.
  */
@@ -181,19 +183,15 @@ function resubmitDecision({ charge, providerAuthorizations, client, provider, ac
   const reasons = [];
   if (charge.status !== ATTENDED) reasons.push('not_attended');
   const date = charge.lesson_date;
-  const active = providerAuthorizations.filter((row) => text(row.status) === 'active');
-  const covering = active.filter((row) => (
-    !(text(row.valid_from) && date < text(row.valid_from)) && !(text(row.expires_at) && date > text(row.expires_at))
-  ));
-  let authorization = null;
-  if (covering.length > 1) {
+  const usable = providerAuthorizations.filter(isCoveringAuthorization);
+  const { authorization, conflict } = resolveCoveringAuthorization(usable, date);
+  if (conflict) {
     reasons.push('authorization_conflict');
-  } else if (covering.length === 0) {
-    if (active.some((row) => text(row.valid_from) && date < text(row.valid_from))) reasons.push('not_yet_valid');
-    else if (active.some((row) => text(row.expires_at) && date > text(row.expires_at))) reasons.push('expired');
+  } else if (!authorization) {
+    if (usable.some((row) => text(row.valid_from) && date < text(row.valid_from))) reasons.push('not_yet_valid');
+    else if (usable.some((row) => text(row.expires_at) && date > text(row.expires_at))) reasons.push('expired');
     else reasons.push('authorization_inactive');
   } else {
-    [authorization] = covering;
     const slots = Math.max(0, Math.round(Number(authorization.authorized_lessons) || 0));
     if ((activeCountByAuthorization.get(text(authorization.id)) || 0) >= slots) reasons.push('quota_used');
     const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
@@ -548,7 +546,8 @@ export async function loadSubmissionHistory(client, orgId, { submissions = [], a
   const query = (entityTable) => () => withOrgScope(client, 'history_log', orgId)
     .select(columns)
     .eq('entity_table', entityTable)
-    .gte('changed_at', since);
+    .gte('changed_at', since)
+    .order('id', { ascending: true });
   const participantIds = [...new Set(active.map((row) => text(row.lesson_participant_id)))];
   const authorizationIds = [...new Set(active.map((row) => text(row.hmo_authorization_id)))];
   const lessonByParticipant = new Map((participants || []).map((row) => [text(row.id), text(row.lesson_instance_id)]));
@@ -557,9 +556,9 @@ export async function loadSubmissionHistory(client, orgId, { submissions = [], a
     ...(moved || []).map((row) => text(row.submitted_lesson_id)),
   ].filter(Boolean))];
   const [participantRows, lessonRows, authorizationRows] = await Promise.all([
-    selectInChunks(query('lesson_participants'), 'entity_id', participantIds),
-    selectInChunks(query('lesson_instances'), 'entity_id', lessonIds),
-    selectInChunks(query('hmo_authorizations'), 'entity_id', authorizationIds),
+    selectInChunks(query('lesson_participants'), 'entity_id', participantIds, { pageSize: 1000 }),
+    selectInChunks(query('lesson_instances'), 'entity_id', lessonIds, { pageSize: 1000 }),
+    selectInChunks(query('hmo_authorizations'), 'entity_id', authorizationIds, { pageSize: 1000 }),
   ]);
   if (participantRows.error) throw participantRows.error;
   if (lessonRows.error) throw lessonRows.error;

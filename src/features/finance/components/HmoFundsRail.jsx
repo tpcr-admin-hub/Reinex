@@ -1,4 +1,5 @@
 import React from 'react';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { describeRailStatus } from '@/features/finance/lib/hmo-pipeline-view.js';
 
 const SEGMENT = {
@@ -17,12 +18,20 @@ const STATUS_TEXT = {
  * The funds of the month (stage 7 S7): each with its four-step progress and what comes next,
  * ordered by what needs the office first. A fund that is done is greyed.
  */
-export default function HmoFundsRail({ funds = [], withoutLessons = [], selectedId, onSelect, monthLabel, loading, children }) {
+export default function HmoFundsRail({ funds = [], withoutLessons = [], selectedId, onSelect, monthLabel, loading, failed = false, error = null, onRetry = null, children }) {
   return (
     <aside className="flex w-full shrink-0 flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-3 lg:w-[270px]" aria-label="גורמים מממנים">
       <div className="px-1 text-xs font-semibold text-slate-500">{`גורמים מממנים · ${monthLabel}`}</div>
 
-      {funds.length === 0 && !loading && (
+      {failed && (
+        <LoadFailedNotice message="לא הצלחנו לטעון את הגורמים המממנים." onRetry={onRetry} error={error} className="px-1 py-3" />
+      )}
+
+      {funds.length === 0 && loading && (
+        <div role="status" className="px-1 py-3 text-sm text-slate-500">טוענים את הגורמים המממנים...</div>
+      )}
+
+      {funds.length === 0 && !loading && !failed && (
         <div className="px-1 py-3 text-sm text-slate-500">אין שיעורים של גורמים מממנים בחודש הזה.</div>
       )}
 
@@ -56,7 +65,7 @@ export default function HmoFundsRail({ funds = [], withoutLessons = [], selected
       })}
 
       {withoutLessons.length > 0 && (
-        <div className="px-1 pt-1 text-xs text-slate-400">
+        <div className="px-1 pt-1 text-xs text-slate-500">
           {`ללא שיעורים החודש: ${withoutLessons.map((provider) => provider.name).join(', ')}`}
         </div>
       )}

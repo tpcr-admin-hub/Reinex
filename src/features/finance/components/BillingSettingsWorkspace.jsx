@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import HmoSetupWorkspace from '@/features/finance/components/HmoSetupWorkspace.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { toast } from '@/lib/toast.jsx';
 import {
@@ -71,6 +72,17 @@ export default function BillingSettingsWorkspace({
     loadFailed: policyLoadFailed,
     saving: savingPolicy,
   } = policies;
+  if (policyLoadFailed) {
+    return (
+      <LoadFailedNotice
+        message="לא הצלחנו לטעון את מדיניות החיוב."
+        onRetry={policies.reload}
+        retrying={loadingPolicy}
+        error={policies.loadError}
+      />
+    );
+  }
+
   const disabled = !canMutateBillingPolicy || savingPolicy || loadingPolicy;
 
   const parts = [
@@ -139,32 +151,34 @@ export default function BillingSettingsWorkspace({
             </p>
           </div>
           {canMutateBillingPolicy ? (
-            <Button onClick={() => void handleSave()} disabled={savingPolicy || loadingPolicy || policyLoadFailed || changedKeys.length === 0}>
+            <Button onClick={() => void handleSave()} disabled={savingPolicy || loadingPolicy || changedKeys.length === 0}>
               {savingPolicy ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-              שמור מדיניות
+              שמירת המדיניות
             </Button>
           ) : null}
         </div>
 
         <div className="mt-4 space-y-3">
           {BILLING_POLICY_FIELDS.map((field) => (
-            <div key={field.key} className="flex items-start justify-between gap-4 rounded-xl border border-border bg-slate-50 p-4">
+            <div key={field.key} className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-slate-50 p-4">
               <div>
                 <div className="text-sm font-semibold text-zinc-900">{field.label}</div>
                 <div className="mt-1 text-sm text-muted-foreground">{field.description}</div>
               </div>
-              <div className="flex items-center gap-6">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                 <div className="flex items-center gap-3">
-                  <Label className="text-xs text-slate-600">חיוב תלמיד: {billingPolicy?.[field.key] ? 'מחויב' : 'לא מחויב'}</Label>
+                  <Label htmlFor={`billing-policy-${field.key}`} className="text-xs text-slate-600">חיוב תלמיד: {billingPolicy?.[field.key] ? 'מחויב' : 'לא מחויב'}</Label>
                   <Switch
+                    id={`billing-policy-${field.key}`}
                     checked={Boolean(billingPolicy?.[field.key])}
                     onCheckedChange={(checked) => handleBillingPolicyToggle(field.key, checked)}
                     disabled={disabled}
                   />
                 </div>
                 <div className="flex items-center gap-3">
-                  <Label className="text-xs text-slate-600">שכר מדריך: {instructorPolicy?.[field.key] ? 'משולם' : 'לא משולם'}</Label>
+                  <Label htmlFor={`instructor-policy-${field.key}`} className="text-xs text-slate-600">שכר מדריך: {instructorPolicy?.[field.key] ? 'משולם' : 'לא משולם'}</Label>
                   <Switch
+                    id={`instructor-policy-${field.key}`}
                     checked={Boolean(instructorPolicy?.[field.key])}
                     onCheckedChange={(checked) => handleInstructorPolicyToggle(field.key, checked)}
                     disabled={disabled}
@@ -195,13 +209,13 @@ export default function BillingSettingsWorkspace({
             </p>
           </div>
           <div className="w-full max-w-sm">
-            <Label className="mb-2 block text-xs text-slate-600">לוגיקת חיוב</Label>
+            <Label htmlFor="hmo-non-attendance-policy" className="mb-2 block text-xs text-slate-600">לוגיקת חיוב</Label>
             <Select
               value={hmoNonAttendancePolicy}
               onValueChange={(value) => setHmoNonAttendancePolicy(value)}
               disabled={disabled}
             >
-              <SelectTrigger>
+              <SelectTrigger id="hmo-non-attendance-policy">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchDatedSettings, saveDatedSettings } from '@/features/settings/api/settings.js';
 import { todayKey } from '@/lib/local-time.js';
-import { toast } from '@/lib/toast.jsx';
 import {
   BILLING_POLICY_KEY,
   BILLING_POLICY_KEYS,
@@ -34,7 +33,8 @@ export function useBillingPolicies({ session, orgId, enabled = true }) {
   const [saving, setSaving] = useState(false);
   // A failed load leaves the screen on the defaults, not on the organisation's policies: a save
   // from there would write the defaults over them, so it is refused until a load succeeds.
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const loadFailed = loadError !== null;
 
   const load = useCallback(async () => {
     if (!enabled || !session || !orgId) {
@@ -48,13 +48,12 @@ export function useBillingPolicies({ session, orgId, enabled = true }) {
       setValues(Object.fromEntries(BILLING_POLICY_KEYS.map((key) => [key, readPolicyValue(key, response?.[key]?.value)])));
       setVersions(Object.fromEntries(BILLING_POLICY_KEYS.map((key) => [key, response?.[key]?.versions || []])));
       setEffectiveDate(todayKey());
-      setLoadFailed(false);
+      setLoadError(null);
     } catch (error) {
       console.error('Failed to load the billing policies', error);
       setValues(emptyValues());
       setVersions(emptyVersions());
-      setLoadFailed(true);
-      toast.apiError(error, { fallback: 'טעינת מדיניות החיוב נכשלה. רעננו את הדף לפני שינוי.' });
+      setLoadError(error);
     } finally {
       setLoading(false);
     }
@@ -109,6 +108,7 @@ export function useBillingPolicies({ session, orgId, enabled = true }) {
     changedKeys,
     loading,
     loadFailed,
+    loadError,
     saving,
     save,
     reload: load,

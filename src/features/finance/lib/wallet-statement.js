@@ -51,6 +51,8 @@ export function describePriceSource(line) {
   if (!line.counted) return null;
   const provider = line.hmo_provider_name || 'קופה';
   switch (line.price_source) {
+    case 'agreed':
+      return { label: 'לשיעור', tone: 'personal', hint: 'המחיר שנקבע לשיעור הזה.' };
     case 'personal':
       return { label: 'אישי', tone: 'personal', hint: 'המחיר האישי של הלקוח בתאריך השיעור.' };
     case 'service':

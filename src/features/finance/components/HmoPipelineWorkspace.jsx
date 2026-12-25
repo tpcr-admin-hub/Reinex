@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Textarea } from '@/components/ui/textarea.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import HmoCloseGapDialog from '@/features/finance/components/HmoCloseGapDialog.jsx';
 import HmoFundsRail from '@/features/finance/components/HmoFundsRail.jsx';
 import HmoOpenMonths from '@/features/finance/components/HmoOpenMonths.jsx';
@@ -45,7 +46,9 @@ import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 
-const GRID = 'grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_5.5rem_5.5rem] items-center gap-2 md:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_6.5rem_5rem_5.5rem_2rem] 2xl:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_7rem_6.5rem_5rem_5.5rem_2rem]';
+const COLUMNS = 'items-center gap-2 md:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_6.5rem_5rem_5.5rem_2.5rem] 2xl:grid-cols-[1.5rem_3.5rem_minmax(0,1fr)_6rem_7rem_6.5rem_5rem_5.5rem_2.5rem]';
+// On a phone a line takes two rows: date and student, then amount and stage; the menu sits beside both.
+const GRID = `grid grid-cols-[1.5rem_4.5rem_minmax(0,1fr)_2.5rem] ${COLUMNS}`;
 
 const ROW_TONES = {
   ok: '',
@@ -189,8 +192,10 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
 
   const [funds, setFunds] = useState(null);
   const [fundsLoading, setFundsLoading] = useState(false);
+  const [fundsError, setFundsError] = useState(null);
   const [providerId, setProviderId] = useState('');
   const [month, setMonth] = useState(null);
+  const [monthError, setMonthError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [grouping, setGrouping] = useState('student');
   const [filter, setFilter] = useState('attention');
@@ -217,10 +222,11 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
     if (!activeOrgId || !session || !monthKey) return;
     const requestId = ++fundsRequest.current;
     setFundsLoading(true);
+    setFundsError(null);
     try {
       const payload = await authenticatedFetch('billing', { session, params: { org_id: activeOrgId, view: 'hmo_funds', month: monthKey } });
       if (requestId !== fundsRequest.current) return;
-      setFunds(payload || null);
+      setFunds({ ...payload, monthKey });
       const list = payload?.funds || [];
       setProviderId((current) => {
         if (current && current === pinnedProviderId.current) return current;
@@ -229,7 +235,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
     } catch (error) {
       if (requestId !== fundsRequest.current) return;
       console.error('Failed to load the funds of the month', error);
-      toast.apiError(error, { fallback: 'טעינת הגורמים המממנים נכשלה.' });
+      setFundsError(error);
       setFunds(null);
     } finally {
       if (requestId === fundsRequest.current) setFundsLoading(false);
@@ -237,11 +243,13 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   }, [activeOrgId, monthKey, session]);
 
   const loadMonth = useCallback(async () => {
+    const requestId = ++monthRequest.current;
+    setMonthError(null);
     if (!activeOrgId || !providerId || !monthKey) {
       setMonth(null);
+      setLoading(false);
       return;
     }
-    const requestId = ++monthRequest.current;
     // Another fund or month: the old one leaves the screen at once, so no action (a payment, a
     // submission) can be taken on it while the new one loads. A reload of the same month keeps it.
     setMonth((current) => (current?.provider?.id === providerId && current?.month === monthKey ? current : null));
@@ -263,7 +271,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
     } catch (error) {
       if (requestId !== monthRequest.current) return;
       console.error('Failed to load the HMO month', error);
-      toast.apiError(error, { fallback: 'טעינת חודש הגורם המממן נכשלה.' });
+      setMonthError(error);
       setMonth(null);
     } finally {
       if (requestId === monthRequest.current) setLoading(false);
@@ -303,6 +311,8 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   const counts = filterCounts(lines);
   const nextStep = describeNextStep(month);
   const closeGapWait = describeCloseGapWait(month);
+  // The funds of the month left a moment ago are not listed under this month's title.
+  const monthFunds = funds?.monthKey === monthKey ? funds : null;
   const providerName = month?.provider?.name || funds?.funds?.find((fund) => fund.provider.id === providerId)?.provider.name || '';
   const selectedReady = readyLineIds(lines).filter((id) => selected.has(id));
 
@@ -451,12 +461,15 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
   return (
     <div className="flex flex-col gap-3 lg:flex-row" dir="rtl">
       <HmoFundsRail
-        funds={funds?.funds || []}
-        withoutLessons={funds?.without_lessons || []}
+        funds={monthFunds?.funds || []}
+        withoutLessons={monthFunds?.without_lessons || []}
         selectedId={providerId}
         onSelect={selectFund}
         monthLabel={formatMonthKey(monthKey)}
-        loading={fundsLoading}
+        loading={fundsLoading || (!monthFunds && !fundsError)}
+        failed={Boolean(fundsError)}
+        error={fundsError}
+        onRetry={loadFunds}
       >
         {canView && (
           <HmoOpenMonths
@@ -470,7 +483,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
       </HmoFundsRail>
 
       <div className="min-w-0 flex-1 space-y-3">
-        {!providerId && !fundsLoading && (
+        {!providerId && monthFunds && !fundsLoading && (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
             בחודש הזה אין שיעורים של גורמים מממנים פעילים.
           </div>
@@ -478,9 +491,14 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
 
         {providerId && (
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-bold text-slate-900">{`${providerName} · ${formatMonthKey(monthKey)}`}</h2>
-              {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+              {loading && (
+                <span role="status">
+                  <Loader2 className="h-4 w-4 animate-spin text-slate-500" aria-hidden="true" />
+                  <span className="sr-only">טוענים את החודש...</span>
+                </span>
+              )}
               <span className="flex-1" />
               {canAct && (
                 <Button
@@ -494,7 +512,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                   רישום תשלום
                 </Button>
               )}
-              <Button type="button" variant="ghost" size="sm" onClick={exportMonth}>ייצוא לאקסל</Button>
+              <Button type="button" variant="ghost" size="sm" onClick={exportMonth} disabled={!month}>ייצוא לאקסל</Button>
             </div>
 
             <StepsBar month={month} />
@@ -562,19 +580,25 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
 
         {providerId && (
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-            <div className={`${GRID} bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500`}>
+            <div className={`hidden md:grid ${COLUMNS} bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500`}>
               <span />
               <span>תאריך</span>
               <span>תלמיד · שירות</span>
-              <span className="hidden md:block">ת.ז.</span>
+              <span>ת.ז.</span>
               <span className="hidden 2xl:block">מדריך</span>
-              <span className="hidden md:block">אישור</span>
+              <span>אישור</span>
               <span>סכום</span>
               <span>מצב</span>
-              <span className="hidden md:block" />
+              <span />
             </div>
 
-            {rows.length === 0 && !loading && (
+            {monthError && (
+              <LoadFailedNotice message="לא הצלחנו לטעון את החודש של הגורם המממן." onRetry={loadMonth} error={monthError} />
+            )}
+            {!month && loading && (
+              <div className="px-4 py-8 text-center text-sm text-slate-500" aria-hidden="true">טוענים את החודש...</div>
+            )}
+            {rows.length === 0 && month && (
               <div className="px-4 py-8 text-center text-sm text-slate-500">
                 {lines.length === 0 ? 'אין שיעורים של הגורם המממן בחודש הזה.' : 'אין שורות בסינון הזה.'}
               </div>
@@ -596,14 +620,14 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                       aria-label="בחירה להגשה"
                     />
                     <span>{formatDayMonth(line.lesson_date)}</span>
-                    <span className="truncate">{[line.client_name, line.service_name].filter(Boolean).join(' · ')}</span>
+                    <span className="break-words md:truncate">{[line.client_name, line.service_name].filter(Boolean).join(' · ')}</span>
                     <span className="hidden min-w-0 md:block">
                       <CopyValue value={line.identity_number} />
                     </span>
                     <span className="hidden truncate 2xl:block">{line.instructor_name || ''}</span>
                     <AuthorizationCell line={line} />
-                    <span>{formatCurrency(line.claim_amount || 0)}</span>
-                    <span className={`text-xs ${STAGE_TEXT[tone]}`}>
+                    <span className="col-start-2 row-start-2 md:col-auto md:row-auto">{formatCurrency(line.claim_amount || 0)}</span>
+                    <span className={`col-start-3 row-start-2 text-xs md:col-auto md:row-auto ${STAGE_TEXT[tone]}`}>
                       {line.stage === 'unmarked' ? (
                         <Link
                           to={`/calendar?date=${line.lesson_date}&lesson=${line.lesson_instance_id}`}
@@ -614,11 +638,11 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                         </Link>
                       ) : describeStage(line)}
                     </span>
-                    <span className="hidden md:block">
+                    <span className="col-start-4 row-span-2 row-start-1 md:col-auto md:row-auto">
                       {canAct && line.stage === 'submitted' && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="פעולות">
+                            <Button type="button" variant="ghost" size="icon" className="h-10 w-10" aria-label="פעולות">
                               <MoreHorizontal className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -631,7 +655,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                     </span>
                   </div>
                   {note && (
-                  <div className={`px-4 pb-2 ps-[7rem] text-xs ${NOTE_TEXT[tone] || 'text-slate-600'}`}>
+                  <div className={`px-4 pb-2 ps-12 text-xs md:ps-[7rem] ${NOTE_TEXT[tone] || 'text-slate-600'}`}>
                     {note}
                     {line.stage === 'exception' && line.student_id && (
                       <>
@@ -642,7 +666,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                   </div>
                 )}
                   {isRejection && (
-                    <div className="space-y-1.5 px-4 pb-2.5 ps-[7rem] text-xs">
+                    <div className="space-y-1.5 px-4 pb-2.5 ps-12 text-xs md:ps-[7rem]">
                       <div className={line.stage === 'closed' ? 'text-slate-500' : 'text-amber-900'}>
                         {describeRejection(line)}
                         {canAct && (
@@ -663,7 +687,7 @@ export default function HmoPipelineWorkspace({ monthKey, onMonthChange }) {
                       </div>
                       {block && <div className="text-slate-600">{block}</div>}
                       {canAct && line.stage === 'rejected' && (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           {!block && (
                             <Button type="button" size="sm" className="h-7" onClick={() => resubmit(line)} disabled={saving}>הוגש מחדש</Button>
                           )}

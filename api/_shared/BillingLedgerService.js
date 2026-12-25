@@ -1,6 +1,7 @@
 // @ts-check
 /* eslint-env node */
 import { coerceAgorot, FINANCE_LIMITS } from './currency.js';
+import { insertOnce, insertOnceByKey } from './insert-once.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 
 const STUDENT_ACCOUNT_TYPE = 'student';
@@ -215,42 +216,6 @@ async function resolveLedgerAccount(tenantClient, orgId, accountType, accountRef
   };
 }
 
-async function appendLedgerTransaction(tenantClient, payload) {
-  const { data, error } = await tenantClient
-    .from('ledger_transactions')
-    .insert(payload)
-    .select(`
-      id,
-      org_id,
-      client_profile_id,
-      student_id,
-      ledger_account_id,
-      direction,
-      amount,
-      effective_at,
-      source_type,
-      source_id,
-      lesson_instance_id,
-      lesson_participant_id,
-      student_id,
-      client_profile_id,
-      hmo_provider_id,
-      hmo_authorization_id,
-      service_id,
-      rate_source,
-      reverses_transaction_id,
-      external_reference,
-      notes,
-      metadata
-    `)
-    .single();
-
-  if (error) {
-    throw error;
-  }
-  return data;
-}
-
 /** Whether a hand-entered row of this direction may have this source type. */
 function isManualSourceType(direction, sourceType) {
   const normalizedSourceType = normalizeString(sourceType).toLowerCase();
@@ -260,34 +225,13 @@ function isManualSourceType(direction, sourceType) {
 }
 
 // A payment, refund or manual adjustment is saved once per idempotency key: the form sends one key
-// per entry it confirms, so a second submit of the same entry (a double click, a retry after a lost
-// response) returns the row already saved. The unique index ledger_transactions_idempotency_uidx
-// (org_id, metadata->>'idempotency_key') stops two requests that arrive together.
-async function findTransactionByIdempotencyKey(tenantClient, orgId, idempotencyKey) {
-  const { data, error } = await withOrgScope(tenantClient, 'ledger_transactions', orgId)
-    .select('id')
-    .filter('metadata->>idempotency_key', 'eq', idempotencyKey)
-    .maybeSingle();
-  if (error) throw error;
-  return data || null;
-}
-
+// per entry it confirms, and a second submit returns the row already saved (insert-once.js; the
+// unique index is ledger_transactions_idempotency_uidx).
 async function appendManualTransactionOnce(tenantClient, orgId, payload, idempotencyKey) {
-  const key = normalizeString(idempotencyKey);
-  if (!key) return { transaction: await appendLedgerTransaction(tenantClient, payload), duplicate: false };
-  const existing = await findTransactionByIdempotencyKey(tenantClient, orgId, key);
-  if (existing) return { transaction: existing, duplicate: true };
-  try {
-    return {
-      transaction: await appendLedgerTransaction(tenantClient, { ...payload, metadata: { ...(payload.metadata || {}), idempotency_key: key } }),
-      duplicate: false,
-    };
-  } catch (error) {
-    if (error?.code !== '23505') throw error;
-    const saved = await findTransactionByIdempotencyKey(tenantClient, orgId, key);
-    if (!saved) throw error;
-    return { transaction: saved, duplicate: true };
-  }
+  const { row, duplicate } = await insertOnceByKey(tenantClient, orgId, 'ledger_transactions', payload, {
+    idempotencyKey: normalizeString(idempotencyKey) || null,
+  });
+  return { transaction: row, duplicate };
 }
 
 function buildManualTransactionPayload({
@@ -471,24 +415,8 @@ export default class BillingLedgerService {
       throw new Error('transaction_not_reversible');
     }
 
-    const { data: existingReversal, error: reversalLookupError } = await withOrgScope(this.tenantClient, 'ledger_transactions', this.orgId)
-      .select('id')
-      .eq('reverses_transaction_id', transactionId)
-      .maybeSingle();
-
-    if (reversalLookupError) {
-      throw reversalLookupError;
-    }
-    if (existingReversal?.id) {
-      return {
-        originalTransactionId: transactionId,
-        reversalTransactionId: existingReversal.id,
-      };
-    }
-
     const reversalDirection = resolveReversalDirectionOrThrow(original);
-    const reversal = await appendLedgerTransaction(this.tenantClient, {
-      org_id: this.orgId,
+    const reversalRow = {
       ledger_account_id: original.ledger_account_id,
       direction: reversalDirection,
       amount: coerceAgorot(original.amount),
@@ -511,6 +439,19 @@ export default class BillingLedgerService {
         reason_code: normalizeReasonCode(reasonCode),
         actor_user_id: actorUserId || null,
       },
+    };
+    // A row is reversed once: a second cancellation returns the reversal already saved (the unique
+    // index ledger_transactions_reversal_uidx stops two that arrive together).
+    const { row: reversal } = await insertOnce({
+      find: async () => {
+        const { data, error: lookupError } = await withOrgScope(this.tenantClient, 'ledger_transactions', this.orgId)
+          .select('id')
+          .eq('reverses_transaction_id', original.id)
+          .maybeSingle();
+        if (lookupError) throw lookupError;
+        return data || null;
+      },
+      insert: () => withOrgScope(this.tenantClient, 'ledger_transactions', this.orgId).insert(reversalRow).select('id').single(),
     });
 
     return {

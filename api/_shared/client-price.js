@@ -11,8 +11,9 @@
  * scheduled change (`special_rate_next`, `special_rate_next_on`; a next value of null means the
  * personal price ends on that date).
  *
- * Write: only `saveClientPriceVersion` (api/students-list). migrations/0010 moved the old
- * students.special_rate into a first version from 2000-01-01.
+ * Write: only the RPCs `create_student` (in force since the beginning, 2000-01-01) and
+ * `update_student` (from a date, only when it differs from the price in force on it). The price typed
+ * for one lesson is not a personal price: it is on the participant (`agreed_price_agorot`).
  */
 import { isDateKey, normalizeDateKey, todayKey } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
@@ -20,9 +21,6 @@ import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
 
 export const CLIENT_PRICE_KEY = 'price';
-
-/** The first version of a price carried over from before price history, and of a new customer. */
-export const SINCE_THE_BEGINNING = '2000-01-01';
 
 const PRICE_COLUMNS = 'client_profile_id, setting_key, effective_date, settings_value, notes, created_at';
 
@@ -103,34 +101,4 @@ export function validateClientPriceVersion({ amount, effectiveDate }) {
   const number = Number(amount);
   if (!Number.isInteger(number) || number < 0) return { error: 'invalid_special_rate' };
   return { value: { amount: number, effectiveDate: date } };
-}
-
-/**
- * Writes the customer's own price from a date (a version on a date that already has one replaces
- * it). Returns { error } (null on success).
- */
-export async function saveClientPriceVersion(client, orgId, { clientProfileId, amount, effectiveDate, notes = null, actorUserId = null }) {
-  const checked = validateClientPriceVersion({ amount, effectiveDate });
-  if (checked.error) return { error: new Error(checked.error) };
-  if (!normalizeString(clientProfileId)) return { error: new Error('missing_client_profile_id') };
-  const { error } = await withOrgScope(client, 'client_settings_history', orgId)
-    .upsert([{
-      client_profile_id: clientProfileId,
-      setting_key: CLIENT_PRICE_KEY,
-      effective_date: checked.value.effectiveDate,
-      settings_value: { amount: checked.value.amount },
-      notes: normalizeString(notes) || null,
-      created_by: actorUserId || null,
-      created_at: new Date().toISOString(),
-    }], { onConflict: 'org_id,client_profile_id,setting_key,effective_date' });
-  return { error: error || null };
-}
-
-/**
- * Whether a save from `effectiveDate` would change anything: the price in force on that date
- * differs from `amount`.
- */
-export function clientPriceChanges(rows, clientProfileId, { amount, effectiveDate }) {
-  const next = amount === null || amount === undefined || amount === '' ? null : Number(amount);
-  return clientPriceOnDate(rows, clientProfileId, effectiveDate) !== next;
 }

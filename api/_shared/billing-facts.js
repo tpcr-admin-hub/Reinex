@@ -8,12 +8,19 @@
  *
  * The caller authorises first (ensureMembership and its role check): the RPC trusts `orgId`.
  */
-import { assignHmoCoverage, computeWallet, resolveParticipantCharge, summarizeChargesByMonth } from './billing-calculation.js';
+import {
+  assignHmoCoverage,
+  computeWallet,
+  isBookableAuthorization,
+  isInsideAuthorizationDates,
+  resolveParticipantCharge,
+  summarizeChargesByMonth,
+} from './billing-calculation.js';
 import { loadFinancePolicies } from './employee-finance.js';
 import { normalizeAuthorizationRow } from './hmo.js';
 import { listTrackPriceVersions, loadTrackPriceRows } from './hmo-track-prices.js';
 import { isDateKey, localDateKey, resolveOrgTimeZone, todayKey } from './local-time.js';
-import { normalizeString } from './org-bff.js';
+import { normalizeString, withOrgScope } from './org-bff.js';
 import { loadServicePriceRows } from './service-prices.js';
 
 function optionalDate(value, name) {
@@ -61,12 +68,13 @@ export async function loadBillingFacts(client, orgId, { clientProfileId = null, 
   };
 }
 
-function toEngineRow(row) {
+function toEngineRow(row, lessonDateOf) {
   return {
     in_period: row.in_period === true,
     instance: {
       id: row.lesson_instance_id,
       datetime_start: row.datetime_start,
+      lesson_date: lessonDateOf(row.datetime_start),
       duration_minutes: row.duration_minutes,
       status: row.instance_status,
       service_id: row.service_id,
@@ -77,6 +85,7 @@ function toEngineRow(row) {
       client_profile_id: row.client_profile_id,
       participant_status: row.participant_status,
       charge_waived_at: row.charge_waived_at,
+      agreed_price_agorot: row.agreed_price_agorot,
     },
   };
 }
@@ -86,7 +95,13 @@ function toEngineRow(row) {
  * Rows outside the period are only there to count the HMO slots; they get no charge.
  */
 export function computeLiveCharges(facts, { now = new Date() } = {}) {
-  const rows = (facts?.participants || []).map(toEngineRow);
+  // Many lessons start at the same time, and finding a local date is the slowest step of the engine.
+  const dates = new Map();
+  const lessonDateOf = (start) => {
+    if (!dates.has(start)) dates.set(start, localDateKey(start));
+    return dates.get(start);
+  };
+  const rows = (facts?.participants || []).map((row) => toEngineRow(row, lessonDateOf));
   const authorizations = (facts?.authorizations || []).map((row) => normalizeAuthorizationRow(row, {
     trackPostCoveragePolicy: row.track_post_coverage_policy,
     trackPriceVersions: listTrackPriceVersions(facts?.trackPriceRows || [], row.provider_track_id),
@@ -116,20 +131,20 @@ function lessonEnd(row) {
   return Number.isNaN(start) ? NaN : start + (Number(row?.duration_minutes) || 0) * 60000;
 }
 
-function coversOn(authorization, row, dateKey) {
-  if (normalizeString(authorization?.status).toLowerCase() !== 'active') return false;
-  if (normalizeString(authorization?.student_id) !== normalizeString(row?.student_id)) return false;
-  if (normalizeString(authorization?.service_id) !== normalizeString(row?.service_id)) return false;
-  const from = normalizeString(authorization?.valid_from);
-  const to = normalizeString(authorization?.expires_at);
-  return (!from || dateKey >= from) && (!to || dateKey <= to);
+// A lesson ahead reserves a slot only on an active authorization, as a new booking does.
+function reservesOn(authorization, row, dateKey) {
+  return isBookableAuthorization(authorization)
+    && normalizeString(authorization?.student_id) === normalizeString(row?.student_id)
+    && normalizeString(authorization?.service_id) === normalizeString(row?.service_id)
+    && isInsideAuthorizationDates(authorization, dateKey);
 }
 
 /**
  * How many lessons each HMO authorization has used and has reserved, from the live engine:
  * a used lesson is one the engine gives a slot (computeLiveCharges, `coverage_status` covered); a
  * reserved one is a scheduled lesson that has not ended, inside the authorization's dates, taken in
- * date order while slots remain. `authorizations` are the rows to report (their
+ * date order while slots remain. An authorization that ended (completed, expired) keeps the lessons it
+ * used and has nothing to reserve or book. `authorizations` are the rows to report (their
  * `authorized_lessons` is the total); `facts` must hold every lesson of the student (no period).
  * Returns a Map of authorization id to { total_authorized_lessons, consumed_lessons,
  * reserved_lessons, available_lessons_to_book }.
@@ -139,6 +154,7 @@ export function summarizeAuthorizationUsage(facts, { authorizations = [], now = 
     total: Math.max(0, Math.round(Number(row?.authorized_lessons) || 0)),
     consumed: 0,
     reserved: 0,
+    bookable: isBookableAuthorization(row),
   }]));
   // Every lesson counts here, also one outside the facts' period: a slot is taken whenever it is.
   const allRows = { ...facts, participants: (facts?.participants || []).map((row) => ({ ...row, in_period: true })) };
@@ -153,7 +169,7 @@ export function summarizeAuthorizationUsage(facts, { authorizations = [], now = 
     .sort((left, right) => `${left.datetime_start}`.localeCompare(`${right.datetime_start}`));
   for (const row of upcoming) {
     const dateKey = localDateKey(row.datetime_start);
-    const matching = (authorizations || []).filter((authorization) => coversOn(authorization, row, dateKey));
+    const matching = (authorizations || []).filter((authorization) => reservesOn(authorization, row, dateKey));
     if (matching.length !== 1) continue;
     const entry = usage.get(normalizeString(matching[0].id));
     if (entry && entry.consumed + entry.reserved < entry.total) entry.reserved += 1;
@@ -162,7 +178,7 @@ export function summarizeAuthorizationUsage(facts, { authorizations = [], now = 
     total_authorized_lessons: entry.total,
     consumed_lessons: entry.consumed,
     reserved_lessons: entry.reserved,
-    available_lessons_to_book: Math.max(0, entry.total - entry.consumed - entry.reserved),
+    available_lessons_to_book: entry.bookable ? Math.max(0, entry.total - entry.consumed - entry.reserved) : 0,
   }]));
 }
 
@@ -245,6 +261,30 @@ export function projectLessonCharges(facts, lessonInstanceId, { instance = {}, p
   const before = byParticipant(computeLiveCharges(facts, { now }).charges);
   const after = byParticipant(computeLiveCharges(projected, { now }).charges);
   return new Map(lessonRows.map((row) => [row.id, { before: before.get(row.id) || null, after: after.get(row.id) || null }]));
+}
+
+/**
+ * What moving a lesson or changing its service does to the charges: one entry per participant,
+ * `{ name, before, after }` (resolveParticipantCharge results). A lesson ahead is charged as if it
+ * took place, because until it ends the engine charges nothing.
+ * `lesson` is the saved lesson row; `target` holds the new `datetime_start`, `duration_minutes` and
+ * `service_id`.
+ */
+export async function loadLessonChargeChanges(client, orgId, { lesson, target, now = new Date() }) {
+  const { data, error } = await withOrgScope(client, 'lesson_participants', orgId)
+    .select('client_profile_id')
+    .eq('lesson_instance_id', lesson.id);
+  if (error) throw error;
+  const clientProfileIds = [...new Set(data.map((row) => row.client_profile_id))];
+  const factsByClient = await Promise.all(clientProfileIds.map((clientProfileId) => loadBillingFacts(client, orgId, { clientProfileId })));
+  const bothEnded = new Date(Math.max(now.getTime(), lessonEnd(lesson) + 1, lessonEnd(target) + 1));
+  return factsByClient.flatMap((facts, index) => {
+    const person = facts.clients.find((row) => row.id === clientProfileIds[index]);
+    const name = [person?.first_name, person?.last_name].filter(Boolean).join(' ') || 'לקוח/ה';
+    return [...projectLessonCharges(facts, lesson.id, { instance: target }, { now: bothEnded }).values()]
+      .filter(({ before, after }) => before && after)
+      .map(({ before, after }) => ({ name, before, after }));
+  });
 }
 
 /** One participant's projection (projectLessonCharges); `{ before: null, after: null }` when absent. */

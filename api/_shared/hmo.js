@@ -3,7 +3,6 @@
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
-import { localDateKey } from './local-time.js';
 import { loadTrackPriceRows, trackPriceFields } from './hmo-track-prices.js';
 
 // HMO providers, tracks and authorizations belong to one organisation; a read without one is a bug.
@@ -259,19 +258,4 @@ export function normalizeAuthorizationRow(row, { trackPostCoveragePolicy = null,
   };
 }
 
-export function isAuthorizationDateCovered(row, lessonDate = '') {
-  const targetDate = localDateKey(lessonDate);
-  if (!targetDate) {
-    return true;
-  }
-  const validFrom = localDateKey(row?.valid_from);
-  const expiresAt = localDateKey(row?.expires_at);
-  if (validFrom && validFrom > targetDate) {
-    return false;
-  }
-  if (expiresAt && expiresAt < targetDate) {
-    return false;
-  }
-  return true;
-}
 

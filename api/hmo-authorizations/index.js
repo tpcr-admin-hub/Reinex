@@ -21,8 +21,10 @@ import {
   loadHmoTrackMap,
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
+import { todayKey } from '../_shared/local-time.js';
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -54,12 +56,19 @@ function normalizePostCoveragePolicy(value) {
   return HMO_POST_COVERAGE_POLICIES.has(normalized) ? normalized : '';
 }
 
-function authorizationWindowsOverlap(left, right) {
-  const leftStart = normalizeOptionalDate(left?.valid_from) || '0001-01-01';
-  const leftEnd = normalizeOptionalDate(left?.expires_at) || '9999-12-31';
-  const rightStart = normalizeOptionalDate(right?.valid_from) || '0001-01-01';
-  const rightEnd = normalizeOptionalDate(right?.expires_at) || '9999-12-31';
-  return leftStart <= rightEnd && rightStart <= leftEnd;
+/**
+ * Whether lines are submitted to the fund against the authorization (not voided, not rejected).
+ * Cancelling removes its coverage, so it would re-price lessons the fund was already billed for.
+ */
+async function hasActiveSubmissions(supabase, orgId, authorizationId) {
+  const { data, error } = await withOrgScope(supabase, 'insurance_submissions', orgId)
+    .select('id')
+    .eq('hmo_authorization_id', authorizationId)
+    .is('voided_at', null)
+    .is('rejected_at', null)
+    .limit(1);
+  if (error) throw error;
+  return (data || []).length > 0;
 }
 
 export default async function (context, req) {
@@ -153,6 +162,10 @@ export default async function (context, req) {
         return respond(context, 400, { message: 'invalid_authorized_lessons' });
       }
 
+      if (!await rowExistsInOrg(supabase, 'students', orgId, studentId)) {
+        return respond(context, 404, { message: 'student_not_found' });
+      }
+
       const trackMap = await loadHmoTrackMap(supabase, [providerTrackId], orgId);
       const providerTrack = trackMap.get(providerTrackId) || null;
       if (!providerTrack) {
@@ -207,17 +220,13 @@ export default async function (context, req) {
       if (proposedWindow.valid_from && proposedWindow.expires_at && proposedWindow.valid_from > proposedWindow.expires_at) {
         return respond(context, 400, { message: 'invalid_authorization_window' });
       }
-      const overlappingAuthorizations = (await loadHmoAuthorizations(supabase, {
-        orgId,
-        studentId,
-        serviceId: providerTrack.service_id,
-        activeOnly: false,
-      }))
-        .filter((row) => row.status === 'active')
-        .filter((row) => row.id !== authorizationId)
-        .filter((row) => authorizationWindowsOverlap(row, proposedWindow));
-      if (status === 'active' && overlappingAuthorizations.length > 0) {
-        return respond(context, 409, { message: 'authorization_overlap_conflict' });
+      // A completed or expired authorization covers the lessons up to its end date, so it needs one
+      // that is not ahead: otherwise it would go on covering lessons after the office ended it.
+      if (['completed', 'expired'].includes(status) && !(proposedWindow.expires_at && proposedWindow.expires_at <= todayKey())) {
+        return respond(context, 400, { message: 'ended_authorization_needs_past_end_date' });
+      }
+      if (method === 'PUT' && status === 'cancelled' && await hasActiveSubmissions(supabase, orgId, authorizationId)) {
+        return respond(context, 409, { message: 'authorization_has_submissions' });
       }
 
       const payload = {
@@ -277,6 +286,10 @@ export default async function (context, req) {
         return respond(context, 400, { message: 'missing_authorization_id' });
       }
 
+      if (await hasActiveSubmissions(supabase, orgId, id)) {
+        return respond(context, 409, { message: 'authorization_has_submissions' });
+      }
+
       const { data, error } = await withOrgScope(supabase, 'hmo_authorizations', orgId)
         .update({
           status: 'cancelled',
@@ -298,8 +311,10 @@ export default async function (context, req) {
     }
   } catch (error) {
     context.log?.error?.('hmo-authorizations failed to manage authorization', { message: error?.message, code: error?.code });
-    if (error?.code === '23505') {
-      return respond(context, 409, { message: 'active_authorization_conflict' });
+    // hmo_authorizations_active_no_overlap: two active authorizations of a student in a service never
+    // share a day, also when two requests arrive together.
+    if (error?.code === '23P01') {
+      return respond(context, 409, { message: 'authorization_overlap_conflict' });
     }
     return respondWithTracking(context, req, supabase, 500, { message: error?.code === '42P01' ? 'schema_upgrade_required' : 'failed_to_save_hmo_authorization' }, { error, orgId, userId });
   }

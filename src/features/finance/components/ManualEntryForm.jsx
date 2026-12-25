@@ -185,7 +185,7 @@ export default function ManualEntryForm({
         <div className="space-y-2">
           <Label>סוג תנועה</Label>
           <Select value={form.mode} onValueChange={(value) => updateField('mode', value)} disabled={saving}>
-            <SelectTrigger>
+            <SelectTrigger aria-label="סוג תנועה">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -270,7 +270,7 @@ export default function ManualEntryForm({
                 }}
                 disabled={saving}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="שירות לחישוב">
                   <SelectValue placeholder="בחירת שירות" />
                 </SelectTrigger>
                 <SelectContent>
@@ -286,7 +286,7 @@ export default function ManualEntryForm({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>כמות שיעורים</Label>
-                <Input
+                <Input aria-label="כמות שיעורים"
                   type="number"
                   inputMode="numeric"
                   min="1"
@@ -341,7 +341,7 @@ export default function ManualEntryForm({
         </Button>
         <Button type="button" onClick={handleSubmit} disabled={saving}>
           {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-          שמור תנועה
+          שמירת התנועה
         </Button>
       </div>
     </div>
