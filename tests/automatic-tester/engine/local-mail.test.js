@@ -4,7 +4,7 @@ import { assertFormEmail } from './local-mail.js';
 
 const expected = { recipient: 'student@example.test', subject: 'Form for this run', identityNumber: '123456789' };
 const summary = { ID: '1', Subject: expected.subject, To: [{ Address: expected.recipient }] };
-const link = 'http://localhost/#/submit?identity_number=123456789&otp=123456';
+const link = 'http://localhost/#/submit?submission=0f8fad5b-d9cb-469f-a165-70867728950e&otp=123456';
 const content = { HTML: `<a href="${link.replace('&', '&amp;')}">Form</a>`, Text: link };
 
 function mockInbox(t, messages, message = content) {
@@ -30,4 +30,9 @@ test('duplicate deliveries fail', async t => {
 test('a different plain-text link fails', async t => {
   mockInbox(t, [summary], { ...content, Text: 'http://localhost/' });
   await assert.rejects(assertFormEmail(expected), /matching form link/);
+});
+
+test('an identity number in the e-mail fails', async t => {
+  mockInbox(t, [summary], { ...content, Text: `${link}\n123456789` });
+  await assert.rejects(assertFormEmail(expected), /identity number/);
 });

@@ -90,8 +90,11 @@ export async function assertFormEmail({ recipient, subject, identityNumber }) {
   if (!href || !message.Text?.includes(href)) throw new Error('Missing matching form link in HTML and plain text');
   const [route, params] = new URL(href).hash.split('?');
   const access = new URLSearchParams(params);
-  if (route !== '#/submit' || access.get('identity_number') !== identityNumber || !/^\d{6}$/.test(access.get('otp') || '')) {
+  if (route !== '#/submit' || !/^[0-9a-f-]{36}$/.test(access.get('submission') || '') || !/^\d{6}$/.test(access.get('otp') || '')) {
     throw new Error('Delivered form link is missing the expected access details');
+  }
+  if (!identityNumber || message.HTML.includes(identityNumber) || message.Text.includes(identityNumber)) {
+    throw new Error('The form e-mail must not hold the identity number');
   }
 }
 

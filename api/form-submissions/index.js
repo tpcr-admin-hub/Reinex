@@ -131,17 +131,10 @@ function resolveSubmitBaseUrl(req, env) {
   return resolvePublicAppBaseUrl(req, env);
 }
 
-function buildSubmissionLink(req, env, { identityNumber = '', otpCode = '' } = {}) {
-  const baseUrl = resolveSubmitBaseUrl(req, env);
-  const params = new URLSearchParams();
-  const normalizedIdentityNumber = normalizeIdentityNumber(identityNumber);
-  const normalizedOtp = normalizeOtp(otpCode);
-
-  if (normalizedIdentityNumber) params.set('identity_number', normalizedIdentityNumber);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${baseUrl}/#/submit${query ? `?${query}` : ''}`;
+/** The same link as buildFormSubmissionLink in src/lib/whatsapp-message-templates.js: nothing about the client. */
+function buildSubmissionLink(req, env, { submissionId, otpCode }) {
+  const params = new URLSearchParams({ submission: submissionId, otp: otpCode });
+  return `${resolveSubmitBaseUrl(req, env)}/#/submit?${params}`;
 }
 
 function resolveClientIp(req) {
@@ -388,24 +381,24 @@ function formatExpirationForDelivery(expiresAt) {
   }) || String(expiresAt);
 }
 
-function buildSubmissionAccessText(submitLink, otpCode, identityNumber, formName, expiresAt) {
+function buildSubmissionAccessText(submitLink, otpCode, clientFirstName, formName, expiresAt) {
   const expiresText = formatExpirationForDelivery(expiresAt);
   return [
     'שלום,',
     `שם הטופס למילוי: ${formName || 'טופס'}`,
+    ...(clientFirstName ? [`הטופס עבור: ${clientFirstName}`] : []),
     '',
     'מצורף קישור למילוי טופס:',
     submitLink,
     '',
-    `מזהה גישה: ${identityNumber}`,
-    `קוד אימות: ${otpCode}`,
+    `קוד אימות, רק אם הקישור מבקש אותו: ${otpCode}`,
     ...(expiresText ? [`תוקף הקישור עד: ${expiresText}`] : []),
   ].join('\n');
 }
 
-function buildSubmissionAccessHtml(submitLink, otpCode, identityNumber, formName, expiresAt) {
+function buildSubmissionAccessHtml(submitLink, otpCode, clientFirstName, formName, expiresAt) {
   const expiresText = formatExpirationForDelivery(expiresAt);
-  return `<p>שלום,</p><p>שם הטופס למילוי: <strong>${escapeHtml(formName || 'טופס')}</strong></p><p>מצורף קישור למילוי טופס: <a href="${escapeHtml(submitLink)}">${escapeHtml(submitLink)}</a></p><p>מזהה גישה: <strong>${escapeHtml(identityNumber)}</strong></p><p>קוד אימות: <strong>${otpCode}</strong></p>${expiresText ? `<p>תוקף הקישור עד: <strong>${expiresText}</strong></p>` : ''}`;
+  return `<p>שלום,</p><p>שם הטופס למילוי: <strong>${escapeHtml(formName || 'טופס')}</strong></p>${clientFirstName ? `<p>הטופס עבור: <strong>${escapeHtml(clientFirstName)}</strong></p>` : ''}<p>מצורף קישור למילוי טופס: <a href="${escapeHtml(submitLink)}">${escapeHtml(submitLink)}</a></p><p>קוד אימות, רק אם הקישור מבקש אותו: <strong>${otpCode}</strong></p>${expiresText ? `<p>תוקף הקישור עד: <strong>${expiresText}</strong></p>` : ''}`;
 }
 
 function buildWaitingListInviteText(inviteUrl, formName, expiresAt) {
@@ -446,7 +439,8 @@ async function sendSubmissionDelivery(context, {
   deliveryMethod,
   destination,
   otpCode,
-  identityNumber,
+  submissionId,
+  clientFirstName,
   formName,
   expiresAt,
 }) {
@@ -455,9 +449,9 @@ async function sendSubmissionDelivery(context, {
   }
 
   const organizationSenderName = await resolveOrganizationSenderName(controlClient, orgId, context);
-  const submitLink = buildSubmissionLink(req, env, { identityNumber, otpCode });
-  const text = buildSubmissionAccessText(submitLink, otpCode, identityNumber, formName, expiresAt);
-  const html = buildSubmissionAccessHtml(submitLink, otpCode, identityNumber, formName, expiresAt);
+  const submitLink = buildSubmissionLink(req, env, { submissionId, otpCode });
+  const text = buildSubmissionAccessText(submitLink, otpCode, clientFirstName, formName, expiresAt);
+  const html = buildSubmissionAccessHtml(submitLink, otpCode, clientFirstName, formName, expiresAt);
 
   await sendAndLogBrevoEmail(
     controlClient,
@@ -1105,7 +1099,8 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
         deliveryMethod,
         destination,
         otpCode,
-        identityNumber,
+        submissionId: submission.id,
+        clientFirstName: subject.profile?.first_name || '',
         formName: form.name,
         expiresAt,
       });
@@ -1123,7 +1118,6 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
 
   const responseBody = {
     submission_id: submission.id,
-    access_identifier: identityNumber,
     expires_at: expiresAt,
     expires_at_display: formatExpirationForDelivery(expiresAt),
   };
@@ -1408,7 +1402,8 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
         deliveryMethod,
         destination,
         otpCode,
-        identityNumber,
+        submissionId,
+        clientFirstName: subject.profile?.first_name || '',
         formName: form.name,
         expiresAt,
       });
@@ -1445,7 +1440,6 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
 
   const responseBody = {
     submission_id: submissionId,
-    access_identifier: identityNumber,
     expires_at: expiresAt,
     expires_at_display: formatExpirationForDelivery(expiresAt),
   };
