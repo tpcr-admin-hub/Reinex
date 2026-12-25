@@ -11,6 +11,7 @@ import { after, before, describe, it } from 'node:test';
 
 import calendar from '../../api/calendar/index.js';
 import billing from '../../api/billing/index.js';
+import directory from '../../api/directory/index.js';
 import calendarInstructors from '../../api/calendar-instructors/index.js';
 import employeeActivity from '../../api/employee-activity/index.js';
 import employeeLeave from '../../api/employee-leave/index.js';
@@ -104,6 +105,21 @@ describe('the students an instructor sees', () => {
     const body = { first_name: 'שם', last_name: 'חדש' };
     assertStatus(await call(studentsList, org, { method: 'PUT', as: teacher, bindingData: { studentId: assigned.studentId }, body }), 403);
     assertStatus(await call(studentsList, org, { method: 'POST', as: teacher, body }), 403);
+  });
+});
+
+describe('an instructor and the team', () => {
+  it('sees names of colleagues, not their contact details or the invitations', async () => {
+    await admin.from('Employees').update({ email: 'colleague@example.test', phone: '0509998877' }).eq('id', org.employeeIds[1]);
+    await insertRows('org_invitations', [{ org_id: org.orgId, email: 'invited@example.test', invited_by: office.userId, status: 'pending', token: crypto.randomUUID(), expires_at: new Date(Date.now() + DAY).toISOString() }]);
+    const own = (await call(directory, org, { method: 'GET', as: teacher, query: { orgId: org.orgId } })).body;
+    assert.deepEqual([own.members.map((member) => member.user_id), own.invitations], [[teacher.userId], []]);
+    const team = (await call(directory, org, { method: 'GET', as: office, query: { orgId: org.orgId } })).body;
+    assert.ok(team.members.length >= 2 && team.invitations.length === 1);
+    for (const handler of [calendarInstructors, instructors]) {
+      const text = JSON.stringify((await call(handler, org, { method: 'GET', as: teacher })).body);
+      assert.ok(!text.includes('colleague@example.test') && !text.includes('0509998877'), text.slice(0, 300));
+    }
   });
 });
 

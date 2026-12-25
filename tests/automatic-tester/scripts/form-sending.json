@@ -188,7 +188,7 @@
           "endpoint": "/api/forms",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{REQUIRED_FORM_NAME}}",
+            "name": "{{REQUIRED_FORM_NAME}} {{RUN_UUID}}",
             "form_usage": "required_form"
           },
           "store": "REQUIRED_FORM_ID",

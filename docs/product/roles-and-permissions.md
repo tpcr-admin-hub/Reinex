@@ -14,12 +14,14 @@ Owner decisions of 2026-12-25. The server enforces each rule; the screens show o
 | ROLE-6 | **An instructor does not change details** of a student. They read and add documents of their students, and do not edit or delete them. | Owner decision. | built | [`roles`](../../tests/integration/roles.test.js), [`api-access`](../../tests/integration/api-access.test.js) |
 | ROLE-7 | **The office manages** the schedule, the finances, the forms and the employees, and sees every student and employee. | Owner decision. | built | [`roles`](../../tests/integration/roles.test.js) |
 | ROLE-8 | **An admin or owner only:** whatever opens or closes an account (linking a user, invitations, the role in the org, enabling and disabling an employee), the services catalogue and prices, the organisation settings, imports and the audit log. | These decide who has access, or change the rules for the whole farm. | built | [`roles`](../../tests/integration/roles.test.js) |
+| ROLE-9 | **An instructor sees the names of colleagues**, not their email, phone or the open invitations. | The contact details of the team are needed to manage it, not to teach. | built | [`roles`](../../tests/integration/roles.test.js) |
 
 ## Needs confirmation
 
-Details chosen while building ROLE-1 to ROLE-8 that the owner has not stated:
+Details chosen while building ROLE-1 to ROLE-9 that the owner has not stated:
 
 - the 30 days in ROLE-1;
 - that an instructor does not see their own pay (ROLE-5);
 - that an instructor may add a document (ROLE-6);
-- the list in ROLE-8.
+- the list in ROLE-8;
+- the contact details in ROLE-9.

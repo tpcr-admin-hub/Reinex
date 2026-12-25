@@ -1,6 +1,6 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
-import { ensureMembership, readEnv, respond as _respond } from '../_shared/org-bff.js';
+import { ensureMembership, isAdminOrOffice, readEnv, respond as _respond } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
@@ -292,6 +292,11 @@ export default async function directory(context, req) {
   const members = await fetchOrgMembers(context, req, supabase, orgId, authUser.id);
   if (!members) {
     return;
+  }
+
+  // An instructor gets only their own row: emails, phones and invitations of the team are the office's (ROLE-9).
+  if (!isAdminOrOffice(membership.role)) {
+    return respond(context, 200, { members: members.filter((member) => member.user_id === authUser.id), invitations: [] });
   }
 
   const invitations = await fetchPendingInvitations(context, req, supabase, orgId, authUser.id);
