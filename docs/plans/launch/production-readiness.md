@@ -1,8 +1,8 @@
 # Production readiness for the first farm
 
 ## Resume here
-- **Stage:** 1, fixes by area, on the branch `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`).
-- **Next:** the open reviews below, then the full validation.
+- **Stage:** 2, going live. The code is on `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`), local only.
+- **Next:** the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then the branch is pushed as a draft pull request into the stage 7 branch.
 - **Blocked on:** the owner's decisions listed under "Open questions".
 
 ## Goal
@@ -21,10 +21,10 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - [x] Calendar screens. Student and session report screens. Finance, staff and form screens.
 - [x] Operations: migration runner, tests before a deploy, readiness check, runbooks.
 - [x] Security review by a reviewer who wrote none of the code, and its follow-up.
-- [ ] Correctness review of money and calendar, and its follow-up: the price typed for one lesson belongs to that lesson (migration 0034).
-- [ ] Audit log holds no personal values, in every writer.
-- [ ] Design review of the main screens at desktop and phone width.
-- [ ] Final check: unit, integration, tester scenarios, a phone-width pass, a clean upgrade from an old schema.
+- [x] Correctness review of money and calendar, and its follow-up: the price typed for one lesson belongs to that lesson (migration 0034).
+- [x] Audit log holds no personal values, in every writer.
+- [x] Design review of the main screens at desktop and phone width.
+- [x] Final check: unit, integration, tester scenarios, a phone-width pass, a clean upgrade from an old schema.
 
 ## Decisions taken with the owner (2026-12-24)
 - "ביטול גבייה" asks "האם המדריך כבר נכח?": yes pays the instructor, no does not (#60).
@@ -46,8 +46,10 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 - May an instructor add any student of the farm to their own lesson (today: yes)?
 - Should office see every employee, or only their own card (today: own card)?
 - Imported lessons and the switch date: see the research document above.
+- Week view with four or more instructors shows lessons too narrow to read: a minimum column width with sideways scroll, or one instructor at a time.
 - Retention periods and answers to deletion requests: see [`../../product/privacy-retention-options.md`](../../product/privacy-retention-options.md).
 
 ## Progress log
 - 2026-12-25: branch opened; five read-only reviews done (screens, usability, money and reliability, operations, privacy law); implementation split into packages with separate files.
 - 2026-12-25 morning: the packages are done and every tester scenario that runs locally passed; the final reviews and the full validation follow.
+- 2026-12-25 noon: final validation passed (unit, integration, migrations, 24 tester scenarios, linters, build). `backup-lifecycle` needs file storage and did not run locally; backup and restore are covered by `tests/integration/backup-restore.test.js`.
