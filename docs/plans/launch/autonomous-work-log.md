@@ -54,6 +54,7 @@
 | [#58](https://github.com/yosefshaked/Reinex/issues/58) יצירת שבועות החזירה תלמיד מושעה | פתור |
 | [#60](https://github.com/yosefshaked/Reinex/issues/60) שכר מדריך בביטול גבייה | פתור: נשאלת השאלה אם המדריך כבר נכח |
 | [#63](https://github.com/yosefshaked/Reinex/issues/63) יצירה חלקית של תלמיד | פתור: הכול נשמר יחד או לא נשמר |
+| [#65](https://github.com/yosefshaked/Reinex/issues/65) קודי שגיאה אחידים | חלקי: כל המסכים מחליטים לפי הקוד הקבוע ולא לפי הטקסט, וטופס יצירת הקשר מציג הודעה בעברית. לא לכל קוד יש עדיין הסבר משלו |
 | [#66](https://github.com/yosefshaked/Reinex/issues/66) מצב אימות חשבון בהזמנות | פתור: הקריאה הישנה הוסרה |
 | [#67](https://github.com/yosefshaked/Reinex/issues/67) רישום ביקורת באחסון | פתור |
 | [#71](https://github.com/yosefshaked/Reinex/issues/71) מחיקת ארגון חסומה | פתור: המחיקה נכתבה מחדש ונבדקת על מסד אמיתי |
@@ -64,7 +65,7 @@
 | [#42](https://github.com/yosefshaked/Reinex/issues/42), [#43](https://github.com/yosefshaked/Reinex/issues/43), [#44](https://github.com/yosefshaked/Reinex/issues/44) טבלאות לא בשימוש | פתור: הטבלאות הוסרו במיגרציות |
 | [#41](https://github.com/yosefshaked/Reinex/issues/41) `lesson_template_overrides` | תשובה: בשימוש, ביצירת השבועות ובחריגים לתבנית. אפשר לסגור |
 | [#91](https://github.com/yosefshaked/Reinex/issues/91) הזכות להישכח | הוחלט ובנוי: איטום, שחזור, עזיבת חווה ומחיקה בתום התקופה. נשארו שאלות לעורך הדין |
-| [#90](https://github.com/yosefshaked/Reinex/issues/90) תקנות אבטחת מידע | חלקי: יומן גישה והרשאות. הנהלים דורשים את הבעלים |
+| [#90](https://github.com/yosefshaked/Reinex/issues/90) תקנות אבטחת מידע | יומן גישה והרשאות בנויים. הגדרות המאגר, נוהל האבטחה, הבדיקות הקבועות ונוהל אירוע כתובים כ[טיוטה](../../product/data-security.md). חסר: אחראי אבטחה, אזורי הספקים וההסכמים איתם, ובדיקת עורך דין |
 | [#94](https://github.com/yosefshaked/Reinex/issues/94) ייצוא PDF מהדפדפן | המסלול בשרת הוסר; הייצוא עצמו טרם נבנה |
 | [#61](https://github.com/yosefshaked/Reinex/issues/61) שיעורים מיובאים | [אפשרויות](../../research/imported-lessons-cutover.md) בלבד; ממתין לבעלים |
 

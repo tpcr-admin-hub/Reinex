@@ -10,7 +10,7 @@ What Reinex must do for the business, and why. A **product rule** stays true eve
 - **Decisions**, one row each: `ID · decision · date · source · verified by`. A decision explains why a rule is what it is. `source` is where the owner said it (an issue, a plan, a review); `verified by` is the code or test that shows it is applied.
 - **Needs confirmation:** a rule or decision that has no owner source yet, or that contradicts another source. **It is not binding.** Until the owner decides, an agent asks before changing behaviour that depends on it, and does not build or remove it silently.
 
-**Privacy**, in Hebrew: [`privacy-retention-options.md`](privacy-retention-options.md) (what was decided and how long data is kept) and [`privacy-documents.md`](privacy-documents.md) (the forms a farm signs when it leaves or asks to recover sealed details).
+**Privacy**, in Hebrew: [`privacy-retention-options.md`](privacy-retention-options.md) (what was decided and how long data is kept), [`privacy-documents.md`](privacy-documents.md) (the forms a farm signs when it leaves or asks to recover sealed details) and [`data-security.md`](data-security.md) (a draft: database definition, security procedure, regular reviews, incidents).
 
 **A proposal that waits for the owner** is a file of its own, marked as not binding at its top. After the decision it becomes rules in a domain file.
 

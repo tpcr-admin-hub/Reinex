@@ -22,4 +22,4 @@
 3. Correct it and run the workflow again the same day. The old backups are not deleted while new ones fail.
 
 ## Afterwards
-Write what happened, from when until when, and what will prevent it, in an issue, without names of clients or organisations. If client data may have been seen or lost, tell the owner the same day: it may have to be reported.
+Write what happened, from when until when, and what will prevent it, in an issue, without names of clients or organisations. If client data may have been seen or lost, tell the owner at once and follow [`../product/data-security.md`](../product/data-security.md), part 4: a severe incident is reported immediately.
