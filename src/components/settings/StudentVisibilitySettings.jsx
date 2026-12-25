@@ -142,7 +142,7 @@ export default function StudentVisibilitySettings({ session, orgId }) {
             disabled={isLoading || isSaving || !hasChanges}
             className="min-w-[120px]"
           >
-            {isSaving ? 'שומר...' : 'שמור הגדרה'}
+            {isSaving ? 'שומרים...' : 'שמירת ההגדרה'}
           </Button>
         </div>
       </CardContent>

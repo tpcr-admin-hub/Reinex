@@ -67,7 +67,7 @@ export default function VerifyEmail() {
           <>
             <h1 style={styles.title}>מאמת את כתובת המייל...</h1>
             <div style={styles.spinner}></div>
-            <p style={styles.text}>אנא המתן בזמן שאנו מאמתים את חשבונך.</p>
+            <p style={styles.text}>החשבון בתהליך אימות, זה ייקח רגע.</p>
           </>
         )}
 

@@ -331,6 +331,7 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
   const [reason, setReason] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
+  const [deletedSoFar, setDeletedSoFar] = React.useState(0);
 
   const orgName = plan?.org_name ?? '';
   const planId = plan?.plan_id ?? '';
@@ -345,15 +346,18 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
     setLoading(true);
     setError('');
     try {
-      const data = await authenticatedFetch('org-purge/execute', {
-        method: 'POST',
-        body: {
-          plan_id: planId,
-          challenge: challenge.trim(),
-          org_name_confirm: orgNameConfirm,
-          reason: reason.trim(),
-        },
-      });
+      const body = {
+        plan_id: planId,
+        challenge: challenge.trim(),
+        org_name_confirm: orgNameConfirm,
+        reason: reason.trim(),
+      };
+      // A big organization takes several requests; each one goes on where the last one stopped.
+      let data;
+      do {
+        data = await authenticatedFetch('org-purge/execute', { method: 'POST', body });
+        setDeletedSoFar(Object.values(data?.deleted_counts || {}).reduce((sum, count) => sum + count, 0));
+      } while (data?.status === 'in_progress');
       onSuccess(data);
       toast.success(`Purge complete. "${orgName}" has been tombstoned.`);
     } catch (err) {
@@ -452,7 +456,7 @@ function ExecuteStep({ plan, onSuccess, onCancel }) {
               className="bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500 disabled:opacity-50"
             >
               {loading
-                ? 'Purging — do not close this tab…'
+                ? `Purging${deletedSoFar ? `, ${deletedSoFar.toLocaleString('en-US')} rows deleted` : ''} — do not close this tab…`
                 : 'EXECUTE PERMANENT PURGE'}
             </Button>
           </div>

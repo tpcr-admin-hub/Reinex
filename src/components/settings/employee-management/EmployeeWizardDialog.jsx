@@ -119,7 +119,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
           expiresAt: error?.data?.expires_at || null,
         });
       } else {
-        toast.error(error?.message || 'שליחת ההזמנה נכשלה.');
+        toast.apiError(error, { fallback: 'שליחת ההזמנה נכשלה.' });
       }
     } finally {
       setIsSubmitting(false);
@@ -141,9 +141,9 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
         {step === STEPS.DETAILS && (
           <>
             <DialogHeader>
-              <DialogTitle className="text-end">יצירת עובד חדש</DialogTitle>
-              <DialogDescription className="text-end">
-                הזן את הפרטים הבסיסיים של העובד. תוכל להזמין אותו למערכת בשלב הבא.
+              <DialogTitle>יצירת עובד חדש</DialogTitle>
+              <DialogDescription>
+                הפרטים הבסיסיים של העובד/ת. הזמנה למערכת נשלחת בשלב הבא.
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={(e) => { e.preventDefault(); handleCreateEmployee(); }} className="space-y-4 py-2">
@@ -154,7 +154,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
                 onChange={handleChange('employeeId')}
                 required
                 disabled={isSubmitting}
-                description='הזן תעודת זהות או מספר עובד'
+                description='תעודת זהות או מספר עובד'
               />
 
               <div className="space-y-2">
@@ -163,8 +163,8 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
                   value={formData.employeeType}
                   onValueChange={(value) => setFormData(prev => ({ ...prev, employeeType: value }))}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר סוג עובד" />
+                  <SelectTrigger aria-label="סוג עובד">
+                    <SelectValue placeholder="בחירת סוג עובד" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="instructor">מדריך/ה</SelectItem>
@@ -211,7 +211,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
                 dir="ltr"
               />
 
-              <div className="space-y-2 text-end">
+              <div className="space-y-2">
                 <Label htmlFor="startDate">תאריך התחלה (אופציונלי)</Label>
                 <Input
                   id="startDate"
@@ -223,12 +223,12 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
               </div>
 
               <DialogFooter className="sm:justify-start">
-                <div className="flex flex-row-reverse gap-2 w-full">
+                <div className="flex justify-end gap-2 w-full">
                   <Button type="submit" disabled={isSubmitting}>
                     {isSubmitting ? (
                       <>
                         <span className="animate-spin me-2">⏳</span>
-                        יוצר...
+                        יוצרים...
                       </>
                     ) : (
                       <>
@@ -249,9 +249,9 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
         {step === STEPS.INVITE_OPTION && (
           <>
             <DialogHeader>
-              <DialogTitle className="text-end">האם להזמין את העובד למערכת?</DialogTitle>
-              <DialogDescription className="text-end">
-                העובד נוצר בהצלחה. כעת תוכל לשלוח לו הזמנה להצטרף למערכת או להמשיך ללא הזמנה.
+              <DialogTitle>האם להזמין את העובד למערכת?</DialogTitle>
+              <DialogDescription>
+                כרטיס העובד נוצר. אפשר לשלוח עכשיו הזמנה למערכת, או להמשיך בלי הזמנה.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-6">
@@ -263,7 +263,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
                 <div className="flex items-center gap-3">
                   <Mail className="h-5 w-5" />
                   <div className="text-end">
-                    <div className="font-semibold">שלח הזמנה למשתמש</div>
+                    <div className="font-semibold">שליחת הזמנה למשתמש</div>
                     <div className="text-xs text-muted-foreground">העובד יוכל להתחבר למערכת</div>
                   </div>
                 </div>
@@ -288,7 +288,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
             <DialogFooter className="sm:justify-start">
               <Button variant="ghost" onClick={() => setStep(STEPS.DETAILS)}>
                 <ArrowRight className="ms-2 h-4 w-4" />
-                חזור
+                חזרה
               </Button>
             </DialogFooter>
           </>
@@ -297,9 +297,9 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
         {step === STEPS.EMAIL && (
           <>
             <DialogHeader>
-              <DialogTitle className="text-end">שליחת הזמנה למשתמש</DialogTitle>
-              <DialogDescription className="text-end">
-                הזן את כתובת הדוא"ל של העובד. הוא יקבל הזמנה להצטרף לארגון במערכת.
+              <DialogTitle>שליחת הזמנה למשתמש</DialogTitle>
+              <DialogDescription>
+                לכתובת הזו תישלח הזמנה להצטרף לארגון במערכת.
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={(e) => { e.preventDefault(); handleSendInvitation(); }} className="space-y-4 py-4">
@@ -323,28 +323,28 @@ export default function EmployeeWizardDialog({ open, onOpenChange, orgId, sessio
               ) : null}
 
               <DialogFooter className="sm:justify-start">
-                <div className="flex flex-row-reverse gap-2 w-full">
+                <div className="flex justify-end gap-2 w-full">
                   <Button type="submit" disabled={isSubmitting}>
                     {isSubmitting ? (
                       <>
                         <span className="animate-spin me-2">⏳</span>
-                        שולח...
+                        שולחים...
                       </>
                     ) : (
                       <>
                         <Mail className="me-2 h-4 w-4" />
-                        שלח הזמנה
+                        שליחת ההזמנה
                       </>
                     )}
                   </Button>
                   {pendingInviteConflict ? (
                     <Button type="button" variant="secondary" onClick={() => handleSendInvitation({ resendPending: true })} disabled={isSubmitting}>
-                      שלח מחדש
+                      שליחה מחדש
                     </Button>
                   ) : null}
                   <Button type="button" variant="outline" onClick={() => setStep(STEPS.INVITE_OPTION)} disabled={isSubmitting}>
                     <ArrowRight className="ms-2 h-4 w-4" />
-                    חזור
+                    חזרה
                   </Button>
                 </div>
               </DialogFooter>

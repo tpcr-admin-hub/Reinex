@@ -46,7 +46,7 @@ function PageLayout({
             {actions ? <div className="mt-sm sm:mt-0 sm:flex-shrink-0">{actions}</div> : null}
           </header>
         )}
-        <main className={cn("flex-1 space-y-lg", contentClassName)}>{children}</main>
+        <div className={cn("flex-1 space-y-lg", contentClassName)}>{children}</div>
       </div>
     </div>
   )

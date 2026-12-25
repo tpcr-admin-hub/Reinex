@@ -110,8 +110,9 @@ const LEAVE_SAVE_ERRORS = {
   leave_conflicts_with_existing_leave: 'כבר רשומה חופשה בחלק מהימים האלה.',
 };
 
+/** The rule that refused the leave, in words; empty when the failure is another one. */
 export function leaveSaveErrorMessage(error) {
-  return LEAVE_SAVE_ERRORS[error?.data?.message] || error?.message || 'שמירת החופשה נכשלה.';
+  return LEAVE_SAVE_ERRORS[error?.data?.message] || '';
 }
 
 function days(value) {

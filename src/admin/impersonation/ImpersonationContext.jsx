@@ -1,5 +1,5 @@
 import React from 'react';
-import { exitImpersonation, readStash } from './impersonation-client.js';
+import { exitImpersonation, readStash, reloadAt } from './impersonation-client.js';
 
 /**
  * Provides impersonation state to the rest of the admin shell + app.
@@ -42,38 +42,31 @@ export function ImpersonationProvider({ children }) {
     };
   }, []);
 
-  // Also watch the expires_at clock — if the session expires while open,
-  // clear local state so the banner updates and the admin has to restart.
-  React.useEffect(() => {
-    if (!session?.expiresAt) return undefined;
-    const expiresMs = new Date(session.expiresAt).getTime();
-    const msLeft = expiresMs - Date.now();
-    if (msLeft <= 0) {
-      setSession(null);
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      // We can't silently drop the target session (Supabase cookies remain),
-      // so we just clear the stash and let the banner disappear. The admin
-      // can re-sign-in from /login. A future improvement is automatic
-      // restore here.
-      window.sessionStorage.removeItem('reinex_impersonation_v1');
-      setSession(null);
-    }, msLeft);
-    return () => window.clearTimeout(timer);
-  }, [session?.expiresAt]);
-
-  const exit = React.useCallback(async () => {
+  const leave = React.useCallback(async (reason) => {
     setExiting(true);
     try {
-      await exitImpersonation({ reason: 'admin_exit' });
+      await exitImpersonation({ reason });
       setSession(null);
       // Return to the admin console after restoring the admin session.
-      window.location.assign('/#/system-admin/users');
+      reloadAt('/system-admin/users');
+    } catch (error) {
+      // The admin session could not be restored: exitImpersonation signed this tab out.
+      console.error('Failed to leave the impersonation session', error);
+      reloadAt('/login');
     } finally {
       setExiting(false);
     }
   }, []);
+
+  // When its time is over, the session ends the same way as with the Exit button.
+  React.useEffect(() => {
+    if (!session?.expiresAt) return undefined;
+    const msLeft = new Date(session.expiresAt).getTime() - Date.now();
+    const timer = window.setTimeout(() => leave('expired'), Math.max(msLeft, 0));
+    return () => window.clearTimeout(timer);
+  }, [session?.expiresAt, leave]);
+
+  const exit = React.useCallback(() => leave('admin_exit'), [leave]);
 
   const value = React.useMemo(() => ({
     active: Boolean(session),

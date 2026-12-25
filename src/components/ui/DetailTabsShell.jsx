@@ -9,8 +9,8 @@ export default function DetailTabsShell({ header = null, activeTab, onTabChange,
       {header}
 
       <Tabs value={activeTab} onValueChange={onTabChange} className="w-full">
-        <div className="border-b border-border">
-          <TabsList className="bg-transparent h-auto p-0 gap-1">
+        <div className="overflow-x-auto border-b border-border">
+          <TabsList className="h-auto w-max justify-start gap-1 bg-transparent p-0">
             {safeTabs.map((tab) => (
               <TabsTrigger
                 key={tab.key}

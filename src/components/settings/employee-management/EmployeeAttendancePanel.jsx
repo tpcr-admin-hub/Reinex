@@ -29,6 +29,8 @@ import LeaveBalanceLine from './LeaveBalanceLine.jsx';
 import EmployeeLeaveSettings from './EmployeeLeaveSettings.jsx';
 import { Loader2, TriangleAlert } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -68,22 +70,11 @@ const DAY_MODES = [
   { value: 'leave', label: 'חופשה' },
 ];
 
-export default function EmployeeAttendancePanel({ employee, orgId, session, onEmployeeChanged }) {
+/** The month of one employee. The office and admins edit it (`canEdit`); an instructor reads their own. */
+export default function EmployeeAttendancePanel({ employee, orgId, session, onEmployeeChanged, canEdit }) {
   const editorRef = useRef(null);
   const [monthDate, setMonthDate] = useState(() => calendarDateFromDateKey(firstDayOfMonth(todayKey())));
   const [selectedDate, setSelectedDate] = useState(() => todayKey());
-  const [records, setRecords] = useState([]);
-  const [lessonDays, setLessonDays] = useState([]);
-  const [leaveDays, setLeaveDays] = useState([]);
-  const [leaveSummary, setLeaveSummary] = useState(null);
-  const [leaveEntitlement, setLeaveEntitlement] = useState(null);
-  const [balanceEvents, setBalanceEvents] = useState([]);
-  // The employee's leave choices and the organisation's leave-pay default, as GET /api/employee-leave
-  // returns them with the balance.
-  const [leaveChoices, setLeaveChoices] = useState(null);
-  const [leaveMethodVersions, setLeaveMethodVersions] = useState([]);
-  const [orgLeavePayPolicy, setOrgLeavePayPolicy] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ status: 'present', workedMinutes: '', notes: '' });
   const [dayMode, setDayMode] = useState('work');
@@ -91,22 +82,17 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
   const [editingLeave, setEditingLeave] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [confirmRemoveLeaveOpen, setConfirmRemoveLeaveOpen] = useState(false);
-  const [hourlyRates, setHourlyRates] = useState([]);
 
   // Office hours are paid from the hourly rate in effect that day. Loaded once so the day editor can
   // say when hours being entered will not be paid.
-  useEffect(() => {
-    if (!employee?.id || !orgId) return undefined;
-    let active = true;
-    authenticatedFetch('employee-rates', { session, params: { org_id: orgId, employee_id: employee.id } })
-      .then((payload) => {
-        if (!active) return;
-        const rows = Array.isArray(payload?.rates) ? payload.rates : [];
-        setHourlyRates(rows.filter((row) => row.pay_basis === 'attendance_hourly' && !row.service_id));
-      })
-      .catch(() => { if (active) setHourlyRates([]); });
-    return () => { active = false; };
-  }, [employee?.id, orgId, session]);
+  const employeeId = employee?.id || '';
+  const canLoad = Boolean(employeeId && orgId);
+  const loadRates = useCallback(async () => {
+    const payload = await authenticatedFetch('employee-rates', { session, params: { org_id: orgId, employee_id: employeeId } });
+    const rows = Array.isArray(payload?.rates) ? payload.rates : [];
+    return rows.filter((row) => row.pay_basis === 'attendance_hourly' && !row.service_id);
+  }, [employeeId, orgId, session]);
+  const rates = useKeyedLoad({ loadKey: `${orgId}:${employeeId}`, load: loadRates, enabled: canLoad && canEdit });
 
   const monthStart = useMemo(() => dateKeyFromCalendarDate(startOfMonth(monthDate)), [monthDate]);
   const monthEnd = useMemo(() => dateKeyFromCalendarDate(endOfMonth(monthDate)), [monthDate]);
@@ -115,34 +101,31 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
   // entitlement may count a whole year of lessons), and again after a change on this tab.
   const balanceYear = monthStart.slice(0, 4);
 
-  const fetchMonth = useCallback(async () => {
-    const params = { org_id: orgId, employee_id: employee.id, start_date: monthStart, end_date: monthEnd };
-    const attendance = await authenticatedFetch('employee-attendance', { session, params });
-    return { attendance };
-  }, [employee?.id, monthEnd, monthStart, orgId, session]);
+  const loadMonth = useCallback(() => authenticatedFetch('employee-attendance', {
+    session,
+    params: { org_id: orgId, employee_id: employeeId, start_date: monthStart, end_date: monthEnd },
+  }), [employeeId, monthEnd, monthStart, orgId, session]);
+  const month = useKeyedLoad({ loadKey: `${orgId}:${employeeId}:${monthStart}`, load: loadMonth, enabled: canLoad });
+  const { records, lessonDays, leaveDays } = useMemo(() => ({
+    records: Array.isArray(month.data?.records) ? month.data.records : [],
+    lessonDays: Array.isArray(month.data?.lesson_days) ? month.data.lesson_days : [],
+    leaveDays: Array.isArray(month.data?.leave_days) ? month.data.leave_days : [],
+  }), [month.data]);
 
-  const applyMonth = useCallback(({ attendance }) => {
-    setRecords(Array.isArray(attendance?.records) ? attendance.records : []);
-    setLessonDays(Array.isArray(attendance?.lesson_days) ? attendance.lesson_days : []);
-    setLeaveDays(Array.isArray(attendance?.leave_days) ? attendance.leave_days : []);
-  }, []);
-
-  const loadBalance = useCallback(async () => {
-    // The balance is secondary: the grid still works when it cannot be read.
-    const leave = await authenticatedFetch('employee-leave', {
-      session,
-      params: { org_id: orgId, employee_id: employee.id, year: balanceYear },
-    }).catch((error) => {
-      console.error('Failed to load leave balance', error);
-      return null;
-    });
-    setLeaveSummary(leave?.summary || null);
-    setLeaveEntitlement(leave?.entitlement || null);
-    setBalanceEvents(Array.isArray(leave?.balance_events) ? leave.balance_events : []);
-    setLeaveChoices(leave?.policy || null);
-    setLeaveMethodVersions(Array.isArray(leave?.leave_pay_method_versions) ? leave.leave_pay_method_versions : []);
-    setOrgLeavePayPolicy(leave?.leave_pay_policy || null);
-  }, [balanceYear, employee?.id, orgId, session]);
+  // The balance, with the employee's leave choices and the organisation's leave-pay default. It is
+  // secondary: the grid still works when it cannot be read.
+  const fetchBalance = useCallback(() => authenticatedFetch('employee-leave', {
+    session,
+    params: { org_id: orgId, employee_id: employeeId, year: balanceYear },
+  }), [balanceYear, employeeId, orgId, session]);
+  const balance = useKeyedLoad({
+    loadKey: `${orgId}:${employeeId}:${balanceYear}`,
+    load: fetchBalance,
+    enabled: canLoad,
+    // A changed start date or work week (edited elsewhere) changes the entitlement.
+    reloadToken: `${employee?.start_date || ''}:${(employee?.working_days || []).join(',')}`,
+  });
+  const loadBalance = balance.reload;
 
   // After the "חופשה" row saves: the balance (the entitlement may change) and the employee record.
   const handleLeaveSettingsChanged = useCallback(async () => {
@@ -150,36 +133,16 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
     await onEmployeeChanged?.();
   }, [loadBalance, onEmployeeChanged]);
 
-  useEffect(() => {
-    if (!employee?.id || !orgId) return;
-    void loadBalance();
-    // A changed start date or work week (edited elsewhere) changes the entitlement.
-  }, [employee?.id, employee?.start_date, employee?.working_days, loadBalance, orgId]);
+  const reloadMonthGrid = month.reload;
+  const reloadMonth = useCallback(() => Promise.all([reloadMonthGrid(), loadBalance()]), [loadBalance, reloadMonthGrid]);
 
-  const reloadMonth = useCallback(async () => {
-    const [month] = await Promise.all([fetchMonth(), loadBalance()]);
-    applyMonth(month);
-  }, [applyMonth, fetchMonth, loadBalance]);
-
-  useEffect(() => {
-    if (!employee?.id || !orgId) return undefined;
-
-    let active = true;
-    setLoading(true);
-    fetchMonth()
-      .then((data) => { if (active) applyMonth(data); })
-      .catch((error) => {
-        console.error('Failed to load attendance', error);
-        toast.error(error?.message || 'טעינת הנוכחות נכשלה.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [applyMonth, employee?.id, fetchMonth, orgId]);
+  // The day being edited is always a day of the month on screen: its hours and leave are known.
+  const showMonth = (nextMonth) => {
+    const firstDay = dateKeyFromCalendarDate(nextMonth);
+    const today = todayKey();
+    setMonthDate(nextMonth);
+    setSelectedDate(firstDay.slice(0, 7) === today.slice(0, 7) ? today : firstDay);
+  };
 
   const recordsByDate = useMemo(() => new Map(records.map((record) => [record.attendance_date, record])), [records]);
   const lessonsByDate = useMemo(() => new Map(lessonDays.map((row) => [row.date, row])), [lessonDays]);
@@ -225,6 +188,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
   const monthTotals = useMemo(() => attendanceTotals(days), [days]);
   const selectedRecord = recordsByDate.get(selectedDate) || null;
   const selectedLessonMinutes = Math.max(0, Number(lessonsByDate.get(selectedDate)?.lesson_minutes) || 0);
+  const hourlyRates = rates.data || [];
   const firstHourlyRateDate = hourlyRates.map((row) => row.effective_date).sort()[0] || null;
   const hourlyRateOnSelectedDay = hourlyRates.some((row) => row.effective_date <= selectedDate);
   const enteringOtherMinutes = Number(form.workedMinutes) > 0;
@@ -265,7 +229,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
       toast.success('הנוכחות נשמרה.');
     } catch (error) {
       console.error('Failed to save attendance', error);
-      toast.error(error?.message || 'שמירת הנוכחות נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת הנוכחות נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -285,11 +249,11 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
         },
       });
 
-      setRecords((current) => current.filter((record) => record.id !== selectedRecord.id));
+      await reloadMonth();
       toast.success('רישום הנוכחות הוסר.');
     } catch (error) {
       console.error('Failed to delete attendance', error);
-      toast.error(error?.message || 'מחיקת רישום הנוכחות נכשלה.');
+      toast.apiError(error, { fallback: 'מחיקת רישום הנוכחות נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -309,7 +273,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
       toast.success('החופשה נשמרה.');
     } catch (error) {
       console.error('Failed to save leave entry', error);
-      toast.error(leaveSaveErrorMessage(error));
+      toast.apiError(error, { fallback: 'שמירת החופשה נכשלה.', message: leaveSaveErrorMessage(error) });
     } finally {
       setSaving(false);
     }
@@ -329,7 +293,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
       toast.success('החופשה הוסרה.');
     } catch (error) {
       console.error('Failed to remove leave entry', error);
-      toast.error(error?.message || 'הסרת החופשה נכשלה.');
+      toast.apiError(error, { fallback: 'הסרת החופשה נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -403,10 +367,10 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
     return (
       <div className="space-y-3">
         <div className="space-y-2">
-          <Label className="text-xs text-slate-600">סטטוס</Label>
+          <Label htmlFor="attendance-status" className="text-xs text-slate-600">סטטוס</Label>
           <Select value={form.status} onValueChange={(value) => setForm((current) => ({ ...current, status: value }))} disabled={saving}>
-            <SelectTrigger>
-              <SelectValue placeholder="בחר סטטוס" />
+            <SelectTrigger id="attendance-status">
+              <SelectValue placeholder="בחירת סטטוס" />
             </SelectTrigger>
             <SelectContent>
               {STATUS_OPTIONS.map((option) => (
@@ -420,13 +384,16 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <Label htmlFor="worked-minutes" className="text-xs text-slate-600">דקות עבודה שאינה מפגש</Label>
             {selectedLessonMinutes > 0 ? (
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600">
                 מפגשים באותו יום: {selectedLessonMinutes} דק׳
               </span>
             ) : null}
           </div>
           <Input id="worked-minutes" type="number" min="0" step="15" value={form.workedMinutes} onChange={(event) => setForm((current) => ({ ...current, workedMinutes: event.target.value }))} disabled={saving} />
-          {enteringOtherMinutes && !hourlyRateOnSelectedDay ? (
+          {enteringOtherMinutes && rates.failed ? (
+            <LoadFailedNotice className="py-2" message="לא הצלחנו לבדוק אם יש תעריף שעתי ליום הזה." error={rates.error} onRetry={rates.reload} />
+          ) : null}
+          {enteringOtherMinutes && rates.ready && !hourlyRateOnSelectedDay ? (
             <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
               <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
@@ -446,11 +413,11 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
         <div className="flex flex-wrap gap-2 pt-2">
           <Button onClick={handleSave} disabled={saving}>
             {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-            {selectedRecord ? 'עדכן נוכחות' : 'שמור נוכחות'}
+            {selectedRecord ? 'עדכון נוכחות' : 'שמירת נוכחות'}
           </Button>
           {selectedRecord ? (
             <Button variant="outline" onClick={() => setConfirmRemoveOpen(true)} disabled={saving}>
-              הסר רישום
+              הסרת הרישום
             </Button>
           ) : null}
         </div>
@@ -525,20 +492,22 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
           <div>
             <h3 className="text-sm font-bold text-slate-900">נוכחות וחופשות</h3>
             <p className="text-xs text-slate-500">
-              לחיצה על יום פותחת אותו: שעות עבודה שאינן מפגש, או חופשה. דקות המפגשים מגיעות מהיומן.
+              {canEdit ? 'לחיצה על יום פותחת אותו: שעות עבודה שאינן מפגש, או חופשה. ' : ''}דקות המפגשים מגיעות מהיומן.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, -1))}>הקודם</Button>
-            <div className="min-w-[120px] text-center text-sm font-semibold text-slate-700">{formatMonth(monthDate)}</div>
-            <Button size="sm" variant="outline" onClick={() => setMonthDate(addMonths(monthDate, 1))}>הבא</Button>
+            <Button size="sm" variant="outline" aria-label="החודש הקודם" onClick={() => showMonth(addMonths(monthDate, -1))}>הקודם</Button>
+            <div aria-live="polite" className="min-w-[120px] text-center text-sm font-semibold text-slate-700">{formatMonth(monthDate)}</div>
+            <Button size="sm" variant="outline" aria-label="החודש הבא" onClick={() => showMonth(addMonths(monthDate, 1))}>הבא</Button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
+        {month.failed ? (
+          <LoadFailedNotice message={`לא הצלחנו לטעון את הנוכחות של ${formatMonth(monthDate)}.`} error={month.error} onRetry={reloadMonth} />
+        ) : !month.data ? (
+          <div role="status" className="flex items-center gap-2 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" />
-            טוען נתוני נוכחות...
+            טוענים את הנוכחות...
           </div>
         ) : (
           <TooltipProvider delayDuration={200}>
@@ -546,32 +515,36 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
               <span className="font-semibold text-slate-900">סה"כ בחודש: <bdi dir="ltr">{formatMinutes(monthTotals.totalMinutes)}</bdi> שעות</span>
               <span>מפגשים <bdi dir="ltr">{formatMinutes(monthTotals.lessonMinutes)}</bdi> · עבודה אחרת <bdi dir="ltr">{formatMinutes(monthTotals.otherMinutes)}</bdi></span>
             </p>
+            {balance.failed ? (
+              <LoadFailedNotice className="py-3" message="לא הצלחנו לטעון את יתרת החופשה." error={balance.error} onRetry={loadBalance} />
+            ) : null}
             <LeaveBalanceLine
-              summary={leaveSummary}
-              entitlement={leaveEntitlement}
-              balanceEvents={balanceEvents}
+              canEdit={canEdit}
+              summary={balance.data?.summary || null}
+              entitlement={balance.data?.entitlement || null}
+              balanceEvents={Array.isArray(balance.data?.balance_events) ? balance.data.balance_events : []}
               employee={employee}
               orgId={orgId}
               session={session}
               onChanged={loadBalance}
             />
-            {employee?.id ? (
+            {balance.data && canEdit ? (
               <EmployeeLeaveSettings
                 employeeId={employee.id}
                 orgId={orgId}
                 session={session}
-                current={leaveChoices || {
+                current={balance.data.policy || {
                   annual_leave_days: employee.annual_leave_days ?? null,
                   leave_pay_method: null,
                 }}
-                methodVersions={leaveMethodVersions}
-                orgPayPolicy={orgLeavePayPolicy}
+                methodVersions={Array.isArray(balance.data.leave_pay_method_versions) ? balance.data.leave_pay_method_versions : []}
+                orgPayPolicy={balance.data.leave_pay_policy || null}
                 onChanged={handleLeaveSettingsChanged}
               />
             ) : null}
             <div className="max-w-full overflow-x-auto rounded-xl border border-slate-200" dir="rtl" role="region" aria-label="טבלת נוכחות חודשית" tabIndex={0}>
               <table className="w-full min-w-[640px] table-fixed border-collapse text-start">
-                <caption className="sr-only">{formatMonth(monthDate)} — בחירת יום לעריכה</caption>
+                <caption className="sr-only">{formatMonth(monthDate)}{canEdit ? ' — בחירת יום לעריכה' : ''}</caption>
                 <thead className="bg-slate-50 text-xs text-slate-600">
                   <tr>
                     {['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'סה"כ שבועי'].map((label) => (
@@ -598,14 +571,14 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
                                 <button
                                   type="button"
                                   data-date={day.date}
-                                  aria-label={`${formatDate(day.date)} — ${leaveLabel || (empty ? emptyLabel : formatMinutes(totals.totalMinutes) + ' שעות')} — עריכת יום`}
+                                  aria-label={`${formatDate(day.date)} — ${leaveLabel || (empty ? emptyLabel : formatMinutes(totals.totalMinutes) + ' שעות')}${canEdit ? ' — עריכת יום' : ''}`}
                                   aria-pressed={selectedDate === day.date}
                                   onClick={() => {
                                     setSelectedDate(day.date);
                                     editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                                   }}
                                   className={cn('flex h-full min-h-24 w-full flex-col items-start gap-1 p-2 text-start transition hover:bg-blue-50 focus-visible:relative focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600',
-                                    quietWeekend ? 'bg-slate-100 text-slate-400' : 'bg-white text-slate-700',
+                                    quietWeekend ? 'bg-slate-100 text-slate-500' : 'bg-white text-slate-700',
                                     day.leave && 'bg-amber-50 text-amber-900',
                                     selectedDate === day.date && 'bg-blue-50 ring-2 ring-inset ring-blue-500')}
                                 >
@@ -615,7 +588,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
                                       {totals.totalMinutes > 0 ? (
                                         <>
                                           <bdi dir="ltr" className="text-xl font-bold tabular-nums">{formatMinutes(totals.totalMinutes)}</bdi>
-                                          <span className="text-[11px] leading-4">
+                                          <span className="text-xs leading-4">
                                             {totals.lessonMinutes > 0 ? <>מפגשים <bdi dir="ltr">{formatMinutes(totals.lessonMinutes)}</bdi></> : null}
                                             {totals.lessonMinutes > 0 && totals.otherMinutes > 0 ? ' · ' : null}
                                             {totals.otherMinutes > 0 ? <>עבודה אחרת <bdi dir="ltr">{formatMinutes(totals.otherMinutes)}</bdi></> : null}
@@ -638,7 +611,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
                                   {day.lessons ? <p>מספר מפגשים: {day.lessons.lesson_count || 0} · ללא סימון נוכחות: {day.lessons.unmarked_lesson_count || 0}</p> : null}
                                   {day.record?.notes ? <p>{day.record.notes}</p> : null}
                                   {empty ? <p>{emptyLabel}</p> : null}
-                                  <p>לחצו לעריכת היום</p>
+                                  {canEdit ? <p>לחצו לעריכת היום</p> : null}
                                 </TooltipContent>, document.body)}
                             </Tooltip>
                           </td>
@@ -656,6 +629,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
         )}
       </section>
 
+      {month.data && canEdit ? (
       <section ref={editorRef} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" data-day-editor>
         <div className="mb-3">
           <h3 className="text-sm font-bold text-slate-900">עריכת יום</h3>
@@ -663,6 +637,7 @@ export default function EmployeeAttendancePanel({ employee, orgId, session, onEm
         </div>
         {renderDayEditor()}
       </section>
+      ) : null}
       <ConfirmDialog
         open={confirmRemoveOpen}
         onOpenChange={setConfirmRemoveOpen}

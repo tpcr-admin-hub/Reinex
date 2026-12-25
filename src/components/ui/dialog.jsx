@@ -3,6 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useFocusReturn } from "@/components/ui/helpers/useFocusReturn.js"
 
 const Dialog = DialogPrimitive.Root
 
@@ -28,6 +29,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 const DialogContent = React.forwardRef(({ className, children, footer, wide = false, hideDefaultClose = false, autoFocus = false, bare = false, ...props }, ref) => {
   const defaultDescId = React.useId()
   const internalRef = React.useRef(null)
+  const { rememberOpener, returnFocus } = useFocusReturn()
   const setRef = (node) => {
     internalRef.current = node
     if (typeof ref === 'function') ref(node)
@@ -35,6 +37,7 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
   }
 
   const handleOpenAutoFocus = (e) => {
+    rememberOpener()
     if (autoFocus) return
     // Prevent focusing the first focusable (which could pop the keyboard on mobile),
     // but move focus to the dialog container itself to avoid aria-hidden focus warnings.
@@ -46,11 +49,6 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
         // Silently ignore focus errors
       }
     })
-  }
-
-  const handleCloseAutoFocus = (e) => {
-    if (autoFocus) return
-    e.preventDefault()
   }
 
   // Allow consumers to pass their own aria-describedby; fall back to a hidden empty description to satisfy a11y checkers.
@@ -65,15 +63,15 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
         aria-describedby={describedBy}
         className={cn(
           "fixed left-[50%] z-50 flex flex-col w-[calc(100%-1rem)] border bg-background shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=open]:slide-in-from-left-1/2 sm:w-full sm:rounded-lg",
-          // Mobile: position from top with spacing, calculate max-height to leave room for bottom nav + browser UI
-          "top-[2rem] translate-x-[-50%] max-h-[calc(100vh-12rem)]",
+          // Mobile: position from top with spacing, calculate max-height to leave room for the browser UI
+          "top-[2rem] translate-x-[-50%] max-h-[calc(100dvh-4rem)]",
           // Desktop: center vertically with 90vh max-height
           "sm:top-[50%] sm:translate-y-[-50%] sm:max-h-[90vh]",
           wide ? "max-w-none" : "max-w-lg",
           className
         )}
         onOpenAutoFocus={handleOpenAutoFocus}
-        onCloseAutoFocus={handleCloseAutoFocus}
+        onCloseAutoFocus={returnFocus}
         {...props}>
         {/* Hidden empty description node as a safe default */}
         <span id={defaultDescId} className="sr-only" aria-hidden="true"></span>
@@ -89,9 +87,9 @@ const DialogContent = React.forwardRef(({ className, children, footer, wide = fa
         )}
         {!hideDefaultClose && (
           <DialogPrimitive.Close
-            className="absolute start-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
+            className="absolute end-2 top-2 grid h-10 w-10 place-items-center rounded-md opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
             <X className="h-4 w-4" />
-            <span className="sr-only">סגור</span>
+            <span className="sr-only">סגירה</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -104,8 +102,9 @@ const DialogHeader = ({
   className,
   ...props
 }) => (
+  // The end padding keeps the title clear of the close button.
   <div
-    className={cn("flex flex-col space-y-1.5 text-start mb-6", className)}
+    className={cn("flex flex-col space-y-1.5 text-start mb-6 pe-8", className)}
     {...props} />
 )
 DialogHeader.displayName = "DialogHeader"

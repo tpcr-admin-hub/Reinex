@@ -140,7 +140,7 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">הגדרות מסמך</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמך לפני ההעלאה
+            פרטי המסמך לפני ההעלאה
           </DialogDescription>
         </DialogHeader>
 
@@ -202,7 +202,7 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
         <div className="flex gap-2 flex-row-reverse">
           <Button onClick={handleConfirm} disabled={!name.trim()}>
             <Upload className="h-4 w-4 ms-2" />
-            העלה
+            העלאה
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -244,7 +244,7 @@ function EditMetadataDialog({ document, onSave, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">עריכת מסמך</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמך
+            פרטי המסמך
           </DialogDescription>
         </DialogHeader>
 
@@ -298,12 +298,12 @@ function EditMetadataDialog({ document, onSave, onCancel }) {
             {saving ? (
               <>
                 <Loader2 className="h-4 w-4 ms-2 animate-spin" />
-                שומר...
+                שומרים...
               </>
             ) : (
               <>
                 <Check className="h-4 w-4 ms-2" />
-                שמור
+                שמירה
               </>
             )}
           </Button>
@@ -364,7 +364,7 @@ function BulkPreUploadDialog({ files, onConfirm, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">הגדרות מסמכים ({files.length})</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמכים לפני ההעלאה
+            פרטי המסמכים לפני ההעלאה
           </DialogDescription>
         </DialogHeader>
 
@@ -431,7 +431,7 @@ function BulkPreUploadDialog({ files, onConfirm, onCancel }) {
         <div className="flex gap-2 flex-row-reverse border-t pt-4">
           <Button onClick={handleConfirm} disabled={!allValid}>
             <Upload className="h-4 w-4 ms-2" />
-            העלה {files.length} קבצים
+            העלאת {files.length} קבצים
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -671,7 +671,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
         successCount++;
       } catch (error) {
         console.error('[ORG-DOCS-UI] Upload failed', { fileName: fileData.name, error });
-        toast.error(`${fileData.name}: ${error.message}`, { id: toastId });
+        toast.apiError(error, { fallback: `העלאת ${fileData.name} נכשלה.`, id: toastId });
         failCount++;
       }
     }
@@ -769,7 +769,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       toast.success('מסמך הורד בהצלחה', { id: toastId });
     } catch (error) {
       console.error('Download failed:', error);
-      toast.error(`הורדת המסמך נכשלה: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'הורדת המסמך נכשלה.', id: toastId });
     }
   }, [session, orgId, getDownloadUrl]);
 
@@ -786,7 +786,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       window.open(url, '_blank');
     } catch (error) {
       console.error('Preview failed:', error);
-      toast.error(`תצוגה מקדימה נכשלה: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'תצוגה מקדימה נכשלה.', id: toastId });
     }
   }, [session, orgId, getDownloadUrl]);
 
@@ -977,7 +977,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           {documentsLoading ? (
             <div className="text-center py-8">
               <Loader2 className="h-8 w-8 animate-spin mx-auto mb-2 text-slate-400" />
-              <p className="text-sm text-slate-600">טוען מסמכים...</p>
+              <p className="text-sm text-slate-600">טוענים מסמכים...</p>
             </div>
           ) : documents.length === 0 ? (
             <p className="text-center text-sm text-slate-500 py-8">
@@ -1100,7 +1100,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
             <AlertDialogCancel disabled={deleteState === REQUEST_STATE.loading}>ביטול</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} disabled={deleteState === REQUEST_STATE.loading}>
               {deleteState === REQUEST_STATE.loading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-              מחק
+              מחיקה
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1127,7 +1127,7 @@ function DocumentCard({ document: doc, expired, canManage, deleteState, onEdit, 
             <button
               onClick={onPreview}
               className="font-medium text-slate-900 text-sm sm:text-base leading-tight hover:text-primary underline-offset-2 hover:underline text-end"
-              title="לחץ לתצוגה מקדימה"
+              title="תצוגה מקדימה"
             >
               {doc.name}
             </button>
@@ -1144,7 +1144,7 @@ function DocumentCard({ document: doc, expired, canManage, deleteState, onEdit, 
                 <button
                   onClick={() => setShowFullOriginalName(!showFullOriginalName)}
                   className="text-xs text-slate-500 hover:text-slate-700 underline-offset-2 hover:underline text-end w-full"
-                  title={showFullOriginalName ? 'לחץ להסתרה' : 'לחץ לצפייה בשם המלא'}
+                  title={showFullOriginalName ? 'הסתרת השם המלא' : 'הצגת השם המלא'}
                 >
                   <span className={showFullOriginalName ? 'break-words' : 'truncate block'}>
                     קובץ: {doc.original_name}

@@ -174,12 +174,12 @@ export default function AcceptInvitePage() {
         replace: true,
         state: {
           from: { pathname: '/accept-invite', search },
-          message: 'התנתקת בהצלחה. התחבר עם החשבון המתאים להזמנה.',
+          message: 'יש להתחבר עם החשבון שאליו נשלחה ההזמנה.',
         },
       });
     } catch (error) {
       console.error('Failed to sign out for invitation mismatch', error);
-      setActionError('התנתקות נכשלה. נסה שוב או רענן את הדף.');
+      setActionError('ההתנתקות נכשלה. אפשר לנסות שוב.');
     } finally {
       setSigningOut(false);
     }
@@ -244,7 +244,7 @@ export default function AcceptInvitePage() {
     <div className="p-8 space-y-6 text-end">
       <div className="space-y-2">
         <p className="text-sm text-blue-500 font-medium">{organizationName}</p>
-        <h2 className="text-2xl font-bold text-slate-900">ברוך הבא{user?.name ? `, ${user.name}` : ''}!</h2>
+        <h2 className="text-2xl font-bold text-slate-900">שלום{user?.name ? ` ${user.name}` : ''}!</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
           באמצעות אישור ההזמנה תזכה לגישה מלאה למשאבי הארגון. אם אינך מצפה להזמנה הזו, ניתן לדחות אותה.
         </p>

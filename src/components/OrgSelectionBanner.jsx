@@ -12,8 +12,8 @@ export default function OrgSelectionBanner() {
 
   const hasOrganizations = organizations.length > 0;
   const message = hasOrganizations
-    ? 'בחר ארגון פעיל כדי להמשיך לעבוד במערכת.'
-    : 'אין ארגונים זמינים עבורך כרגע. צור ארגון חדש או בקש הזמנה ממנהל.';
+    ? 'יש לבחור ארגון פעיל כדי להמשיך.'
+    : 'אין ארגונים זמינים עבורך כרגע. אפשר ליצור ארגון חדש או לבקש הזמנה מהנהלת הארגון.';
 
   return (
     <div

@@ -175,7 +175,7 @@ export default function EditEmployeeDialog({
     const remainingServices = availableServices.filter((service) => !existingIds.has(service.id));
 
     if (hasUnselectedRow) {
-      toast.error('בחר שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
+      toast.error('יש לבחור שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
       return;
     }
 
@@ -270,7 +270,7 @@ export default function EditEmployeeDialog({
       onSaved?.();
     } catch (error) {
       console.error('Failed to update employee', error);
-      toast.error(error?.message || 'עדכון פרטי העובד נכשל.');
+      toast.apiError(error, { fallback: 'עדכון פרטי העובד נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -305,8 +305,8 @@ export default function EditEmployeeDialog({
                   value={form.employeeType}
                   onValueChange={(value) => updateField('employeeType', value)}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר סוג עובד" />
+                  <SelectTrigger aria-label="סוג עובד">
+                    <SelectValue placeholder="בחירת סוג עובד" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="instructor">מדריך/ה</SelectItem>
@@ -368,7 +368,7 @@ export default function EditEmployeeDialog({
                 <Label className="text-xs text-slate-600">היקף העסקה</Label>
                 <Select value={form.employmentScope || ''} onValueChange={(value) => updateField('employmentScope', value)} disabled={isSaving}>
                   <SelectTrigger id="employment_scope">
-                    <SelectValue placeholder="בחר היקף" />
+                    <SelectValue placeholder="בחירת היקף" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="משרה מלאה">משרה מלאה</SelectItem>
@@ -411,7 +411,7 @@ export default function EditEmployeeDialog({
             <Section
               title="המרה למדריך"
               icon={Briefcase}
-              description="השלם שירותים למדריך. זמינות לפי שירות מוגדרת לאחר ההמרה במסך השירותים והזמינות."
+              description="יש להוסיף שירותים. זמינות לפי שירות מוגדרת לאחר ההמרה במסך השירותים והזמינות."
             >
               <div className="space-y-2">
                 <Label htmlFor="break_time_minutes" className="text-xs text-slate-600">משך הפסקה בין שיעורים (דקות)</Label>
@@ -452,6 +452,7 @@ export default function EditEmployeeDialog({
                           variant="ghost"
                           size="sm"
                           onClick={() => removeConversionCapability(index)}
+                              aria-label="הסרת השירות"
                           disabled={isSaving}
                           className="text-destructive hover:text-destructive"
                         >
@@ -466,8 +467,8 @@ export default function EditEmployeeDialog({
                             value={capability.service_id || undefined}
                             onValueChange={(value) => updateConversionCapability(index, 'service_id', value)}
                           >
-                            <SelectTrigger>
-                              <SelectValue placeholder="בחר שירות" />
+                            <SelectTrigger aria-label="שירות">
+                              <SelectValue placeholder="בחירת שירות" />
                             </SelectTrigger>
                             <SelectContent>
                               {getSelectableServices(availableServices, form.conversionCapabilities, index).map((service) => (
@@ -478,12 +479,12 @@ export default function EditEmployeeDialog({
                             </SelectContent>
                           </Select>
                           <div className="text-[11px] text-slate-500">
-                            `Services` מגדיר את התקן הארגוני. כאן מגדירים את ההחרגה לעובד: כמה תלמידים יוכל ללמד ואיך יוגדר השכר שלו.
+                            כמה תלמידים אפשר לשבץ בשיעור אחד בשירות הזה.
                           </div>
                         </div>
                         <div className="space-y-2">
                           <Label className="text-xs text-slate-600">מספר תלמידים מקסימלי</Label>
-                          <Input
+                          <Input aria-label="מספר תלמידים מקסימלי"
                             type="number"
                             min="1"
                             value={capability.max_students}
@@ -504,7 +505,7 @@ export default function EditEmployeeDialog({
 
                 {canAddMoreServices ? (
                   <Button type="button" variant="outline" onClick={addConversionCapability} disabled={isSaving}>
-                    הוסף שירות
+                    הוספת שירות
                   </Button>
                 ) : null}
               </div>
@@ -520,9 +521,9 @@ export default function EditEmployeeDialog({
             />
           </Section>
 
-          <div className="flex flex-row-reverse gap-2 border-t pt-4">
+          <div className="flex justify-end gap-2 border-t pt-4">
             <Button type="submit" disabled={isSaving}>
-              {isSaving ? 'שומר...' : 'שמור שינויים'}
+              {isSaving ? 'שומרים...' : 'שמירת השינויים'}
             </Button>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
               ביטול

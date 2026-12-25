@@ -89,7 +89,7 @@ export default function LogoManager({ session, orgId }) {
       if (error?.status === 403) {
         toast.error('הלוגו המותאם אישית אינו זמין. נא לפנות לתמיכה.');
       } else {
-        toast.error(error?.message || 'שמירת הלוגו נכשלה');
+        toast.apiError(error, { fallback: 'שמירת הלוגו נכשלה' });
       }
       
       setSaveState(REQUEST.error);
@@ -117,7 +117,7 @@ export default function LogoManager({ session, orgId }) {
       window.dispatchEvent(new CustomEvent('org-logo-updated', { detail: { refreshKey: nextRefreshKey } }));
     } catch (error) {
       console.error('Delete logo failed', error);
-      toast.error(error?.message || 'הסרת הלוגו נכשלה');
+      toast.apiError(error, { fallback: 'הסרת הלוגו נכשלה' });
       setDeleteState(REQUEST.error);
     }
   }, [canAct, orgId, logoUrl]);
@@ -136,7 +136,7 @@ export default function LogoManager({ session, orgId }) {
         {loading ? (
           <div className="flex items-center gap-2 text-sm text-slate-600">
             <Loader2 className="h-4 w-4 animate-spin" />
-            טוען לוגו...
+            טוענים לוגו...
           </div>
         ) : logoUrl ? (
           <div className="space-y-sm">
@@ -156,7 +156,7 @@ export default function LogoManager({ session, orgId }) {
                 className="gap-xs"
               >
                 {deleteState === REQUEST.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                הסר/י לוגו
+                הסרת הלוגו
               </Button>
             </div>
           </div>
@@ -175,7 +175,7 @@ export default function LogoManager({ session, orgId }) {
           <Label className="text-slate-700">הגדרת לוגו חדש</Label>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="flex-1">
-              <Input
+              <Input aria-label="הגדרת לוגו חדש"
                 type="url"
                 value={logoUrlInput}
                 onChange={(e) => setLogoUrlInput(e.target.value)}
@@ -189,7 +189,7 @@ export default function LogoManager({ session, orgId }) {
               className="gap-xs"
             >
               {saveState === REQUEST.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LinkIcon className="h-4 w-4" />}
-              שמור/י לוגו
+              שמירת הלוגו
             </Button>
           </div>
           <p className="text-xs text-slate-500">

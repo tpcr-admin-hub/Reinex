@@ -111,7 +111,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
         setDefinitions(parsed);
       } catch (error) {
         console.error('[MyInstructorDocuments] Failed to load data:', error);
-        toast.error(`טעינת נתונים נכשלה: ${error.message}`);
+        toast.apiError(error, { fallback: 'טעינת נתונים נכשלה.' });
       } finally {
         setLoading(false);
       }
@@ -163,7 +163,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       await fetchDocuments();
     } catch (error) {
       setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-      toast.error(error.message || 'העלאת הקובץ נכשלה');
+      toast.apiError(error, { fallback: 'העלאת הקובץ נכשלה' });
     } finally {
       if (definitionId) {
         setUploadingDefId(null);
@@ -269,8 +269,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       }
     } catch (error) {
       console.error('Download error:', error);
-      console.error('Error details:', error.message, error.data);
-      toast.error(`הורדת הקובץ נכשלה: ${error.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'הורדת הקובץ נכשלה.', id: toastId });
     }
   }, [instructor, getDownloadUrl]);
 
@@ -369,7 +368,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
                 performUpload(file, definitionId, definitionName);
               }}
             >
-              העלה בכל זאת
+              העלאה בכל זאת
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -518,7 +517,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
                       ) : (
                         <>
                           <Upload className="h-4 w-4 ms-2" />
-                          {files.length > 0 ? 'העלה קובץ נוסף' : 'העלה קובץ'}
+                          {files.length > 0 ? 'העלאת קובץ נוסף' : 'העלאת קובץ'}
                         </>
                       )}
                     </Button>
@@ -562,7 +561,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
               ) : (
                 <>
                   <Upload className="h-4 w-4 ms-2" />
-                  העלה קובץ
+                  העלאת קובץ
                 </>
               )}
             </Button>

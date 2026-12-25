@@ -4,9 +4,9 @@ import { getAuthClient } from '@/lib/supabase-manager.js';
 /**
  * Impersonation client — handles the browser-side dance of:
  *   1. Stashing the admin's current Supabase session in sessionStorage
- *   2. Swapping the session to the target user via verifyOtp({ token_hash })
- *   3. On exit: calling the exit endpoint with the stashed admin token, then
- *      restoring the admin session via setSession()
+ *   2. Swapping to the target user's session, which the server opened, via setSession()
+ *   3. On exit: restoring the admin session, then calling the exit endpoint, which
+ *      ends the target's session on the server
  *
  * The impersonation metadata is stored in sessionStorage (not localStorage)
  * so it does not outlive the tab. Every action is server-audited regardless.
@@ -61,7 +61,7 @@ export async function startImpersonation({ targetEmail, reason, durationMinutes,
     throw new Error('targetEmail and reason are required');
   }
 
-  // 1. Call backend to mint the magic-link token + record the session.
+  // 1. The backend records the session and signs in as the target user.
   const body = {
     target_email: targetEmail,
     reason,
@@ -74,10 +74,9 @@ export async function startImpersonation({ targetEmail, reason, durationMinutes,
     body,
   });
 
-  const hashedToken = payload?.hashed_token;
   const sessionId = payload?.session_id;
-  if (!hashedToken || !sessionId) {
-    throw new Error('Server did not return an impersonation token.');
+  if (!payload?.access_token || !payload?.refresh_token || !sessionId) {
+    throw new Error('Server did not return an impersonation session.');
   }
 
   // 2. Stash the admin's current Supabase session BEFORE swapping.
@@ -105,18 +104,18 @@ export async function startImpersonation({ targetEmail, reason, durationMinutes,
   };
   writeStash(stash);
 
-  // 3. Redeem the magic-link token to swap the session in place.
+  // 3. Swap the session in place.
   try {
-    const result = await authClient.auth.verifyOtp({
-      token_hash: hashedToken,
-      type: 'magiclink',
+    const result = await authClient.auth.setSession({
+      access_token: payload.access_token,
+      refresh_token: payload.refresh_token,
     });
     if (result.error) throw result.error;
   } catch (err) {
     // Swap failed — clear stash and rethrow. The server-side session row is
     // still recorded; it will expire naturally and can be force-ended later.
     clearStash();
-    throw new Error(err?.message || 'Failed to redeem impersonation session.');
+    throw new Error(err?.message || 'Failed to switch to the impersonation session.');
   }
 
   broadcast();
@@ -139,33 +138,38 @@ export async function exitImpersonation({ reason = 'admin_exit' } = {}) {
 
   const authClient = getAuthClient();
 
-  // 1. Call the exit endpoint with the stashed admin token. We pass the
-  //    token explicitly so the endpoint sees the admin, not the target.
+  // 1. Restore the admin session. It renews the admin's token when that ran out meanwhile, which
+  //    the exit endpoint needs.
+  let adminSession;
+  try {
+    const { data, error } = await authClient.auth.setSession({
+      access_token: stash.admin.accessToken,
+      refresh_token: stash.admin.refreshToken,
+    });
+    if (error) throw error;
+    adminSession = data.session;
+  } catch (err) {
+    // Never stay signed in as the target user.
+    await authClient.auth.signOut({ scope: 'local' }).catch(() => {});
+    clearStash();
+    broadcast();
+    throw new Error(err?.message || 'Failed to restore admin session. Please sign in again.');
+  }
+
+  // 2. End the target's session on the server.
   try {
     await authenticatedFetch('system-admin-impersonation-exit', {
       method: 'POST',
-      accessToken: stash.admin.accessToken,
+      accessToken: adminSession.access_token,
       body: {
         session_id: stash.sessionId,
         reason,
       },
     });
   } catch (err) {
-    // Do not block session restoration if server-side close fails — we want
-    // the admin back in their own seat. The session will expire server-side.
-    console.warn('system-admin-impersonation-exit call failed; restoring admin session anyway.', err);
-  }
-
-  // 2. Restore the admin session.
-  try {
-    await authClient.auth.setSession({
-      access_token: stash.admin.accessToken,
-      refresh_token: stash.admin.refreshToken,
-    });
-  } catch (err) {
-    clearStash();
-    broadcast();
-    throw new Error(err?.message || 'Failed to restore admin session. Please sign in again.');
+    // The admin is back in their own seat; the queue still lists the session, where it can be revoked,
+    // and it cannot be renewed after its time.
+    console.warn('system-admin-impersonation-exit call failed; the session ends at its expiry.', err);
   }
 
   clearStash();
@@ -180,6 +184,12 @@ export async function fetchImpersonationSessions({ status = 'all', limit = 50, t
     method: 'GET',
     params,
   });
+}
+
+/** Opens a route with a full reload, so no data of the previous account stays in memory. */
+export function reloadAt(route) {
+  window.location.hash = `#${route}`;
+  window.location.reload();
 }
 
 export function isCurrentlyImpersonating() {

@@ -8,7 +8,7 @@ export default function TimeField({
   label,
   value,
   onChange,
-  placeholder = 'בחר שעה',
+  placeholder = 'בחירת שעה',
   required = false,
   disabled = false,
   description = '',

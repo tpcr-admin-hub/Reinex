@@ -32,10 +32,10 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
       link.download = 'student-data-maintenance.csv';
       link.click();
       window.URL.revokeObjectURL(url);
-      toast.success('הקובץ ירד בהצלחה.');
+      toast.success('הקובץ ירד');
     } catch (error) {
       console.error('Failed to download maintenance CSV', error);
-      toast.error('הורדת הקובץ נכשלה.');
+      toast.apiError(error, { action: 'הורדת קובץ תלמידים', fallback: 'הורדת הקובץ נכשלה.' });
     } finally {
       setIsDownloading(false);
     }
@@ -52,10 +52,10 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
       link.download = 'students-problematic.csv';
       link.click();
       window.URL.revokeObjectURL(url);
-      toast.success('הקובץ ירד בהצלחה.');
+      toast.success('הקובץ ירד');
     } catch (error) {
       console.error('Failed to download problematic students CSV', error);
-      toast.error('הורדת הקובץ נכשלה.');
+      toast.apiError(error, { action: 'הורדת קובץ תלמידים', fallback: 'הורדת הקובץ נכשלה.' });
     } finally {
       setIsDownloading(false);
     }
@@ -84,10 +84,11 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
           size="sm"
           disabled={isDownloading}
           className="gap-2"
+          aria-label="תחזוקת נתונים"
         >
           <Download className="h-4 w-4" />
           <span className="hidden sm:inline">
-            {isDownloading ? 'מוריד...' : 'תחזוקת נתונים'}
+            {isDownloading ? 'מורידים...' : 'תחזוקת נתונים'}
           </span>
         </Button>
       </DropdownMenuTrigger>
@@ -96,7 +97,7 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
           <Info className="h-4 w-4 text-blue-600" />
           <div className="flex flex-col items-start">
             <span className="font-medium text-blue-900">מדריך לתחזוקת נתונים</span>
-            <span className="text-xs text-blue-700">הסבר מפורט על התכונה</span>
+            <span className="text-xs text-blue-700">איך מעדכנים תלמידים מקובץ</span>
           </div>
         </DropdownMenuItem>
         
@@ -108,7 +109,7 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
           <FileText className="h-4 w-4 text-primary" />
           <div className="flex flex-col items-start">
             <span className="font-medium">ייצוא כל התלמידים</span>
-            <span className="text-xs text-muted-foreground">לעדכון המוני</span>
+            <span className="text-xs text-muted-foreground">לעדכון כמה תלמידים יחד</span>
           </div>
         </DropdownMenuItem>
 
@@ -135,7 +136,7 @@ export function DataMaintenanceMenu({ onImportClick, onBulkCreateClick, instruct
           <UserPlus className="h-4 w-4 text-green-600" />
           <div className="flex flex-col items-start">
             <span className="font-medium">ייבוא תלמידים חדשים</span>
-            <span className="text-xs text-muted-foreground">צור תלמידים חדשים מקובץ CSV</span>
+            <span className="text-xs text-muted-foreground">הוספת תלמידים מקובץ CSV</span>
           </div>
         </DropdownMenuItem>
 

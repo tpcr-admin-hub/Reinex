@@ -14,10 +14,20 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
-import { formatCurrency, toShekel, toAgorot } from '@/lib/currency.js';
-import { todayKey } from '@/lib/local-time.js';
+import { formatCurrency, toAgorot } from '@/lib/currency.js';
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { toast } from '@/lib/toast.jsx';
+import { rebaseForm, sameValue } from '@/lib/changed-fields.js';
+import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import {
+  buildServiceForm,
+  PAYMENT_MODEL_OPTIONS,
+  serviceFormChanges,
+  serviceFormToBody,
+} from '@/features/services/lib/service-form.js';
 import {
   buildSharedBlockMap,
   getQuestionsInOrder,
@@ -34,15 +44,6 @@ import { useSessionReportsEnabled } from '@/features/sessions/config/session-rep
 const NO_REPORT_FORM_VALUE = '__none__';
 const PREANSWERABLE_TYPES = new Set(['short_text', 'long_text']);
 
-const PAYMENT_MODEL_OPTIONS = [
-  { value: 'fixed_rate', label: 'תעריף קבוע' },
-  { value: 'per_student', label: 'תעריף לתלמיד' },
-];
-
-function normalizePaymentModel(paymentModel) {
-  return PAYMENT_MODEL_OPTIONS.some((option) => option.value === paymentModel) ? paymentModel : '';
-}
-
 function getPaymentModelLabel(paymentModel) {
   const match = PAYMENT_MODEL_OPTIONS.find((option) => option.value === paymentModel);
   return match?.label || '—';
@@ -50,41 +51,10 @@ function getPaymentModelLabel(paymentModel) {
 
 const ENFORCEMENT_OPTIONS = [
   { value: 'warn', label: 'אזהרה בלבד' },
-  { value: 'block', label: 'חסום יצירת שיעורים' },
+  { value: 'block', label: 'חסימת יצירת שיעורים' },
 ];
 
 const EMPTY_NEW_REQUIRED_FORM = { label: '', formId: '', enforcement: 'warn', allowResubmit: true };
-
-function normalizeReportPreanswers(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const normalized = {};
-  for (const [key, entries] of Object.entries(value)) {
-    if (Array.isArray(entries)) {
-      normalized[key] = entries.filter((entry) => typeof entry === 'string' && entry.trim());
-    }
-  }
-  return normalized;
-}
-
-function buildInitialForm(service) {
-  return {
-    id: service?.id || '',
-    name: service?.name || '',
-    durationMinutes: service?.duration_minutes ?? '',
-    paymentModel: normalizePaymentModel(service?.payment_model || ''),
-    defaultCustomerChargeAmount: service?.default_customer_charge_amount != null ? toShekel(service.default_customer_charge_amount) : '',
-    // The price is dated (service_price_history): a change applies from priceEffectiveDate.
-    currentPrice: service?.default_customer_charge_amount ?? null,
-    priceVersions: Array.isArray(service?.price_versions) ? service.price_versions : [],
-    priceEffectiveDate: todayKey(),
-    color: service?.color || '#3b82f6',
-    isActive: service?.is_active ?? true,
-    requiredForms: Array.isArray(service?.required_forms) ? service.required_forms : [],
-    reportFormId: service?.report_form_id || '',
-    reportPreanswers: normalizeReportPreanswers(service?.metadata?.report_preanswers),
-    metadata: service?.metadata && typeof service.metadata === 'object' ? service.metadata : {},
-  };
-}
 
 export default function ServicesPage() {
   const { activeOrg, activeOrgId, orgSettings } = useOrg();
@@ -95,11 +65,20 @@ export default function ServicesPage() {
 
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState(null);
+  const [formError, setFormError] = useState(null);
+  const [formConflict, setFormConflict] = useState(false);
+  // The service the edit form was opened with, and the form as it opened.
+  const [editedService, setEditedService] = useState(null);
+  const [openedForm, setOpenedForm] = useState(() => buildServiceForm());
+  const [requiredFormsError, setRequiredFormsError] = useState(null);
+  const [reportFormsError, setReportFormsError] = useState(null);
+  const [questionsError, setQuestionsError] = useState(null);
+  const latestServices = useLatestRequest();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toggleId, setToggleId] = useState('');
-  const [formValues, setFormValues] = useState(buildInitialForm());
+  const [formValues, setFormValues] = useState(() => buildServiceForm());
   const [touched, setTouched] = useState({});
   const [availableRequiredForms, setAvailableRequiredForms] = useState([]);
   const [addingRequiredForm, setAddingRequiredForm] = useState(false);
@@ -137,22 +116,24 @@ export default function ServicesPage() {
       return;
     }
 
+    const isCurrent = latestServices.begin();
     setLoading(true);
-    setError('');
-
     try {
       const payload = await authenticatedFetch('services', {
         session,
         params: { org_id: activeOrgId },
       });
+      if (!isCurrent()) return;
       setServices(Array.isArray(payload) ? payload : []);
+      setLoadError(null);
     } catch (err) {
+      if (!isCurrent()) return;
       setServices([]);
-      setError(err?.message || 'טעינת השירותים נכשלה.');
+      setLoadError(err);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [canFetch, session, activeOrgId]);
+  }, [canFetch, session, activeOrgId, latestServices]);
 
   useEffect(() => {
     void loadServices();
@@ -166,8 +147,10 @@ export default function ServicesPage() {
         params: { org_id: activeOrgId, form_usage: 'required_form', is_active: true },
       });
       setAvailableRequiredForms(Array.isArray(payload) ? payload : []);
-    } catch {
+      setRequiredFormsError(null);
+    } catch (err) {
       setAvailableRequiredForms([]);
+      setRequiredFormsError(err);
     }
   }, [canFetch, session, activeOrgId]);
 
@@ -189,8 +172,10 @@ export default function ServicesPage() {
       // POST: report_form_not_published). Draft session_report forms still show in
       // the main Forms list, but shouldn't be selectable here.
       setAvailableReportForms(rows.filter((form) => form?.is_published === true));
-    } catch {
+      setReportFormsError(null);
+    } catch (err) {
       setAvailableReportForms([]);
+      setReportFormsError(err);
     } finally {
       setLoadingReportForms(false);
     }
@@ -215,15 +200,32 @@ export default function ServicesPage() {
         ? getQuestionsInOrder(resolvedPublishedSchema).filter((q) => PREANSWERABLE_TYPES.has(q.type))
         : [];
       setReportFormQuestions(questions);
-    } catch {
+      setQuestionsError(null);
+    } catch (err) {
       setReportFormQuestions([]);
+      setQuestionsError(err);
     } finally {
       setLoadingReportFormQuestions(false);
     }
   }, [canFetch, session, activeOrgId]);
 
+  const openForm = useCallback((service) => {
+    const form = buildServiceForm(service);
+    setEditedService(service);
+    setOpenedForm(form);
+    setFormValues(form);
+    setFormError(null);
+    setFormConflict(false);
+  }, []);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: dialogOpen && !sameValue(openedForm, formValues),
+    busy: isSubmitting,
+    onClose: () => setDialogOpen(false),
+  });
+
   const openCreateDialog = useCallback(() => {
-    setFormValues(buildInitialForm());
+    openForm(null);
     setTouched({});
     setAddingRequiredForm(false);
     setNewRequiredFormEntry(EMPTY_NEW_REQUIRED_FORM);
@@ -235,10 +237,10 @@ export default function ServicesPage() {
     setDialogOpen(true);
     void loadAvailableRequiredForms();
     void loadAvailableReportForms();
-  }, [loadAvailableRequiredForms, loadAvailableReportForms]);
+  }, [loadAvailableRequiredForms, loadAvailableReportForms, openForm]);
 
   const openEditDialog = (service) => {
-    setFormValues(buildInitialForm(service));
+    openForm(service);
     setTouched({});
     setAddingRequiredForm(false);
     setNewRequiredFormEntry(EMPTY_NEW_REQUIRED_FORM);
@@ -294,40 +296,42 @@ export default function ServicesPage() {
     }
 
     setIsSubmitting(true);
-    setError('');
-
-    const nextMetadata = {
-      ...formValues.metadata,
-      report_preanswers: formValues.reportPreanswers,
-    };
-
-    const payload = {
-      org_id: activeOrgId,
-      name: formValues.name.trim(),
-      duration_minutes: durationNumber,
-      payment_model: formValues.paymentModel || null,
-      default_customer_charge_amount: defaultCustomerChargeAmount,
-      ...(formValues.id ? { price_effective_date: formValues.priceEffectiveDate || todayKey() } : {}),
-      color: formValues.color || null,
-      is_active: formValues.isActive,
-      required_forms: formValues.requiredForms,
-      report_form_id: formValues.reportFormId || null,
-      metadata: nextMetadata,
-    };
-
-    const endpoint = formValues.id ? `services/${formValues.id}` : 'services';
-    const method = formValues.id ? 'PUT' : 'POST';
+    setFormError(null);
+    setFormConflict(false);
 
     try {
-      await authenticatedFetch(endpoint, {
-        method,
-        session,
-        body: payload,
-      });
+      if (formValues.id) {
+        const { changes, expected, isEmpty } = serviceFormChanges(formValues, editedService);
+        if (!isEmpty) {
+          await authenticatedFetch(`services/${formValues.id}`, {
+            method: 'PUT',
+            session,
+            body: { org_id: activeOrgId, ...changes, expected },
+          });
+        }
+      } else {
+        await authenticatedFetch('services', {
+          method: 'POST',
+          session,
+          body: { org_id: activeOrgId, ...serviceFormToBody(formValues) },
+        });
+      }
       setDialogOpen(false);
       await loadServices();
     } catch (err) {
-      setError(err?.message || 'שמירת השירות נכשלה.');
+      const current = err?.data?.message === 'record_changed' ? err.data.current : null;
+      if (current) {
+        // What was typed stays; every other field takes the current value, so the next save changes
+        // only what was typed.
+        const currentForm = buildServiceForm(current);
+        setFormValues((form) => rebaseForm(openedForm, form, currentForm));
+        setOpenedForm(currentForm);
+        setEditedService(current);
+        setFormConflict(true);
+        void loadServices();
+      } else {
+        setFormError(err);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -363,11 +367,11 @@ export default function ServicesPage() {
           publish: true,
         },
       });
-      toast.success('טופס דיווח ברירת המחדל נוצר ופורסם בהצלחה');
+      toast.success('טופס הדיווח נוצר ופורסם.');
       await loadAvailableReportForms();
       setFormValues((prev) => ({ ...prev, reportFormId: published?.id || created.id }));
     } catch (err) {
-      toast.error(err?.message || 'יצירת טופס דיווח ברירת המחדל נכשלה.');
+      toast.apiError(err, { fallback: 'יצירת טופס הדיווח נכשלה.' });
     } finally {
       setCreatingDefaultReportForm(false);
     }
@@ -431,19 +435,20 @@ export default function ServicesPage() {
   const handleToggleActive = async (service) => {
     if (!service?.id) return;
     setToggleId(service.id);
-    setError('');
     try {
       await authenticatedFetch(`services/${service.id}`, {
         method: 'PUT',
         session,
         body: {
           org_id: activeOrgId,
-          is_active: !service.is_active,
+          is_active: service.is_active === false,
+          expected: { is_active: service.is_active },
         },
       });
       await loadServices();
     } catch (err) {
-      setError(err?.message || 'עדכון סטטוס השירות נכשל.');
+      toast.apiError(err, { fallback: service.is_active === false ? 'הפעלת השירות נכשלה.' : 'השבתת השירות נכשלה.' });
+      if (err?.data?.message === 'record_changed') await loadServices();
     } finally {
       setToggleId('');
     }
@@ -478,7 +483,7 @@ export default function ServicesPage() {
       <PageLayout title="שירותים">
         <Card>
           <CardContent className="p-4 text-sm text-neutral-600">
-            אין לך הרשאה לנהל שירותים.
+            אין הרשאה לניהול השירותים.
           </CardContent>
         </Card>
       </PageLayout>
@@ -492,23 +497,23 @@ export default function ServicesPage() {
           <CardTitle className="text-base">רשימת שירותים</CardTitle>
         </CardHeader>
         <CardContent>
-          {loading ? (
-            <div className="text-sm text-neutral-500">טוען שירותים...</div>
-          ) : error ? (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>
+          {loading && services.length === 0 ? (
+            <div role="status" className="text-sm text-neutral-500">טוענים את השירותים...</div>
+          ) : loadError ? (
+            <LoadFailedNotice message="לא הצלחנו לטעון את השירותים." error={loadError} onRetry={loadServices} />
           ) : services.length === 0 ? (
             <div className="text-sm text-neutral-500">לא נמצאו שירותים.</div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="max-sm:[&_td]:px-2 max-sm:[&_th]:px-2">
                 <TableHeader>
                   <TableRow>
                     <TableHead>שם</TableHead>
-                    <TableHead>משך</TableHead>
-                    <TableHead>מודל תשלום</TableHead>
+                    <TableHead className="hidden sm:table-cell">משך</TableHead>
+                    <TableHead className="hidden sm:table-cell">מודל תשלום</TableHead>
                     <TableHead>מחיר לקוח חד-פעמי</TableHead>
-                    <TableHead>צבע</TableHead>
-                    <TableHead>סטטוס</TableHead>
+                    <TableHead className="hidden sm:table-cell">צבע</TableHead>
+                    <TableHead className="hidden sm:table-cell">סטטוס</TableHead>
                     <TableHead>פעולות</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -516,18 +521,18 @@ export default function ServicesPage() {
                   {services.map((service) => (
                     <TableRow key={service.id}>
                       <TableCell className="font-medium">
-                        <Link to={`/services/${service.id}`} className="text-primary hover:underline">
+                        <Link to={`/services/${service.id}`} className="text-primary hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">
                           {service.name}
                         </Link>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden sm:table-cell">
                         {service.duration_minutes ? `${service.duration_minutes} דק׳` : '—'}
                       </TableCell>
-                      <TableCell>{getPaymentModelLabel(service.payment_model)}</TableCell>
+                      <TableCell className="hidden sm:table-cell">{getPaymentModelLabel(service.payment_model)}</TableCell>
                       <TableCell>
-                        {service.default_customer_charge_amount == null ? '—' : `${toShekel(service.default_customer_charge_amount).toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₪`}
+                        {service.default_customer_charge_amount == null ? '—' : formatCurrency(service.default_customer_charge_amount)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden sm:table-cell">
                         {service.color ? (
                           <span className="inline-flex items-center gap-2">
                             <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
@@ -537,13 +542,14 @@ export default function ServicesPage() {
                           '—'
                         )}
                       </TableCell>
-                      <TableCell>
-                        {service.is_active === false ? 'מושהה' : 'פעיל'}
+                      <TableCell className="hidden sm:table-cell">
+                        {service.is_active === false ? 'מושבת' : 'פעיל'}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap">
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={`עריכת השירות ${service.name}`}
                           onClick={() => openEditDialog(service)}
                         >
                           <Pencil className="h-4 w-4" />
@@ -551,11 +557,11 @@ export default function ServicesPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="ms-2"
+                          className="sm:ms-2"
                           onClick={() => handleToggleActive(service)}
                           disabled={toggleId === service.id}
                         >
-                          {service.is_active === false ? 'הפעל' : 'השבת'}
+                          {service.is_active === false ? 'הפעלה' : 'השבתה'}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -567,7 +573,7 @@ export default function ServicesPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) requestClose(); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{formValues.id ? 'עריכת שירות' : 'שירות חדש'}</DialogTitle>
@@ -576,9 +582,6 @@ export default function ServicesPage() {
             </DialogDescription>
           </DialogHeader>
 
-          {error ? (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>
-          ) : null}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <TextField
@@ -614,9 +617,8 @@ export default function ServicesPage() {
               value={formValues.paymentModel}
               onChange={(value) => setFormValues((prev) => ({ ...prev, paymentModel: value }))}
               options={PAYMENT_MODEL_OPTIONS}
-              placeholder="בחר מודל תשלום"
+              placeholder="בחירת מודל תשלום"
               disabled={isSubmitting}
-              error={error === 'invalid_payment_model' ? 'יש לבחור מודל תשלום תקין.' : ''}
               description="אופציונלי"
             />
 
@@ -673,17 +675,20 @@ export default function ServicesPage() {
                     disabled={isSubmitting}
                   >
                     <Plus className="h-3 w-3" />
-                    הוסף טופס חובה
+                    הוספת טופס חובה
                   </Button>
                 )}
               </div>
 
+              {requiredFormsError ? (
+                <LoadFailedNotice className="py-3" message="לא הצלחנו לטעון את רשימת הטפסים." error={requiredFormsError} onRetry={loadAvailableRequiredForms} />
+              ) : null}
               {formValues.requiredForms.length === 0 && !addingRequiredForm && (
                 <p className="text-xs text-neutral-500">אין טפסי חובה מוגדרים לשירות זה.</p>
               )}
 
               {formValues.requiredForms.map((rf, index) => {
-                const formName = availableRequiredForms.find((f) => f.id === rf.form_id)?.name || rf.form_id;
+                const formName = availableRequiredForms.find((f) => f.id === rf.form_id)?.name || (requiredFormsError ? 'שם הטופס לא נטען' : 'טופס לא זמין');
                 const isEditing = editingRFIndex === index;
                 return (
                   <div key={index}>
@@ -693,10 +698,10 @@ export default function ServicesPage() {
                         <span className="block truncate text-xs text-neutral-500">{formName}</span>
                         <div className="mt-1 flex flex-wrap gap-1">
                           <Badge variant={rf.enforcement === 'block' ? 'destructive' : 'secondary'} className="text-xs">
-                            {rf.enforcement === 'block' ? 'חסום' : 'אזהרה'}
+                            {rf.enforcement === 'block' ? 'חסימה' : 'אזהרה'}
                           </Badge>
                           {rf.allow_resubmit && (
-                            <Badge variant="outline" className="text-xs">ניתן להגיש מחדש</Badge>
+                            <Badge variant="outline" className="text-xs">הגשה חוזרת אפשרית</Badge>
                           )}
                         </div>
                       </div>
@@ -705,6 +710,7 @@ export default function ServicesPage() {
                           type="button"
                           variant="ghost"
                           size="icon"
+                          aria-label={`עריכת טופס החובה ${rf.label}`}
                           onClick={() => {
                             setEditingRFIndex(index);
                             setEditRFEntry({
@@ -723,6 +729,7 @@ export default function ServicesPage() {
                           type="button"
                           variant="ghost"
                           size="icon"
+                          aria-label={`הסרת טופס החובה ${rf.label}`}
                           className="text-destructive hover:text-destructive"
                           onClick={() => {
                             setFormValues((prev) => ({
@@ -752,7 +759,7 @@ export default function ServicesPage() {
                           value={editRFEntry.formId}
                           onChange={(value) => setEditRFEntry((prev) => ({ ...prev, formId: value }))}
                           options={availableRequiredForms.map((f) => ({ value: f.id, label: f.name }))}
-                          placeholder="בחר טופס"
+                          placeholder="בחירת טופס"
                           disabled={isSubmitting}
                         />
                         <SelectField
@@ -764,8 +771,9 @@ export default function ServicesPage() {
                           disabled={isSubmitting}
                         />
                         <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
-                          <span className="text-sm text-foreground">אפשר הגשה מחדש</span>
+                          <span className="text-sm text-foreground">הגשה חוזרת</span>
                           <Switch
+                            aria-label="הגשה חוזרת"
                             checked={editRFEntry.allowResubmit}
                             onCheckedChange={(checked) => setEditRFEntry((prev) => ({ ...prev, allowResubmit: checked }))}
                             disabled={isSubmitting}
@@ -799,7 +807,7 @@ export default function ServicesPage() {
                               setEditingRFIndex(null);
                             }}
                           >
-                            שמור
+                            שמירה
                           </Button>
                         </div>
                       </div>
@@ -823,7 +831,7 @@ export default function ServicesPage() {
                     value={newRequiredFormEntry.formId}
                     onChange={(value) => setNewRequiredFormEntry((prev) => ({ ...prev, formId: value }))}
                     options={availableRequiredForms.map((f) => ({ value: f.id, label: f.name }))}
-                    placeholder="בחר טופס"
+                    placeholder="בחירת טופס"
                     disabled={isSubmitting}
                   />
                   <SelectField
@@ -835,8 +843,9 @@ export default function ServicesPage() {
                     disabled={isSubmitting}
                   />
                   <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
-                    <span className="text-sm text-foreground">אפשר הגשה מחדש</span>
+                    <span className="text-sm text-foreground">הגשה חוזרת</span>
                     <Switch
+                      aria-label="הגשה חוזרת"
                       checked={newRequiredFormEntry.allowResubmit}
                       onCheckedChange={(checked) => setNewRequiredFormEntry((prev) => ({ ...prev, allowResubmit: checked }))}
                       disabled={isSubmitting}
@@ -873,7 +882,7 @@ export default function ServicesPage() {
                         setNewRequiredFormEntry(EMPTY_NEW_REQUIRED_FORM);
                       }}
                     >
-                      הוסף
+                      הוספה
                     </Button>
                   </div>
                 </div>
@@ -888,7 +897,9 @@ export default function ServicesPage() {
                   <span className="text-sm font-medium text-foreground">טופס דיווח</span>
                 </div>
 
-                {availableReportForms.length > 0 ? (
+                {reportFormsError ? (
+                  <LoadFailedNotice className="py-3" message="לא הצלחנו לטעון את טפסי הדיווח." error={reportFormsError} retrying={loadingReportForms} onRetry={loadAvailableReportForms} />
+                ) : availableReportForms.length > 0 ? (
                   <SelectField
                     id="service-report-form"
                     label="טופס דיווח"
@@ -907,7 +918,7 @@ export default function ServicesPage() {
                   <div className="space-y-2">
                     <p className="text-xs text-neutral-500">
                       {loadingReportForms
-                        ? 'טוען טפסי דיווח...'
+                        ? 'טוענים טפסי דיווח...'
                         : 'אין טפסי דיווח מפורסמים בארגון. אפשר ליצור טופס דיווח ברירת מחדל (זהה לשאלון המקורי) כדי להתחיל.'}
                     </p>
                     {!loadingReportForms && (
@@ -924,7 +935,7 @@ export default function ServicesPage() {
                         ) : (
                           <Sparkles className="h-4 w-4" />
                         )}
-                        צור טופס דיווח ברירת מחדל
+                        יצירת טופס דיווח ברירת מחדל
                       </Button>
                     )}
                   </div>
@@ -972,8 +983,10 @@ export default function ServicesPage() {
                 {loadingReportFormQuestions ? (
                   <div className="flex items-center gap-2 text-xs text-neutral-500">
                     <Loader2 className="h-3 w-3 animate-spin" />
-                    טוען שאלות מהטופס...
+                    טוענים את שאלות הטופס...
                   </div>
+                ) : questionsError ? (
+                  <LoadFailedNotice className="py-3" message="לא הצלחנו לטעון את שאלות הטופס." error={questionsError} onRetry={() => loadReportFormQuestions(formValues.reportFormId)} />
                 ) : reportFormQuestions.length === 0 ? (
                   <p className="text-xs text-neutral-500">לטופס הדיווח שנבחר אין שדות טקסט חופשי שניתן להגדיר עבורם תשובות מוכנות.</p>
                 ) : (
@@ -991,7 +1004,8 @@ export default function ServicesPage() {
                                   type="button"
                                   variant="ghost"
                                   size="icon"
-                                  className="h-6 w-6 text-destructive hover:text-destructive"
+                                  aria-label={`הסרת התשובה ${entry}`}
+                                  className="h-9 w-9 text-destructive hover:text-destructive"
                                   onClick={() => handleRemovePreanswer(question.id, entry)}
                                   disabled={isSubmitting}
                                 >
@@ -1013,6 +1027,7 @@ export default function ServicesPage() {
                                 handleAddPreanswer(question.id);
                               }
                             }}
+                            aria-label={`תשובה מוכנה חדשה: ${question.label}`}
                             placeholder="הוספת תשובה מוכנה"
                             disabled={isSubmitting || entries.length >= preanswersCap}
                           />
@@ -1020,6 +1035,7 @@ export default function ServicesPage() {
                             type="button"
                             variant="outline"
                             size="sm"
+                            aria-label="הוספת התשובה"
                             onClick={() => handleAddPreanswer(question.id)}
                             disabled={isSubmitting || entries.length >= preanswersCap || !(newPreanswerDrafts[question.id] || '').trim()}
                           >
@@ -1027,7 +1043,7 @@ export default function ServicesPage() {
                           </Button>
                         </div>
                         {entries.length >= preanswersCap ? (
-                          <p className="text-xs text-amber-700">הגעת למכסה של {preanswersCap} תשובות מוכנות לשדה.</p>
+                          <p className="text-xs text-amber-700">אפשר לשמור עד {preanswersCap} תשובות מוכנות לשדה.</p>
                         ) : null}
                       </div>
                     );
@@ -1048,23 +1064,35 @@ export default function ServicesPage() {
                 <span className="text-xs text-neutral-500">אפשר להשבית שירות בלי למחוק אותו.</span>
               </div>
               <Switch
+                aria-label="שירות פעיל"
                 checked={formValues.isActive}
                 onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, isActive: checked }))}
                 disabled={isSubmitting}
               />
             </div>
 
+            {formConflict ? (
+              <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                השירות עודכן בינתיים במקום אחר, ולכן השינוי עוד לא נשמר. מה שהוקלד כאן נשאר, ושאר השדות התעדכנו. אפשר לבדוק ולשמור שוב.
+              </div>
+            ) : null}
+            {formError ? (
+              <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                <ErrorMessageText error={formError} fallback="שמירת השירות נכשלה." showDetails />
+              </div>
+            ) : null}
             <div className="flex justify-between gap-2">
-              <Button type="button" variant="ghost" onClick={() => setDialogOpen(false)} disabled={isSubmitting}>
+              <Button type="button" variant="ghost" onClick={requestClose} disabled={isSubmitting}>
                 ביטול
               </Button>
               <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? 'שומר...' : 'שמור'}
+                {isSubmitting ? 'שומרים...' : 'שמירה'}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
+      {discardDialog}
     </PageLayout>
   );
 }

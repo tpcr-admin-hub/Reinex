@@ -14,10 +14,10 @@ import StudentTagsField from './StudentTagsField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 import GuardianSelector from './GuardianSelector.jsx';
 import { useGuardians } from '@/hooks/useGuardians.js';
-import { normalizeTagIdsForWrite } from '@/features/students/utils/tags.js';
 import { createStudentFormState } from '@/features/students/utils/form-state.js';
+import { studentFormChanges } from '@/features/students/utils/student-update.js';
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
-import { formatCurrency, toAgorot } from '@/lib/currency.js';
+import { formatCurrency } from '@/lib/currency.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { useIdentityNumberGuard } from '@/features/admin/hooks/useStudentDeduplication.js';
 import { validateIsraeliPhone } from '@/components/ui/helpers/phone.js';
@@ -33,13 +33,17 @@ export default function EditStudentForm({
   renderFooterOutside = false,
   onSelectOpenChange, // Mobile fix: callback for Select open/close tracking
   onSubmitDisabledChange = () => {},
+  onDirtyChange = () => {},
 }) {
   const [values, setValues] = useState(() => createStudentFormState(student));
   const [touched, setTouched] = useState({});
+  // The student as it was when the form opened. What changed is measured against it, not against a
+  // later background refresh, so a save never writes back a field nobody edited here.
+  const [loadedStudent, setLoadedStudent] = useState(student);
+  const changes = useMemo(() => studentFormChanges(values, loadedStudent), [values, loadedStudent]);
+  const isDirty = Object.keys(changes).length > 0;
   // The personal price is dated: when it changes, the form asks from which date.
-  const initialSpecialRate = student?.special_rate ?? null;
-  const editedSpecialRate = values.specialRate === '' || values.specialRate === null ? null : toAgorot(values.specialRate);
-  const specialRateChanged = Boolean(student?.id) && editedSpecialRate !== initialSpecialRate;
+  const specialRateChanged = Boolean(loadedStudent?.id) && 'specialRate' in changes;
   
   // Track the ID of the student currently being edited
   const currentStudentIdRef = useRef(student?.id);
@@ -82,12 +86,18 @@ export default function EditStudentForm({
   }, [preventSubmitReason, isSubmitting, onSubmitDisabledChange]);
 
   useEffect(() => {
+    onDirtyChange(isDirty);
+    return () => onDirtyChange(false);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
     const incomingStudentId = student?.id;
     
     // Only reset the form if we're switching to a different student
     // If it's the same student (background refresh), preserve user's unsaved changes
     if (incomingStudentId !== currentStudentIdRef.current) {
       currentStudentIdRef.current = incomingStudentId;
+      setLoadedStudent(student);
       setValues(createStudentFormState(student));
       setTouched({});
     }
@@ -161,25 +171,7 @@ export default function EditStudentForm({
       return;
     }
 
-    onSubmit({
-      id: student?.id,
-      firstName: trimmedFirstName,
-      middleName: values.middleName.trim() || null,
-      lastName: trimmedLastName,
-      identityNumber: trimmedIdentityNumberInner,
-      dateOfBirth: values.dateOfBirth || null,
-      phone: values.phone.trim() || null,
-      email: values.email.trim() || null,
-      medicalProvider: values.medicalProvider?.trim() || null,
-      notificationMethod: values.notificationMethod || 'whatsapp',
-      specialRate: values.specialRate !== '' ? values.specialRate : null,
-      specialRateEffectiveDate: specialRateChanged ? values.specialRateEffectiveDate : undefined,
-      notesInternal: values.notesInternal.trim() || null,
-      tags: normalizeTagIdsForWrite(values.tags),
-      isActive: values.isActive !== false,
-      guardianId: values.guardianId || null,
-      guardianRelationship: values.guardianRelationship || null,
-    });
+    onSubmit({ id: loadedStudent?.id, changes, loadedStudent });
   };
 
   const showFirstNameError = touched.firstName && !values.firstName.trim();
@@ -211,7 +203,7 @@ export default function EditStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד את השם הפרטי"
+            placeholder="שם פרטי"
             disabled={isSubmitting}
             error={showFirstNameError ? 'יש להזין שם פרטי.' : ''}
           />
@@ -223,7 +215,7 @@ export default function EditStudentForm({
             value={values.middleName}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד את השם האמצעי (אופציונלי)"
+            placeholder="לא חובה"
             disabled={isSubmitting}
           />
 
@@ -235,7 +227,7 @@ export default function EditStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד את שם המשפחה"
+            placeholder="שם משפחה"
             disabled={isSubmitting}
             error={showLastNameError ? 'יש להזין שם משפחה.' : ''}
           />
@@ -247,7 +239,7 @@ export default function EditStudentForm({
             value={values.identityNumber}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד מספר זהות למניעת כפילויות"
+            placeholder="5–12 ספרות"
             disabled={isSubmitting}
             required
             error={identityNumberErrorMessage}
@@ -279,7 +271,7 @@ export default function EditStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description="אופציונלי – לצורך תכנון שירותים"
+            description="לא חובה"
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -292,7 +284,7 @@ export default function EditStudentForm({
               onBlur={handleBlur}
               required={isPhoneRequired}
               disabled={isSubmitting}
-              description={isPhoneRequired ? 'חובה כאשר לא מחובר אפוטרופוס' : 'אופציונלי'}
+              description={isPhoneRequired ? 'חובה כאשר לא מחובר אפוטרופוס' : 'לא חובה'}
               error={showPhoneRequiredError ? 'יש להזין טלפון כאשר אין אפוטרופוס מקושר.' : ''}
             />
 
@@ -306,7 +298,7 @@ export default function EditStudentForm({
               onBlur={handleBlur}
               required={false}
               disabled={isSubmitting}
-              description="אופציונלי"
+              description="לא חובה"
             />
           </div>
 
@@ -341,7 +333,7 @@ export default function EditStudentForm({
                   { value: 'caretaker', label: 'מטפל' },
                   { value: 'other', label: 'אחר' },
                 ]}
-                placeholder="בחר קרבה"
+                placeholder="בחירת קרבה"
                 required
                 disabled={isSubmitting}
                 error={showGuardianRelationshipError ? 'יש לבחור קרבה לאפוטרופוס.' : ''}
@@ -353,7 +345,7 @@ export default function EditStudentForm({
             value={values.medicalProvider}
             onChange={(nextValue) => handleSelectChange('medicalProvider', nextValue)}
             disabled={isSubmitting}
-            description="אופציונלי"
+            description="לא חובה"
           />
 
           <SelectField
@@ -367,7 +359,7 @@ export default function EditStudentForm({
               { value: 'whatsapp', label: 'WhatsApp' },
               { value: 'email', label: 'דואר אלקטרוני' },
             ]}
-            placeholder="בחר שיטת התראה"
+            placeholder="בחירת שיטת התראה"
             required
             disabled={isSubmitting}
             description="כיצד ישלח המערכת תזכורות ואישורים"
@@ -385,9 +377,9 @@ export default function EditStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description={student?.special_rate_next_on
-              ? `אופציונלי – מחיר אישי במקום מחיר השירות. ישתנה ב-${formatDateKey(student.special_rate_next_on)} ל-${student.special_rate_next != null ? formatCurrency(student.special_rate_next) : 'מחיר השירות'}.`
-              : 'אופציונלי – מחיר אישי במקום מחיר השירות.'}
+            description={loadedStudent?.special_rate_next_on
+              ? `לא חובה. מחיר אישי במקום מחיר השירות. ישתנה ב-${formatDateKey(loadedStudent.special_rate_next_on)} ל-${loadedStudent.special_rate_next != null ? formatCurrency(loadedStudent.special_rate_next) : 'מחיר השירות'}.`
+              : 'לא חובה. מחיר אישי במקום מחיר השירות.'}
             placeholder="0.00"
           />
           {specialRateChanged ? (
@@ -456,14 +448,14 @@ export default function EditStudentForm({
       </div>
 
       {error && (
-        <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 text-end" role="alert">
+        <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 text-start" role="alert">
           {error}
         </div>
       )}
 
       {!renderFooterOutside && (
         <div className="border-t -mx-4 sm:-mx-6 mt-6 pt-3 sm:pt-4 px-4 sm:px-6">
-          <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button
               type="submit"
               disabled={isSubmitting || Boolean(preventSubmitReason)}
@@ -485,7 +477,7 @@ export default function EditStudentForm({
 
 export function EditStudentFormFooter({ onSubmit, onCancel, isSubmitting = false, disableSubmit = false }) {
   return (
-    <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+    <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
       <Button type="button" onClick={onSubmit} disabled={isSubmitting || disableSubmit} className="gap-2 shadow-md hover:shadow-lg transition-shadow">
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
         שמירת שינויים

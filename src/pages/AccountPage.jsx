@@ -176,7 +176,7 @@ export default function AccountPage() {
             <div className="mb-4 px-2">
               <h2 className="text-sm font-semibold text-slate-900">קטגוריות</h2>
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                בחר/י תחום אחד כדי להתמקד בו בלי עומס מיותר.
+                אפשר לבחור תחום אחד ולהתמקד בו.
               </p>
             </div>
             <TabsList className="grid h-auto w-full gap-2 bg-transparent p-0">
@@ -327,7 +327,7 @@ export default function AccountPage() {
               <div className="space-y-1">
                 <h2 className="text-xl font-semibold text-red-700">גישה וחשבון</h2>
                 <p className="text-sm text-slate-600">
-                  השבתת החשבון חוסמת את הכניסה למערכת עד שתבחר/י להפעיל אותו מחדש. הסיבה נרשמת ביומן הביקורת בלבד.
+                  השבתת החשבון חוסמת את הכניסה למערכת עד להפעלה מחדש. הסיבה נרשמת ביומן הביקורת בלבד.
                 </p>
               </div>
               <div className="mt-5 grid gap-4 md:grid-cols-[240px,1fr]">

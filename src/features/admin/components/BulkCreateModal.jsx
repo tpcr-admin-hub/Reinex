@@ -3,6 +3,7 @@ import { Upload, CheckCircle2, XCircle, Loader2, AlertTriangle, UserPlus, Users 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { csvImportErrorMessage } from '../lib/csv-import-error.js';
 
 const TEMPLATE_CSV = `שם פרטי,שם משפחה,שם אמצעי (רשות),מספר זהות,טלפון,אימייל (רשות),הערות (רשות),תגיות (רשות),פעיל (רשות),שם פרטי אפוטרופוס,שם משפחה אפוטרופוס (רשות),טלפון אפוטרופוס,קשר לתלמיד
 # ישראל (דוגמא - לא יהיה כלול ביצירה),ישראלי,,123456789,0501234567,,,,כן,,,
@@ -33,7 +34,7 @@ function GuardianConflictCard({ conflict, resolution, onChoose }) {
         <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
         <div className="text-sm">
           <p className="font-medium text-amber-800">
-            התנגשות שם אפוטרופוס — שורה {conflict.line_number} ({conflict.student_name})
+            שם אחר לאפוטרופוס, שורה {conflict.line_number} ({conflict.student_name})
           </p>
           <p className="text-amber-700 text-xs mt-0.5">
             טלפון <span className="font-mono">{conflict.guardian_phone}</span> כבר רשום במערכת בשם אחר
@@ -51,7 +52,7 @@ function GuardianConflictCard({ conflict, resolution, onChoose }) {
               : 'border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700'
           }`}
         >
-          <p className="text-xs text-neutral-500 mb-0.5">השאר שם קיים:</p>
+          <p className="text-xs text-neutral-500 mb-0.5">השארת השם הקיים:</p>
           <p className="font-medium">{conflict.existing_guardian_name}</p>
         </button>
 
@@ -64,7 +65,7 @@ function GuardianConflictCard({ conflict, resolution, onChoose }) {
               : 'border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700'
           }`}
         >
-          <p className="text-xs text-neutral-500 mb-0.5">עדכן לשם מהקובץ:</p>
+          <p className="text-xs text-neutral-500 mb-0.5">עדכון לשם מהקובץ:</p>
           <p className="font-medium">{conflict.csv_guardian_name}</p>
         </button>
       </div>
@@ -103,13 +104,13 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
       const text = await readFileAsText(file);
       setCsvText(text);
     } catch {
-      setError('שגיאה בקריאת הקובץ. וודא שמדובר בקובץ CSV.');
+      setError('קריאת הקובץ נכשלה. יש לבחור קובץ CSV.');
     }
   }
 
   async function handlePreview() {
     if (!csvText) {
-      setError('נא לבחור קובץ CSV.');
+      setError('יש לבחור קובץ CSV.');
       return;
     }
     setIsLoading(true);
@@ -123,9 +124,8 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
       setGuardianResolutions({});
       setStep('preview');
     } catch (err) {
-      const msg = err?.response?.message || err?.message || 'שגיאה בעיבוד הקובץ';
-      const hint = err?.response?.hint ? ` — ${err.response.hint}` : '';
-      setError(`${msg}${hint}`);
+      console.error('Failed to check the new students file', err);
+      setError(csvImportErrorMessage(err, 'בדיקת הקובץ נכשלה.'));
     } finally {
       setIsLoading(false);
     }
@@ -162,8 +162,8 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
         onRefresh?.();
       }
     } catch (err) {
-      const msg = err?.response?.message || err?.message || 'שגיאה בייבוא';
-      setError(msg);
+      console.error('Failed to import new students', err);
+      setError(csvImportErrorMessage(err, 'ייבוא התלמידים נכשל.'));
     } finally {
       setIsLoading(false);
     }
@@ -227,13 +227,13 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
               </div>
               <Button variant="outline" size="sm" onClick={downloadTemplate} className="gap-2 mt-1">
                 <Upload className="h-4 w-4" />
-                הורד תבנית CSV
+                הורדת תבנית CSV
               </Button>
             </div>
 
             <div className="space-y-2">
               <label className="block text-sm font-medium text-neutral-700" htmlFor="bulk-create-file">
-                בחר קובץ CSV
+                קובץ CSV
               </label>
               <input
                 id="bulk-create-file"
@@ -248,7 +248,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
             </div>
 
             {error && (
-              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>{error}</span>
               </div>
@@ -258,7 +258,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
               <Button variant="outline" onClick={onClose} disabled={isLoading}>ביטול</Button>
               <Button onClick={handlePreview} disabled={!csvText || isLoading} className="gap-2">
                 {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                בדוק קובץ ותצוגה מקדימה
+                בדיקת הקובץ
               </Button>
             </div>
           </div>
@@ -271,7 +271,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-center">
                 <p className="text-2xl font-bold text-green-700">{willCreate}</p>
-                <p className="text-xs text-green-600 mt-1">תלמידים ייווצרו</p>
+                <p className="text-xs text-green-600 mt-1">תלמידים ייתווספו</p>
               </div>
               <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-center">
                 <p className="text-2xl font-bold text-red-700">{failedCount}</p>
@@ -284,7 +284,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
               <div className="space-y-2">
                 <p className="text-sm font-medium text-amber-800 flex items-center gap-1.5">
                   <Users className="h-4 w-4" />
-                  התנגשויות שמות אפוטרופוס — נדרשת בחירה ({conflicts.length})
+                  אפוטרופוסים שרשומים בשם אחר ({conflicts.length})
                 </p>
                 {conflicts.map((conflict) => (
                   <GuardianConflictCard
@@ -296,7 +296,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
                 ))}
                 {unresolvedCount > 0 && (
                   <p className="text-xs text-amber-700 font-medium">
-                    נותרו {unresolvedCount} התנגשויות שלא נפתרו — יש לבחור לפני האישור
+                    נשאר לבחור שם ב-{unresolvedCount} שורות.
                   </p>
                 )}
               </div>
@@ -346,28 +346,27 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
             {willCreate === 0 && (
               <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-700">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
-                אין תלמידים שניתן לייצר. בדוק את השגיאות ותקן את הקובץ.
+                אין תלמידים להוספה. יש לתקן את השגיאות בקובץ ולנסות שוב.
               </div>
             )}
 
             {error && (
-              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">
                 <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
 
             <div className="flex justify-between gap-2 pt-2">
-              <Button variant="outline" onClick={() => setStep('upload')} disabled={isLoading}>חזור</Button>
+              <Button variant="outline" onClick={() => setStep('upload')} disabled={isLoading}>חזרה</Button>
               <Button
                 onClick={handleConfirm}
                 disabled={!canConfirm || isLoading}
                 className="gap-2 bg-green-600 hover:bg-green-700"
               >
                 {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                צור {willCreate} תלמידים
-                {unresolvedCount > 0 && ` (${unresolvedCount} התנגשויות פתוחות)`}
-              </Button>
+                הוספת {willCreate} תלמידים
+                              </Button>
             </div>
           </div>
         )}
@@ -379,14 +378,14 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
               <CheckCircle2 className="h-12 w-12 text-green-500" />
               <p className="text-lg font-medium text-neutral-800">
                 {previewData.created_count > 0
-                  ? `נוצרו ${previewData.created_count} תלמידים בהצלחה!`
+                  ? `נוספו ${previewData.created_count} תלמידים`
                   : 'הייבוא הסתיים'}
               </p>
             </div>
 
             {(previewData.failed_count ?? 0) > 0 && (
               <div className="max-h-48 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-3 space-y-1">
-                <p className="text-sm font-medium text-red-700 mb-2">שגיאות שנדחו ({previewData.failed_count}):</p>
+                <p className="text-sm font-medium text-red-700 mb-2">שורות שלא יובאו ({previewData.failed_count}):</p>
                 {(previewData.failed || []).map((f, i) => (
                   <div key={i} className="text-xs text-red-700 flex gap-2">
                     <XCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
@@ -397,7 +396,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
             )}
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button onClick={onClose}>סגור</Button>
+              <Button onClick={onClose}>סגירה</Button>
             </div>
           </div>
         )}

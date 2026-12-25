@@ -106,7 +106,7 @@ export default function EditServiceCapabilitiesDialog({
     const remainingServices = availableServices.filter((service) => !selectedServiceIds.has(service.id));
 
     if (hasUnselectedRow) {
-      toast.error('בחר שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
+      toast.error('יש לבחור שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
       return;
     }
 
@@ -180,7 +180,7 @@ export default function EditServiceCapabilitiesDialog({
       onSaved?.();
     } catch (error) {
       console.error('Failed to update service capabilities', error);
-      toast.error(error?.message || 'עדכון השירותים והזמינות נכשל.');
+      toast.apiError(error, { fallback: 'עדכון השירותים והזמינות נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -207,7 +207,7 @@ export default function EditServiceCapabilitiesDialog({
 
             {capabilities.length === 0 ? (
               <div className="text-center py-8 text-sm text-muted-foreground">
-                לא הוגדרו יכולות שירות. לחץ על "הוסף שירות" כדי להתחיל.
+                לא הוגדרו יכולות שירות. אפשר להתחיל בלחיצה על "הוספת שירות".
               </div>
             ) : (
               <div className="space-y-4">
@@ -239,6 +239,7 @@ export default function EditServiceCapabilitiesDialog({
                           type="button"
                           variant="ghost"
                           size="sm"
+                          aria-label="הסרת השירות"
                           onClick={() => removeCapability(capabilityIndex)}
                           disabled={isSaving}
                           className="text-destructive hover:text-destructive"
@@ -258,8 +259,8 @@ export default function EditServiceCapabilitiesDialog({
                             onValueChange={(value) => updateCapability(capabilityIndex, 'service_id', value)}
                             disabled={isSaving || loadingServices || Boolean(focusServiceId && capability.service_id === focusServiceId)}
                           >
-                            <SelectTrigger className="text-end">
-                              <SelectValue placeholder="בחר שירות" />
+                            <SelectTrigger className="text-end" aria-label="שירות">
+                              <SelectValue placeholder="בחירת שירות" />
                             </SelectTrigger>
                             <SelectContent>
                               {getSelectableServices(availableServices, capabilities, capabilityIndex).map((service) => (
@@ -277,6 +278,7 @@ export default function EditServiceCapabilitiesDialog({
                             תלמידים מקסימלי
                           </Label>
                           <Input
+                            aria-label="תלמידים מקסימלי"
                             type="number"
                             min="1"
                             max="50"
@@ -322,14 +324,14 @@ export default function EditServiceCapabilitiesDialog({
                 className="w-full"
               >
                 <Plus className="me-2 h-4 w-4" />
-                הוסף שירות
+                הוספת שירות
               </Button>
             )}
           </div>
 
-          <div className="flex flex-row-reverse gap-2 pt-4 border-t">
+          <div className="flex justify-end gap-2 pt-4 border-t">
             <Button type="submit" disabled={isSaving}>
-              {isSaving ? 'שומר...' : 'שמור שינויים'}
+              {isSaving ? 'שומרים...' : 'שמירת השינויים'}
             </Button>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
               ביטול

@@ -318,6 +318,28 @@ export function hasPostHogConfigured() {
   return Boolean(readPostHogKey());
 }
 
+/**
+ * Only page views and the events the code sends are recorded. What is on the screen (names of
+ * children, clinical text) is never collected: no automatic click capture and no session recording.
+ */
+export function buildPostHogOptions() {
+  return {
+    api_host: readPostHogHost(),
+    capture_pageview: true,
+    capture_pageleave: true,
+    autocapture: false,
+    capture_heatmaps: false,
+    capture_dead_clicks: false,
+    disable_session_recording: true,
+    mask_all_text: true,
+    mask_all_element_attributes: true,
+    before_send: sanitizePostHogEvent,
+    loaded(instance) {
+      instance.register({ app: 'reinex-web' });
+    },
+  };
+}
+
 export function initPostHog() {
   if (initialized) {
     return enabled;
@@ -330,15 +352,7 @@ export function initPostHog() {
     return false;
   }
 
-  posthog.init(apiKey, {
-    api_host: readPostHogHost(),
-    capture_pageview: true,
-    capture_pageleave: true,
-    before_send: sanitizePostHogEvent,
-    loaded(instance) {
-      instance.register({ app: 'reinex-web' });
-    },
-  });
+  posthog.init(apiKey, buildPostHogOptions());
 
   enabled = true;
   return true;

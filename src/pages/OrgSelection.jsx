@@ -18,7 +18,7 @@ function LoadingState() {
     <div className="min-h-screen flex items-center justify-center bg-slate-50">
       <div className="flex flex-col items-center gap-4 text-slate-600">
         <div className="w-12 h-12 border-4 border-slate-200 border-t-blue-500 rounded-full animate-spin" aria-hidden="true" />
-        <p className="text-sm font-medium">טוען ארגונים...</p>
+        <p className="text-sm font-medium">טוענים ארגונים...</p>
       </div>
     </div>
   );
@@ -28,14 +28,14 @@ function EmptyState({ canCreate, onCreate }) {
   return (
     <Card className="max-w-2xl w-full">
       <CardHeader className="space-y-2">
-        <CardTitle className="text-2xl font-bold text-slate-900">ברוך הבא!</CardTitle>
+        <CardTitle className="text-2xl font-bold text-slate-900">אין ארגון משויך</CardTitle>
         {canCreate ? (
           <p className="text-slate-600 text-sm">
-            עדיין אין ארגון המשויך לחשבון שלך. צור ארגון חדש או בקש ממנהל להזמין אותך.
+            עדיין אין ארגון המשויך לחשבון שלך. אפשר לייצירת ארגון חדש או לבקש הזמנה ממנהלי הארגון.
           </p>
         ) : (
           <p className="text-slate-600 text-sm">
-            עדיין אין ארגון המשויך לחשבון שלך ואין הזמנה ממתינה. בקש ממנהל ארגון לשלוח לך הזמנה.
+            עדיין אין ארגון המשויך לחשבון שלך ואין הזמנה ממתינה. יש לבקש הזמנה ממנהלי הארגון.
           </p>
         )}
       </CardHeader>
@@ -44,12 +44,12 @@ function EmptyState({ canCreate, onCreate }) {
           <>
             <Button onClick={onCreate} className="w-full" size="lg">
               <Building2 className="w-4 h-4 ms-2" />
-              צור ארגון חדש
+              יצירת ארגון חדש
             </Button>
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 flex items-start gap-3 text-sm text-blue-900" role="status">
               <AlertCircle className="w-4 h-4 mt-0.5" aria-hidden="true" />
               <p>
-                לאחר יצירת הארגון ניתן יהיה להגדיר את חיבור המערכת ולצרף מנהלים נוספים מתוך מסך ההגדרות.
+                אחרי היצירה אפשר לצרף מנהלים נוספים במסך ההגדרות.
               </p>
             </div>
           </>
@@ -57,7 +57,7 @@ function EmptyState({ canCreate, onCreate }) {
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-sm text-amber-900" role="status">
             <AlertCircle className="w-4 h-4 mt-0.5" aria-hidden="true" />
             <p>
-              אין לך הרשאה ליצור ארגון חדש. פנה למנהל ארגון ובקש הזמנה לחשבון שלך דרך מסך הניהול.
+              אין הרשאה לייצירת ארגון חדש. יש לבקש הזמנה ממנהלי הארגון.
             </p>
           </div>
         )}
@@ -84,7 +84,7 @@ function InviteList({ invites, onAccept }) {
               <Badge variant="outline" className="text-blue-700 border-blue-200 bg-blue-50">מוזמן</Badge>
               <Button onClick={() => onAccept(invite)} className="gap-2" size="sm">
                 <Users className="w-4 h-4" />
-                הצטרף
+                הצטרפות
               </Button>
             </div>
           </div>
@@ -99,7 +99,7 @@ function OrganizationList({ organizations, onSelect }) {
   return (
     <Card className="w-full max-w-3xl">
       <CardHeader>
-        <CardTitle className="text-lg font-semibold text-slate-900">בחר ארגון</CardTitle>
+        <CardTitle className="text-lg font-semibold text-slate-900">בחירת ארגון</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {organizations.map((organization) => (
@@ -163,7 +163,7 @@ function CreateOrgDialog({ open, onClose, onCreate }) {
         <div className="px-6 py-5 border-b border-slate-200">
           <h2 className="text-xl font-semibold text-slate-900">יצירת ארגון חדש</h2>
           <p className="text-sm text-slate-500 mt-1">
-            ניתן להגדיר את חיבור ה-Supabase וההגדרות הנוספות לאחר הכניסה למערכת.
+            את שאר ההגדרות אפשר להשלים אחרי הכניסה.
           </p>
         </div>
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
@@ -183,7 +183,7 @@ function CreateOrgDialog({ open, onClose, onCreate }) {
               ביטול
             </Button>
             <Button type="submit" disabled={isSubmitting || !name.trim()} className="gap-2">
-              {isSubmitting ? 'יוצר...' : 'צור ארגון'}
+              {isSubmitting ? 'יוצרים...' : 'יצירת הארגון'}
             </Button>
           </div>
         </form>
@@ -215,7 +215,7 @@ export default function OrgSelection() {
       navigate('/calendar', { replace: true });
     } catch (error) {
       console.error('Failed to select organization', error);
-      toast.error('בחירת הארגון נכשלה. נסה שוב.');
+      toast.error('בחירת הארגון נכשלה. אפשר לנסות שוב.');
     }
   };
 
@@ -223,14 +223,14 @@ export default function OrgSelection() {
     try {
       const token = invite?.token || '';
       if (!token) {
-        toast.error('קישור ההזמנה חסר אסימון. בקש הזמנה חדשה מהארגון.');
+        toast.error('קישור ההזמנה אינו תקין. יש לבקש קישור חדש.');
         return;
       }
       const search = buildInvitationSearch(token);
       navigate(`/accept-invite${search}`, { replace: true });
     } catch (error) {
       console.error('Failed to open accept invite page', error);
-      toast.error('לא ניתן לפתוח את דף ההצטרפות.');
+      toast.error('פתיחת דף ההצטרפות נכשלה. אפשר לנסות שוב.');
     }
   };
 
@@ -242,11 +242,10 @@ export default function OrgSelection() {
   const handleLogout = async () => {
     try {
       await signOut();
-      toast.success('התנתקת בהצלחה');
       navigate('/login', { replace: true });
     } catch (error) {
       console.error('Failed to sign out', error);
-      toast.error('התנתקות נכשלה. נסה שוב.');
+      toast.error('ההתנתקות נכשלה. אפשר לנסות שוב.');
     }
   };
 
@@ -259,7 +258,7 @@ export default function OrgSelection() {
       <div className="absolute top-4 start-4">
         <Button variant="ghost" onClick={handleLogout} className="gap-2 text-slate-600 hover:text-slate-900">
           <LogOut className="w-4 h-4" />
-          התנתק
+          התנתקות
         </Button>
       </div>
       <div className="flex flex-col items-center gap-6 w-full">
@@ -270,7 +269,7 @@ export default function OrgSelection() {
         ) : canCreateOrganizations ? (
           <Button variant="outline" onClick={() => setIsCreateOpen(true)} className="gap-2">
             <Building2 className="w-4 h-4" />
-            צור ארגון חדש
+            יצירת ארגון חדש
           </Button>
         ) : null}
       </div>

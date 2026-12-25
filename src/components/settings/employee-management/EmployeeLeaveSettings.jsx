@@ -142,7 +142,7 @@ export default function EmployeeLeaveSettings({ employeeId, orgId, session, curr
       await onChanged?.();
     } catch (error) {
       console.error('Failed to save the employee leave settings', error);
-      toast.error(error?.status === 403 ? 'רק מנהל/ת יכול/ה לשנות את הגדרות החופשה.' : (error?.message || 'שמירת הגדרות החופשה נכשלה.'));
+      toast.apiError(error, { fallback: 'שמירת הגדרות החופשה נכשלה.', message: error?.status === 403 ? 'שינוי הגדרות החופשה פתוח למנהלים ולמשרד.' : '' });
     } finally {
       setSaving(false);
     }
@@ -159,7 +159,7 @@ export default function EmployeeLeaveSettings({ employeeId, orgId, session, curr
       await onChanged?.();
     } catch (error) {
       console.error('Failed to cancel the future leave day value', error);
-      toast.error(error?.message || 'ביטול הערך העתידי נכשל.');
+      toast.apiError(error, { fallback: 'ביטול הערך העתידי נכשל.' });
     } finally {
       setCancelling(false);
       setConfirming('');
@@ -178,7 +178,7 @@ export default function EmployeeLeaveSettings({ employeeId, orgId, session, curr
       await onChanged?.();
     } catch (error) {
       console.error('Failed to cancel the future leave pay method', error);
-      toast.error(error?.message || 'ביטול ההגדרה העתידית נכשל.');
+      toast.apiError(error, { fallback: 'ביטול ההגדרה העתידית נכשל.' });
     } finally {
       setCancelling(false);
       setConfirming('');

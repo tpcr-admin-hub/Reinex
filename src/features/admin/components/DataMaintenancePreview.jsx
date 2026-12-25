@@ -23,7 +23,7 @@ const DAY_LABELS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמי�
 
 function formatFieldValue(field, value, instructors = []) {
   if (value === null || value === undefined) {
-    return <span className="text-neutral-400 italic">ריק</span>;
+    return <span className="text-neutral-600 italic">ריק</span>;
   }
 
   if (field === 'assigned_instructor_id') {
@@ -55,11 +55,11 @@ function formatFieldValue(field, value, instructors = []) {
   }
 
   if (Array.isArray(value)) {
-    return value.length > 0 ? value.join(', ') : <span className="text-neutral-400 italic">ריק</span>;
+    return value.length > 0 ? value.join(', ') : <span className="text-neutral-600 italic">ריק</span>;
   }
 
   if (typeof value === 'string' && value.trim() === '') {
-    return <span className="text-neutral-400 italic">ריק</span>;
+    return <span className="text-neutral-600 italic">ריק</span>;
   }
 
   return String(value);
@@ -130,6 +130,8 @@ function StudentPreviewCard({ preview, selected, onToggle, instructors }) {
                   setExpanded(!expanded);
                 }}
                 className="p-1 h-auto"
+                aria-expanded={expanded}
+                aria-label={`פירוט השינויים של ${preview.name}`}
               >
                 {expanded ? (
                   <ChevronUp className="h-4 w-4" />
@@ -240,8 +242,8 @@ export default function DataMaintenancePreview({
             indeterminate={someSelected}
             onCheckedChange={handleToggleAll}
           />
-          <Label htmlFor="select-all" className="flex-1 cursor-pointer text-end font-medium">
-            בחר הכל ({selectedCount} מתוך {previewsWithChanges.length})
+          <Label htmlFor="select-all" className="flex-1 cursor-pointer text-start font-medium">
+            בחירת הכול ({selectedCount} מתוך {previewsWithChanges.length})
           </Label>
         </div>
       )}
@@ -303,7 +305,7 @@ export default function DataMaintenancePreview({
           disabled={isApplying || selectedCount === 0}
           className="gap-2"
         >
-          {isApplying ? 'מעדכן...' : `אשר ועדכן (${selectedCount})`}
+          {isApplying ? 'מעדכנים...' : `עדכון (${selectedCount})`}
         </Button>
       </div>
     </div>

@@ -70,7 +70,7 @@ export default function InviteUserDialog({ open, onOpenChange, activeOrgId, sess
         <DialogHeader>
           <DialogTitle className="text-end">הזמן משתמש חדש לארגון</DialogTitle>
           <DialogDescription className="text-end">
-            הזן כתובת דוא"ל. המשתמש יקבל הזמנה להצטרף לארגון.
+            הזמנה להצטרף לארגון תישלח לכתובת הדוא"ל.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleInvite}>
@@ -102,23 +102,23 @@ export default function InviteUserDialog({ open, onOpenChange, activeOrgId, sess
             ) : null}
           </div>
           <DialogFooter className="sm:justify-start">
-            <div className="flex flex-row-reverse gap-2 w-full">
+            <div className="flex justify-end gap-2 w-full">
               <Button type="submit" disabled={isInviting || !email.trim()}>
                 {isInviting ? (
                   <>
                     <span className="animate-spin me-2">⏳</span>
-                    שולח...
+                    שולחים...
                   </>
                 ) : (
                   <>
                     <MailPlus className="me-2 h-4 w-4" />
-                    שלח הזמנה
+                    שליחת ההזמנה
                   </>
                 )}
               </Button>
               {pendingConflict ? (
                 <Button type="button" variant="secondary" disabled={isInviting} onClick={(event) => handleInvite(event, { resendPending: true })}>
-                  שלח מחדש
+                  שליחה מחדש
                 </Button>
               ) : null}
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isInviting}>

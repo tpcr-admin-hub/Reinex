@@ -8,6 +8,8 @@ import { useAuth } from '@/auth/AuthContext';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client';
 import { useInstructorTypes } from '@/features/instructors/hooks/useInstructorTypes';
+import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import {
   Dialog,
   DialogContent,
@@ -33,12 +35,13 @@ export default function TagsManager() {
   const [mode, setMode] = useState('tags'); // 'tags' or 'types'
   const [tags, setTags] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  // A text of this screen, or the error of a refused save.
   const [actionError, setActionError] = useState('');
 
   // Instructor types hook
-  const { types, loadingTypes, loadTypes, createType, updateType, deleteType } = useInstructorTypes();
+  const { types, loadingTypes, typesError, loadTypes, createType, updateType, deleteType } = useInstructorTypes();
 
   // Add/Edit dialog state
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -54,15 +57,13 @@ export default function TagsManager() {
   const loadTags = useCallback(async () => {
     if (!session || !activeOrgId) return;
     setLoading(true);
-    setError('');
+    setLoadError(null);
     try {
-      const params = new URLSearchParams({ keys: 'student_tags', org_id: activeOrgId });
-      const response = await authenticatedFetch(`settings?${params.toString()}`, { session });
-      const settingsValue = response?.settings?.student_tags;
-      setTags(Array.isArray(settingsValue) ? settingsValue : []);
+      const response = await authenticatedFetch('settings/student-tags', { session, params: { org_id: activeOrgId } });
+      setTags(Array.isArray(response?.tags) ? response.tags : []);
     } catch (err) {
       console.error('Failed to load tags', err);
-      setError('טעינת התגיות נכשלה.');
+      setLoadError(err);
       setTags([]);
     } finally {
       setLoading(false);
@@ -123,15 +124,14 @@ export default function TagsManager() {
       setActionLoading(true);
       setActionError('');
       try {
-        if (editingTag) {
-          await updateType(editingTag.id, trimmedName);
-        } else {
-          await createType(trimmedName);
-        }
-        closeDialog();
+        // The hook says why a change was refused; the dialog stays open with what was typed.
+        const saved = editingTag
+          ? await updateType(editingTag.id, trimmedName)
+          : await createType(trimmedName);
+        if (saved) closeDialog();
       } catch (err) {
         console.error('Failed to save type', err);
-        setActionError(err?.message || 'שמירת הסוג נכשלה.');
+        setActionError(err);
       } finally {
         setActionLoading(false);
       }
@@ -151,36 +151,16 @@ export default function TagsManager() {
     setActionError('');
 
     try {
-      if (editingTag) {
-        // Update existing tag
-        const updatedTags = tags.map((t) => (t.id === editingTag.id ? { ...t, name: trimmedName } : t));
-        await authenticatedFetch('settings', { 
-          method: 'POST', 
-          body: { 
-            org_id: activeOrgId,
-            settings: {
-              student_tags: updatedTags
-            }
-          }, 
-          session 
-        });
-        setTags(updatedTags);
-      } else {
-        // Create new tag
-        const body = { org_id: activeOrgId, name: trimmedName };
-        const response = await authenticatedFetch('settings/student-tags', { method: 'POST', body, session });
-        const newTag = response?.created;
-        if (newTag) {
-          setTags((prev) => [...prev, newTag]);
-        } else {
-          // Fallback: reload all tags
-          await loadTags();
-        }
-      }
+      const response = await authenticatedFetch('settings/student-tags', {
+        method: editingTag ? 'PUT' : 'POST',
+        body: { org_id: activeOrgId, name: trimmedName, ...(editingTag ? { tag_id: editingTag.id } : {}) },
+        session,
+      });
+      setTags(response.tags);
       closeDialog();
     } catch (err) {
       console.error('Failed to save tag', err);
-      setActionError(err?.message || 'שמירת התגית נכשלה.');
+      setActionError(err);
     } finally {
       setActionLoading(false);
     }
@@ -209,11 +189,10 @@ export default function TagsManager() {
     if (mode === 'types') {
       // Instructor types mode
       try {
-        await deleteType(tagToDelete.id);
-        closeDeleteDialog();
+        if (await deleteType(tagToDelete.id)) closeDeleteDialog();
       } catch (err) {
         console.error('Failed to delete type', err);
-        setDeleteError(err?.message || 'מחיקת הסוג נכשלה.');
+        setDeleteError(err);
       } finally {
         setActionLoading(false);
       }
@@ -222,31 +201,16 @@ export default function TagsManager() {
 
     // Student tags mode
     try {
-      // First remove tag from all students who have it
-      await authenticatedFetch('students-remove-tag', {
-        method: 'POST',
+      const response = await authenticatedFetch('settings/student-tags', {
+        method: 'DELETE',
         body: { org_id: activeOrgId, tag_id: tagToDelete.id },
         session,
       });
-
-      // Then remove tag from catalog
-      const updatedTags = tags.filter((t) => t.id !== tagToDelete.id);
-      await authenticatedFetch('settings', { 
-        method: 'POST', 
-        body: { 
-          org_id: activeOrgId,
-          settings: {
-            student_tags: updatedTags
-          }
-        }, 
-        session 
-      });
-
-      setTags(updatedTags);
+      setTags(response.tags);
       closeDeleteDialog();
     } catch (err) {
       console.error('Failed to delete tag', err);
-      setDeleteError(err?.message || 'מחיקת התגית נכשלה.');
+      setDeleteError(err);
     } finally {
       setActionLoading(false);
     }
@@ -272,7 +236,7 @@ export default function TagsManager() {
         <CardContent>
           <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>טוען {entityLabelPlural}...</span>
+            <span role="status">טוענים {entityLabelPlural}...</span>
           </div>
         </CardContent>
       </Card>
@@ -283,7 +247,7 @@ export default function TagsManager() {
     <>
       <Card>
         <CardHeader>
-          <div className="flex flex-row items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex-1">
               <CardTitle className="flex items-center gap-2 mb-1">
                 <span>ניהול תגיות וסיווגים</span>
@@ -320,17 +284,16 @@ export default function TagsManager() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {error && (
-            <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 flex items-start gap-2" role="alert">
-              <span className="flex-1">{error}</span>
-              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-            </div>
-          )}
-
-          {items.length === 0 ? (
+          {(mode === 'tags' ? loadError : typesError) ? (
+            <LoadFailedNotice
+              message={mode === 'tags' ? 'לא הצלחנו לטעון את התגיות.' : 'לא הצלחנו לטעון את הסוגים.'}
+              error={mode === 'tags' ? loadError : typesError}
+              onRetry={mode === 'tags' ? loadTags : loadTypes}
+            />
+          ) : items.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
               <Icon className="h-12 w-12 mx-auto mb-3 opacity-20" />
-              <p className="text-sm">לא קיימים {entityLabelPlural}. צור {entityLabel} ראשון{mode === 'tags' ? 'ה' : ''} כדי להתחיל.</p>
+              <p className="text-sm">{mode === 'tags' ? 'עדיין אין תגיות.' : 'עדיין אין סוגים.'}</p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -349,7 +312,7 @@ export default function TagsManager() {
                       variant="ghost"
                       size="sm"
                       onClick={() => openEditDialog(item)}
-                      className="h-8 px-2"
+                      className="h-10 w-10 p-0"
                       title={`עריכת ${entityLabel}`}
                       aria-label={`עריכת ${entityLabel} ${item.name}`}
                     >
@@ -359,7 +322,7 @@ export default function TagsManager() {
                       variant="ghost"
                       size="sm"
                       onClick={() => openDeleteDialog(item)}
-                      className="h-8 px-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+                      className="h-10 w-10 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                       title={`מחיקת ${entityLabel}`}
                       aria-label={`מחיקת ${entityLabel} ${item.name}`}
                     >
@@ -380,8 +343,8 @@ export default function TagsManager() {
             <DialogTitle>{editingTag ? `עריכת ${entityLabel}` : `${entityLabel} חדש${mode === 'tags' ? 'ה' : ''}`}</DialogTitle>
             <DialogDescription>
               {editingTag 
-                ? `ערוך את שם ה${entityLabel}. השינוי יחול על כל ה${entityContext} ${mode === 'tags' ? 'המתויגים' : 'המסווגים'}.` 
-                : `צור ${entityLabel} חדש${mode === 'tags' ? 'ה' : ''} לסיווג ${entityContext}.`}
+                ? `שינוי השם יחול על כל ה${entityContext} ${mode === 'tags' ? 'המתויגים' : 'המסווגים'}.` 
+                : `${entityLabel} לסיווג ${entityContext}.`}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveTag} className="space-y-4">
@@ -411,7 +374,7 @@ export default function TagsManager() {
             {actionError && (
               <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 flex items-start gap-2" role="alert">
                 <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-                <span>{actionError}</span>
+                {typeof actionError === 'string' ? <span>{actionError}</span> : <ErrorMessageText error={actionError} fallback={`שמירת ה${entityLabel} נכשלה.`} />}
               </div>
             )}
           </form>
@@ -440,13 +403,17 @@ export default function TagsManager() {
           {deleteError && (
             <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 flex items-start gap-2" role="alert">
               <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-              <span>{deleteError}</span>
+              <ErrorMessageText error={deleteError} fallback={`מחיקת ה${entityLabel} נכשלה.`} />
             </div>
           )}
           
           <AlertDialogFooter className="flex-row-reverse gap-2">
             <AlertDialogAction
-              onClick={handleDeleteTag}
+              onClick={(event) => {
+                // Stays open until the answer, so a refusal is shown here.
+                event.preventDefault();
+                void handleDeleteTag();
+              }}
               disabled={actionLoading}
               className="bg-destructive hover:bg-destructive/90 gap-2"
             >

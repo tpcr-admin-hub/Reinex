@@ -1,71 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { NavLink, useLocation, matchPath } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate, matchPath } from 'react-router-dom';
+import { PanelRightClose, Pin, PinOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import { cn } from '@/lib/utils';
 import { useOrg } from '@/org/OrgContext.jsx';
-import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
-import {
-  Calendar,
-  Users,
-  UserRound,
-  UserCog,
-  ListChecks,
-  ClipboardList,
-  Coins,
-  FileText,
-  FileEdit,
-  Settings,
-  Pin,
-  PinOff,
-  PanelRightClose,
-  Loader2,
-  Shield,
-  FolderInput,
-} from 'lucide-react';
-
-const NAV_ITEMS = [
-  { key: 'calendar', label: 'יומן', to: '/calendar', icon: Calendar },
-  { key: 'students', label: 'תלמידים', to: '/students-list', icon: Users },
-  { key: 'one-time-customers', label: 'לקוחות חד-פעמיים', to: '/one-time-customers', icon: UserRound },
-  { key: 'waiting-list', label: 'רשימת המתנה', to: '/waiting-list', icon: ClipboardList },
-  { key: 'employees', label: 'עובדים', to: '/employees', icon: UserCog },
-  { key: 'services', label: 'שירותים', to: '/services', icon: ListChecks },
-  { key: 'financials', label: 'כספים', to: '/financials', icon: Coins },
-  { key: 'forms', label: 'טפסים', to: '/forms', icon: FileText },
-  { key: 'pending-reports', label: 'דוחות מפגשים', to: '/pending-reports', icon: FileEdit, sessionReportsOnly: true },
-  { key: 'import', label: 'ייבוא נתונים', to: '/import-workspaces', icon: FolderInput, adminOnly: true },
-  { key: 'settings', label: 'הגדרות', to: '/Settings', icon: Settings },
-];
+import { NAV_ICONS } from './nav-icons.js';
+import { guardedLinkClick } from './guarded-link.js';
+import { visibleNavItems } from './nav-items.js';
 
 function isStudentsRoute(pathname) {
   return Boolean(matchPath('/students-list/*', pathname) || matchPath('/students/:id', pathname));
 }
 
-export default function Sidebar({ hidden = false, onToggleHidden }) {
+export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }) {
+  const navigate = useNavigate();
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   const expanded = pinned || hovered;
   const location = useLocation();
   const { activeOrg } = useOrg();
-  const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || '');
-  const canManageClients = isAdminOrOffice(membershipRole);
-  const isAdmin = isAdminRole(membershipRole);
+  const role = activeOrg?.membership?.role || '';
   const sessionReportsEnabled = useSessionReportsEnabled();
-
-  const items = useMemo(
-    () => NAV_ITEMS.filter((item) => (
-      (canManageClients || !['one-time-customers', 'waiting-list'].includes(item.key))
-      && (isAdmin || item.key !== 'forms')
-      && (isAdmin || !item.adminOnly)
-      && (sessionReportsEnabled || !item.sessionReportsOnly)
-    )),
-    [canManageClients, isAdmin, sessionReportsEnabled],
-  );
+  const items = useMemo(() => visibleNavItems({ role, sessionReportsEnabled }), [role, sessionReportsEnabled]);
 
   if (hidden) {
     return null;
@@ -73,7 +30,6 @@ export default function Sidebar({ hidden = false, onToggleHidden }) {
 
   return (
     <aside
-     
       className={cn(
         'hidden md:flex md:h-screen md:flex-col md:border-s md:border-border md:bg-surface',
         'transition-[width] duration-200 ease-out',
@@ -84,12 +40,12 @@ export default function Sidebar({ hidden = false, onToggleHidden }) {
     >
       <nav className="flex flex-1 flex-col gap-1 p-sm" aria-label="ניווט ראשי">
         {items.map((item) => {
-          const Icon = item.icon;
+          const Icon = NAV_ICONS[item.key];
           return (
             <NavLink
               key={item.key}
               to={item.to}
-              end={item.end}
+              onClick={guardedLinkClick(() => navigate(item.to), confirmLeave)}
               aria-label={item.label}
               className={({ isActive }) => {
                 const active =
@@ -119,7 +75,7 @@ export default function Sidebar({ hidden = false, onToggleHidden }) {
           aria-label={pinned ? 'ביטול נעילת סרגל צד' : 'נעילת סרגל צד'}
         >
           {pinned ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
-          {expanded ? <span className="whitespace-nowrap">{pinned ? 'בטל נעילה' : 'נעילה'}</span> : null}
+          {expanded ? <span className="whitespace-nowrap">{pinned ? 'ביטול נעילה' : 'נעילה'}</span> : null}
         </Button>
 
         <Button
@@ -127,10 +83,10 @@ export default function Sidebar({ hidden = false, onToggleHidden }) {
           variant="ghost"
           className={cn('mt-xs w-full justify-center', expanded ? 'gap-sm' : '')}
           onClick={() => onToggleHidden?.()}
-          aria-label="הסתר סרגל צד"
+          aria-label="הסתרת סרגל הצד"
         >
           <PanelRightClose className="h-4 w-4" aria-hidden="true" />
-          {expanded ? <span className="whitespace-nowrap">הסתר</span> : null}
+          {expanded ? <span className="whitespace-nowrap">הסתרה</span> : null}
         </Button>
       </div>
     </aside>

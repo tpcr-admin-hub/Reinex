@@ -121,7 +121,7 @@ export default function DocumentRulesManager({ session, orgId }) {
       setSaveState(REQUEST_STATE.idle);
     } catch (error) {
       console.error('Save document definitions failed', error);
-      toast.error(error?.message || 'שמירת הגדרות המסמכים נכשלה');
+      toast.apiError(error, { fallback: 'שמירת הגדרות המסמכים נכשלה' });
       setSaveState(REQUEST_STATE.error);
     }
   }, [canAct, session, orgId, definitions, settingsKey]);
@@ -237,7 +237,7 @@ export default function DocumentRulesManager({ session, orgId }) {
       <Card>
         <CardContent className="p-8 text-center">
           <Loader2 className="h-8 w-8 animate-spin mx-auto mb-2 text-slate-400" />
-          <p className="text-sm text-slate-600">טוען הגדרות מסמכים...</p>
+          <p className="text-sm text-slate-600">טוענים הגדרות מסמכים...</p>
         </CardContent>
       </Card>
     );
@@ -301,7 +301,7 @@ export default function DocumentRulesManager({ session, orgId }) {
           <div className="text-center py-8 text-slate-500">
             <FileText className="h-12 w-12 mx-auto mb-2 opacity-50" />
             <p>לא הוגדרו מסמכים עדיין</p>
-            <p className="text-sm">לחץ על "הוסף מסמך" כדי להתחיל</p>
+            <p className="text-sm">אפשר להתחיל בלחיצה על "הוספת מסמך"</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -352,6 +352,7 @@ export default function DocumentRulesManager({ session, orgId }) {
                                 {getTagName(tagId)}
                                 <button
                                   type="button"
+                                  aria-label={`הסרת התגית ${getTagName(tagId)}`}
                                   onClick={() => handleRemoveTag(tagId)}
                                   className="hover:bg-slate-300 rounded-full p-0.5"
                                 >
@@ -364,15 +365,15 @@ export default function DocumentRulesManager({ session, orgId }) {
                         
                         {/* Tag Dropdown */}
                         <Select onValueChange={handleAddTag} value="">
-                          <SelectTrigger>
-                            <SelectValue placeholder="הוסף תגית..." />
+                          <SelectTrigger aria-label="הוספת תגית">
+                            <SelectValue placeholder="הוספת תגית" />
                           </SelectTrigger>
                           <SelectContent>
                             {loadingTags ? (
-                              <div className="p-2 text-center text-sm text-slate-500">טוען תגיות...</div>
+                              <div className="p-2 text-center text-sm text-slate-500">טוענים תגיות...</div>
                             ) : tagOptions.length === 0 ? (
                               <div className="p-2 text-center text-sm text-slate-500">
-                                לא נמצאו תגיות. צור תגיות דרך כרטיס "ניהול תגיות" בהגדרות.
+                                לא נמצאו תגיות. אפשר ליצור תגיות דרך כרטיס "ניהול תגיות" בהגדרות.
                               </div>
                             ) : (
                               tagOptions
@@ -402,6 +403,7 @@ export default function DocumentRulesManager({ session, orgId }) {
                                 {getTypeName(typeId)}
                                 <button
                                   type="button"
+                                  aria-label={`הסרת הסוג ${getTypeName(typeId)}`}
                                   onClick={() => handleRemoveType(typeId)}
                                   className="hover:bg-slate-300 rounded-full p-0.5"
                                 >
@@ -414,15 +416,15 @@ export default function DocumentRulesManager({ session, orgId }) {
                         
                         {/* Type Dropdown */}
                         <Select onValueChange={handleAddType} value="">
-                          <SelectTrigger>
-                            <SelectValue placeholder="הוסף סוג מדריך..." />
+                          <SelectTrigger aria-label="הוספת סוג מדריך">
+                            <SelectValue placeholder="הוספת סוג מדריך" />
                           </SelectTrigger>
                           <SelectContent>
                             {loadingTypes ? (
-                              <div className="p-2 text-center text-sm text-slate-500">טוען סוגים...</div>
+                              <div className="p-2 text-center text-sm text-slate-500">טוענים סוגים...</div>
                             ) : typeOptions.length === 0 ? (
                               <div className="p-2 text-center text-sm text-slate-500">
-                                לא נמצאו סוגי מדריכים. צור סוגים דרך כרטיס "ניהול סוגי מדריכים" בהגדרות.
+                                לא נמצאו סוגי מדריכים. אפשר ליצור סוגים דרך כרטיס "ניהול סוגי מדריכים" בהגדרות.
                               </div>
                             ) : (
                               typeOptions
@@ -440,7 +442,7 @@ export default function DocumentRulesManager({ session, orgId }) {
                     
                     <div className="flex gap-2">
                       <Button size="sm" onClick={handleSaveEdit}>
-                        שמור
+                        שמירה
                       </Button>
                       <Button size="sm" variant="outline" onClick={handleCancelEdit}>
                         ביטול
@@ -495,10 +497,10 @@ export default function DocumentRulesManager({ session, orgId }) {
                       </div>
                     </div>
                     <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => handleEdit(def)}>
+                      <Button size="sm" variant="ghost" aria-label={`עריכת ${def.name}`} onClick={() => handleEdit(def)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPendingDeleteId(def.id)}>
+                      <Button size="sm" variant="ghost" aria-label={`מחיקת ${def.name}`} onClick={() => setPendingDeleteId(def.id)}>
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </Button>
                     </div>
@@ -512,7 +514,7 @@ export default function DocumentRulesManager({ session, orgId }) {
         {/* Add Button */}
         <Button onClick={handleAdd} variant="outline" className="w-full gap-2">
           <Plus className="h-4 w-4" />
-          הוסף מסמך
+          הוספת מסמך
         </Button>
 
         {/* Save Button */}
@@ -521,7 +523,7 @@ export default function DocumentRulesManager({ session, orgId }) {
             {saveState === REQUEST_STATE.loading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                שומר...
+                שומרים...
               </>
             ) : (
               <>
@@ -542,7 +544,7 @@ export default function DocumentRulesManager({ session, orgId }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete}>מחק</AlertDialogAction>
+            <AlertDialogAction onClick={confirmDelete}>מחיקה</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

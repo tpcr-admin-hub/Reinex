@@ -113,7 +113,7 @@ export default function GuardianSelector({
             }}
             required={false}
             disabled={disabled || isLoading}
-            description={isLoading ? 'טוען אפוטרופוסים...' : 'הקלידו טלפון כדי לאתר אפוטרופוס קיים'}
+            description={isLoading ? 'טוענים אפוטרופוסים...' : 'לפי הטלפון נמצא אפוטרופוס קיים.'}
           />
         </div>
 
@@ -123,7 +123,8 @@ export default function GuardianSelector({
           size="icon"
           onClick={() => setShowCreateDialog(true)}
           disabled={disabled}
-          title="צור אפוטרופוס חדש"
+          title="הוספת אפוטרופוס"
+          aria-label="הוספת אפוטרופוס"
           className="h-10 w-10"
         >
           <Plus className="h-4 w-4" />
@@ -132,7 +133,7 @@ export default function GuardianSelector({
 
       {showNotFound && !isLoading ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          אפוטרופוס לא נמצא. ניתן ליצור פרופיל חדש.
+          לא נמצא אפוטרופוס עם הטלפון הזה. אפשר להוסיף אפוטרופוס חדש.
         </div>
       ) : null}
 

@@ -1,5 +1,8 @@
 import React from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import AppErrorBoundary from '@/components/AppErrorBoundary.jsx';
+import { useAuth } from '@/auth/AuthContext.jsx';
+import { adminGateView } from './admin-gate.js';
 import { adminAuthProvider } from './authProvider.js';
 import MfaPage from './MfaPage.jsx';
 import SystemHealthView from './SystemHealthView.jsx';
@@ -41,44 +44,35 @@ function AccessDenied() {
 
 function AdminGate() {
   const location = useLocation();
-  const [state, setState] = React.useState({ loading: true, result: null });
+  const { pathname } = location;
+  const { session } = useAuth();
+  const userId = session?.user?.id || '';
+  const [check, setCheck] = React.useState(null);
 
   React.useEffect(() => {
     let active = true;
-
-    async function runCheck() {
-      try {
-        const result = await adminAuthProvider.check({ pathname: location.pathname });
-        if (!active) return;
-        setState({ loading: false, result });
-      } catch {
-        if (!active) return;
-        setState({
-          loading: false,
-          result: { authenticated: false, redirectTo: '/login' },
-        });
-      }
-    }
-
-    runCheck();
+    const finish = (result) => {
+      if (active) setCheck({ result, userId, pathname });
+    };
+    adminAuthProvider.check({ pathname })
+      .then(finish)
+      .catch(() => finish({ authenticated: false, redirectTo: '/login' }));
     return () => {
       active = false;
     };
-  }, [location.pathname]);
+  }, [pathname, userId]);
 
-  if (state.loading) {
+  const gate = adminGateView({ check, userId, pathname });
+  if (gate.view === 'checking') {
     return <p className="p-4 text-sm text-slate-500">Validating admin session...</p>;
   }
-
-  if (state.result?.redirectTo) {
-    return <Navigate to={state.result.redirectTo} replace />;
+  if (gate.view === 'redirect') {
+    return <Navigate to={gate.to} replace />;
   }
 
-  if (!state.result?.authenticated) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <Outlet />;
+  // The code screen has no console around it: the console's own header already asks the server for data.
+  const page = <AppErrorBoundary scope="page" resetKey={pathname}><Outlet /></AppErrorBoundary>;
+  return gate.view === 'mfa' ? <div className="mx-auto max-w-3xl p-4">{page}</div> : <AdminShell>{page}</AdminShell>;
 }
 
 // Map of path-segment -> element for live modules.
@@ -242,38 +236,36 @@ export default function AdminApp() {
     <Routes>
       <Route element={<AdminGate />}>
         <Route index element={<Navigate to="/system-admin/dashboard" replace />} />
-        <Route element={<AdminShell />}>
-          <Route path="dashboard" element={LIVE_ELEMENTS['dashboard']} />
-          <Route path="system-health" element={LIVE_ELEMENTS['system-health']} />
-          <Route path="supabase-connection" element={LIVE_ELEMENTS['supabase-connection']} />
-          <Route path="mfa" element={LIVE_ELEMENTS['mfa']} />
-          <Route path="global-settings" element={LIVE_ELEMENTS['global-settings']} />
-          <Route path="product-analytics" element={LIVE_ELEMENTS['product-analytics']} />
-          <Route path="users" element={LIVE_ELEMENTS['users']} />
-          <Route path="impersonation-queue" element={LIVE_ELEMENTS['impersonation-queue']} />
-          <Route path="organizations" element={LIVE_ELEMENTS['organizations']} />
-          <Route path="audit-log" element={LIVE_ELEMENTS['audit-log']} />
-          <Route path="feature-flags" element={LIVE_ELEMENTS['feature-flags']} />
-          <Route path="future-ideas" element={LIVE_ELEMENTS['future-ideas']} />
-          <Route path="announcements" element={LIVE_ELEMENTS['announcements']} />
-          <Route path="incidents" element={LIVE_ELEMENTS['incidents']} />
-          <Route path="knowledge-base" element={LIVE_ELEMENTS['knowledge-base']} />
-          <Route path="compliance" element={LIVE_ELEMENTS['compliance']} />
-          <Route path="integration-health" element={LIVE_ELEMENTS['integration-health']} />
-          <Route path="data-quality" element={LIVE_ELEMENTS['data-quality']} />
-          <Route path="onboarding-pipeline" element={LIVE_ELEMENTS['onboarding-pipeline']} />
-          <Route path="email-log" element={LIVE_ELEMENTS['email-log']} />
-          <Route path="error-events" element={LIVE_ELEMENTS['error-events']} />
-          <Route path="org-purge" element={LIVE_ELEMENTS['org-purge']} />
-          <Route path="backups" element={LIVE_ELEMENTS['backups']} />
+        <Route path="dashboard" element={LIVE_ELEMENTS['dashboard']} />
+        <Route path="system-health" element={LIVE_ELEMENTS['system-health']} />
+        <Route path="supabase-connection" element={LIVE_ELEMENTS['supabase-connection']} />
+        <Route path="mfa" element={LIVE_ELEMENTS['mfa']} />
+        <Route path="global-settings" element={LIVE_ELEMENTS['global-settings']} />
+        <Route path="product-analytics" element={LIVE_ELEMENTS['product-analytics']} />
+        <Route path="users" element={LIVE_ELEMENTS['users']} />
+        <Route path="impersonation-queue" element={LIVE_ELEMENTS['impersonation-queue']} />
+        <Route path="organizations" element={LIVE_ELEMENTS['organizations']} />
+        <Route path="audit-log" element={LIVE_ELEMENTS['audit-log']} />
+        <Route path="feature-flags" element={LIVE_ELEMENTS['feature-flags']} />
+        <Route path="future-ideas" element={LIVE_ELEMENTS['future-ideas']} />
+        <Route path="announcements" element={LIVE_ELEMENTS['announcements']} />
+        <Route path="incidents" element={LIVE_ELEMENTS['incidents']} />
+        <Route path="knowledge-base" element={LIVE_ELEMENTS['knowledge-base']} />
+        <Route path="compliance" element={LIVE_ELEMENTS['compliance']} />
+        <Route path="integration-health" element={LIVE_ELEMENTS['integration-health']} />
+        <Route path="data-quality" element={LIVE_ELEMENTS['data-quality']} />
+        <Route path="onboarding-pipeline" element={LIVE_ELEMENTS['onboarding-pipeline']} />
+        <Route path="email-log" element={LIVE_ELEMENTS['email-log']} />
+        <Route path="error-events" element={LIVE_ELEMENTS['error-events']} />
+        <Route path="org-purge" element={LIVE_ELEMENTS['org-purge']} />
+        <Route path="backups" element={LIVE_ELEMENTS['backups']} />
 
-          {/* Coming-soon placeholders — designed, queued for wiring. */}
-          {COMING_SOON_PATHS.map((p) => (
-            <Route key={p} path={p} element={<ComingSoonRoute path={p} />} />
-          ))}
+        {/* Coming-soon placeholders — designed, queued for wiring. */}
+        {COMING_SOON_PATHS.map((p) => (
+          <Route key={p} path={p} element={<ComingSoonRoute path={p} />} />
+        ))}
 
-          <Route path="forbidden" element={<AccessDenied />} />
-        </Route>
+        <Route path="forbidden" element={<AccessDenied />} />
       </Route>
       <Route path="*" element={<Navigate to="/system-admin" replace />} />
     </Routes>

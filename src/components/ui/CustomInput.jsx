@@ -22,17 +22,20 @@ const Input = forwardRef(function Input(
         name={name}
         ref={ref}
         className={cn(
-          "w-full rounded-xl border border-border bg-surface px-md py-sm text-body-md text-neutral-900 placeholder:text-neutral-400 transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary-100 disabled:cursor-not-allowed disabled:bg-neutral-100",
-          error && "border-error-500 focus:border-error focus:ring-error-100",
+          "w-full rounded-xl border border-border bg-surface px-md py-sm text-body-md text-neutral-900 placeholder:text-neutral-500 transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-neutral-100",
+          error && "border-error focus:border-error focus:ring-error/20",
           inputClassName,
         )}
         aria-invalid={Boolean(error)}
+        aria-describedby={error || helperText ? `${controlId}-hint` : undefined}
         {...props}
       />
       {error ? (
-        <ErrorMessageText error={error} className="text-body-sm text-error-600" supportClassName="text-error-600" />
+        <div id={`${controlId}-hint`}>
+          <ErrorMessageText error={error} className="text-body-sm text-error" supportClassName="text-error" />
+        </div>
       ) : helperText ? (
-        <p className="text-body-sm text-neutral-500">{helperText}</p>
+        <p id={`${controlId}-hint`} className="text-body-sm text-neutral-500">{helperText}</p>
       ) : null}
     </div>
   )

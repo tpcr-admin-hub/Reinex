@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 const PAGE_SIZE = 50;
 const RELATIVE_FORMATTER = new Intl.RelativeTimeFormat('he-IL', { numeric: 'auto' });
@@ -183,8 +184,9 @@ function toSearchText(log) {
     describeAction(log),
     resolveCategoryMeta(log.action_category).label,
     resolveResource(log.resource_type),
+    log.user_name,
     log.user_email,
-    resolveRole(log.user_role),
+    log.user_role && resolveRole(log.user_role),
     log.action_type,
     log.action_category,
     log.resource_type,
@@ -239,7 +241,7 @@ export default function AuditLogViewer({ session, orgId }) {
       setHasMore(Boolean(pagination.has_more));
       setNextCursor(pagination.next_cursor || null);
     } catch (fetchError) {
-      setError(fetchError?.message || 'שגיאה בטעינת יומן הביקורת');
+      setError(resolveUserErrorMessage(fetchError, 'שגיאה בטעינת יומן הביקורת'));
     } finally {
       if (append) {
         setIsLoadingMore(false);
@@ -275,7 +277,7 @@ export default function AuditLogViewer({ session, orgId }) {
       </div>
 
       <div className="max-w-sm">
-        <Input
+        <Input aria-label="חיפוש חופשי לפי מה קרה, מי ביצע ואיפה"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="חיפוש חופשי לפי מה קרה, מי ביצע ואיפה"
@@ -303,8 +305,8 @@ export default function AuditLogViewer({ session, orgId }) {
             visibleLogs.map((log) => {
               const categoryMeta = resolveCategoryMeta(log.action_category);
               const CategoryIcon = categoryMeta.icon;
-              const actor = log.user_email || 'משתמש מערכת';
-              const role = resolveRole(log.user_role);
+              const actor = log.user_name || log.user_email || 'מערכת';
+              const role = log.user_role ? resolveRole(log.user_role) : '';
               const details = extractDetails(log.details);
 
               return (
@@ -318,8 +320,7 @@ export default function AuditLogViewer({ session, orgId }) {
                         <p className="text-base font-semibold text-slate-900">{describeAction(log)}</p>
                         <p className="mt-1 text-sm text-slate-600">
                           <span className="font-medium text-slate-700">{actor}</span>
-                          <span className="mx-1.5">•</span>
-                          <span>{role}</span>
+                          {role ? <><span className="mx-1.5">•</span><span>{role}</span></> : null}
                         </p>
                       </div>
                     </div>

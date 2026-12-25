@@ -60,7 +60,6 @@ export default function StorageSettingsCard({ session, orgId }) {
   const [bucket, setBucket] = useState('');
   const [accessKeyId, setAccessKeyId] = useState('');
   const [secretAccessKey, setSecretAccessKey] = useState('');
-  const [publicUrl, setPublicUrl] = useState('');
   const [showDisconnectDialog, setShowDisconnectDialog] = useState(false);
   const [disconnectState, setDisconnectState] = useState(REQUEST.idle);
   const [testState, setTestState] = useState(REQUEST.idle);
@@ -88,7 +87,6 @@ export default function StorageSettingsCard({ session, orgId }) {
         setEndpoint(profile.byos.endpoint || '');
         setRegion(profile.byos.region || '');
         setBucket(profile.byos.bucket || '');
-        setPublicUrl(profile.byos.public_url || '');
         // Don't populate credentials for security (force re-entry)
       }
     }
@@ -164,17 +162,6 @@ export default function StorageSettingsCard({ session, orgId }) {
         if (region.trim()) {
           payload.byos.region = region.trim();
         }
-
-        // Add public URL if provided
-        if (publicUrl.trim()) {
-          const trimmedPublicUrl = publicUrl.trim();
-          if (!trimmedPublicUrl.startsWith('https://')) {
-            toast.error('כתובת URL ציבורית חייבת להשתמש ב-HTTPS');
-            setSaveState(REQUEST.idle);
-            return;
-          }
-          payload.byos.public_url = trimmedPublicUrl;
-        }
       }
 
       await saveStorageConfiguration(orgId, payload, { session });
@@ -192,10 +179,10 @@ export default function StorageSettingsCard({ session, orgId }) {
       }
     } catch (error) {
       console.error('Save storage configuration failed', error);
-      toast.error(error?.message || 'שמירת הגדרות האחסון נכשלה');
+      toast.apiError(error, { fallback: 'שמירת הגדרות האחסון נכשלה' });
       setSaveState(REQUEST.error);
     }
-  }, [canAct, orgId, session, selectedMode, provider, endpoint, region, bucket, accessKeyId, secretAccessKey, publicUrl, refreshOrganizations]);
+  }, [canAct, orgId, session, selectedMode, provider, endpoint, region, bucket, accessKeyId, secretAccessKey, refreshOrganizations]);
 
   const handleDisconnect = useCallback(async () => {
     if (!canAct) return;
@@ -222,10 +209,9 @@ export default function StorageSettingsCard({ session, orgId }) {
       setBucket('');
       setAccessKeyId('');
       setSecretAccessKey('');
-      setPublicUrl('');
     } catch (error) {
       console.error('Disconnect storage failed', error);
-      toast.error(error?.message || 'ניתוק האחסון נכשל');
+      toast.apiError(error, { fallback: 'ניתוק האחסון נכשל' });
       setDisconnectState(REQUEST.error);
     }
   }, [canAct, orgId, session, refreshOrganizations]);
@@ -247,7 +233,7 @@ export default function StorageSettingsCard({ session, orgId }) {
       setDisconnectState(REQUEST.idle);
     } catch (error) {
       console.error('Reconnect storage failed', error);
-      toast.error(error?.message || 'חיבור האחסון מחדש נכשל');
+      toast.apiError(error, { fallback: 'חיבור האחסון מחדש נכשל' });
       setDisconnectState(REQUEST.error);
     }
   }, [canAct, orgId, session, refreshOrganizations]);
@@ -320,10 +306,6 @@ export default function StorageSettingsCard({ session, orgId }) {
         if (region.trim()) {
           payload.byos.region = region.trim();
         }
-
-        if (publicUrl.trim()) {
-          payload.byos.public_url = publicUrl.trim();
-        }
       }
 
       const result = await testStorageConnection(payload, { session });
@@ -337,11 +319,10 @@ export default function StorageSettingsCard({ session, orgId }) {
       setTestState(REQUEST.idle);
     } catch (error) {
       console.error('Test connection failed', error);
-      const errorMessage = error?.message || 'בדיקת החיבור נכשלה';
-      toast.error(errorMessage);
+      toast.apiError(error, { fallback: 'בדיקת החיבור נכשלה' });
       setTestState(REQUEST.error);
     }
-  }, [canAct, orgId, session, selectedMode, provider, endpoint, region, bucket, accessKeyId, secretAccessKey, publicUrl]);
+  }, [canAct, orgId, session, selectedMode, provider, endpoint, region, bucket, accessKeyId, secretAccessKey]);
 
 
   // Render locked state
@@ -353,7 +334,7 @@ export default function StorageSettingsCard({ session, orgId }) {
             <Lock className="h-12 w-12 text-slate-400 mx-auto mb-3" />
             <h3 className="text-lg font-semibold text-slate-700 mb-2">תכונה זו אינה זמינה</h3>
             <p className="text-sm text-slate-600">
-              תכונת הגדרות אחסון זמינה בחבילות מתקדמות. צור קשר עם התמיכה לקבלת מידע נוסף.
+              תכונת הגדרות אחסון זמינה בחבילות מתקדמות. מידע נוסף אפשר לקבל בתמיכה.
             </p>
           </div>
         </div>
@@ -380,7 +361,7 @@ export default function StorageSettingsCard({ session, orgId }) {
           הגדרות אחסון
         </CardTitle>
         <p className="text-sm text-slate-600 mt-2">
-          בחר את מצב האחסון המועדף עבור קבצי הארגון
+          היכן יישמרו קבצי הארגון
         </p>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -563,25 +544,6 @@ export default function StorageSettingsCard({ session, orgId }) {
                 המפתחות נשמרים באופן מוצפן
               </p>
             </div>
-
-            <div className="pt-2 border-t border-slate-200">
-              <Label htmlFor="publicUrl" className="flex items-center gap-2">
-                <Zap className="h-4 w-4 text-amber-500" />
-                Public URL (אופציונלי - לשיפור ביצועים)
-              </Label>
-              <Input
-                id="publicUrl"
-                type="url"
-                value={publicUrl}
-                onChange={(e) => setPublicUrl(e.target.value)}
-                placeholder="https://files.mycompany.com"
-                className="mt-1"
-                dir="ltr"
-              />
-              <p className="text-xs text-slate-500 mt-1">
-                אם הגדרת דומיין ציבורי/CDN לאחסון שלך, הזן אותו כאן לביצועים משופרים
-              </p>
-            </div>
           </div>
         )}
 
@@ -647,7 +609,7 @@ export default function StorageSettingsCard({ session, orgId }) {
               {saveState === REQUEST.loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  שומר...
+                  שומרים...
                 </>
               ) : (
                 <>
@@ -675,7 +637,7 @@ export default function StorageSettingsCard({ session, orgId }) {
           <div className="space-y-3 py-4">
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
               <p className="text-sm text-amber-900">
-                <strong>שים לב:</strong> לאחר הניתוק, לא תוכל להעלות קבצים חדשים עד שתגדיר אחסון מחדש.
+                <strong>חשוב לדעת:</strong> אחרי הניתוק אי אפשר להעלות קבצים חדשים עד שמגדירים אחסון מחדש.
               </p>
             </div>
           </div>

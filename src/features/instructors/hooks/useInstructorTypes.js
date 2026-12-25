@@ -14,6 +14,14 @@ export function useInstructorTypes() {
   
   const [types, setTypes] = useState([]);
   const [loadingTypes, setLoadingTypes] = useState(false);
+  const [typesError, setTypesError] = useState(null);
+
+  // The list as it is now. It throws on a failure: a change saves the whole list, so saving on top of
+  // a list that did not load would erase it.
+  const readTypes = useCallback(async () => {
+    const { value } = await fetchSettingsValue({ session, orgId: activeOrgId, key: 'instructor_types' });
+    return Array.isArray(value) ? value : [];
+  }, [session, activeOrgId]);
 
   const loadTypes = useCallback(async () => {
     if (!session || !activeOrgId) {
@@ -23,24 +31,19 @@ export function useInstructorTypes() {
 
     setLoadingTypes(true);
     try {
-      const { value } = await fetchSettingsValue({
-        session,
-        orgId: activeOrgId,
-        key: 'instructor_types',
-      });
-
-      const parsed = Array.isArray(value) ? value : [];
+      const parsed = await readTypes();
       setTypes(parsed);
+      setTypesError(null);
       return parsed;
     } catch (error) {
       console.error('Failed to load instructor types:', error);
-      toast.error('טעינת סוגי מדריכים נכשלה');
+      setTypesError(error);
       setTypes([]);
       return [];
     } finally {
       setLoadingTypes(false);
     }
-  }, [session, activeOrgId]);
+  }, [session, activeOrgId, readTypes]);
 
   const createType = useCallback(async (name) => {
     if (!session || !activeOrgId || !name?.trim()) {
@@ -48,7 +51,7 @@ export function useInstructorTypes() {
     }
 
     try {
-      const currentTypes = await loadTypes();
+      const currentTypes = await readTypes();
       
       // Check for duplicates
       const duplicate = currentTypes.find(
@@ -80,10 +83,10 @@ export function useInstructorTypes() {
       return newType;
     } catch (error) {
       console.error('Failed to create instructor type:', error);
-      toast.error('הוספת סוג מדריך נכשלה');
+      toast.apiError(error, { fallback: 'הוספת סוג המדריך נכשלה.' });
       return null;
     }
-  }, [session, activeOrgId, loadTypes]);
+  }, [session, activeOrgId, readTypes]);
 
   const updateType = useCallback(async (typeId, newName) => {
     if (!session || !activeOrgId || !typeId || !newName?.trim()) {
@@ -91,7 +94,7 @@ export function useInstructorTypes() {
     }
 
     try {
-      const currentTypes = await loadTypes();
+      const currentTypes = await readTypes();
       
       // Check for duplicates (excluding the current type)
       const duplicate = currentTypes.find(
@@ -120,10 +123,10 @@ export function useInstructorTypes() {
       return true;
     } catch (error) {
       console.error('Failed to update instructor type:', error);
-      toast.error('עדכון סוג מדריך נכשל');
+      toast.apiError(error, { fallback: 'עדכון סוג המדריך נכשל.' });
       return false;
     }
-  }, [session, activeOrgId, loadTypes]);
+  }, [session, activeOrgId, readTypes]);
 
   const deleteType = useCallback(async (typeId) => {
     if (!session || !activeOrgId || !typeId) {
@@ -131,7 +134,7 @@ export function useInstructorTypes() {
     }
 
     try {
-      const currentTypes = await loadTypes();
+      const currentTypes = await readTypes();
       const updatedTypes = currentTypes.filter((t) => t.id !== typeId);
 
       await upsertSettings({
@@ -147,10 +150,10 @@ export function useInstructorTypes() {
       return true;
     } catch (error) {
       console.error('Failed to delete instructor type:', error);
-      toast.error('מחיקת סוג מדריך נכשלה');
+      toast.apiError(error, { fallback: 'מחיקת סוג המדריך נכשלה.' });
       return false;
     }
-  }, [session, activeOrgId, loadTypes]);
+  }, [session, activeOrgId, readTypes]);
 
   const typeOptions = types.map((t) => ({ value: t.id, label: t.name }));
 
@@ -158,6 +161,7 @@ export function useInstructorTypes() {
     types,
     typeOptions,
     loadingTypes,
+    typesError,
     loadTypes,
     createType,
     updateType,

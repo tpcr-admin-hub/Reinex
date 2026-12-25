@@ -68,11 +68,11 @@ export function FilteredExportDialog({ open, onClose, instructors = [], tags = [
       link.download = 'students-filtered.csv';
       link.click();
       window.URL.revokeObjectURL(url);
-      toast.success('הקובץ ירד בהצלחה.');
+      toast.success('הקובץ ירד');
       onClose();
     } catch (error) {
       console.error('Failed to download filtered CSV', error);
-      toast.error('הורדת הקובץ נכשלה.');
+      toast.apiError(error, { action: 'הורדת קובץ תלמידים', fallback: 'הורדת הקובץ נכשלה.' });
     } finally {
       setIsExporting(false);
     }
@@ -153,7 +153,7 @@ export function FilteredExportDialog({ open, onClose, instructors = [], tags = [
 
           {!hasFilters && (
             <p className="text-sm text-muted-foreground text-end bg-muted/50 p-3 rounded-md">
-              בחר לפחות מסנן אחד כדי לייצא תלמידים מסוימים
+              יש לבחור לפחות מסנן אחד.
             </p>
           )}
         </div>
@@ -173,10 +173,10 @@ export function FilteredExportDialog({ open, onClose, instructors = [], tags = [
             {isExporting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin ms-2" />
-                מייצא...
+                מייצאים...
               </>
             ) : (
-              'ייצא CSV'
+              'ייצוא CSV'
             )}
           </Button>
         </DialogFooter>

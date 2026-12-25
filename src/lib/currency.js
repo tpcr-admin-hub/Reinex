@@ -67,5 +67,7 @@ export function isValidCurrencyInput(shekelString, maxAgorot = 10000000) {
  */
 export function formatCurrency(agorot) {
   if (agorot == null || Number.isNaN(Number(agorot))) return '—';
-  return `₪${toShekel(agorot).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const amount = `₪${Math.abs(toShekel(agorot)).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // The mark (U+200E) keeps the minus to the left of the amount inside Hebrew text.
+  return Number(agorot) < 0 ? `\u200e-${amount}` : amount;
 }

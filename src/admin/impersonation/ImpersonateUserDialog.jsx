@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { startImpersonation } from './impersonation-client.js';
+import { reloadAt, startImpersonation } from './impersonation-client.js';
 import { captureAdminEvent } from '../lib/admin-analytics.js';
 
 const TYPED_CONFIRM_PHRASE = 'log in as user';
@@ -23,8 +23,7 @@ const IMPERSONATION_ERRORS = {
   reason_required: 'Reason must be at least 3 characters.',
   cannot_impersonate_self: 'You cannot impersonate your own account. Use a different user\'s email.',
   target_user_not_found: 'No user with that email exists in the database.',
-  generate_link_failed: 'Failed to generate a login token. Check that the user\'s auth record is active in Supabase.',
-  generate_link_missing_token: 'The server returned a token-generation response with no token — check Supabase Auth settings.',
+  session_open_failed: 'Could not sign in as this user. Check that the user\'s auth record is active in Supabase.',
   session_insert_failed: 'Could not create the impersonation session row. Run the setup SQL (database/setup-sql.js) against your database.',
   impersonation_table_missing: 'The impersonation_sessions table is missing. Run the setup SQL against your Supabase project.',
   server_misconfigured: 'Server is missing Supabase credentials. Check Azure application settings.',
@@ -86,9 +85,8 @@ export default function ImpersonateUserDialog({
       });
       onStarted?.(result);
       onOpenChange?.(false);
-      // After swapping the session, route to the product root so the admin
-      // sees the target user's default landing.
-      window.location.assign('/');
+      // The target user's landing page.
+      reloadAt('/calendar');
     } catch (err) {
       const code = err?.message || '';
       const humanMessage = IMPERSONATION_ERRORS[code] || code || 'Failed to start impersonation.';
@@ -108,8 +106,8 @@ export default function ImpersonateUserDialog({
             <div className="min-w-0 flex-1 space-y-1">
               <AlertDialogTitle>Log in as {targetUser?.full_name || targetUser?.email}</AlertDialogTitle>
               <AlertDialogDescription className="text-sm leading-6">
-                You will take over this user's session in the current tab. Every action you
-                take will be recorded in the audit log under your admin account.
+                You will work as this user in the current tab. Your actions are recorded under
+                this user's name; who opened this session, when and why is recorded under yours.
               </AlertDialogDescription>
             </div>
           </div>

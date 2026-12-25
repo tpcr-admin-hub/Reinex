@@ -26,7 +26,7 @@ export default function QuestionTypePreview({ questionType }) {
         <button
           type="button"
           className="inline-flex items-center justify-center rounded-full p-1 hover:bg-slate-100 transition-colors"
-          title="הצג תצוגה מקדימה"
+          title="הצגת תצוגה מקדימה"
         >
           <InfoIcon className="h-4 w-4 text-slate-500" />
         </button>

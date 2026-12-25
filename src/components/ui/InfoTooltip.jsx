@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 const InfoTooltip = ({ message }) => {
-  const [isHovered, setIsHovered] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const buttonRef = useRef(null);
 
@@ -17,7 +17,7 @@ const InfoTooltip = ({ message }) => {
   };
 
   useEffect(() => {
-    if (isHovered) {
+    if (isOpen) {
       updatePosition();
       // Update position on scroll and resize
       window.addEventListener('scroll', updatePosition, true);
@@ -28,7 +28,7 @@ const InfoTooltip = ({ message }) => {
         window.removeEventListener('resize', updatePosition);
       };
     }
-  }, [isHovered]);
+  }, [isOpen]);
 
   return (
     <>
@@ -36,9 +36,18 @@ const InfoTooltip = ({ message }) => {
         <button
           ref={buttonRef}
           type="button"
-          className="flex h-[25px] w-[25px] items-center justify-center rounded-full border-0 bg-gradient-to-br from-blue-400 to-blue-700 shadow-[0_5px_5px_rgba(0,0,0,0.151)]"
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
+          className="relative flex h-[25px] w-[25px] items-center justify-center rounded-full border-0 bg-gradient-to-br from-blue-400 to-blue-700 shadow-[0_5px_5px_rgba(0,0,0,0.151)] after:absolute after:-inset-2 after:content-['']"
+          onMouseEnter={() => setIsOpen(true)}
+          onMouseLeave={() => setIsOpen(false)}
+          onFocus={() => setIsOpen(true)}
+          onClick={() => setIsOpen(true)}
+          onBlur={() => setIsOpen(false)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !isOpen) return;
+            // Close the explanation only, not the dialog around it.
+            event.stopPropagation();
+            setIsOpen(false);
+          }}
           aria-label={message || 'מידע נוסף'}
         >
           <svg className="h-3 fill-white transition-transform hover:animate-[jello-vertical_0.7s_both]" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512">
@@ -46,7 +55,7 @@ const InfoTooltip = ({ message }) => {
           </svg>
         </button>
       </span>
-      {isHovered &&
+      {isOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <div

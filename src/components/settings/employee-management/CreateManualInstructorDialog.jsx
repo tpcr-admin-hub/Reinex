@@ -100,7 +100,7 @@ export default function CreateManualInstructorDialog({ open, onOpenChange, orgId
           />
 
           <DialogFooter className="sm:justify-start">
-            <div className="flex flex-row-reverse gap-2 w-full">
+            <div className="flex justify-end gap-2 w-full">
               <Button type="submit" disabled={isSubmitting}>
                 {isSubmitting ? (
                   <>

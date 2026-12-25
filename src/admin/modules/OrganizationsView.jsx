@@ -12,6 +12,7 @@ import ConfirmActionDialog from '../ui/ConfirmActionDialog.jsx';
 import ImpersonateUserDialog from '../impersonation/ImpersonateUserDialog.jsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import OrgFeaturesTab from './OrgFeaturesTab.jsx';
+import OrgPrivacyTab from './OrgPrivacyTab.jsx';
 import { useAdminModuleView, captureAdminEvent } from '../lib/admin-analytics.js';
 
 function useOrgDetail(orgId) {
@@ -367,9 +368,13 @@ export default function OrganizationsView() {
             <TabsList className="mb-4">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="features">Features</TabsTrigger>
+              <TabsTrigger value="privacy">Privacy</TabsTrigger>
             </TabsList>
             <TabsContent value="features">
               <OrgFeaturesTab orgId={selected.id} />
+            </TabsContent>
+            <TabsContent value="privacy">
+              <OrgPrivacyTab key={selected.id} orgId={selected.id} />
             </TabsContent>
             <TabsContent value="overview">
               <div className="space-y-4">

@@ -8,6 +8,8 @@ import { toast } from "@/lib/toast.jsx"
 import OrgSelectionBanner from "@/components/OrgSelectionBanner.jsx"
 import ChangelogModal from "@/components/ChangelogModal"
 import PageLayout from "@/components/ui/PageLayout.jsx"
+import AppErrorBoundary from "@/components/AppErrorBoundary.jsx"
+import { useLeaveGuard } from "@/hooks/useLeaveGuard.jsx"
 import { useAuth } from "@/auth/AuthContext.jsx"
 import { useOrg } from "@/org/OrgContext.jsx"
 import NewSessionModal from "@/features/sessions/components/NewSessionModal.jsx"
@@ -32,6 +34,7 @@ export default function AppShell({ children }) {
   const { signOut } = useAuth()
   const { activeOrg } = useOrg()
   const navigate = useNavigate()
+  const { confirmLeave, leaveDialog } = useLeaveGuard()
   const [isChangelogOpen, setIsChangelogOpen] = useState(false)
   const [isSidebarHidden, setIsSidebarHidden] = useState(() => {
     if (typeof window === 'undefined') return false
@@ -115,10 +118,9 @@ export default function AppShell({ children }) {
   const handleSignOut = async () => {
     try {
       await signOut()
-      toast.success("התנתקת בהצלחה")
     } catch (error) {
       console.error("Sign-out failed", error)
-      toast.error("אירעה שגיאה בהתנתקות. נסה שוב.")
+      toast.apiError(error, { fallback: "ההתנתקות נכשלה. אפשר לנסות שוב." })
     }
   }
 
@@ -228,7 +230,11 @@ export default function AppShell({ children }) {
     }
   }, [])
 
-  const content = children ?? <Outlet />
+  const content = (
+    <AppErrorBoundary scope="page" resetKey={location.pathname}>
+      {children ?? <Outlet />}
+    </AppErrorBoundary>
+  )
   const useCustomLayout = isCalendarPage
 
   return (
@@ -237,19 +243,19 @@ export default function AppShell({ children }) {
       <AccessibilityProvider>
       <div ref={shellRef} className="flex min-h-screen bg-background text-foreground overflow-x-hidden">
         <SkipLink />
-        <Sidebar hidden={isSidebarHidden} onToggleHidden={() => setIsSidebarHidden((prev) => !prev)} />
-        <div className="relative flex flex-1 flex-col pb-[88px] md:h-screen md:overflow-hidden md:pb-0">
+        <Sidebar confirmLeave={confirmLeave} hidden={isSidebarHidden} onToggleHidden={() => setIsSidebarHidden((prev) => !prev)} />
+        <div className="relative flex min-w-0 flex-1 flex-col pb-[88px] md:h-screen md:overflow-hidden md:pb-0">
           <header
             ref={headerRef}
             className="sticky top-0 z-20 border-b border-border bg-surface/80 px-sm py-sm backdrop-blur md:border-none md:bg-transparent md:px-md md:py-sm"
           >
             <div className="flex items-center gap-xs">
-              <div className="flex shrink-0 items-center gap-xs sm:gap-sm">
+              <div className="flex min-w-0 items-center gap-xs sm:gap-sm">
                 <button
                   type="button"
                   onClick={() => setIsSidebarHidden((prev) => !prev)}
                   className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100"
-                  aria-label={isSidebarHidden ? 'הצג סרגל צד' : 'הסתר סרגל צד'}
+                  aria-label={isSidebarHidden ? 'הצגת סרגל הצד' : 'הסתרת סרגל הצד'}
                 >
                   {isSidebarHidden ? (
                     <PanelRightOpen className="h-5 w-5" aria-hidden="true" />
@@ -259,24 +265,28 @@ export default function AppShell({ children }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('/select-org')}
-                  className="rounded-2xl transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                  onClick={() => confirmLeave(() => navigate('/select-org'))}
+                  className="shrink-0 rounded-2xl transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                   aria-label="בחירת ארגון"
                 >
                   <OrgLogo />
                 </button>
-                <div className="inline-flex min-h-[44px] items-center rounded-full border border-border bg-surface px-sm py-xs text-xs font-semibold text-foreground sm:px-md sm:text-sm">
-                  {activeOrg?.name ? `ארגון: ${activeOrg.name}` : "בחרו ארגון לעבודה"}
+                <div
+                  className="flex min-h-[44px] min-w-0 items-center rounded-full border border-border bg-surface px-sm py-xs text-xs font-semibold text-foreground sm:px-md sm:text-sm"
+                  title={activeOrg?.name || undefined}
+                >
+                  {activeOrg?.name ? <span className="hidden shrink-0 sm:inline">ארגון:&nbsp;</span> : null}
+                  <bdi className="truncate">{activeOrg?.name || "בחירת ארגון"}</bdi>
                 </div>
               </div>
-              <div className="flex min-w-0 flex-1 items-center justify-center px-xs">
+              <div className="flex min-w-0 flex-1 items-center justify-center sm:px-xs">
                 <AnnouncementBanner />
               </div>
               <div className="flex shrink-0 items-center gap-xs">
                 <AccessibilityButton />
                 <button
                   type="button"
-                  onClick={() => navigate('/account')}
+                  onClick={() => confirmLeave(() => navigate('/account'))}
                   className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100"
                   aria-label="הגדרות אישיות"
                 >
@@ -285,14 +295,15 @@ export default function AppShell({ children }) {
                 <button
                   type="button"
                   onClick={() => setIsChangelogOpen(true)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border px-xs py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 sm:px-sm"
+                  aria-label="עדכונים"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border px-xs py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 sm:px-sm"
                 >
                   <Megaphone className="h-4 w-4" aria-hidden="true" />
                   <span className="hidden sm:inline">עדכונים</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleSignOut}
+                  onClick={() => confirmLeave(handleSignOut)}
                   className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-neutral-100 p-2 text-neutral-600 transition hover:bg-neutral-200"
                   aria-label="התנתקות"
                 >
@@ -323,7 +334,7 @@ export default function AppShell({ children }) {
                     type="button"
                     onClick={() => setShowRefreshSuggestion(false)}
                     className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full border border-blue-200 bg-blue-100 text-blue-800 transition hover:bg-blue-200"
-                    aria-label="סגור הצעת רענון"
+                    aria-label="סגירת ההצעה לרענון"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -332,7 +343,7 @@ export default function AppShell({ children }) {
             </div>
           ) : null}
 
-          <main id="main-content" role="main" className={cn("flex-1", isCalendarPage ? "overflow-hidden flex flex-col" : "overflow-y-auto")}>
+          <main id="main-content" tabIndex={-1} className={cn("flex-1 focus:outline-none", isCalendarPage ? "overflow-hidden flex flex-col" : "overflow-y-auto")}>
             {useCustomLayout ? (
               content
             ) : (
@@ -347,7 +358,8 @@ export default function AppShell({ children }) {
             )}
           </main>
         </div>
-        <MobileNav />
+        <MobileNav confirmLeave={confirmLeave} />
+        {leaveDialog}
         <WelcomeTour />
         <CustomTourRenderer />
 

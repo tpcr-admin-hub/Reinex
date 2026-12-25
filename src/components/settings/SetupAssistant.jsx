@@ -1,18 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/toast.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
-import { SETUP_SQL_SCRIPT } from '../../../database/setup-sql.js';
-import { asError } from '@/lib/error-utils.js';
 import {
   AlertCircle,
   CheckCircle2,
-  ClipboardCopy,
   Loader2,
 } from 'lucide-react';
 
@@ -22,100 +17,6 @@ const VALIDATION_STATES = {
   success: 'success',
   error: 'error',
 };
-
-function CopyButton({ text, ariaLabel }) {
-  const [state, setState] = useState('idle');
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState('copied');
-      setTimeout(() => setState('idle'), 2000);
-    } catch (error) {
-      console.error('Failed to copy text to clipboard', error);
-      setState('error');
-      setTimeout(() => setState('idle'), 2000);
-    }
-  };
-
-  const label = state === 'copied' ? 'הועתק!' : state === 'error' ? 'שגיאה' : 'העתק';
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={handleCopy}
-      aria-label={ariaLabel}
-      className="gap-2"
-    >
-      {state === 'copied' ? (
-        <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-      ) : (
-        <ClipboardCopy className="w-4 h-4" aria-hidden="true" />
-      )}
-      {label}
-    </Button>
-  );
-}
-
-function CodeBlock({ title, code, ariaLabel }) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="font-medium text-slate-800">{title}</p>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setExpanded((prev) => !prev)}
-            aria-expanded={expanded}
-            className="text-xs"
-          >
-            {expanded ? 'הסתר סקריפט' : 'הצג סקריפט'}
-          </Button>
-          <CopyButton text={code} ariaLabel={ariaLabel} />
-        </div>
-      </div>
-
-      {expanded ? (
-        <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
-          <pre
-            dir="ltr"
-            className="max-h-[28rem] max-w-full overflow-auto whitespace-pre text-xs leading-relaxed text-slate-100 p-4"
-          >
-            <code>{code}</code>
-          </pre>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function StepSection({ number, title, description, statusBadge, children }) {
-  return (
-    <section className="space-y-4">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center text-base font-semibold shadow-md">
-            {number}
-          </div>
-          <div>
-            <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
-            {description ? <p className="text-sm text-slate-600 mt-1">{description}</p> : null}
-          </div>
-        </div>
-        {statusBadge ? <div className="flex items-center gap-2">{statusBadge}</div> : null}
-      </div>
-      <div className="rounded-2xl border border-slate-200 bg-white/70 p-4 md:p-6 shadow-sm">
-        {children}
-      </div>
-    </section>
-  );
-}
 
 function DiagnosticsList({ diagnostics }) {
   if (!Array.isArray(diagnostics) || diagnostics.length === 0) {
@@ -150,53 +51,26 @@ function DiagnosticsList({ diagnostics }) {
 export default function SetupAssistant() {
   const { activeOrg, recordVerification } = useOrg();
   const { authClient, loading, session } = useSupabase();
-  const [appKey, setAppKey] = useState('');
-  const [isPasting, setIsPasting] = useState(false);
   const [validationState, setValidationState] = useState(VALIDATION_STATES.idle);
   const [validationError, setValidationError] = useState('');
   const [diagnostics, setDiagnostics] = useState([]);
   const [savingState, setSavingState] = useState('idle');
-  const [savedAt, setSavedAt] = useState(activeOrg?.dedicated_key_saved_at || null);
-
-  useEffect(() => {
-    setSavedAt(activeOrg?.dedicated_key_saved_at || null);
-  }, [activeOrg?.dedicated_key_saved_at]);
+  const [verifiedNow, setVerifiedNow] = useState(null);
+  const savedAt = verifiedNow || activeOrg?.verified_at || null;
 
   const supabaseReady = useMemo(() => !loading && Boolean(authClient) && Boolean(session), [authClient, loading, session]);
 
-  const handlePasteFromClipboard = async () => {
-    try {
-      setIsPasting(true);
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        setAppKey(text.trim());
-      }
-    } catch (error) {
-      console.error('Failed to read clipboard contents', error);
-      toast.error('לא הצלחנו לקרוא את הלוח. השתמשו ב-Ctrl+V/⌘+V כדי להדביק ידנית.');
-    } finally {
-      setIsPasting(false);
-    }
-  };
-
   const handleValidateAndSave = async () => {
     if (!activeOrg) {
-      toast.error('בחרו ארגון פעיל לפני הפעלת האשף.');
+      toast.error('יש לבחור ארגון פעיל לפני הבדיקה.');
       return;
     }
     if (!supabaseReady) {
-      toast.error('חיבור Supabase עדיין נטען. נסו שוב בעוד רגע.');
+      toast.error('החיבור עדיין נטען. יש לנסות שוב בעוד רגע.');
       return;
     }
     if (!authClient) {
-      toast.error('חיבור הנתונים של הארגון אינו זמין. ודאו שפרטי Supabase נשמרו.');
-      return;
-    }
-
-    const trimmedKey = appKey.trim();
-    if (!trimmedKey) {
-      setValidationError('הדביקו את המפתח הייעודי שנוצר בתום הסקריפט.');
-      setValidationState(VALIDATION_STATES.error);
+      toast.error('חיבור הנתונים אינו זמין. יש לרענן את העמוד.');
       return;
     }
 
@@ -217,30 +91,25 @@ export default function SetupAssistant() {
 
       if (!allChecksPassed) {
         setValidationState(VALIDATION_STATES.error);
-        setValidationError('הבדיקה זיהתה רכיבים חסרים. הריצו מחדש את הסקריפט ונסו שוב.');
+        setValidationError('הבדיקה זיהתה רכיבים חסרים במסד הנתונים. יש להריץ את המיגרציות ולנסות שוב.');
         return;
       }
 
-      const savedTimestamp = new Date().toISOString();
-
-      setSavedAt(savedTimestamp);
-      setAppKey('');
+      setVerifiedNow(new Date().toISOString());
       setValidationState(VALIDATION_STATES.success);
-      toast.success('החיבור אומת והמפתח נשמר בהצלחה.');
+      toast.success('החיבור אומת בהצלחה.');
 
       try {
-        await recordVerification(activeOrg.id, savedTimestamp);
+        await recordVerification(activeOrg.id);
       } catch (recordError) {
         console.error('Failed to record verification timestamp', recordError);
       }
     } catch (error) {
       console.error('Setup assistant validation failed', error);
-      const normalized = asError(error);
-      const message = normalized?.message
-        || 'האימות נכשל. ודאו שהסקריפט רץ בהצלחה ושהמפתח הייעודי תקין.';
-      setValidationError(message);
+      const fallback = 'הבדיקה נכשלה. יש לנסות שוב.';
+      setValidationError(fallback);
       setValidationState(VALIDATION_STATES.error);
-      toast.error(message);
+      toast.apiError(error, { fallback });
     } finally {
       setSavingState('idle');
     }
@@ -251,7 +120,7 @@ export default function SetupAssistant() {
       return (
         <div className="flex items-center gap-2 text-sm text-emerald-700">
           <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-          <span>כל הבדיקות עברו בהצלחה. ניתן להתחיל להשתמש באפליקציה.</span>
+          <span>כל הבדיקות עברו בהצלחה.</span>
         </div>
       );
     }
@@ -260,7 +129,7 @@ export default function SetupAssistant() {
       return (
         <div className="flex items-center gap-2 text-sm text-slate-600">
           <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-          <span>מריץ בדיקות ומאחסן את המפתח...</span>
+          <span>מריץ בדיקות...</span>
         </div>
       );
     }
@@ -276,7 +145,7 @@ export default function SetupAssistant() {
 
     return (
       <p className="text-sm text-slate-600">
-        לאחר הרצת הסקריפט והדבקת המפתח, לחץ על "שמור ואמת" כדי להבטיח שהפונקציה setup_assistant_diagnostics() זמינה והמבנה תקין.
+        הבדיקה עוברת על הטבלאות, ההרשאות והפונקציות שהמערכת צריכה.
       </p>
     );
   };
@@ -284,13 +153,13 @@ export default function SetupAssistant() {
   const validationBadge = validationState === VALIDATION_STATES.success
     ? (
         <Badge className="bg-emerald-100 text-emerald-700 border border-emerald-200">
-          הארגון מוכן
+          תקין
         </Badge>
       )
     : validationState === VALIDATION_STATES.validating
       ? (
           <Badge className="bg-blue-100 text-blue-700 border border-blue-200">
-            מבצע אימות
+            בבדיקה
           </Badge>
         )
       : null;
@@ -299,94 +168,27 @@ export default function SetupAssistant() {
     <Card className="border-0 shadow-xl bg-white/80">
       <CardHeader className="border-b border-slate-200">
         <CardTitle className="text-2xl font-semibold text-slate-900 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <span>אשף הקמה לארגון חדש</span>
+          <span>בדיקת מסד הנתונים</span>
           {savedAt ? (
             <span className="text-sm font-normal text-slate-500">
-              מפתח אחרון נשמר: {new Date(savedAt).toLocaleString('he-IL')}
+              בדיקה אחרונה: {new Date(savedAt).toLocaleString('he-IL')}
             </span>
           ) : null}
         </CardTitle>
-        <p className="text-sm text-slate-600">
-          פעלו לפי השלבים כדי להכין את בסיס הנתונים של הארגון, להדביק את המפתח הייעודי ולוודא שהחיבור תקין.
-        </p>
       </CardHeader>
-      <CardContent className="space-y-8 p-6">
-        <StepSection
-          number={1}
-          title="הכנת בסיס הנתונים"
-          description="הריצו את הסקריפט הקנוני ב-Supabase כדי ליצור את הסכימה והמדיניות עבור ריינקס."
+      <CardContent className="space-y-4 p-6">
+        {validationBadge}
+        {renderValidationStatus()}
+        <Button
+          type="button"
+          onClick={handleValidateAndSave}
+          disabled={savingState === 'saving'}
+          className="gap-2"
         >
-          <div className="space-y-4 text-sm text-slate-600">
-            <p>
-              פתחו את ה-SQL Editor של פרויקט Supabase שלכם, הדביקו את הסקריפט המלא והפעילו אותו. הסקריפט ניתן להרצה חוזרת והוא דואג לניקוי מדיניות לפני יצירתן מחדש.
-            </p>
-            <CodeBlock
-              title="סקריפט ההקמה הקנוני"
-              code={SETUP_SQL_SCRIPT}
-              ariaLabel="העתק את סקריפט ההקמה של ריינקס"
-            />
-            <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3">
-              בסוף ההרצה תופיע תוצאה בשם "APP_DEDICATED_KEY (COPY THIS BACK TO THE APP)". העתקו אותה – נשתמש בה בשלב הבא.
-            </p>
-          </div>
-        </StepSection>
-
-        <StepSection
-          number={2}
-          title="הדבקת המפתח הייעודי"
-          description="הדביקו כאן את ה-JWT שנוצר בסוף הסקריפט ושמרו אותו בצורה מאובטחת."
-        >
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="reinex-dedicated-key">המפתח הייעודי (APP_DEDICATED_KEY)</Label>
-              <Textarea
-                id="reinex-dedicated-key"
-                value={appKey}
-                onChange={(event) => setAppKey(event.target.value)}
-                dir="ltr"
-                rows={4}
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-              />
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                <span>השתמשו ב-Ctrl+V (או ⌘+V) כדי להדביק. ניתן גם להשתמש בכפתור ההדבקה.</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="gap-2"
-                  onClick={handlePasteFromClipboard}
-                  disabled={isPasting}
-                >
-                  {isPasting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <ClipboardCopy className="w-4 h-4" aria-hidden="true" />}
-                  הדבק מהלוח
-                </Button>
-              </div>
-            </div>
-          </div>
-        </StepSection>
-
-        <StepSection
-          number={3}
-          title="אימות ושמירה"
-          description="נריץ את setup_assistant_diagnostics(), נשמור את המפתח ונאפשר גישה לאפליקציה."
-          statusBadge={validationBadge}
-        >
-          <div className="space-y-4">
-            {renderValidationStatus()}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                onClick={handleValidateAndSave}
-                disabled={savingState === 'saving'}
-                className="gap-2"
-              >
-                {savingState === 'saving' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
-                {savingState === 'saving' ? 'שומר ומאמת...' : 'שמור ואמת'}
-              </Button>
-            </div>
-            <DiagnosticsList diagnostics={diagnostics} />
-          </div>
-        </StepSection>
+          {savingState === 'saving' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
+          {savingState === 'saving' ? 'בבדיקה...' : 'בדיקה'}
+        </Button>
+        <DiagnosticsList diagnostics={diagnostics} />
       </CardContent>
     </Card>
   );

@@ -51,6 +51,7 @@ export default function AddStudentForm({
   renderFooterOutside = false,
   onSelectOpenChange, // Mobile fix: callback for Select open/close tracking
   onSubmitDisabledChange = () => {},
+  onDirtyChange = () => {},
   initialValues = EMPTY_INITIAL_VALUES,
 }) {
   // Fetch guardians for selection
@@ -117,6 +118,12 @@ export default function AddStudentForm({
   useEffect(() => {
     onSubmitDisabledChange(Boolean(preventSubmitReason) || isSubmitting);
   }, [preventSubmitReason, isSubmitting, onSubmitDisabledChange]);
+
+  const isDirty = useMemo(() => JSON.stringify(values) !== JSON.stringify(initialState), [values, initialState]);
+  useEffect(() => {
+    onDirtyChange(isDirty);
+    return () => onDirtyChange(false);
+  }, [isDirty, onDirtyChange]);
 
   useEffect(() => {
     setValues(initialState);
@@ -274,7 +281,7 @@ export default function AddStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד שם פרטי"
+            placeholder="שם פרטי"
             disabled={isSubmitting}
             error={showFirstNameError ? 'יש להזין שם פרטי.' : ''}
           />
@@ -286,7 +293,7 @@ export default function AddStudentForm({
             value={values.middleName}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד שם אמצעי (אופציונלי)"
+            placeholder="לא חובה"
             disabled={isSubmitting}
           />
 
@@ -298,7 +305,7 @@ export default function AddStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד שם משפחה"
+            placeholder="שם משפחה"
             disabled={isSubmitting}
             error={showLastNameError ? 'יש להזין שם משפחה.' : ''}
           />
@@ -310,7 +317,7 @@ export default function AddStudentForm({
             value={values.identityNumber}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד מספר זהות למניעת כפילויות"
+            placeholder="5–12 ספרות"
             disabled={isSubmitting}
             required
             error={identityNumberErrorMessage}
@@ -342,7 +349,7 @@ export default function AddStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description="אופציונלי - לצורך תכנון שירותים"
+            description="לא חובה"
           />
 
           <GuardianSelector
@@ -374,7 +381,7 @@ export default function AddStudentForm({
                 { value: 'caretaker', label: 'מטפל' },
                 { value: 'other', label: 'אחר' },
               ]}
-              placeholder="בחר קרבה"
+              placeholder="בחירת קרבה"
               required
               disabled={isSubmitting}
               error={showGuardianRelationshipError ? 'יש לבחור קרבה לאפוטרופוס.' : ''}
@@ -393,7 +400,7 @@ export default function AddStudentForm({
               disabled={isSubmitting}
               error={showPhoneError ? phoneErrorMessage : ''}
               description={values.guardianId 
-                ? "אופציונלי רק במידה ואפוטרופוס מחובר"
+                ? "לא חובה כשיש אפוטרופוס"
                 : "חובה - אין אפוטרופוס מחובר"
               }
             />
@@ -408,7 +415,7 @@ export default function AddStudentForm({
               onBlur={handleBlur}
               required={false}
               disabled={isSubmitting}
-              description="אופציונלי"
+              description="לא חובה"
             />
           </div>
 
@@ -416,7 +423,7 @@ export default function AddStudentForm({
             value={values.medicalProvider}
             onChange={(nextValue) => handleSelectChange('medicalProvider', nextValue)}
             disabled={isSubmitting}
-            description="אופציונלי"
+            description="לא חובה"
           />
 
           <SelectField
@@ -430,7 +437,7 @@ export default function AddStudentForm({
               { value: 'whatsapp', label: 'WhatsApp' },
               { value: 'email', label: 'דואר אלקטרוני' },
             ]}
-            placeholder="בחר שיטת התראה"
+            placeholder="בחירת שיטת התראה"
             required
             disabled={isSubmitting}
             description="כיצד ישלח המערכת תזכורות ואישורים"
@@ -448,7 +455,7 @@ export default function AddStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description="אופציונלי - תעריף מיוחד לתלמיד זה (במקום תעריף ברירת מחדל)"
+            description="לא חובה. מחיר אישי במקום מחיר השירות."
             placeholder="0.00"
           />
         </div>
@@ -482,7 +489,7 @@ export default function AddStudentForm({
 
       {!renderFooterOutside && (
         <div className="border-t -mx-4 sm:-mx-6 mt-6 pt-3 sm:pt-4 px-4 sm:px-6">
-          <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button
               type="submit"
               disabled={isSubmitting || Boolean(preventSubmitReason)}
@@ -503,7 +510,7 @@ export default function AddStudentForm({
 
 export function AddStudentFormFooter({ onSubmit, onCancel, isSubmitting = false, disableSubmit = false }) {
   return (
-    <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+    <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
       <Button type="button" onClick={onSubmit} disabled={isSubmitting || disableSubmit} className="gap-2 shadow-md hover:shadow-lg transition-shadow">
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
         שמירת תלמיד חדש

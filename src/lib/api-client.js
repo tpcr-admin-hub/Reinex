@@ -1,47 +1,53 @@
 import { getAuthClient } from '@/lib/supabase-manager.js';
-import { buildApiErrorMessage as buildApiErrorText, decorateErrorForDisplay } from '@/lib/error-support.js';
+import { buildApiErrorMessage as buildApiErrorText, createNetworkError, decorateErrorForDisplay } from '@/lib/error-support.js';
+import { usableSessionToken } from '@/lib/access-token.js';
+import { getActiveOrgId } from '@/lib/active-org.js';
 
-const ACTIVE_ORG_STORAGE_KEY = 'active_org_id';
-
-function getActiveOrgId() {
-  try {
-    return window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
+/** An error with the Hebrew text of an ended session. */
+function createSignedOutError() {
+  /** @type {any} */
+  const error = new Error('ההתחברות פגה. התחברו מחדש ונסו שוב.');
+  error.code = 'invalid_or_expired_token';
+  return error;
 }
 
+/** The token from the auth client, which refreshes an expired session first. */
 async function resolveBearerToken() {
-  const authClient = getAuthClient();
-  const { data, error } = await authClient.auth.getSession();
+  const { data, error } = await getAuthClient().auth.getSession();
+  if (error?.name === 'AuthRetryableFetchError') throw createNetworkError(error);
 
-  if (error) {
-    throw new Error('Authentication token not found.');
-  }
-
-  const token = data?.session?.access_token || null;
-
-  if (!token) {
-    throw new Error('Authentication token not found.');
-  }
-
+  const token = data?.session?.access_token;
+  if (error || !token) throw createSignedOutError();
   return token;
 }
 
-function resolveTokenFromOverrides(session, accessToken) {
-  const overrideToken = typeof accessToken === 'string' && accessToken.trim()
-    ? accessToken.trim()
-    : null;
-  if (overrideToken) {
-    return { token: overrideToken, source: 'accessToken' };
-  }
+/** The url and headers every call shares: a valid token, the org of this tab, and the query. */
+async function prepareRequest(path, { session, accessToken, headers: customHeaders, params, json = false }) {
+  const explicitToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+  const token = explicitToken || usableSessionToken(session) || await resolveBearerToken();
+  const headers = createAuthorizationHeaders(customHeaders, `Bearer ${token}`, {
+    includeJsonContentType: json,
+    orgId: getActiveOrgId(),
+  });
+  return { url: buildUrl(path, params), headers };
+}
 
-  const sessionToken = session?.access_token;
-  if (typeof sessionToken === 'string' && sessionToken.trim()) {
-    return { token: sessionToken.trim(), source: 'session' };
-  }
+function buildUrl(path, params) {
+  const normalizedPath = String(path || '')
+    .replace(/^\/+/, '')
+    .replace(/^api\//, '');
+  const url = `/api/${normalizedPath}`;
+  if (!params || typeof params !== 'object') return url;
 
-  return { token: null, source: 'none' };
+  const searchParams = new URLSearchParams();
+  for (const [key, rawValue] of Object.entries(params)) {
+    if (!key || rawValue === null || rawValue === undefined) continue;
+    for (const entry of Array.isArray(rawValue) ? rawValue : [rawValue]) {
+      if (entry !== null && entry !== undefined) searchParams.append(key, String(entry));
+    }
+  }
+  const query = searchParams.toString();
+  return query ? `${url}${url.includes('?') ? '&' : '?'}${query}` : url;
 }
 
 function createAuthorizationHeaders(customHeaders = {}, bearer, { includeJsonContentType = false, orgId = '' } = {}) {
@@ -87,55 +93,35 @@ function decorateApiError(error, payload, status) {
   return error;
 }
 
-export async function authenticatedFetch(path, { session: _session, accessToken: _accessToken, ...options } = {}) {
-  const resolved = resolveTokenFromOverrides(_session, _accessToken);
-  const token = resolved.token || await resolveBearerToken();
-  const bearer = `Bearer ${token}`;
-  const orgId = getActiveOrgId();
-
-  const { headers: customHeaders = {}, body, params, ...rest } = options;
-  const headers = createAuthorizationHeaders(customHeaders, bearer, { includeJsonContentType: true, orgId });
-
-  let requestBody = body;
-  if (requestBody && typeof requestBody === 'object' && !(requestBody instanceof FormData)) {
-    requestBody = JSON.stringify(requestBody);
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
+}
 
-  const normalizedPath = String(path || '')
-    .replace(/^\/+/, '')
-    .replace(/^api\//, '');
+function assertOk(response, payload) {
+  if (response.ok) return;
+  throw decorateApiError(
+    new Error(buildApiErrorMessage(payload, response.status)),
+    payload,
+    response.status,
+  );
+}
 
-  let url = `/api/${normalizedPath}`;
-  if (params && typeof params === 'object') {
-    const searchParams = new URLSearchParams();
-    for (const [key, rawValue] of Object.entries(params)) {
-      if (!key) continue;
-      if (rawValue === null || typeof rawValue === 'undefined') continue;
-      if (Array.isArray(rawValue)) {
-        for (const entry of rawValue) {
-          if (entry === null || typeof entry === 'undefined') continue;
-          searchParams.append(key, String(entry));
-        }
-        continue;
-      }
-      searchParams.set(key, String(rawValue));
-    }
-    const query = searchParams.toString();
-    if (query) {
-      url += (url.includes('?') ? '&' : '?') + query;
-    }
-  }
-
-  const response = await fetch(url, {
-    ...rest,
-    headers,
-    body: requestBody,
+export async function authenticatedFetch(path, { session, accessToken, headers: customHeaders, params, body, ...rest } = {}) {
+  // The browser writes the content type of a file upload itself, with its boundary.
+  const isFormData = body instanceof FormData;
+  const { url, headers } = await prepareRequest(path, {
+    session, accessToken, headers: customHeaders, params, json: !isFormData,
   });
+  const requestBody = body && typeof body === 'object' && !isFormData ? JSON.stringify(body) : body;
+  const response = await fetch(url, { ...rest, headers, body: requestBody });
 
   let payload = null;
-  const contentType = response.headers?.get?.('content-type') || response.headers?.get?.('Content-Type') || '';
-  const isJson = typeof contentType === 'string' && contentType.toLowerCase().includes('application/json');
-  if (isJson) {
+  const contentType = response.headers?.get?.('content-type') || '';
+  if (contentType.toLowerCase().includes('application/json')) {
     try {
       payload = await response.json();
     } catch {
@@ -143,129 +129,21 @@ export async function authenticatedFetch(path, { session: _session, accessToken:
     }
   }
 
-  if (!response.ok) {
-    throw decorateApiError(
-      new Error(buildApiErrorMessage(payload, response.status)),
-      payload,
-      response.status,
-    );
-  }
-
+  assertOk(response, payload);
   return payload;
 }
 
-export async function authenticatedFetchBlob(path, { session: _session, accessToken: _accessToken, ...options } = {}) {
-  const resolved = resolveTokenFromOverrides(_session, _accessToken);
-  const token = resolved.token || await resolveBearerToken();
-  const bearer = `Bearer ${token}`;
-  const orgId = getActiveOrgId();
-
-  const { headers: customHeaders = {}, params, ...rest } = options;
-  const headers = createAuthorizationHeaders(customHeaders, bearer, { includeJsonContentType: false, orgId });
-
-  const normalizedPath = String(path || '')
-    .replace(/^\/+/, '')
-    .replace(/^api\//, '');
-
-  let url = `/api/${normalizedPath}`;
-  if (params && typeof params === 'object') {
-    const searchParams = new URLSearchParams();
-    for (const [key, rawValue] of Object.entries(params)) {
-      if (!key) continue;
-      if (rawValue === null || typeof rawValue === 'undefined') continue;
-      if (Array.isArray(rawValue)) {
-        for (const entry of rawValue) {
-          if (entry === null || typeof entry === 'undefined') continue;
-          searchParams.append(key, String(entry));
-        }
-        continue;
-      }
-      searchParams.set(key, String(rawValue));
-    }
-    const query = searchParams.toString();
-    if (query) {
-      url += (url.includes('?') ? '&' : '?') + query;
-    }
-  }
-
-  const response = await fetch(url, {
-    ...rest,
-    headers,
-  });
-
-  if (!response.ok) {
-    let payload = null;
-    try {
-      const text = await response.text();
-      payload = JSON.parse(text);
-    } catch {
-      // Ignore parse errors
-    }
-    throw decorateApiError(
-      new Error(buildApiErrorMessage(payload, response.status)),
-      payload,
-      response.status,
-    );
-  }
-
+export async function authenticatedFetchBlob(path, { session, accessToken, headers: customHeaders, params, ...rest } = {}) {
+  const { url, headers } = await prepareRequest(path, { session, accessToken, headers: customHeaders, params });
+  const response = await fetch(url, { ...rest, headers });
+  if (!response.ok) assertOk(response, parseJson(await response.text()));
   return response.blob();
 }
 
-export async function authenticatedFetchText(path, { session: _session, accessToken: _accessToken, ...options } = {}) {
-  const resolved = resolveTokenFromOverrides(_session, _accessToken);
-  const token = resolved.token || await resolveBearerToken();
-  const bearer = `Bearer ${token}`;
-  const orgId = getActiveOrgId();
-
-  const { headers: customHeaders = {}, params, ...rest } = options;
-  const headers = createAuthorizationHeaders(customHeaders, bearer, { includeJsonContentType: false, orgId });
-
-  const normalizedPath = String(path || '')
-    .replace(/^\/+/, '')
-    .replace(/^api\//, '');
-
-  let url = `/api/${normalizedPath}`;
-  if (params && typeof params === 'object') {
-    const searchParams = new URLSearchParams();
-    for (const [key, rawValue] of Object.entries(params)) {
-      if (!key) continue;
-      if (rawValue === null || typeof rawValue === 'undefined') continue;
-      if (Array.isArray(rawValue)) {
-        for (const entry of rawValue) {
-          if (entry === null || typeof entry === 'undefined') continue;
-          searchParams.append(key, String(entry));
-        }
-        continue;
-      }
-      searchParams.set(key, String(rawValue));
-    }
-    const query = searchParams.toString();
-    if (query) {
-      url += (url.includes('?') ? '&' : '?') + query;
-    }
-  }
-
-  const response = await fetch(url, {
-    ...rest,
-    headers,
-  });
-
+export async function authenticatedFetchText(path, { session, accessToken, headers: customHeaders, params, ...rest } = {}) {
+  const { url, headers } = await prepareRequest(path, { session, accessToken, headers: customHeaders, params });
+  const response = await fetch(url, { ...rest, headers });
   const text = await response.text();
-
-  if (!response.ok) {
-    let payload = null;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      // ignore JSON parsing failures
-    }
-
-    throw decorateApiError(
-      new Error(buildApiErrorMessage(payload, response.status)),
-      payload,
-      response.status,
-    );
-  }
-
+  assertOk(response, response.ok ? null : parseJson(text));
   return text;
 }

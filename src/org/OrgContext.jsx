@@ -9,53 +9,13 @@ import React, {
 } from 'react';
 import { toast } from '@/lib/toast.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
-import { getAuthClient } from '@/lib/supabase-manager.js';
+import { authenticatedFetch } from '@/lib/api-client.js';
+import { forgetTabOrg, readStoredOrgId, setActiveOrgId as rememberActiveOrg, watchOtherTabsOrg } from '@/lib/active-org.js';
 import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { createOrganization as createOrganizationRpc } from '@/api/organizations.js';
 import { mapSupabaseError } from '@/org/errors.js';
-
-const ACTIVE_ORG_STORAGE_KEY = 'active_org_id';
-const LEGACY_STORAGE_PREFIX = 'employee-management:last-org';
-
-function readStoredOrgId(userId) {
-  if (typeof window === 'undefined') return null;
-  try {
-    const stored = window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
-    if (stored) {
-      return stored;
-    }
-    if (!userId) {
-      return null;
-    }
-    const legacyKeyWithUser = `${LEGACY_STORAGE_PREFIX}:${userId}`;
-    const legacyValueWithUser = window.localStorage.getItem(legacyKeyWithUser);
-    if (legacyValueWithUser) {
-      return legacyValueWithUser;
-    }
-    const legacyFallback = window.localStorage.getItem(LEGACY_STORAGE_PREFIX);
-    return legacyFallback;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredOrgId(userId, orgId) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (!orgId) {
-      window.localStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(ACTIVE_ORG_STORAGE_KEY, orgId);
-    }
-    if (userId) {
-      window.localStorage.removeItem(`${LEGACY_STORAGE_PREFIX}:${userId}`);
-    }
-    window.localStorage.removeItem(LEGACY_STORAGE_PREFIX);
-  } catch {
-    // ignore storage failures silently
-  }
-}
+import OrgSwitchedDialog from '@/org/OrgSwitchedDialog.jsx';
 
 const OrgContext = createContext(null);
 
@@ -105,101 +65,6 @@ function normalizeMember(record) {
   };
 }
 
-async function authenticatedFetch(path, { params, ...options } = {}) {
-  const authClient = getAuthClient();
-  const { data, error } = await authClient.auth.getSession();
-
-  if (error) {
-    throw new Error('Authentication token not found.');
-  }
-
-  const token = data?.session?.access_token || null;
-
-  if (!token) {
-    throw new Error('Authentication token not found.');
-  }
-
-  const bearer = `Bearer ${token}`;
-
-  const { headers: customHeaders = {}, body, ...rest } = options || {};
-  const headers = {
-    'Content-Type': 'application/json',
-    ...customHeaders,
-  };
-
-  headers.Authorization = bearer;
-  headers.authorization = bearer;
-  headers['X-Supabase-Authorization'] = bearer;
-  headers['x-supabase-authorization'] = bearer;
-  headers['x-supabase-auth'] = bearer;
-
-  const storedOrgId = readStoredOrgId();
-  if (storedOrgId) {
-    headers['x-org-id'] = storedOrgId;
-  }
-
-  let requestBody = body;
-  if (requestBody && typeof requestBody === 'object' && !(requestBody instanceof FormData)) {
-    requestBody = JSON.stringify(requestBody);
-  }
-
-  let normalizedPath = String(path || '');
-  if (!normalizedPath.startsWith('/api/')) {
-    normalizedPath = `/api/${normalizedPath.replace(/^\/+/, '')}`;
-  }
-
-  if (params && typeof params === 'object' && Object.keys(params).length > 0) {
-    const searchParams = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => {
-      if (value === undefined || value === null) {
-        return;
-      }
-      if (Array.isArray(value)) {
-        value.forEach((item) => {
-          if (item !== undefined && item !== null) {
-            searchParams.append(key, String(item));
-          }
-        });
-        return;
-      }
-      searchParams.set(key, String(value));
-    });
-
-    const queryString = searchParams.toString();
-    if (queryString) {
-      normalizedPath = `${normalizedPath.split('?')[0]}?${queryString}`;
-    }
-  }
-
-  const response = await fetch(normalizedPath, {
-    ...rest,
-    headers,
-    body: requestBody,
-  });
-
-  let payload = null;
-  const contentType = response.headers?.get?.('content-type') || response.headers?.get?.('Content-Type') || '';
-  const isJson = typeof contentType === 'string' && contentType.toLowerCase().includes('application/json');
-  if (isJson) {
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-  }
-
-  if (!response.ok) {
-    const message = payload?.message || 'An API error occurred';
-    const error = new Error(message);
-    if (payload) {
-      error.data = payload;
-    }
-    throw error;
-  }
-
-  return payload;
-}
-
 export function OrgProvider({ children }) {
   const { status: authStatus, user, session } = useAuth();
   const userId = user?.id || null;
@@ -240,11 +105,16 @@ export function OrgProvider({ children }) {
     setOrgMembers([]);
     setOrgInvites([]);
   }, []);
+  const [otherOrgChosen, setOtherOrgChosen] = useState(false);
+  useEffect(() => watchOtherTabsOrg(setOtherOrgChosen), []);
+  const dismissOrgSwitch = useCallback(() => setOtherOrgChosen(false), []);
+
   const loadingRef = useRef(false);
   const lastUserIdRef = useRef(null);
   const hasRuntimeConfig = Boolean(runtimeConfig?.supabaseUrl && runtimeConfig?.supabaseAnonKey);
 
   const resetState = useCallback(() => {
+    forgetTabOrg();
     setStatus('idle');
     setOrganizations([]);
     setActiveOrgId(null);
@@ -306,11 +176,8 @@ export function OrgProvider({ children }) {
       return { organizations: organizationsPayload, invites: invitesPayload };
     } catch (loadError) {
       console.error('Failed to load organization memberships', loadError);
+      // A failed refresh keeps the organisations already on screen.
       setError(loadError);
-      setOrganizations([]);
-      setIncomingInvites([]);
-      setCanCreateOrganizations(false);
-      setMaxOwnedOrganizations(null);
       throw loadError;
     } finally {
       loadingRef.current = false;
@@ -368,14 +235,14 @@ export function OrgProvider({ children }) {
   );
 
   const determineStatus = useCallback(
-    (orgList, currentOrgId = activeOrgId) => {
+    (orgList, currentOrgId) => {
       if (!userId) return 'idle';
       if (loadingRef.current) return 'loading';
       if (!orgList.length) return 'needs-org';
       if (!currentOrgId) return 'needs-selection';
       return 'ready';
     },
-    [activeOrgId, userId],
+    [userId],
   );
 
   const applyActiveOrg = useCallback(
@@ -422,12 +289,12 @@ export function OrgProvider({ children }) {
         const { organizations: orgList } = await loadMemberships();
         if (!isActive) return;
 
-        const storedOrgId = readStoredOrgId(userId);
+        const storedOrgId = readStoredOrgId();
         const existing = orgList.find((item) => item.id === storedOrgId) || orgList[0] || null;
         const currentOrgId = existing?.id || null;
         if (existing) {
           applyActiveOrg(existing);
-          writeStoredOrgId(userId, existing.id);
+          rememberActiveOrg(existing.id);
           setOrgMembers([]);
           setOrgInvites([]);
         } else {
@@ -495,7 +362,7 @@ export function OrgProvider({ children }) {
     async (orgId) => {
       if (!orgId) {
         applyActiveOrg(null);
-        writeStoredOrgId(userId, '');
+        rememberActiveOrg('');
         setStatus(determineStatus(organizations, null));
         return;
       }
@@ -507,11 +374,12 @@ export function OrgProvider({ children }) {
       }
 
       applyActiveOrg(next);
-      writeStoredOrgId(userId, orgId);
+      rememberActiveOrg(orgId);
+      setOtherOrgChosen(false);
       await loadOrgDirectory(orgId);
       setStatus(determineStatus(organizations, orgId));
     },
-    [organizations, userId, determineStatus, applyActiveOrg, loadOrgDirectory],
+    [organizations, determineStatus, applyActiveOrg, loadOrgDirectory],
   );
 
   const refreshOrganizations = useCallback(
@@ -526,7 +394,7 @@ export function OrgProvider({ children }) {
 
       if (nextActive) {
         applyActiveOrg(nextActive);
-        writeStoredOrgId(userId, nextActive.id);
+        rememberActiveOrg(nextActive.id);
         await loadOrgDirectory(nextActive.id);
       } else {
         applyActiveOrg(null);
@@ -539,7 +407,7 @@ export function OrgProvider({ children }) {
   );
 
   const createOrganization = useCallback(
-    async ({ name, policyLinks = [], legalSettings = {} }) => {
+    async ({ name }) => {
       const client = requireAuthClient();
       if (!userId && !sessionRef.current?.user?.id) {
         const { data: authUser, error: authError } = await client.auth.getUser();
@@ -558,52 +426,8 @@ export function OrgProvider({ children }) {
         throw new Error('יש להזין שם ארגון.');
       }
 
-      const payload = {};
-
-      if (Array.isArray(policyLinks)) {
-        payload.policyLinks = policyLinks
-          .map((item) => {
-            if (!item) return '';
-            if (typeof item === 'string') return item.trim();
-            if (typeof item.url === 'string') return item.url.trim();
-            if (typeof item.href === 'string') return item.href.trim();
-            return '';
-          })
-          .filter(Boolean);
-      }
-
-      if (legalSettings && typeof legalSettings === 'object' && !Array.isArray(legalSettings)) {
-        payload.legalSettings = legalSettings;
-      }
-
-      const now = new Date().toISOString();
-
       try {
         const effectiveOrgId = await createOrganizationRpc(trimmedName);
-
-        const updates = {};
-
-        if (Object.prototype.hasOwnProperty.call(payload, 'policyLinks')) {
-          updates.policy_links = payload.policyLinks || [];
-        }
-
-        if (Object.prototype.hasOwnProperty.call(payload, 'legalSettings')) {
-          updates.legal_settings = payload.legalSettings || {};
-        }
-
-        if (Object.keys(updates).length) {
-          updates.updated_at = now;
-
-          const { error: updateError } = await client
-            .from('organizations')
-            .update(updates)
-            .eq('id', effectiveOrgId);
-
-          if (updateError) {
-            console.error('Failed to update organization metadata after creation', updateError);
-            throw updateError;
-          }
-        }
 
         await refreshOrganizations({ keepSelection: false });
         await selectOrg(effectiveOrgId);
@@ -618,80 +442,13 @@ export function OrgProvider({ children }) {
     [requireAuthClient, userId, refreshOrganizations, selectOrg],
   );
 
-  const updateOrganizationMetadata = useCallback(
-    async (orgId, updates) => {
+  const recordVerification = useCallback(
+    async (orgId) => {
       if (!orgId) throw new Error('זיהוי ארגון חסר.');
-      const client = requireAuthClient();
-      const payload = { ...updates, updated_at: new Date().toISOString() };
-      const { error } = await client
-        .from('organizations')
-        .update(payload)
-        .eq('id', orgId);
-      if (error) throw error;
+      await authenticatedFetch('organizations', { method: 'PATCH', body: { org_id: orgId, verified: true } });
       await refreshOrganizations();
     },
-    [requireAuthClient, refreshOrganizations],
-  );
-
-  const updateConnection = useCallback(
-    async (orgId, { policyLinks, legalSettings }) => {
-      const updates = {};
-      if (Array.isArray(policyLinks)) {
-        updates.policy_links = policyLinks;
-      }
-      if (legalSettings && typeof legalSettings === 'object') {
-        updates.legal_settings = legalSettings;
-      }
-      await updateOrganizationMetadata(orgId, updates);
-    },
-    [updateOrganizationMetadata],
-  );
-
-  const recordVerification = useCallback(
-    async (orgId, verifiedAt) => {
-      await updateOrganizationMetadata(orgId, { verified_at: verifiedAt });
-    },
-    [updateOrganizationMetadata],
-  );
-
-  const inviteMember = useCallback(
-    async (orgId, email) => {
-      if (!orgId) throw new Error('יש לבחור ארגון להזמנה.');
-      const normalizedEmail = (email || '').trim().toLowerCase();
-      if (!normalizedEmail) throw new Error('יש להזין כתובת אימייל תקינה.');
-
-      const client = requireAuthClient();
-      const { data, error } = await client
-        .from('org_invitations')
-        .insert({
-          org_id: orgId,
-          email: normalizedEmail,
-          status: 'pending',
-          invited_by: user?.id || null,
-        })
-        .select('id')
-        .single();
-
-      if (error) throw error;
-      await loadOrgDirectory(orgId);
-      toast.success('הזמנה נשלחה.');
-      return data;
-    },
-    [requireAuthClient, user, loadOrgDirectory],
-  );
-
-  const revokeInvite = useCallback(
-    async (inviteId) => {
-      if (!inviteId) return;
-      const client = requireAuthClient();
-      const { error } = await client
-        .from('org_invitations')
-        .update({ status: 'revoked', revoked_at: new Date().toISOString() })
-        .eq('id', inviteId);
-      if (error) throw error;
-      if (activeOrgId) await loadOrgDirectory(activeOrgId);
-    },
-    [requireAuthClient, activeOrgId, loadOrgDirectory],
+    [refreshOrganizations],
   );
 
   const removeMember = useCallback(
@@ -743,53 +500,6 @@ export function OrgProvider({ children }) {
     [activeOrgId, loadOrgDirectory],
   );
 
-  const acceptInvite = useCallback(
-    async (inviteId) => {
-      if (!inviteId || !user) throw new Error('הזמנה אינה זמינה.');
-
-      const client = requireAuthClient();
-      const { data: inviteData, error: inviteError } = await client
-        .from('org_invitations')
-        .select('id, org_id, status')
-        .eq('id', inviteId)
-        .maybeSingle();
-
-      if (inviteError) throw inviteError;
-      if (!inviteData) throw new Error('ההזמנה אינה קיימת או פגה.');
-
-      if (inviteData.status !== 'pending' && inviteData.status !== 'sent') {
-        throw new Error('ההזמנה כבר טופלה.');
-      }
-
-      const now = new Date().toISOString();
-
-      const { error: membershipError } = await client
-        .from('org_memberships')
-        .insert({
-          org_id: inviteData.org_id,
-          user_id: user.id,
-          role: 'member',
-          created_at: now,
-        });
-
-      if (membershipError && membershipError.code !== '23505') {
-        throw membershipError;
-      }
-
-      const { error: updateError } = await client
-        .from('org_invitations')
-        .update({ status: 'accepted', accepted_at: now })
-        .eq('id', inviteId);
-
-      if (updateError) throw updateError;
-
-      await refreshOrganizations({ keepSelection: false });
-      await selectOrg(inviteData.org_id);
-      toast.success('הצטרפת לארגון בהצלחה.');
-    },
-    [requireAuthClient, user, refreshOrganizations, selectOrg],
-  );
-
   // Expose org settings (permissions and storage profile) for the active org
   const orgSettings = useMemo(() => {
     if (!activeOrg) {
@@ -816,15 +526,10 @@ export function OrgProvider({ children }) {
       selectOrg,
       refreshOrganizations,
       createOrganization,
-      updateOrganizationMetadata,
-      updateConnection,
       recordVerification,
-      inviteMember,
-      revokeInvite,
       removeMember,
       updateMemberRole,
       updateMemberName,
-      acceptInvite,
       enableDirectory,
       disableDirectory,
       orgSettings,
@@ -843,15 +548,10 @@ export function OrgProvider({ children }) {
       selectOrg,
       refreshOrganizations,
       createOrganization,
-      updateOrganizationMetadata,
-      updateConnection,
       recordVerification,
-      inviteMember,
-      revokeInvite,
       removeMember,
       updateMemberRole,
       updateMemberName,
-      acceptInvite,
       enableDirectory,
       disableDirectory,
       orgSettings,
@@ -861,6 +561,7 @@ export function OrgProvider({ children }) {
   return (
     <OrgContext.Provider value={value}>
       {children}
+      <OrgSwitchedDialog open={otherOrgChosen} onDismiss={dismissOrgSwitch} />
     </OrgContext.Provider>
   );
 }
