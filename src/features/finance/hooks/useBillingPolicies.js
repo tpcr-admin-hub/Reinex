@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { fetchDatedSettings, saveDatedSettings } from '@/features/settings/api/settings.js';
 import { todayKey } from '@/lib/local-time.js';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import {
   BILLING_POLICY_KEY,
   BILLING_POLICY_KEYS,
@@ -67,6 +68,13 @@ export function useBillingPolicies({ session, orgId, enabled = true }) {
     () => changedPolicyKeys({ values, versions, effectiveDate }),
     [values, versions, effectiveDate],
   );
+
+  const formKey = useId();
+  const isDirty = changedKeys.length > 0;
+  useEffect(() => {
+    setUnsavedChanges(formKey, isDirty);
+    return () => setUnsavedChanges(formKey, false);
+  }, [formKey, isDirty]);
 
   const setValue = useCallback((key, next) => {
     setValues((current) => ({

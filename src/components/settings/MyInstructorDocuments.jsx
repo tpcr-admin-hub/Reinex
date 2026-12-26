@@ -79,8 +79,6 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       try {
         setLoading(true);
         
-        // Load instructor record (filtered to current user by backend)
-        console.log('[MyInstructorDocuments] Loading instructor data for userId:', userId, 'orgId:', orgId);
         const instructors = await authenticatedFetch(
           `instructors?org_id=${orgId}`,
           {
@@ -88,12 +86,12 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
             method: 'GET',
           }
         );
-        console.log('[MyInstructorDocuments] Instructors loaded:', instructors);
 
-        const myInstructor = Array.isArray(instructors) && instructors.length > 0 ? instructors[0] : null;
+        // An admin or the office gets every employee here, so the row is found by the user.
+        const myInstructor = Array.isArray(instructors) ? instructors.find((employee) => employee.user_id === userId) : null;
         
         if (!myInstructor) {
-          toast.error('לא נמצא רשומת מדריך עבור המשתמש');
+          toast.error('לא נמצא כרטיס עובד/ת למשתמש הזה');
           setLoading(false);
           return;
         }
@@ -191,27 +189,22 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     ];
 
-    console.log('🔵 [UPLOAD] Validating file', { size: file.size, type: file.type, maxSize: MAX_FILE_SIZE_BYTES });
 
     // Validate file size
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      console.log('❌ [UPLOAD] File too large', { size: file.size, max: MAX_FILE_SIZE_BYTES });
       toast.error('הקובץ גדול מדי. גודל מקסימלי: 10MB');
       return;
     }
 
     // Validate file type
     if (!ALLOWED_MIME_TYPES.includes(file.type)) {
-      console.log('❌ [UPLOAD] Invalid file type', { type: file.type, allowed: ALLOWED_MIME_TYPES });
       toast.error('סוג קובץ לא נתמך. נא להעלות PDF, תמונה, Word או Excel');
       return;
     }
     
-    console.log('✅ [UPLOAD] File validation passed');
 
     // Check for duplicates before upload
     try {
-      console.log('🔍 [UPLOAD] Checking for duplicates...');
       
       const response = await checkDocumentDuplicate({
         entityType: 'instructor',
@@ -221,10 +214,8 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
         sessionToken: session?.access_token,
       });
 
-      console.log('✅ [UPLOAD] Duplicate check response:', response);
       
       if (response.has_duplicates && response.duplicates.length > 0) {
-        console.log('⚠️ [UPLOAD] Duplicates found, showing dialog', response.duplicates);
         // Show duplicate confirmation dialog
         setDuplicateDialog({
           file,
@@ -233,7 +224,6 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
           duplicates: response.duplicates,
         });
       } else {
-        console.log('✅ [UPLOAD] No duplicates, proceeding with upload');
         // No duplicates, proceed with upload
         performUpload(file, definitionId, definitionName);
       }

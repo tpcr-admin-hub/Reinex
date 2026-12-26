@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, Blocks, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import PageLayout from '@/components/ui/PageLayout.jsx';
@@ -17,6 +17,9 @@ import { toast } from '@/lib/toast.jsx';
 import { QUESTION_TYPE_DEFINITIONS, SHARED_BLOCK_TYPES, TEXT_BLOCK_VARIANTS } from '@/features/forms/lib/form-schema.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { resolveUserErrorMessage, publicErrorCode } from '@/lib/error-support.js';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
 
 function createDraft(blockType = SHARED_BLOCK_TYPES.QUESTION) {
   if (blockType === SHARED_BLOCK_TYPES.TEXT) {
@@ -89,6 +92,9 @@ function validateDraft(draft) {
   return '';
 }
 
+/** What a save sends of a block: two drafts with the same key have nothing unsaved between them. */
+const draftKey = (draft) => JSON.stringify([draft.name || '', draft.content_schema || {}, draft.metadata || {}]);
+
 export default function FormBlocksPage() {
   const navigate = useNavigate();
   const { blockId = '' } = useParams();
@@ -101,8 +107,9 @@ export default function FormBlocksPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [blocks, setBlocks] = useState([]);
-  const [selectedBlockId, setSelectedBlockId] = useState(blockId || '');
+  const [detailFailed, setDetailFailed] = useState(false);
   const [draft, setDraft] = useState(createDraft());
+  const [savedDraft, setSavedDraft] = useState(null);
   const [unsavedDraftsByType, setUnsavedDraftsByType] = useState(() => createUnsavedDraftCache());
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -127,20 +134,35 @@ export default function FormBlocksPage() {
     }
   }, [activeOrgId, canLoad, session]);
 
+  const latestDetail = useLatestRequest();
+  const openDraftId = useRef('');
+  // Shows a block as it is saved; without one, an empty new block.
+  const openDraft = useCallback((block) => {
+    const drafts = createUnsavedDraftCache();
+    openDraftId.current = block?.id || '';
+    setUnsavedDraftsByType(drafts);
+    setSavedDraft(block || null);
+    setDraft(block || drafts[SHARED_BLOCK_TYPES.QUESTION]);
+  }, []);
+
   const loadBlockDetail = useCallback(async (id) => {
     if (!id || !canLoad) return;
+    const isCurrent = latestDetail.begin();
+    setDetailFailed(false);
     try {
       const data = await authenticatedFetch(`form-blocks/${id}`, {
         session,
         params: { org_id: activeOrgId },
       });
-      setUnsavedDraftsByType(createUnsavedDraftCache());
-      setDraft(data);
+      if (!isCurrent()) return;
+      openDraft(data);
     } catch (loadError) {
+      if (!isCurrent()) return;
+      setDetailFailed(true);
       console.error('Failed to load form block detail', loadError);
       toast.apiError(loadError, { fallback: 'טעינת פרטי הבלוק נכשלה' });
     }
-  }, [activeOrgId, canLoad, session]);
+  }, [activeOrgId, canLoad, latestDetail, openDraft, session]);
 
   const syncUnsavedDrafts = useCallback((nextDraft) => {
     const sharedName = String(nextDraft?.name || '').trim();
@@ -179,16 +201,22 @@ export default function FormBlocksPage() {
     }
   }, [canLoad, loadBlocks]);
 
+  // The address says which block is open. The one just created or saved is already here.
   useEffect(() => {
-    if (!blockId) return;
-    setSelectedBlockId(blockId);
-    void loadBlockDetail(blockId);
-  }, [blockId, loadBlockDetail]);
+    latestDetail.cancel();
+    if (blockId === openDraftId.current) return;
+    if (blockId) void loadBlockDetail(blockId);
+    else openDraft(null);
+  }, [blockId, latestDetail, loadBlockDetail, openDraft]);
 
-  const selectedListBlock = useMemo(
-    () => blocks.find((block) => block.id === selectedBlockId) || null,
-    [blocks, selectedBlockId],
-  );
+  const opening = Boolean(blockId) && draft.id !== blockId;
+  const isDirty = !opening && draftKey(draft) !== draftKey(savedDraft || createDraft(draft.block_type));
+  const { confirmLeave, leaveDialog } = useLeaveGuard();
+  useEffect(() => {
+    setUnsavedChanges('form-blocks', isDirty);
+    return () => setUnsavedChanges('form-blocks', false);
+  }, [isDirty]);
+
   const filteredBlocks = useMemo(() => {
     const normalizedSearch = searchTerm.trim();
     return blocks.filter((block) => {
@@ -200,19 +228,15 @@ export default function FormBlocksPage() {
     });
   }, [blocks, searchTerm, typeFilter]);
 
-  useEffect(() => {
-    if (selectedListBlock && !draft.id) {
-      setDraft((prev) => ({ ...prev, ...selectedListBlock }));
-    }
-  }, [draft.id, selectedListBlock]);
-
-  const handleCreate = () => {
-    const nextUnsavedDrafts = createUnsavedDraftCache();
-    const nextDraft = nextUnsavedDrafts[SHARED_BLOCK_TYPES.QUESTION];
-    setSelectedBlockId('');
-    setUnsavedDraftsByType(nextUnsavedDrafts);
-    setDraft(nextDraft);
+  const handleCreate = () => confirmLeave(() => {
+    latestDetail.cancel();
+    openDraft(null);
     navigate('/forms/shared-blocks');
+  });
+
+  const handleChoose = (id) => {
+    if (id === blockId || saving) return;
+    confirmLeave(() => navigate(`/forms/shared-blocks/${id}`));
   };
 
   const handleDraftTypeChange = (blockType) => {
@@ -269,9 +293,7 @@ export default function FormBlocksPage() {
           metadata: draft.metadata || {},
         },
       });
-      setUnsavedDraftsByType(createUnsavedDraftCache());
-      setDraft(payload);
-      setSelectedBlockId(payload.id);
+      openDraft(payload);
       navigate(`/forms/shared-blocks/${payload.id}`);
       toast.success(draft.id ? 'הבלוק המשותף עודכן' : 'הבלוק המשותף נוצר');
       await loadBlocks();
@@ -292,7 +314,7 @@ export default function FormBlocksPage() {
         method: 'DELETE',
         body: { org_id: activeOrgId },
       });
-      setDraft(payload);
+      openDraft(payload);
       toast.success('הבלוק המשותף הושבת');
       await loadBlocks();
     } catch (deleteError) {
@@ -330,7 +352,7 @@ export default function FormBlocksPage() {
       description="ניהול שאלות וטקסטים משותפים שמתעדכנים אוטומטית בכל הטפסים המשתמשים בהם"
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" className="gap-2" onClick={() => navigate('/forms')}>
+          <Button variant="outline" className="gap-2" onClick={() => confirmLeave(() => navigate('/forms'))}>
             <ArrowRight className="h-4 w-4" />
             חזרה לטפסים
           </Button>
@@ -341,6 +363,7 @@ export default function FormBlocksPage() {
         </div>
       }
     >
+      {leaveDialog}
       {error ? (
         <Alert className="mb-4">
           <AlertDescription>{error}</AlertDescription>
@@ -380,13 +403,9 @@ export default function FormBlocksPage() {
               <button
                 type="button"
                 key={block.id}
-                onClick={() => {
-                  setSelectedBlockId(block.id);
-                  navigate(`/forms/shared-blocks/${block.id}`);
-                  void loadBlockDetail(block.id);
-                }}
+                onClick={() => handleChoose(block.id)}
                 className={`w-full rounded-2xl border px-4 py-3 text-start shadow-sm transition-colors ${
-                  selectedBlockId === block.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-slate-300'
+                  blockId === block.id ? 'border-primary bg-primary/5' : 'border-slate-200 bg-white hover:border-slate-300'
                 }`}
               >
                 <div className="flex items-center gap-2">
@@ -402,6 +421,23 @@ export default function FormBlocksPage() {
           </CardContent>
         </Card>
 
+        {opening ? (
+          <Card>
+            <CardContent className="flex items-center gap-2 p-5 text-sm text-slate-500">
+              {detailFailed ? (
+                <>
+                  טעינת פרטי הבלוק נכשלה
+                  <Button size="sm" variant="outline" onClick={() => loadBlockDetail(blockId)}>ניסיון נוסף</Button>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  טוענים בלוק...
+                </>
+              )}
+            </CardContent>
+          </Card>
+        ) : (
         <Card>
           <CardContent className="space-y-4 p-5">
             <div className="flex flex-wrap items-center gap-2">
@@ -579,7 +615,7 @@ export default function FormBlocksPage() {
                       <button
                         type="button"
                         key={entry.form_id}
-                        onClick={() => navigate(`/forms/${entry.form_id}/preview`)}
+                        onClick={() => confirmLeave(() => navigate(`/forms/${entry.form_id}/preview`))}
                         className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-start shadow-sm hover:border-slate-300"
                       >
                         <div className="flex items-center gap-2">
@@ -598,6 +634,7 @@ export default function FormBlocksPage() {
             ) : null}
           </CardContent>
         </Card>
+        )}
       </div>
     </PageLayout>
   );

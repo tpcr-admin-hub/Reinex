@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Briefcase, Calendar, Mail, Trash2, UserRound } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 
 const DAYS_OF_WEEK = [
   { value: 0, label: 'ראשון', short: 'א' },
@@ -145,11 +146,24 @@ export default function EditEmployeeDialog({
   const [form, setForm] = useState(() => buildInitialState(employee));
   const [isSaving, setIsSaving] = useState(false);
 
+  const [openedForm, setOpenedForm] = useState(form);
+  // Filled when the window opens; a refresh of the list behind it does not replace what was typed.
+  const openedFor = useRef('');
   useEffect(() => {
-    if (open) {
-      setForm(buildInitialState(employee));
-    }
+    const nextFor = open ? employee?.id || '' : '';
+    if (openedFor.current === nextFor) return;
+    openedFor.current = nextFor;
+    if (!nextFor) return;
+    const initial = buildInitialState(employee);
+    setForm(initial);
+    setOpenedForm(initial);
   }, [employee, open]);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && JSON.stringify(form) !== JSON.stringify(openedForm),
+    busy: isSaving,
+    onClose: () => onOpenChange(false),
+  });
 
   const isRoleConversion = useMemo(
     () => form.sourceType !== 'instructor' && form.employeeType === 'instructor',
@@ -281,7 +295,8 @@ export default function EditEmployeeDialog({
   const canAddMoreServices = form.conversionCapabilities.length < availableServices.length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>עריכת עובד</DialogTitle>
@@ -531,12 +546,14 @@ export default function EditEmployeeDialog({
             <Button type="submit" disabled={isSaving}>
               {isSaving ? 'שומרים...' : 'שמירת השינויים'}
             </Button>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSaving}>
               ביטול
             </Button>
           </div>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

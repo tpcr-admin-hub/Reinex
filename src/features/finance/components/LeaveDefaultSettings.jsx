@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Loader2, Minus, Plus } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { cancelDatedSettingVersion, fetchDatedSetting, saveDatedSettings } from 
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { futureChangeNote, versionInForce } from '@/features/settings/lib/dated-setting.js';
 import { todayKey } from '@/lib/local-time.js';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import StepReveal from './StepReveal.jsx';
 import {
   ENTITLEMENT_DEFAULT_OPTIONS,
@@ -125,6 +126,13 @@ export default function LeaveDefaultSettings({ session, orgId, canEdit, onClose 
   const payInput = { baseline: payBaseline, draft: payDraft };
   const entitlementChanged = isEntitlementStepChanged(entitlementInput);
   const payChanged = Boolean(payDraft) && isLeavePayDraftChanged(payBaseline, payDraft);
+
+  const formKey = useId();
+  const isDirty = entitlementChanged || payChanged;
+  useEffect(() => {
+    setUnsavedChanges(formKey, isDirty);
+    return () => setUnsavedChanges(formKey, false);
+  }, [formKey, isDirty]);
 
   const parts = useMemo(() => [
     {

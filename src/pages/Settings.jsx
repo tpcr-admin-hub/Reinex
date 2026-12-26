@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -17,9 +17,10 @@ import AuditLogViewer from '@/components/settings/AuditLogViewer.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
 import LeaveDefaultSettings from '@/features/finance/components/LeaveDefaultSettings.jsx';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
-import { upsertSetting } from '@/features/settings/api/settings.js';
 import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import { OnboardingCard } from '@/features/onboarding/components/OnboardingCard.jsx';
+import { useInstructors } from '@/hooks/useOrgData.js';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import PageLayout from '@/components/ui/PageLayout.jsx';
@@ -31,17 +32,20 @@ export default function Settings() {
   const membershipRole = activeOrg?.membership?.role ?? null;
   const normalizedRole = typeof membershipRole === 'string' ? membershipRole.trim().toLowerCase() : '';
   const canManageSessionForm = normalizedRole === 'admin' || normalizedRole === 'owner';
-  const orgIdSyncCompletedRef = useRef(new Set());
-  const orgIdSyncInFlightRef = useRef(new Set());
   const [selectedModule, setSelectedModule] = useState(null); // 'localExport' | 'logo' | 'tags' | 'studentVisibility' | 'storage' | 'documents' | 'orgDocuments' | 'myDocuments' | 'auditLogs' | 'billingSettings' | 'leaveDefault'
   const [orgDocsVisibility, setOrgDocsVisibility] = useState(false);
-  const [isInstructor, setIsInstructor] = useState(false);
   // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
   const billingPolicies = useBillingPolicies({
     session,
     orgId: activeOrgId,
     enabled: canManageSessionForm,
   });
+
+  // The employee record linked to the signed-in user: their own documents open from here.
+  const { instructors: employees } = useInstructors({ orgId: activeOrgId, session, enabled: Boolean(session && orgReady) });
+  const isEmployee = Boolean(user?.id) && employees.some((employee) => employee.user_id === user.id);
+
+  const { confirmLeave, leaveDialog } = useLeaveGuard();
 
   const orgPermissions = orgSettings.permissions;
   const localExportEnabled = orgPermissions.backup_local_enabled === true;
@@ -64,72 +68,6 @@ export default function Settings() {
       console.error('Failed to add missing permissions', error);
     });
   }, [activeOrgId, canManageSessionForm, addMissingPermissions]);
-
-  // Check if current user is an instructor (with caching)
-  useEffect(() => {
-    if (!user?.id || !orgReady) {
-      setIsInstructor(false);
-      return;
-    }
-
-    let isCancelled = false;
-    const checkInstructorStatus = async () => {
-      const cacheKey = `instructor_status_${activeOrgId}_${user.id}`;
-      
-      // Check cache first (valid for 5 minutes)
-      try {
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          const { isInstructor: cachedValue, timestamp } = JSON.parse(cached);
-          const age = Date.now() - timestamp;
-          if (age < 5 * 60 * 1000) { // 5 minutes
-            if (!isCancelled) setIsInstructor(cachedValue);
-            return;
-          }
-        }
-      } catch (e) {
-        console.warn('[Settings] Cache read error:', e);
-      }
-
-      try {
-        const response = await fetch(`/api/instructors?org_id=${activeOrgId}`, {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'X-Supabase-Authorization': `Bearer ${session.access_token}`,
-            'x-supabase-authorization': `Bearer ${session.access_token}`,
-            'x-supabase-auth': `Bearer ${session.access_token}`,
-          },
-        });
-
-        if (isCancelled) return;
-        if (response.ok) {
-          const instructors = await response.json();
-          // Check if current user exists in the instructors list
-          const isInstructorRecord = Array.isArray(instructors) && 
-            instructors.some(instructor => instructor.id === user.id);
-          if (!isCancelled) setIsInstructor(isInstructorRecord);
-          
-          // Cache the result
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify({
-              isInstructor: isInstructorRecord,
-              timestamp: Date.now()
-            }));
-          } catch (e) {
-            console.warn('[Settings] Cache write error:', e);
-          }
-        } else {
-          if (!isCancelled) setIsInstructor(false);
-        }
-      } catch (error) {
-        console.error('[Settings] Error checking instructor status:', error);
-        if (!isCancelled) setIsInstructor(false);
-      }
-    };
-
-    checkInstructorStatus();
-    return () => { isCancelled = true; };
-  }, [user?.id, session, activeOrgId, orgReady]);
 
   // Fetch org documents visibility setting
   useEffect(() => {
@@ -160,77 +98,12 @@ export default function Settings() {
     return () => { isCancelled = true; };
   }, [session, activeOrgId, normalizedRole]);
 
-  // Save org_id to Settings table for migration script
-  useEffect(() => {
-    if (!session || !activeOrgId) return;
-
-    const completedSet = orgIdSyncCompletedRef.current;
-    const inFlightSet = orgIdSyncInFlightRef.current;
-
-    if (completedSet.has(activeOrgId) || inFlightSet.has(activeOrgId)) {
-      return;
-    }
-
-    inFlightSet.add(activeOrgId);
-    let isCancelled = false;
-
-    const saveOrgId = async () => {
-      try {
-        const existingOrgIdSetting = await fetchSettingsValue({
-          session,
-          orgId: activeOrgId,
-          key: '_system_org_id',
-        });
-
-        if (isCancelled) {
-          return;
-        }
-
-        const existingValue = typeof existingOrgIdSetting?.value === 'string'
-          ? existingOrgIdSetting.value.trim()
-          : existingOrgIdSetting?.value;
-
-        const shouldUpsert = !existingOrgIdSetting?.exists || existingValue !== activeOrgId;
-
-        if (shouldUpsert) {
-          await upsertSetting({
-            session,
-            orgId: activeOrgId,
-            key: '_system_org_id',
-            value: activeOrgId,
-          });
-
-          if (!isCancelled) {
-            console.log('[Settings] Org ID saved to Settings table:', activeOrgId);
-          }
-        } else {
-          console.log('[Settings] Org ID already synced in Settings table:', activeOrgId);
-        }
-
-        if (!isCancelled) {
-          completedSet.add(activeOrgId);
-        }
-      } catch (error) {
-        // Silently fail - this is a helper for migration, not critical for app functionality
-        console.warn('[Settings] Failed to save org_id to Settings:', error);
-      } finally {
-        inFlightSet.delete(activeOrgId);
-      }
-    };
-
-    saveOrgId();
-
-    return () => {
-      isCancelled = true;
-      inFlightSet.delete(activeOrgId);
-    };
-  }, [session, activeOrgId]);
-
-  const handleModuleDialogChange = (open) => {
-    if (!open) {
-      setSelectedModule(null);
-    }
-  };
+  // X, Esc and a click outside ask before unsaved typing is dropped.
+  const requestCloseModule = () => confirmLeave(() => {
+    // The billing policies are kept by this page, so closing without saving reads them again.
+    if (selectedModule === 'billingSettings' && billingPolicies.changedKeys.length) void billingPolicies.reload();
+    setSelectedModule(null);
+  });
 
   if (loading || !authClient) {
     return (
@@ -573,8 +446,8 @@ export default function Settings() {
         </div>
         )}
 
-        {/* Instructor Documents Card - visible to any user who is an instructor (outside admin-only section) */}
-        {isInstructor && orgReady && (
+        {/* The signed-in employee's own documents (outside the admin-only section) */}
+        {isEmployee && orgReady && (
           <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02]">
             <CardHeader className="space-y-2 pb-3">
               <div className="flex items-start justify-between gap-2">
@@ -598,10 +471,7 @@ export default function Settings() {
               <Button
                 size="sm"
                 className="w-full gap-2"
-                onClick={() => {
-                  console.log('[Settings] Opening myDocuments modal');
-                  setSelectedModule('myDocuments');
-                }}
+                onClick={() => setSelectedModule('myDocuments')}
                 disabled={!orgReady}
                 variant={(!orgReady) ? 'secondary' : 'default'}
               >
@@ -613,7 +483,7 @@ export default function Settings() {
         )}
 
         {/* Floating dialog for the selected module */}
-        <Dialog open={Boolean(selectedModule)} onOpenChange={handleModuleDialogChange}>
+        <Dialog open={Boolean(selectedModule)} onOpenChange={(open) => { if (!open) requestCloseModule(); }}>
           <DialogContent hideDefaultClose className="max-w-5xl max-h-[90vh] p-0 gap-0 overflow-hidden bg-white border border-slate-200 shadow-2xl">
             <EnhancedDialogHeader
               icon={
@@ -644,7 +514,7 @@ export default function Settings() {
                 selectedModule === 'auditLogs' ? 'יומן ביקורת' :
                 ''
               }
-              onClose={() => setSelectedModule(null)}
+              onClose={requestCloseModule}
             />
             
             <DialogHeader className="sr-only">
@@ -703,6 +573,7 @@ export default function Settings() {
             </div>
           </DialogContent>
         </Dialog>
+        {leaveDialog}
     </PageLayout>
   );
 }

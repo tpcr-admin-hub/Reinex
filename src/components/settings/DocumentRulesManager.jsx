@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,8 @@ import { FileText, Plus, Trash2, Pencil, Loader2, AlertCircle, Tag, X, Users, Br
 import { fetchSettingsValue, upsertSettings } from '@/features/settings/api/settings.js';
 import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
 import { useInstructorTypes } from '@/features/instructors/hooks/useInstructorTypes.js';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import {
   Select,
   SelectContent,
@@ -43,6 +45,7 @@ export default function DocumentRulesManager({ session, orgId }) {
   const [saveState, setSaveState] = useState(REQUEST_STATE.idle);
   const [targetType, setTargetType] = useState('students'); // 'students' or 'instructors'
   const [definitions, setDefinitions] = useState([]);
+  const [savedDefinitions, setSavedDefinitions] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', is_mandatory: false, target_tags: [], target_instructor_types: [], isNew: false });
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
@@ -92,6 +95,7 @@ export default function DocumentRulesManager({ session, orgId }) {
 
         const parsed = Array.isArray(value) ? value : [];
         setDefinitions(parsed);
+        setSavedDefinitions(parsed);
         setLoadState(REQUEST_STATE.idle);
       } catch (error) {
         console.error('Error loading document definitions:', error);
@@ -103,8 +107,45 @@ export default function DocumentRulesManager({ session, orgId }) {
     loadData();
   }, [canAct, session, orgId, settingsKey, targetType, loadTags, loadTypes]);
 
+  // The list with the open row's typing in it.
+  const typedDefinitions = React.useMemo(() => definitions.map((def) => (def.id === editingId
+    ? {
+        ...def,
+        name: editForm.name.trim(),
+        is_mandatory: editForm.is_mandatory,
+        ...(targetType === 'students'
+          ? { target_tags: editForm.target_tags }
+          : { target_instructor_types: editForm.target_instructor_types }),
+      }
+    : def)), [definitions, editForm, editingId, targetType]);
+
+  // Opening another row keeps what was typed in this one.
+  const rowsToKeep = editForm.name.trim() ? typedDefinitions : definitions;
+
+  const formKey = useId();
+  const isDirty = JSON.stringify(typedDefinitions) !== JSON.stringify(savedDefinitions);
+  const { confirmLeave, leaveDialog } = useLeaveGuard();
+  useEffect(() => {
+    setUnsavedChanges(formKey, isDirty);
+    return () => setUnsavedChanges(formKey, false);
+  }, [formKey, isDirty]);
+
+  const chooseTargetType = (next) => {
+    if (next === targetType || saveState === REQUEST_STATE.loading) return;
+    confirmLeave(() => {
+      setTargetType(next);
+      setDefinitions([]);
+      setSavedDefinitions([]);
+      setEditingId(null);
+    });
+  };
+
   const handleSave = useCallback(async () => {
     if (!canAct) return;
+    if (editingId && !editForm.name.trim()) {
+      toast.error('יש להזין שם למסמך');
+      return;
+    }
 
     setSaveState(REQUEST_STATE.loading);
 
@@ -113,9 +154,12 @@ export default function DocumentRulesManager({ session, orgId }) {
         session,
         orgId,
         settings: {
-          [settingsKey]: definitions,
+          [settingsKey]: typedDefinitions,
         },
       });
+      setDefinitions(typedDefinitions);
+      setSavedDefinitions(typedDefinitions);
+      setEditingId(null);
 
       toast.success('הגדרות המסמכים נשמרו בהצלחה!');
       setSaveState(REQUEST_STATE.idle);
@@ -124,7 +168,7 @@ export default function DocumentRulesManager({ session, orgId }) {
       toast.apiError(error, { fallback: 'שמירת הגדרות המסמכים נכשלה' });
       setSaveState(REQUEST_STATE.error);
     }
-  }, [canAct, session, orgId, definitions, settingsKey]);
+  }, [canAct, session, orgId, typedDefinitions, settingsKey, editingId, editForm.name]);
 
   const handleAdd = useCallback(() => {
     const newDef = {
@@ -134,7 +178,7 @@ export default function DocumentRulesManager({ session, orgId }) {
       target_tags: targetType === 'students' ? [] : undefined,
       target_instructor_types: targetType === 'instructors' ? [] : undefined,
     };
-    setDefinitions((prev) => [...prev, newDef]);
+    setDefinitions([...rowsToKeep, newDef]);
     setEditingId(newDef.id);
     setEditForm({
       name: newDef.name,
@@ -143,9 +187,10 @@ export default function DocumentRulesManager({ session, orgId }) {
       target_instructor_types: newDef.target_instructor_types || [],
       isNew: true, // Mark as new document
     });
-  }, [targetType]);
+  }, [rowsToKeep, targetType]);
 
   const handleEdit = useCallback((def) => {
+    setDefinitions(rowsToKeep);
     setEditingId(def.id);
     setEditForm({
       name: def.name,
@@ -154,7 +199,7 @@ export default function DocumentRulesManager({ session, orgId }) {
       target_instructor_types: def.target_instructor_types || [],
       isNew: false, // Editing existing document
     });
-  }, []);
+  }, [rowsToKeep]);
 
   const handleSaveEdit = useCallback(() => {
     if (!editForm.name.trim()) {
@@ -162,22 +207,10 @@ export default function DocumentRulesManager({ session, orgId }) {
       return;
     }
 
-    setDefinitions((prev) =>
-      prev.map((d) =>
-        d.id === editingId
-          ? {
-              ...d,
-              name: editForm.name.trim(),
-              is_mandatory: editForm.is_mandatory,
-              target_tags: targetType === 'students' ? editForm.target_tags : undefined,
-              target_instructor_types: targetType === 'instructors' ? editForm.target_instructor_types : undefined,
-            }
-          : d
-      )
-    );
+    setDefinitions(typedDefinitions);
     setEditingId(null);
     setEditForm({ name: '', is_mandatory: false, target_tags: [], target_instructor_types: [], isNew: false });
-  }, [editingId, editForm, targetType]);
+  }, [editForm.name, typedDefinitions]);
 
   const handleCancelEdit = useCallback(() => {
     // If canceling a new document that hasn't been saved yet, remove it
@@ -271,11 +304,7 @@ export default function DocumentRulesManager({ session, orgId }) {
           <Button
             variant={targetType === 'students' ? 'default' : 'ghost'}
             size="sm"
-            onClick={() => {
-              setTargetType('students');
-              setDefinitions([]);
-              setEditingId(null);
-            }}
+            onClick={() => chooseTargetType('students')}
             className="flex-1 gap-2"
           >
             <Users className="h-4 w-4" />
@@ -284,11 +313,7 @@ export default function DocumentRulesManager({ session, orgId }) {
           <Button
             variant={targetType === 'instructors' ? 'default' : 'ghost'}
             size="sm"
-            onClick={() => {
-              setTargetType('instructors');
-              setDefinitions([]);
-              setEditingId(null);
-            }}
+            onClick={() => chooseTargetType('instructors')}
             className="flex-1 gap-2"
           >
             <Briefcase className="h-4 w-4" />
@@ -548,6 +573,7 @@ export default function DocumentRulesManager({ session, orgId }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {leaveDialog}
     </Card>
   );
 }

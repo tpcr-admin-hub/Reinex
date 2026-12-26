@@ -473,6 +473,36 @@
           "description": "Capture the screen"
         },
         {
+          "id": "own-settings",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/Settings",
+          "description": "Open the settings"
+        },
+        {
+          "id": "own-documents",
+          "action": "click",
+          "selector": "button:has-text('ניהול המסמכים שלי')",
+          "description": "The instructor's own documents open from the settings"
+        },
+        {
+          "id": "own-documents-open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] :text('מסמכים נוספים') >> nth=0",
+          "description": "Their documents are listed"
+        },
+        {
+          "id": "shot-own-documents",
+          "action": "screenshot",
+          "name": "06-instructor-documents",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "close-own-documents",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the window"
+        },
+        {
           "id": "no-finance-menu",
           "action": "assert",
           "type": "hidden",

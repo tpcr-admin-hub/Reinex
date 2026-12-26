@@ -2,13 +2,13 @@
   "meta": {
     "id": "leaving-unsaved-work",
     "name": "Leaving unsaved work",
-    "description": "A menu link asks before it drops typing nobody saved: 'המשך עריכה' keeps the page and the text, 'יציאה בלי שמירה' leaves.",
+    "description": "A menu link asks before it drops typing nobody saved: 'המשך עריכה' keeps the page and the text, 'יציאה בלי שמירה' leaves. The same question comes before another tab, another shared block or closing the settings window.",
     "version": "1.0.0",
     "last_validated_at": "2026-12-25T00:00:00Z",
     "author": "claude-ai",
     "dependencies": {
-      "routes": ["/forms", "/students-list"],
-      "api_endpoints": ["POST /api/forms"]
+      "routes": ["/forms", "/forms/shared-blocks", "/students-list", "/Settings"],
+      "api_endpoints": ["POST /api/forms", "POST /api/form-blocks", "POST /api/settings"]
     }
   },
   "config": {
@@ -52,6 +52,84 @@
         { "id": "click-menu-again", "action": "click", "selector": "aside a[href='#/students-list']", "description": "Click the link again" },
         { "id": "leave", "action": "click", "selector": "[role=alertdialog] button:has-text('יציאה בלי שמירה')", "description": "Leave without saving" },
         { "id": "left", "action": "waitForSelector", "selector": "#main-content :text('ניהול תלמידים')", "description": "The students page opens" }
+      ]
+    },
+    {
+      "id": "document-rules-kept",
+      "name": "Settings: the required documents are not lost by a click on a tab or on X",
+      "steps": [
+        { "id": "two-lists", "action": "apiCall", "description": "One required document for students, one for instructors", "method": "POST", "endpoint": "/api/settings", "body": {"org_id": "{{TEST_ORG_ID}}", "settings": {"document_definitions": [{"id": "doc-student", "name": "אישור רכיבה", "is_mandatory": true, "target_tags": []}], "instructor_document_definitions": [{"id": "doc-instructor", "name": "תעודת הדרכה", "is_mandatory": false, "target_instructor_types": []}]}} },
+        { "id": "open-settings", "action": "navigate", "url": "{{BASE_URL}}/#/Settings", "description": "Open the settings" },
+        { "id": "open-documents", "action": "click", "selector": "button:has-text('ניהול מסמכים נדרשים')", "description": "Open the required documents" },
+        { "id": "student-list", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> text=אישור רכיבה", "description": "The students' list is loaded" },
+        { "id": "loads-ended", "action": "sleep", "ms": 1500, "description": "Every load ended (development mode loads twice)" },
+        { "id": "same-tab", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button:text-is('תלמידים')", "description": "Click the tab that is already open" },
+        { "id": "still-listed", "action": "assert", "type": "visible", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> text=אישור רכיבה", "description": "The list stays" },
+        { "id": "edit", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button[aria-label='עריכת אישור רכיבה']", "description": "Edit the document" },
+        { "id": "new-name", "action": "focusAndFill", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> input[placeholder='לדוגמה: אישור רפואי']", "value": "אישור רכיבה מעודכן", "description": "Type another name" },
+        { "id": "other-tab", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button:text-is('מדריכים')", "description": "Go to the instructors" },
+        { "id": "asks", "action": "waitForSelector", "selector": "[role=alertdialog]:has-text('לצאת בלי לשמור?')", "description": "It asks first" },
+        { "id": "stay", "action": "click", "selector": "[role=alertdialog] button:has-text('המשך עריכה')", "description": "Go on editing" },
+        { "id": "typed-kept", "action": "assert", "type": "value", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> input[placeholder='לדוגמה: אישור רפואי']", "value": "אישור רכיבה מעודכן", "description": "The typed name is still there" },
+        { "id": "save-all", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button:has-text('שמירת הגדרות')", "description": "Save the settings while the row is still open" },
+        { "id": "row-saved", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> .font-semibold:text-is('אישור רכיבה מעודכן')", "description": "The typed name was part of the save" },
+        { "id": "other-tab-again", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button:text-is('מדריכים')", "description": "Nothing is unsaved: the instructors open at once" },
+        { "id": "instructor-list", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> text=תעודת הדרכה", "description": "Their own list" },
+        { "id": "delete", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button[aria-label='מחיקת תעודת הדרכה']", "description": "Remove it" },
+        { "id": "delete-yes", "action": "click", "selector": "[role=alertdialog] button:has-text('מחיקה')", "description": "Confirm" },
+        { "id": "question-closed", "action": "waitForSelector", "selector": "[role=alertdialog]", "state": "hidden", "description": "The question is closed" },
+        { "id": "escape", "action": "pressKey", "key": "Escape", "description": "Close the settings window" },
+        { "id": "asks-on-close", "action": "waitForSelector", "selector": "[role=alertdialog]:has-text('לצאת בלי לשמור?')", "description": "It asks first" },
+        { "id": "leave", "action": "click", "selector": "[role=alertdialog] button:has-text('יציאה בלי שמירה')", "description": "Leave without saving" },
+        { "id": "closed", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים')", "description": "The window is closed", "state": "hidden" },
+        { "id": "reopen", "action": "click", "selector": "button:has-text('ניהול מסמכים נדרשים')", "description": "Open it again" },
+        { "id": "student-saved", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> text=אישור רכיבה מעודכן", "description": "The saved name is there" },
+        { "id": "to-instructors", "action": "click", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> button:text-is('מדריכים')", "description": "And the instructors" },
+        { "id": "instructor-kept", "action": "waitForSelector", "selector": "[role=dialog]:has-text('הגדרות מסמכים נדרשים') >> text=תעודת הדרכה", "description": "The removal that was not saved did not happen" },
+        { "id": "no-lists", "action": "apiCall", "description": "Leave no required documents behind", "method": "POST", "endpoint": "/api/settings", "body": { "org_id": "{{TEST_ORG_ID}}", "settings": { "document_definitions": [], "instructor_document_definitions": [] } } }
+      ]
+    },
+    {
+      "id": "shared-block-typing-kept",
+      "name": "Shared blocks: choosing another block asks before it drops typing",
+      "steps": [
+        { "id": "block-a", "action": "apiCall", "description": "A shared text", "method": "POST", "endpoint": "/api/form-blocks", "body": {"org_id": "{{TEST_ORG_ID}}", "name": "בלוק א {{RUN_NUMERIC_ID}}", "block_type": "text", "content_schema": {"title": "בלוק א {{RUN_NUMERIC_ID}}", "content": "הסבר", "variant": "info"}}, "store": "BLOCK_A", "storeField": "id" },
+        { "id": "block-b", "action": "apiCall", "description": "Another one", "method": "POST", "endpoint": "/api/form-blocks", "body": {"org_id": "{{TEST_ORG_ID}}", "name": "בלוק ב {{RUN_NUMERIC_ID}}", "block_type": "text", "content_schema": {"title": "בלוק ב {{RUN_NUMERIC_ID}}", "content": "הסבר", "variant": "info"}}, "store": "BLOCK_B", "storeField": "id" },
+        { "id": "open-blocks", "action": "navigate", "url": "{{BASE_URL}}/#/forms/shared-blocks/{{BLOCK_A}}", "description": "Open the first" },
+        { "id": "a-open", "action": "waitForSelector", "selector": "#main-content h3:has-text('בלוק א {{RUN_NUMERIC_ID}}')", "description": "It is open" },
+        { "id": "type-title", "action": "focusAndFill", "selector": "#main-content input[aria-label='כותרת']", "value": "כותרת שלא נשמרה", "description": "Type a title" },
+        { "id": "choose-b", "action": "click", "selector": "#main-content button:has-text('בלוק ב {{RUN_NUMERIC_ID}}')", "description": "Choose the other block" },
+        { "id": "b-asks", "action": "waitForSelector", "selector": "[role=alertdialog]:has-text('לצאת בלי לשמור?')", "description": "It asks first" },
+        { "id": "b-stay", "action": "click", "selector": "[role=alertdialog] button:has-text('המשך עריכה')", "description": "Go on editing" },
+        { "id": "title-kept", "action": "assert", "type": "value", "selector": "#main-content input[aria-label='כותרת']", "value": "כותרת שלא נשמרה", "description": "The typed title is still there" },
+        { "id": "choose-b-again", "action": "click", "selector": "#main-content button:has-text('בלוק ב {{RUN_NUMERIC_ID}}')", "description": "Choose it again" },
+        { "id": "b-leave", "action": "click", "selector": "[role=alertdialog] button:has-text('יציאה בלי שמירה')", "description": "Drop the typing" },
+        { "id": "b-open", "action": "waitForSelector", "selector": "#main-content h3:has-text('בלוק ב {{RUN_NUMERIC_ID}}')", "description": "The other block opens" },
+        { "id": "b-title", "action": "focusAndFill", "selector": "#main-content input[aria-label='כותרת']", "value": "כותרת שנשמרה", "description": "Type a title" },
+        { "id": "b-save", "action": "click", "selector": "#main-content button:has-text('שמירת השינויים')", "description": "Save it" },
+        { "id": "b-toast", "action": "waitForSelector", "selector": "text=הבלוק המשותף עודכן", "description": "Saved" },
+        { "id": "back-to-a", "action": "click", "selector": "#main-content button:has-text('בלוק א {{RUN_NUMERIC_ID}}')", "description": "Nothing is unsaved: the first opens at once" },
+        { "id": "a-again", "action": "waitForSelector", "selector": "#main-content h3:has-text('בלוק א {{RUN_NUMERIC_ID}}')", "description": "It is open" }
+      ]
+    },
+    {
+      "id": "client-window-asks",
+      "name": "The client window asks before it drops typing",
+      "steps": [
+        { "id": "open-clients", "action": "navigate", "url": "{{BASE_URL}}/#/one-time-customers", "description": "Open the one-time clients" },
+        { "id": "open-new", "action": "click", "selector": "button:has-text('הוספת לקוח/ה')", "description": "Add a client" },
+        { "id": "type-first", "action": "focusAndFill", "selector": "#client-first-name", "value": "{{TYPED_NAME}}", "description": "Type a name" },
+        { "id": "escape-client", "action": "pressKey", "key": "Escape", "description": "Press Esc" },
+        { "id": "client-asks", "action": "waitForSelector", "selector": "[role=alertdialog]:has-text('לסגור בלי לשמור?')", "description": "It asks first" },
+        { "id": "client-stay", "action": "click", "selector": "[role=alertdialog] button:has-text('המשך עריכה')", "description": "Go on editing" },
+        { "id": "client-kept", "action": "assert", "type": "value", "selector": "#client-first-name", "value": "{{TYPED_NAME}}", "description": "The name is still there" },
+        { "id": "client-cancel", "action": "click", "selector": "[role=dialog]:has-text('הוספת לקוח/ה חד-פעמי/ת') >> button:has-text('ביטול')", "description": "Cancel" },
+        { "id": "client-leave", "action": "click", "selector": "[role=alertdialog] button:has-text('סגירה בלי שמירה')", "description": "Close without saving" },
+        { "id": "client-closed", "action": "waitForSelector", "selector": "#client-first-name", "state": "hidden", "description": "The window is closed" },
+        { "id": "open-empty", "action": "click", "selector": "button:has-text('הוספת לקוח/ה')", "description": "Add a client again" },
+        { "id": "is-empty", "action": "assert", "type": "value", "selector": "#client-first-name", "value": "", "description": "The form starts empty" },
+        { "id": "close-empty", "action": "click", "selector": "[role=dialog]:has-text('הוספת לקוח/ה חד-פעמי/ת') >> button:has-text('ביטול')", "description": "Nothing was typed: it closes at once" },
+        { "id": "closed-empty", "action": "waitForSelector", "selector": "#client-first-name", "state": "hidden", "description": "The window is closed" }
       ]
     }
   ]

@@ -121,10 +121,6 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
   }, [file]);
 
   const handleConfirm = () => {
-    console.log('[ORG-DOCS-UI] PreUpload dialog confirm clicked', { 
-      fileName: file?.name,
-      name: name.trim() 
-    });
     onConfirm({
       file: file,
       name: name.trim() || file.name,
@@ -571,7 +567,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   // Handle file selection (bulk upload with duplicate detection)
   const handleFileSelect = useCallback(async (event) => {
     const selectedFiles = Array.from(event.target.files || []);
-    console.log('[ORG-DOCS-UI] Files selected', { count: selectedFiles.length });
     if (selectedFiles.length === 0) return;
 
     // Validate all files
@@ -597,7 +592,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       return;
     }
 
-    console.log('[ORG-DOCS-UI] Valid files:', validFiles.length);
 
     // Check for duplicates
     const duplicateResults = await Promise.all(
@@ -628,7 +622,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       }
     }
 
-    console.log('[ORG-DOCS-UI] Files validated, showing bulk pre-upload dialog');
     setPendingFiles(validFiles);
 
     // Reset input
@@ -637,11 +630,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
 
   // Handle upload with metadata (bulk upload support)
   const handleUploadConfirm = useCallback(async (filesData) => {
-    console.log('[ORG-DOCS-UI] Upload confirm called', { 
-      fileCount: filesData.length,
-      hasSession: !!session,
-      orgId 
-    });
     
     if (!session || !orgId) {
       console.error('[ORG-DOCS-UI] Missing session or orgId', { hasSession: !!session, orgId });
@@ -658,7 +646,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       const toastId = toast.loading(`מעלה: ${fileData.name}...`);
 
       try {
-        console.log('[ORG-DOCS-UI] Starting polymorphic upload via useDocuments hook', { fileName: fileData.name });
         
         // Use the uploadDocument function from useDocuments hook
         await uploadDocument(fileData.file, {
@@ -667,7 +654,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           expiration_date: fileData.expirationDate || null,
         });
 
-        console.log('[ORG-DOCS-UI] Upload successful', { fileName: fileData.name });
         toast.success(`${fileData.name} הועלה בהצלחה`, { id: toastId });
         successCount++;
       } catch (error) {
