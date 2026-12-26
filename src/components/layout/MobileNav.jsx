@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { LogOut, Megaphone, Menu, UserCog } from 'lucide-react';
+import { CircleHelp, LogOut, Megaphone, Menu, UserCog } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   Sheet,
@@ -40,8 +40,8 @@ function NavItem({ to, label, icon: Icon, onClick }) {
   );
 }
 
-/** The phone's bottom menu. "תפריט" also holds what the header shows on a wide screen: account, updates, sign out. */
-export default function MobileNav({ confirmLeave, onOpenChangelog, onSignOut }) {
+/** The phone's bottom menu. "תפריט" also holds what the header shows on a wide screen: guide, account, updates, sign out. */
+export default function MobileNav({ confirmLeave, onOpenGuide, onOpenChangelog, onSignOut }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const keyboardOffset = useKeyboardAwareBottomOffset();
@@ -55,6 +55,7 @@ export default function MobileNav({ confirmLeave, onOpenChangelog, onSignOut }) 
   const primaryItems = items.filter((item) => PRIMARY_KEYS.includes(item.key)).slice(0, MAX_PRIMARY);
   const drawerItems = items.filter((item) => !primaryItems.includes(item));
   const accountActions = [
+    { key: 'guide', label: 'מדריך למשתמש', icon: CircleHelp, run: onOpenGuide },
     { key: 'account', label: 'הגדרות אישיות', icon: UserCog, run: () => confirmLeave(() => navigate('/account')) },
     { key: 'updates', label: 'עדכונים', icon: Megaphone, run: onOpenChangelog },
     { key: 'sign-out', label: 'התנתקות', icon: LogOut, run: () => confirmLeave(onSignOut) },
@@ -63,7 +64,7 @@ export default function MobileNav({ confirmLeave, onOpenChangelog, onSignOut }) 
   return (
     <nav
       aria-label="ניווט ראשי"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface px-sm pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface px-sm pb-[calc(0.25rem+env(safe-area-inset-bottom))] pt-1 md:hidden print:!hidden"
       style={
         keyboardOffset > 0
           ? {

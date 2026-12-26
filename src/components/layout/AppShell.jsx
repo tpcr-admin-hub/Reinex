@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Outlet, useLocation, useNavigate } from "react-router-dom"
 import { cn } from "@/lib/utils"
-import { Megaphone, LogOut, PanelRightOpen, PanelRightClose, RefreshCw, UserCog, X } from "lucide-react"
+import { CircleHelp, Megaphone, LogOut, PanelRightOpen, PanelRightClose, RefreshCw, UserCog, X } from "lucide-react"
 import { toast } from "@/lib/toast.jsx"
 
 import OrgSelectionBanner from "@/components/OrgSelectionBanner.jsx"
@@ -10,6 +10,7 @@ import PageLayout from "@/components/ui/PageLayout.jsx"
 import AppErrorBoundary from "@/components/AppErrorBoundary.jsx"
 import { useLeaveGuard } from "@/hooks/useLeaveGuard.jsx"
 import { noteHistoryEntry, setBackQuestion } from "@/lib/back-guard.js"
+import { releasePageAfterNavigation } from "@/lib/release-page.js"
 import { useAuth } from "@/auth/AuthContext.jsx"
 import { useOrg } from "@/org/OrgContext.jsx"
 import NewSessionModal from "@/features/sessions/components/NewSessionModal.jsx"
@@ -126,6 +127,17 @@ export default function AppShell({ children }) {
     return () => setBackQuestion(null)
   }, [closeSessionReportModal, confirmLeave])
   useEffect(() => { noteHistoryEntry() }, [location])
+  useEffect(() => releasePageAfterNavigation(), [location])
+
+  // A new screen starts from its top; a tab inside the same card keeps its place.
+  const screen = location.pathname.split('/').slice(0, 3).join('/')
+  useEffect(() => {
+    document.getElementById('main-content')?.scrollTo({ top: 0 })
+    window.scrollTo({ top: 0 })
+  }, [screen])
+
+  // The guide opens on the topics of the screen it was opened from.
+  const openGuide = () => confirmLeave(() => navigate('/guide', { state: { from: location.pathname } }))
 
   const handleSignOut = async () => {
     try {
@@ -256,13 +268,13 @@ export default function AppShell({ children }) {
         <SkipLink />
         <Sidebar confirmLeave={confirmLeave} hidden={isSidebarHidden} onToggleHidden={() => setIsSidebarHidden((prev) => !prev)} />
         <div className={cn(
-          "relative flex min-w-0 flex-1 flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:h-screen md:overflow-hidden md:pb-0",
+          "relative flex min-w-0 flex-1 flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:h-screen md:overflow-hidden md:pb-0 print:!h-auto print:!overflow-visible print:!pb-0",
           // The calendar scrolls inside its own box, so on a phone it gets exactly the free height.
           isCalendarPage && "h-[100dvh] overflow-hidden",
         )}>
           <header
             ref={headerRef}
-            className="sticky top-0 z-20 border-b border-border bg-surface/80 px-sm py-1 backdrop-blur md:border-none md:bg-transparent md:px-md md:py-sm"
+            className="sticky top-0 z-20 border-b print:!hidden border-border bg-surface/80 px-sm py-1 backdrop-blur md:border-none md:bg-transparent md:px-md md:py-sm"
           >
             <div className="flex items-center gap-xs">
               <div className="flex min-w-0 items-center gap-xs sm:gap-sm">
@@ -299,6 +311,14 @@ export default function AppShell({ children }) {
               </div>
               <div className="flex shrink-0 items-center gap-xs">
                 <AccessibilityButton />
+                <button
+                  type="button"
+                  onClick={openGuide}
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border bg-surface px-sm py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 md:inline-flex"
+                >
+                  <CircleHelp className="h-4 w-4" aria-hidden="true" />
+                  <span>מדריך</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => confirmLeave(() => navigate('/account'))}
@@ -358,7 +378,7 @@ export default function AppShell({ children }) {
             </div>
           ) : null}
 
-          <main id="main-content" tabIndex={-1} className={cn("flex-1 focus:outline-none", isCalendarPage ? "overflow-hidden flex flex-col" : "overflow-y-auto")}>
+          <main id="main-content" tabIndex={-1} className={cn("flex-1 focus:outline-none print:!overflow-visible", isCalendarPage ? "overflow-hidden flex flex-col" : "overflow-y-auto")}>
             {useCustomLayout ? (
               content
             ) : (
@@ -373,7 +393,7 @@ export default function AppShell({ children }) {
             )}
           </main>
         </div>
-        <MobileNav confirmLeave={confirmLeave} onOpenChangelog={() => setIsChangelogOpen(true)} onSignOut={handleSignOut} />
+        <MobileNav confirmLeave={confirmLeave} onOpenGuide={openGuide} onOpenChangelog={() => setIsChangelogOpen(true)} onSignOut={handleSignOut} />
         {leaveDialog}
         <WelcomeTour />
         <CustomTourRenderer />

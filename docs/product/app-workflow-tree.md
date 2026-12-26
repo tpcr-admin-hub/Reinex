@@ -63,6 +63,7 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 Top Bar
 ├── [לוגו הארגון] → /select-org
 ├── Accessibility button
+├── [מדריך] → /guide, on the topics of the screen it was opened from (on a phone: "תפריט" → "מדריך למשתמש")
 ├── [הגדרות אישיות] → /account
 ├── [עדכונים] → what is new
 └── [התנתקות] → signs out of this device → /login
@@ -324,6 +325,18 @@ Settings  (card-based hub)
     ├── הגדרות HMO (HMO Settings)
     ├── הודעות (Notifications) — notification preferences
     └── מדיניות פרטיות ותנאים (Legal) — org-level legal docs
+```
+
+---
+
+## User Guide `/guide`
+
+```
+Guide
+├── Search in the person's own words ("תשלום כפול", "ילד חולה")
+├── "ניהול" / "משרד" / "הדרכה" (an instructor sees only their own topics)
+├── [topic] → /guide/:topicId: steps with the numbers of the screenshot, good-to-know, [למסך עצמו], next topic
+└── [הדפסת המדריך] / [הדפסת הנושא]
 ```
 
 ---

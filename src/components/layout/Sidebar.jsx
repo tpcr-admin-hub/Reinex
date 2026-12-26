@@ -31,7 +31,7 @@ export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }
   return (
     <aside
       className={cn(
-        'hidden md:flex md:h-screen md:flex-col md:border-s md:border-border md:bg-surface',
+        'hidden md:flex md:h-screen md:flex-col md:border-s md:border-border md:bg-surface print:!hidden',
         'transition-[width] duration-200 ease-out',
         expanded ? 'md:w-64' : 'md:w-16'
       )}

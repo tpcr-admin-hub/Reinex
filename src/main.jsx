@@ -65,6 +65,7 @@ const FormBlocksPage = lazyPage(() => import('./features/forms/pages/FormBlocksP
 const ImportWorkspacesListPage = lazyPage(() => import('./features/import-workspaces/pages/ImportWorkspacesListPage.jsx'));
 const ImportWorkspaceDashboard = lazyPage(() => import('./features/import-workspaces/pages/ImportWorkspaceDashboard.jsx'));
 const SubmitFormPage = lazyPage(() => import('./pages/SubmitFormPage.jsx'), { fullScreen: true });
+const GuidePage = lazyPage(() => import('./features/guide/pages/GuidePage.jsx'));
 const LegalPage = lazyPage(() => import('./pages/LegalPage.jsx'), { fullScreen: true });
 const AdminApp = lazyPage(() => import('./admin/AdminApp.jsx'), { fullScreen: true });
 
@@ -110,6 +111,7 @@ function App({ config = null }) {
                     <Route path="/instructors" element={<Navigate to="/employees" replace />} />
                     <Route path="/financials" element={<FinancialsPage />} />
                     <Route path="/account" element={<AccountPage />} />
+                    <Route path="/guide/:topicId?" element={<GuidePage />} />
                     <Route path="/forms" element={<FormsListPage />} />
                     <Route path="/forms/shared-blocks" element={<FormBlocksPage />} />
                     <Route path="/forms/shared-blocks/:blockId" element={<FormBlocksPage />} />
