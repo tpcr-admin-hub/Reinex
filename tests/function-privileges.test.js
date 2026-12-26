@@ -72,12 +72,14 @@ test('the managed SECURITY INVOKER functions are the students roster, the client
     'set_client_profile_status(uuid,uuid,text,date,date,text,uuid)',
     'set_employee_active(uuid,uuid,boolean)',
     'update_student(uuid,uuid,jsonb,timestamp with time zone,uuid)',
+    'void_insurance_submission(uuid,uuid,uuid)',
   ]);
   assert.deepEqual(grantsOf('purge_org_rows'), ['service_role']);
   assert.deepEqual(grantsOf('claim_form_access'), ['service_role']);
   assert.deepEqual(grantsOf('set_employee_active'), ['service_role']);
   assert.deepEqual(grantsOf('mark_insurance_submissions'), ['service_role']);
   assert.deepEqual(grantsOf('resubmit_insurance_submission'), ['service_role']);
+  assert.deepEqual(grantsOf('void_insurance_submission'), ['service_role']);
   assert.deepEqual(grantsOf('list_students_roster'), ['service_role']);
   assert.deepEqual(grantsOf('set_client_profile_status'), ['service_role']);
   assert.deepEqual(grantsOf('billing_charge_facts'), ['service_role']);

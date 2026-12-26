@@ -847,16 +847,12 @@ export async function markHmoLinesSubmitted(client, { orgId, providerId, month, 
  * Voids an active submission marked by mistake; the row stays, so the history keeps it. A rejected
  * one is not voided: the fund's rejection is resolved (submitted again or closed) instead.
  */
-export async function voidHmoSubmission(client, { orgId, submissionId, actorUserId, now = new Date() }) {
-  const { data, error } = await withOrgScope(client, 'insurance_submissions', orgId)
-    .update({ voided_at: now.toISOString(), voided_by: actorUserId || null })
-    .eq('id', normalizeString(submissionId))
-    .is('voided_at', null)
-    .is('rejected_at', null)
-    .select('id')
-    .maybeSingle();
+export async function voidHmoSubmission(client, { orgId, submissionId, actorUserId }) {
+  const { data, error } = await client.rpc('void_insurance_submission', {
+    p_org_id: orgId, p_submission_id: normalizeString(submissionId), p_actor_user_id: actorUserId || null,
+  });
   if (error) throw error;
-  return data || null;
+  return data ? { id: data } : null;
 }
 
 /**

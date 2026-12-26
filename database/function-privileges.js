@@ -163,6 +163,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/_shared/hmo-pipeline.js (submitting a rejected HMO line again, stage 7 S7) after ensureMembership, the admin/office check and the month check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
   {
+    signature: 'public.void_insurance_submission(uuid, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'Taking back a submission to a fund, which opens again the rejection behind it: billing API only.',
+  },
+  {
     signature: 'public.create_lesson_with_participants(uuid, jsonb, jsonb, text, uuid[], uuid)',
     grants: ['service_role'],
     reason: 'api/_shared/lesson-create.js (a lesson with its participants in one transaction) after ensureMembership, the instructor scope and the org check of every id; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',

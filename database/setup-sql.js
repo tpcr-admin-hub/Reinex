@@ -8093,6 +8093,48 @@ BEGIN
 END;
 $function$;
 
+-- =================================================================
+-- Taking back a submission (api/_shared/hmo-pipeline.js). When it was the second submission of a line
+-- that the fund rejected, the rejection is open again: the office can submit the line again or close it.
+-- Both change together, under the same per-organisation lock as the marks. Returns the id of the
+-- submission, or NULL when it is not active in the organisation. Trusts its arguments: server only.
+-- =================================================================
+
+CREATE OR REPLACE FUNCTION public.void_insurance_submission(
+  p_org_id uuid,
+  p_submission_id uuid,
+  p_actor_user_id uuid
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_participant uuid;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('insurance_submissions:' || p_org_id::text, 0));
+
+  UPDATE public.insurance_submissions
+  SET voided_at = now(), voided_by = p_actor_user_id
+  WHERE id = p_submission_id AND org_id = p_org_id AND voided_at IS NULL AND rejected_at IS NULL
+  RETURNING lesson_participant_id INTO v_participant;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  UPDATE public.insurance_submissions
+  SET resolution = NULL, resolved_at = NULL, resolved_by = NULL
+  WHERE resolution = 'resubmitted' AND id = (
+    SELECT id FROM public.insurance_submissions
+    WHERE org_id = p_org_id AND lesson_participant_id = v_participant AND voided_at IS NULL AND rejected_at IS NOT NULL
+    ORDER BY submitted_at DESC, rejected_at DESC LIMIT 1
+  );
+
+  RETURN p_submission_id;
+END;
+$function$;
+
 -- The HMO lines whose lesson date changed after their submission (stage 7 S7f; owner decision
 -- 2026-12-22): a submitted line stays in the month it was submitted for, so the pipeline needs the
 -- lesson's date at the moment of submission. Nothing is copied at submission: the date is derived
@@ -9057,6 +9099,8 @@ REVOKE ALL ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) FROM
 GRANT EXECUTE ON FUNCTION public.mark_insurance_submissions(uuid, jsonb, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.resubmit_insurance_submission(uuid, uuid, uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.void_insurance_submission(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.void_insurance_submission(uuid, uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.hmo_moved_submissions(uuid, date, date, text) TO service_role;
 REVOKE ALL ON FUNCTION public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
