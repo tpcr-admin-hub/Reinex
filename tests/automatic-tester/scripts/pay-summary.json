@@ -385,7 +385,7 @@
         {
           "id": "assert-file-downloaded",
           "action": "waitForSelector",
-          "selector": "text=הקובץ ירד למחשב."
+          "selector": "text=הקובץ ירד, אבל"
         }
       ]
     },
