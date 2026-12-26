@@ -5,10 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { toast } from '@/lib/toast.jsx';
 import { reportDuplicateCheckFailure } from '@/features/students/api/duplicate-check-result.js';
-import { FileText, Upload, Download, Trash2, ChevronDown, ChevronUp, Loader2, AlertCircle, CheckCircle2, Eye, ArrowUpDown, ArrowUp, ArrowDown, Calendar, CalendarX, CheckCircle, Edit } from 'lucide-react';
+import { FileText, Upload, Download, Trash2, Loader2, AlertCircle, CheckCircle2, Eye, ArrowUpDown, ArrowUp, ArrowDown, Calendar, CalendarX, CheckCircle, Edit } from 'lucide-react';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
 import { format, parseISO, isBefore, startOfDay } from 'date-fns';
 import { he } from 'date-fns/locale';
@@ -43,10 +42,7 @@ const REQUEST_STATE = {
   error: 'error',
 };
 
-async function readDocumentActionError(response) {
-  const errorData = await response.json().catch(() => ({}));
-  return createSupportAwareApiError(errorData, response.status);
-}
+
 
 function formatFileDate(dateString) {
   if (!dateString) return '';
@@ -290,6 +286,8 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
   );
 }
 
+const PREVIEWABLE_TYPES = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
+
 export default function StudentDocumentsSection({ student, session, orgId, onRefresh }) {
   const { activeOrg } = useOrg();
   
@@ -298,7 +296,10 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     documents,
     loading: documentsLoading,
     error: documentsError,
-    fetchDocuments
+    fetchDocuments,
+    updateDocument,
+    deleteDocument,
+    getDownloadUrl,
   } = useDocuments('student', student?.id);
   
   const [loadState, setLoadState] = useState(REQUEST_STATE.loading);
@@ -306,7 +307,6 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
   const [definitionsVersion, setDefinitionsVersion] = useState(0);
   const [deleteState, setDeleteState] = useState(REQUEST_STATE.idle);
   const [definitions, setDefinitions] = useState([]);
-  const [isOpen, setIsOpen] = useState(false);
   const [uploadingDefId, setUploadingDefId] = useState(null);
   const [uploadingAdhoc, setUploadingAdhoc] = useState(false);
   const [backgroundUploads, setBackgroundUploads] = useState([]); // Active background uploads
@@ -395,13 +395,6 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     if (documentsError) void fetchDocuments();
     if (definitionsError) setDefinitionsVersion((version) => version + 1);
   };
-
-  // Auto-open section if there are missing mandatory files (runs when definitions or tags change)
-  useEffect(() => {
-    if (hasMissingMandatory) {
-      setIsOpen(true);
-    }
-  }, [hasMissingMandatory]);
 
   const checkForDuplicates = useCallback(
     async (file) => {
@@ -582,53 +575,19 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     [orgId, student?.id, session, onRefresh, fetchDocuments]
   );
 
-  const handleFileDelete = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
-        return;
-      }
-
-      setDeleteState(REQUEST_STATE.loading);
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response);
-        }
-
-        toast.success('הקובץ נמחק');
-        setDeleteState(REQUEST_STATE.idle);
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('File delete failed', error);
-        toast.apiError(error, { action: 'מחיקת קובץ', fallback: 'מחיקת הקובץ נכשלה.' });
-        setDeleteState(REQUEST_STATE.error);
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
+  const handleFileDelete = useCallback(async (fileId) => {
+    setDeleteState(REQUEST_STATE.loading);
+    try {
+      await deleteDocument(fileId);
+      toast.success('הקובץ נמחק');
+      setDeleteState(REQUEST_STATE.idle);
+      await onRefresh?.();
+    } catch (error) {
+      console.error('File delete failed', error);
+      toast.apiError(error, { action: 'מחיקת קובץ', fallback: 'מחיקת הקובץ נכשלה.' });
+      setDeleteState(REQUEST_STATE.error);
+    }
+  }, [deleteDocument, onRefresh]);
 
   const requestFileDelete = useCallback((file) => {
     setDeleteDialogFile(file);
@@ -641,209 +600,62 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     await handleFileDelete(fileId);
   }, [deleteDialogFile, handleFileDelete]);
 
-  const handleToggleResolved = useCallback(
-    async (fileId, currentResolved) => {
-      if (!session || !orgId) return;
+  const handleToggleResolved = useCallback(async (fileId, currentResolved) => {
+    const newResolved = !currentResolved;
+    const toastId = toast.loading(newResolved ? 'מסמנים כטופל...' : 'מבטלים את הסימון...');
+    try {
+      await updateDocument(fileId, { resolved: newResolved });
+      toast.success(newResolved ? 'המסמך סומן כטופל' : 'הסימון בוטל', { id: toastId });
+      await onRefresh?.();
+    } catch (error) {
+      console.error('Toggle resolved failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
+    }
+  }, [updateDocument, onRefresh]);
 
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
-        return;
+  const handleEditFile = useCallback(async ({ fileId, name, relevantDate, expirationDate }) => {
+    const toastId = toast.loading('מעדכנים את המסמך...');
+    try {
+      await updateDocument(fileId, { name, relevant_date: relevantDate, expiration_date: expirationDate });
+      toast.success('המסמך עודכן', { id: toastId });
+      setEditingFile(null);
+      await onRefresh?.();
+    } catch (error) {
+      console.error('Edit file failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
+    }
+  }, [updateDocument, onRefresh]);
+
+  const handleFileDownload = useCallback(async (fileId) => {
+    const toastId = toast.loading('מכינים להורדה...');
+    try {
+      window.location.href = await getDownloadUrl(fileId); // Opening the address starts the download
+      toast.success('ההורדה התחילה', { id: toastId });
+    } catch (error) {
+      console.error('File download failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'הורדת קובץ', fallback: 'הורדת הקובץ נכשלה.' });
+    }
+  }, [getDownloadUrl]);
+
+  const handleFilePreview = useCallback(async (fileId) => {
+    const type = studentFiles.find((file) => file.id === fileId)?.type || '';
+    if (!PREVIEWABLE_TYPES.includes(type)) {
+      toast.info('תצוגה מקדימה זמינה רק עבור PDF ותמונות');
+      return;
+    }
+    try {
+      const previewWindow = window.open(await getDownloadUrl(fileId, true), '_blank');
+      if (!previewWindow) {
+        toast.error('הדפדפן חסם את הצפייה. יש לאפשר חלונות קופצים לאתר.');
       }
-
-      const newResolved = !currentResolved;
-      const toastId = toast.loading(newResolved ? 'מסמנים כטופל...' : 'מבטלים את הסימון...');
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            resolved: newResolved,
-          }),
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response);
-        }
-
-        toast.success(newResolved ? 'המסמך סומן כטופל' : 'הסימון בוטל', { id: toastId });
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('Toggle resolved failed', error);
-        toast.dismiss(toastId);
-        toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
-
-  const handleEditFile = useCallback(
-    async ({ fileId, name, relevantDate, expirationDate }) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
-        return;
-      }
-
-      const toastId = toast.loading('מעדכנים את המסמך...');
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            name: name,
-            relevant_date: relevantDate,
-            expiration_date: expirationDate,
-          }),
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response);
-        }
-
-        toast.success('המסמך עודכן', { id: toastId });
-        setEditingFile(null);
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('Edit file failed', error);
-        toast.dismiss(toastId);
-        toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
-
-  const handleFileDownload = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
-        return;
-      }
-
-      const toastId = toast.loading('מכינים להורדה...');
-
-      try {
-        // Get download URL
-        const response = await fetch(
-          `/api/documents-download?document_id=${encodeURIComponent(fileId)}&org_id=${encodeURIComponent(orgId)}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'X-Supabase-Authorization': `Bearer ${token}`,
-              'x-supabase-authorization': `Bearer ${token}`,
-              'x-supabase-auth': `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response);
-        }
-
-        const { url } = await response.json();
-        window.location.href = url; // Navigate to URL to trigger download
-        
-        toast.success('ההורדה התחילה', { id: toastId });
-      } catch (error) {
-        console.error('File download failed', error);
-        toast.dismiss(toastId);
-        toast.apiError(error, { action: 'הורדת קובץ', fallback: 'הורדת הקובץ נכשלה.' });
-      }
-    },
-    [session, orgId]
-  );
-
-  const handleFilePreview = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
-        return;
-      }
-
-      try {
-        // Get presigned preview URL from polymorphic documents endpoint
-        const response = await fetch(
-          `/api/documents-download?document_id=${encodeURIComponent(fileId)}&org_id=${encodeURIComponent(orgId)}&preview=true`,
-          {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'X-Supabase-Authorization': `Bearer ${token}`,
-              'x-supabase-authorization': `Bearer ${token}`,
-              'x-supabase-auth': `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response);
-        }
-
-        const { url, contentType } = await response.json();
-        
-        // For supported preview types, open in iframe or new tab
-        const previewableTypes = [
-          'application/pdf',
-          'image/jpeg',
-          'image/jpg', 
-          'image/png',
-          'image/gif',
-        ];
-
-        if (previewableTypes.some(type => contentType?.includes(type))) {
-          // Open in new window for preview (browser will render it)
-          const previewWindow = window.open(url, '_blank');
-          if (!previewWindow) {
-            toast.error('הדפדפן חסם את הצפייה. יש לאפשר חלונות קופצים לאתר.');
-          }
-        } else {
-          // For non-previewable types, show message
-          toast.info('תצוגה מקדימה זמינה רק עבור PDF ותמונות');
-        }
-      } catch (error) {
-        console.error('File preview failed', error);
-        toast.apiError(error, { action: 'צפייה בקובץ', fallback: 'פתיחת הקובץ נכשלה.' });
-      }
-    },
-    [session, orgId]
-  );
+    } catch (error) {
+      console.error('File preview failed', error);
+      toast.apiError(error, { action: 'צפייה בקובץ', fallback: 'פתיחת הקובץ נכשלה.' });
+    }
+  }, [studentFiles, getDownloadUrl]);
 
   const handleFileInputChange = useCallback(
     async (event, definitionId = null) => {
@@ -1049,10 +861,9 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
         </AlertDialogContent>
       </AlertDialog>
 
-      <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <Card className="border-slate-200">
           <CardHeader>
-            <CollapsibleTrigger className="flex w-full items-center justify-between rounded-md text-start hover:bg-slate-50 transition-colors">
+            <div className="flex w-full items-center">
               <span className="flex flex-wrap items-center gap-3">
                 <FileText className="h-5 w-5 text-amber-600" aria-hidden="true" />
                 <span className="text-lg font-semibold">מסמכים וקבצים</span>
@@ -1063,11 +874,9 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                   </Badge>
                 )}
               </span>
-              {isOpen ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
-            </CollapsibleTrigger>
+            </div>
           </CardHeader>
 
-        <CollapsibleContent>
           <CardContent className="space-y-6 pt-4">
             {/* Background Upload Indicator */}
             {backgroundUploads.length > 0 && (
@@ -1501,9 +1310,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
               </>
             )}
           </CardContent>
-        </CollapsibleContent>
       </Card>
-    </Collapsible>
     </>
   );
 }

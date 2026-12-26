@@ -39,10 +39,7 @@ const REQUEST_STATE = {
   error: 'error',
 };
 
-async function readDocumentActionError(response, fallback) {
-  const errorData = await response.json().catch(() => ({}));
-  return createSupportAwareApiError(errorData, response.status, fallback);
-}
+
 
 function formatFileDate(dateString) {
   if (!dateString) return '';
@@ -415,7 +412,10 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
   // Use polymorphic Documents table hook for fetching documents
   const {
     documents,
-    fetchDocuments
+    fetchDocuments,
+    updateDocument,
+    deleteDocument,
+    getDownloadUrl,
   } = useDocuments('instructor', effectiveInstructorId);
 
   const [definitions, setDefinitions] = useState([]);
@@ -694,44 +694,18 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
 
   const handleDeleteFile = useCallback(async (fileId) => {
     setDeleteState(REQUEST_STATE.loading);
-    const toastId = toast.loading('מוחק קובץ...');
-
+    const toastId = toast.loading('מוחקים את הקובץ...');
     try {
-      const token = session.access_token;
-      if (!token) {
-        throw new Error('Missing auth token');
-      }
-
-      const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'X-Supabase-Authorization': `Bearer ${token}`,
-          'x-supabase-authorization': `Bearer ${token}`,
-          'x-supabase-auth': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        throw await readDocumentActionError(response, 'Delete failed');
-      }
-
-      toast.success('הקובץ נמחק בהצלחה', { id: toastId });
-      setDeleteState(REQUEST_STATE.idle);
-
-      // Refresh documents from hook
-      await fetchDocuments();
-
-      if (onRefresh) {
-        await onRefresh();
-      }
+      await deleteDocument(fileId);
+      toast.success('הקובץ נמחק', { id: toastId });
+      await onRefresh?.();
     } catch (error) {
       console.error('File delete failed:', error);
       toast.apiError(error, { fallback: 'מחיקת הקובץ נכשלה.', id: toastId });
+    } finally {
       setDeleteState(REQUEST_STATE.idle);
     }
-  }, [session, orgId, onRefresh, fetchDocuments]);
+  }, [deleteDocument, onRefresh]);
 
   const requestDeleteFile = useCallback((file) => {
     setDeleteDialogFile(file);
@@ -745,137 +719,41 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
   }, [deleteDialogFile, handleDeleteFile]);
 
   const handleDownloadFile = useCallback(async (file) => {
-    const toastId = toast.loading('מכין קובץ להורדה...');
-
+    const toastId = toast.loading('מכינים להורדה...');
     try {
-      const token = session.access_token;
-      if (!token) {
-        throw new Error('Missing auth token');
-      }
-
-      const response = await fetch(
-        `/api/documents-download?document_id=${encodeURIComponent(file.id)}&org_id=${encodeURIComponent(orgId)}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-          },
-        }
-      );
-
-      if (!response.ok) {
-        throw await readDocumentActionError(response, 'Failed to get download URL');
-      }
-
-      const { url } = await response.json();
-      window.location.href = url;
-      toast.success('ההורדה הושלמה', { id: toastId });
+      window.location.href = await getDownloadUrl(file.id); // Opening the address starts the download
+      toast.success('ההורדה התחילה', { id: toastId });
     } catch (error) {
       console.error('File download failed:', error);
       toast.apiError(error, { fallback: 'הורדת הקובץ נכשלה.', id: toastId });
     }
-  }, [session, orgId]);
+  }, [getDownloadUrl]);
 
   const handleToggleResolved = useCallback(async (fileId, currentResolved) => {
-    if (!session || !orgId) return;
-
-    const token = session.access_token;
-    if (!token) {
-      console.error('Session missing access_token');
-      toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-      return;
-    }
-
     const newResolved = !currentResolved;
-    const toastId = toast.loading(newResolved ? 'מסמן כטופל...' : 'מבטל סימון...');
-
+    const toastId = toast.loading(newResolved ? 'מסמנים כטופל...' : 'מבטלים את הסימון...');
     try {
-      const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'X-Supabase-Authorization': `Bearer ${token}`,
-          'x-supabase-authorization': `Bearer ${token}`,
-          'x-supabase-auth': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          resolved: newResolved,
-        }),
-      });
-
-      if (!response.ok) {
-        throw await readDocumentActionError(response, 'Update failed');
-      }
-
-      toast.success(newResolved ? 'המסמך סומן כטופל!' : 'הסימון בוטל!', { id: toastId });
-      
-      // Refresh documents from hook
-      await fetchDocuments();
-      
-      // Refresh instructor data
-      if (onRefresh) {
-        await onRefresh();
-      }
+      await updateDocument(fileId, { resolved: newResolved });
+      toast.success(newResolved ? 'המסמך סומן כטופל' : 'הסימון בוטל', { id: toastId });
+      await onRefresh?.();
     } catch (error) {
       console.error('Toggle resolved failed', error);
       toast.apiError(error, { fallback: 'עדכון המסמך נכשל.', id: toastId });
     }
-  }, [session, orgId, onRefresh, fetchDocuments]);
+  }, [updateDocument, onRefresh]);
 
-  const handleEditFile = useCallback(
-    async ({ fileId, name, relevantDate, expirationDate }) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
-      }
-
-      const toastId = toast.loading('מעדכן מסמך...');
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            name: name,
-            relevant_date: relevantDate,
-            expiration_date: expirationDate,
-          }),
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Update failed');
-        }
-
-        toast.success('המסמך עודכן בהצלחה!', { id: toastId });
-        setEditingFile(null);
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Refresh instructor data
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('Edit file failed', error);
-        toast.apiError(error, { fallback: 'עדכון המסמך נכשל.', id: toastId });
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
+  const handleEditFile = useCallback(async ({ fileId, name, relevantDate, expirationDate }) => {
+    const toastId = toast.loading('מעדכנים את המסמך...');
+    try {
+      await updateDocument(fileId, { name, relevant_date: relevantDate, expiration_date: expirationDate });
+      toast.success('המסמך עודכן', { id: toastId });
+      setEditingFile(null);
+      await onRefresh?.();
+    } catch (error) {
+      console.error('Edit file failed', error);
+      toast.apiError(error, { fallback: 'עדכון המסמך נכשל.', id: toastId });
+    }
+  }, [updateDocument, onRefresh]);
 
   // Group files by definition
   const filesByDefinition = useMemo(() => {
