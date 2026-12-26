@@ -578,6 +578,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     if (!currentEmployee.email) items.push('דוא״ל');
     if (!currentEmployee.start_date) items.push('תאריך התחלה');
     if (!currentEmployee.employee_id) items.push('מספר עובד');
+    if (currentEmployee.setup_incomplete) items.push('שירותים ושעות עבודה');
     return items;
   }, [currentEmployee]);
 

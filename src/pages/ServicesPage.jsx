@@ -584,7 +584,7 @@ export default function ServicesPage() {
           <DialogHeader>
             <DialogTitle>{formValues.id ? 'עריכת שירות' : 'שירות חדש'}</DialogTitle>
             <DialogDescription>
-              עדכנו את פרטי השירות הזמין במערכת.
+              {formValues.id ? 'שינוי מחיר נכנס לתוקף מהתאריך שנבחר.' : 'השירות יופיע ביומן מיד אחרי השמירה.'}
             </DialogDescription>
           </DialogHeader>
 

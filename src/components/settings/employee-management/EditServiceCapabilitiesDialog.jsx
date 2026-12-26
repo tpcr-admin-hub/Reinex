@@ -228,6 +228,8 @@ export default function EditServiceCapabilitiesDialog({
               <div className="space-y-4">
                 {capabilities.map((capability, capabilityIndex) => {
                   const availabilityResult = validationByCapability[capabilityIndex];
+                  // A window that was just added has no hours yet: something to fill in, not a mistake.
+                  const filling = !availabilityResult.valid && (capability.availability_windows || []).some((window) => !window?.day || !window?.start || !window?.end);
                   const isFocusedService = focusServiceId && capability.service_id === focusServiceId;
                   const windows = Array.isArray(capability.availability_windows) ? capability.availability_windows : [];
 
@@ -243,11 +245,11 @@ export default function EditServiceCapabilitiesDialog({
                             <span className="font-medium text-sm">
                               {capability.service_id ? getServiceName(services, capability.service_id) : 'שירות חדש'}
                             </span>
-                            {!availabilityResult.valid ? <Badge variant="destructive">זמינות לא תקינה</Badge> : null}
+                            {!availabilityResult.valid ? <Badge variant={filling ? 'outline' : 'destructive'}>{filling ? 'יש להשלים יום ושעות' : 'זמינות לא תקינה'}</Badge> : null}
                             {availabilityResult.valid && availabilityResult.value.length === 0 ? <Badge variant="outline">חסר חלון זמינות</Badge> : null}
                           </div>
                           <div className="text-xs text-slate-500">
-                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : 'חלונות הזמינות דורשים תיקון'}
+                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : (filling ? '' : 'חלונות הזמינות דורשים תיקון')}
                           </div>
                         </div>
                         <Button
