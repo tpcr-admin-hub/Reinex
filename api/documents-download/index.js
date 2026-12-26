@@ -147,8 +147,6 @@ export default async function handler(context, req) {
         id: document.id,
         entity_type: document.entity_type,
         entity_id: document.entity_id,
-        name: document.name,
-        path: document.path,
         storage_provider: document.storage_provider
       } : null
     });
@@ -209,10 +207,7 @@ export default async function handler(context, req) {
     }
 
     context.log?.info?.('[DOCUMENTS-DOWNLOAD] Filename prepared', {
-      originalName: document.name,
-      finalFilename,
       hasExtension,
-      path: document.path
     });
 
     // A preview opens in the browser only for a picture or a PDF; every other type is downloaded.
@@ -220,8 +215,6 @@ export default async function handler(context, req) {
 
     context.log?.info?.('[DOCUMENTS-DOWNLOAD] About to generate URL', {
       mode: decryptedProfile.mode,
-      path: document.path,
-      filename: finalFilename,
       dispositionType,
       expiresIn: DOWNLOAD_URL_TTL_SECONDS
     });
@@ -268,7 +261,6 @@ export default async function handler(context, req) {
       documentId: document_id,
       orgId: org_id,
       entityType: document.entity_type,
-      filename: finalFilename,
       mode: decryptedProfile.mode,
       dispositionType,
       isPreview,
