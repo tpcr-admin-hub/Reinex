@@ -7,8 +7,8 @@
     "last_validated_at": "2026-12-25T00:00:00Z",
     "author": "claude-ai",
     "dependencies": {
-      "routes": ["/forms", "/forms/shared-blocks", "/students-list", "/Settings"],
-      "api_endpoints": ["POST /api/forms", "POST /api/form-blocks", "POST /api/settings"]
+      "routes": ["/forms", "/forms/shared-blocks", "/students-list", "/Settings", "/employees"],
+      "api_endpoints": ["POST /api/forms", "POST /api/form-blocks", "POST /api/settings", "POST /api/instructors", "PUT /api/instructors"]
     }
   },
   "config": {
@@ -130,6 +130,49 @@
         { "id": "is-empty", "action": "assert", "type": "value", "selector": "#client-first-name", "value": "", "description": "The form starts empty" },
         { "id": "close-empty", "action": "click", "selector": "[role=dialog]:has-text('הוספת לקוח/ה חד-פעמי/ת') >> button:has-text('ביטול')", "description": "Nothing was typed: it closes at once" },
         { "id": "closed-empty", "action": "waitForSelector", "selector": "#client-first-name", "state": "hidden", "description": "The window is closed" }
+      ]
+    },
+    {
+      "id": "new-employee-asks",
+      "name": "The new employee window asks before it drops typing, and opens empty",
+      "steps": [
+        {"id":"open-employees","action":"navigate","url":"{{BASE_URL}}/#/employees","description":"Open the employees"},
+        {"id":"new-employee","action":"click","selector":"button:has-text('עובד חדש')","description":"Add an employee"},
+        {"id":"type-employee","action":"focusAndFill","selector":"#firstName","value":"{{TYPED_NAME}}","description":"Type a first name"},
+        {"id":"escape-employee","action":"pressKey","key":"Escape","description":"Press Esc"},
+        {"id":"employee-asks","action":"waitForSelector","selector":"[role=alertdialog]:has-text('לסגור בלי לשמור?')","description":"It asks first"},
+        {"id":"employee-stay","action":"click","selector":"[role=alertdialog] button:has-text('המשך עריכה')","description":"Go on editing"},
+        {"id":"employee-kept","action":"assert","type":"value","selector":"#firstName","value":"{{TYPED_NAME}}","description":"The name is still there"},
+        {"id":"employee-cancel","action":"click","selector":"[role=dialog]:has-text('יצירת עובד חדש') >> button:has-text('ביטול')","description":"Cancel"},
+        {"id":"employee-leave","action":"click","selector":"[role=alertdialog] button:has-text('סגירה בלי שמירה')","description":"Close without saving"},
+        {"id":"employee-closed","action":"waitForSelector","selector":"#firstName","state":"hidden","description":"The window is closed"},
+        {"id":"employee-again","action":"click","selector":"button:has-text('עובד חדש')","description":"Add an employee again"},
+        {"id":"employee-empty","action":"assert","type":"value","selector":"#firstName","value":"","description":"The form starts empty"},
+        {"id":"employee-close","action":"pressKey","key":"Escape","description":"Nothing was typed: it closes at once"},
+        {"id":"employee-gone","action":"waitForSelector","selector":"#firstName","state":"hidden","description":"The window is closed"}
+      ]
+    },
+    {
+      "id": "instructor-services-ask",
+      "name": "The instructor's services window asks before it drops a change, and saves the typed number",
+      "steps": [
+        {"id":"create-instructor","action":"apiCall","description":"Create an instructor","method":"POST","endpoint":"/api/instructors","body":{"org_id":"{{TEST_ORG_ID}}","first_name":"שירותים","last_name":"בדיקה {{RUN_NUMERIC_ID}}","employee_id":"TEST-SVC-{{RUN_NUMERIC_ID}}","employee_type":"instructor"},"store":"SERVICES_INSTRUCTOR_ID","storeField":"id"},
+        {"id":"get-service","action":"apiCall","description":"Fetch a service","method":"GET","endpoint":"/api/services?org_id={{TEST_ORG_ID}}","store":"SERVICE_ID","storeField":"0.id"},
+        {"id":"give-service","action":"apiCall","description":"With one service, for one student at a time","method":"PUT","endpoint":"/api/instructors","body":{"org_id":"{{TEST_ORG_ID}}","instructor_id":"{{SERVICES_INSTRUCTOR_ID}}","service_capabilities":[{"service_id":"{{SERVICE_ID}}","max_students":1,"availability_windows":[{"day":"sunday","start":"08:00","end":"16:00"}]}]}},
+        {"id":"roster","action":"navigate","url":"{{BASE_URL}}/?unsaved=1#/employees","description":"Open the employees"},
+        {"id":"open-instructor","action":"click","selector":"button:has-text('שירותים בדיקה {{RUN_NUMERIC_ID}}')","first":true,"description":"Open the instructor"},
+        {"id":"open-services","action":"click","selector":"button:has-text('ניהול שירותים')","description":"Open the services window"},
+        {"id":"clear-number","action":"focusAndFill","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number]","value":"","description":"Clear the number of students"},
+        {"id":"number-empty","action":"assert","type":"value","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number]","value":"","description":"The field stays empty, so the next digit is not added to a 1"},
+        {"id":"type-number","action":"focusAndFill","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number]","value":"5","description":"Type 5"},
+        {"id":"escape-services","action":"pressKey","key":"Escape","description":"Press Esc"},
+        {"id":"services-ask","action":"waitForSelector","selector":"[role=alertdialog]:has-text('לסגור בלי לשמור?')","description":"It asks first"},
+        {"id":"services-stay","action":"click","selector":"[role=alertdialog] button:has-text('המשך עריכה')","description":"Go on editing"},
+        {"id":"services-kept","action":"assert","type":"value","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number]","value":"5","description":"The number is still there"},
+        {"id":"services-save","action":"click","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> button:has-text('שמירת השינויים')","description":"Save"},
+        {"id":"services-closed","action":"waitForSelector","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number]","state":"hidden","description":"The window closes without a question"},
+        {"id":"services-again","action":"click","selector":"button:has-text('ניהול שירותים')","description":"Open it again"},
+        {"id":"services-saved","action":"waitForSelector","selector":"[role=dialog]:has-text('שירותים וזמינות לפי שירות') >> input[type=number][value='5']","description":"The saved number is shown"}
       ]
     }
   ]

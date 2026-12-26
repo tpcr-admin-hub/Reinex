@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { UserPlus, Mail, ArrowRight, ArrowLeft } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 
 const STEPS = {
   DETAILS: 'details',
@@ -16,17 +17,11 @@ const STEPS = {
   EMAIL: 'email',
 };
 
+const EMPTY_FORM = { employeeId: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' };
+
 export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
-  const [formData, setFormData] = useState({
-    employeeId: '',
-    employeeType: 'instructor',
-    firstName: '',
-    lastName: '',
-    email: '',
-    phone: '',
-    startDate: '',
-  });
+  const [formData, setFormData] = useState(EMPTY_FORM);
   const [inviteEmail, setInviteEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdEmployeeId, setCreatedEmployeeId] = useState(null);
@@ -34,11 +29,25 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
 
   const handleReset = () => {
     setStep(STEPS.DETAILS);
-    setFormData({ employeeId: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' });
+    setFormData(EMPTY_FORM);
     setInviteEmail('');
     setCreatedEmployeeId(null);
     setPendingInviteConflict(null);
   };
+
+  const closeAndReset = () => {
+    onOpenChange(false);
+    handleReset();
+  };
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && !createdEmployeeId && Object.keys(EMPTY_FORM).some((field) => formData[field] !== EMPTY_FORM[field]),
+    busy: isSubmitting,
+    onClose: () => {
+      if (createdEmployeeId) onSuccess?.();
+      closeAndReset();
+    },
+  });
 
   const handleChange = (field) => (e) => {
     setFormData(prev => ({ ...prev, [field]: e.target.value }));
@@ -78,8 +87,8 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
         setStep(STEPS.INVITE_OPTION);
         return;
       }
+      closeAndReset();
       await onSuccess?.();
-      onOpenChange(false);
     } catch (error) {
       console.error('Failed to create employee', error);
       toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
@@ -114,8 +123,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
         toast.success(resendPending ? 'ההזמנה נשלחה מחדש בהצלחה.' : 'ההזמנה נשלחה בהצלחה.');
       }
       setPendingInviteConflict(null);
-      onOpenChange(false);
-      handleReset();
+      closeAndReset();
       if (onSuccess) onSuccess();
     } catch (error) {
       console.error('Failed to send invitation', error);
@@ -133,17 +141,13 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
   };
 
   const handleSkipInvitation = () => {
-    onOpenChange(false);
-    handleReset();
+    closeAndReset();
     if (onSuccess) onSuccess();
   };
 
   return (
-    <Dialog open={open} onOpenChange={(newOpen) => {
-      if (!newOpen && createdEmployeeId) onSuccess?.();
-      if (!newOpen) handleReset();
-      onOpenChange(newOpen);
-    }}>
+    <>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogContent className="sm:max-w-md">
         {step === STEPS.DETAILS && (
           <>
@@ -244,7 +248,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
                       </>
                     )}
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+                  <Button type="button" variant="outline" onClick={requestClose} disabled={isSubmitting}>
                     ביטול
                   </Button>
                 </div>
@@ -354,5 +358,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
         )}
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

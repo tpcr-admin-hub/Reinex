@@ -293,7 +293,8 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
                   min={1}
                   max={14}
                   value={customDays}
-                  onChange={(e) => setCustomDays(Math.min(14, Math.max(1, Number(e.target.value) || 1)))}
+                  onChange={(e) => setCustomDays(e.target.value)}
+                  onBlur={() => setCustomDays((days) => Math.min(14, Math.max(1, Math.round(Number(days)) || 1)))}
                   disabled={submitting || migrating}
                   className="w-24"
                 />
