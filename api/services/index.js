@@ -467,13 +467,6 @@ export default async function services(context, req) {
       if (!name) {
         return respond(context, 400, { message: 'missing_service_name' });
       }
-      try {
-        if (await isNameTaken(supabase, orgId, 'Services', name, { exceptId: serviceId, activeOnly: true })) {
-          return respond(context, 409, { message: 'service_name_taken' });
-        }
-      } catch (nameError) {
-        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: nameError, orgId });
-      }
       updates['name'] = name;
     }
 
@@ -573,6 +566,16 @@ export default async function services(context, req) {
 
     if (Object.keys(updates).length === 0 && !priceChange) {
       return respond(context, 400, { message: 'missing_updates' });
+    }
+
+    if ((updates.name || updates.is_active) && updates.is_active !== false) {
+      try {
+        if (await isNameTaken(supabase, orgId, 'Services', updates.name, { exceptId: serviceId, activeOnly: true })) {
+          return respond(context, 409, { message: 'service_name_taken' });
+        }
+      } catch (nameError) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: nameError, orgId });
+      }
     }
 
     let priceRows;

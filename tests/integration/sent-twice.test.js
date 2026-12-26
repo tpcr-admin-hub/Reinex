@@ -75,4 +75,7 @@ it('an active service has its own name, and a disabled one frees it', async () =
   assert.equal(kept.status, 200, explain(kept));
   assert.equal((await send('PUT', { id: created.body.id, is_active: false })).status, 200);
   assert.equal((await send('POST', { name: 'טיפול בעזרת סוסים' })).status, 201);
+  const enabled = await send('PUT', { id: created.body.id, is_active: true });
+  assert.deepEqual([enabled.status, enabled.body.message], [409, 'service_name_taken'], explain(enabled));
+  assert.equal((await send('PUT', { id: created.body.id, is_active: true, name: 'רכיבה מערבית' })).status, 200);
 });
