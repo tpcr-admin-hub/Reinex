@@ -686,6 +686,7 @@ export default async function importCandidates(context, req) {
           .select('id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at')
           .eq('workspace_id', workspaceId)
           .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
           .range(from, from + RELATIONS_PAGE - 1);
 
         if (allError) {
@@ -729,23 +730,21 @@ export default async function importCandidates(context, req) {
       ? 'id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at, import_rows!inner(source_reference)'
       : 'id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at';
 
-    let query = withOrgScope(supabase, 'import_candidates', orgId)
-      .select(selectColumns, { count: 'exact' })
-      .eq('workspace_id', workspaceId)
-      .order('created_at', { ascending: true })
-      .range(from, to);
+    // The rows of one import share a creation time, so the id completes the order between pages.
+    const buildQuery = (options) => {
+      let query = withOrgScope(supabase, 'import_candidates', orgId)
+        .select(selectColumns, { count: 'exact', ...options })
+        .eq('workspace_id', workspaceId);
 
-    if (sourceReference) {
-      query = query.eq('import_rows.source_reference', sourceReference);
-    }
-    if (entityType && ALLOWED_ENTITY_TYPES.has(entityType)) {
-      query = query.eq('entity_type', entityType);
-    }
-    if (status && ALLOWED_CANDIDATE_STATUSES.has(status)) {
-      query = query.eq('status', status);
-    }
+      if (sourceReference) query = query.eq('import_rows.source_reference', sourceReference);
+      if (entityType && ALLOWED_ENTITY_TYPES.has(entityType)) query = query.eq('entity_type', entityType);
+      if (status && ALLOWED_CANDIDATE_STATUSES.has(status)) query = query.eq('status', status);
+      return query;
+    };
 
-    const { data, error, count } = await query;
+    let { data, error, count } = await buildQuery().order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to);
+    // A page past the end: its rows were approved a moment ago. It is empty, and the total is the real one.
+    if (error?.code === 'PGRST103') ({ data, error, count } = await buildQuery({ head: true }));
 
     if (error) {
       context.log?.error?.('import-candidates: list failed', { message: error.message });

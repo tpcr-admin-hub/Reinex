@@ -14,6 +14,7 @@ import {
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
+import { isRecordInstant } from '../_shared/local-time.js';
 
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 
@@ -131,6 +132,9 @@ export default async function instructorBreaksHandler(context, req) {
     if (!datetimeStart) {
       return respond(context, 400, { message: 'datetime_start_required' });
     }
+    if (!isRecordInstant(datetimeStart)) {
+      return respond(context, 400, { message: 'invalid_datetime_start' });
+    }
     if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
@@ -191,6 +195,7 @@ export default async function instructorBreaksHandler(context, req) {
     if (body?.datetime_start != null) {
       const datetimeStart = normalizeString(body.datetime_start);
       if (!datetimeStart) return respond(context, 400, { message: 'datetime_start_required' });
+      if (!isRecordInstant(datetimeStart)) return respond(context, 400, { message: 'invalid_datetime_start' });
       updates.datetime_start = datetimeStart;
     }
     if (body?.duration_minutes != null) {
@@ -220,7 +225,7 @@ export default async function instructorBreaksHandler(context, req) {
       .update(updates)
       .eq('id', breakId)
       .select('id, instructor_employee_id, datetime_start, duration_minutes, break_type, note, created_by, created_at, updated_at, metadata')
-      .single();
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {

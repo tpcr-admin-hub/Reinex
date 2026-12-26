@@ -20,7 +20,7 @@ import {
   loadHmoTrackMap,
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
-import { localDateKey, todayKey } from '../_shared/local-time.js';
+import { isRecordDateKey, localDateKey, todayKey } from '../_shared/local-time.js';
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
@@ -46,8 +46,7 @@ function normalizeStatus(value) {
 }
 
 function normalizeOptionalDate(value) {
-  const normalized = normalizeString(value);
-  return /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? normalized : null;
+  return normalizeString(value) || null;
 }
 
 function normalizePostCoveragePolicy(value) {
@@ -233,6 +232,10 @@ export default async function (context, req) {
       // paid privately before the authorization, would take its slots.
       if (!proposedWindow.valid_from) {
         return respond(context, 400, { message: 'missing_valid_from' });
+      }
+      const typedDates = [proposedWindow.valid_from, proposedWindow.expires_at, normalizeOptionalDate(body?.reminder_date)];
+      if (typedDates.some((date) => date && !isRecordDateKey(date))) {
+        return respond(context, 400, { message: 'invalid_date' });
       }
       if (proposedWindow.valid_from && proposedWindow.expires_at && proposedWindow.valid_from > proposedWindow.expires_at) {
         return respond(context, 400, { message: 'invalid_authorization_window' });

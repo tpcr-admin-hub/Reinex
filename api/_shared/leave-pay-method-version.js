@@ -7,7 +7,7 @@
  * organisation") means the organisation's leave_pay_policy in force on that day.
  */
 import { normalizeString } from './org-bff.js';
-import { isDateKey } from './local-time.js';
+import { isRecordDateKey } from './local-time.js';
 
 export const EMPLOYEE_LEAVE_PAY_METHODS = Object.freeze(['legal', 'avg_hourly_x_avg_day_hours', 'fixed_rate']);
 
@@ -21,7 +21,7 @@ export function validateLeavePayMethodVersion({ method, effectiveDate } = {}) {
   if (raw && !EMPLOYEE_LEAVE_PAY_METHODS.includes(raw)) return { error: 'invalid_leave_pay_method' };
   const date = normalizeString(effectiveDate);
   if (!date) return { error: 'missing_effective_date' };
-  if (!isDateKey(date)) return { error: 'invalid_effective_date' };
+  if (!isRecordDateKey(date)) return { error: 'invalid_effective_date' };
   return { value: { method: raw || null, effectiveDate: date } };
 }
 

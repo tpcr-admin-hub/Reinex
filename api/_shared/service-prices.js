@@ -14,7 +14,7 @@
  * Write: only `saveServicePriceVersion` (api/services). migrations/0010 moved the old
  * "Services".default_customer_charge_amount into a first version from 2000-01-01.
  */
-import { isDateKey, normalizeDateKey, todayKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey, todayKey } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { coerceAgorot } from './currency.js';
 
@@ -88,7 +88,7 @@ export async function withServicePriceToday(client, orgId, services, { today = t
 /** Checks a price version before it is written. Returns { value } or { error }. */
 export function validateServicePriceVersion({ amount, effectiveDate }) {
   const date = normalizeDateKey(effectiveDate);
-  if (!isDateKey(date)) return { error: 'invalid_price_effective_date' };
+  if (!isRecordDateKey(date)) return { error: 'invalid_price_effective_date' };
   const number = Number(amount);
   if (amount === null || amount === undefined || amount === '' || !Number.isInteger(number) || number < 0) {
     return { error: 'invalid_default_customer_charge_amount' };

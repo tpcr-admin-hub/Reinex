@@ -19,7 +19,7 @@
  * Write: only `saveTrackPriceVersion` (api/settings-medical-providers). migrations/0013 moved the
  * old track columns into a first version from 2000-01-01.
  */
-import { isDateKey, normalizeDateKey, todayKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey, todayKey } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { coerceAgorot } from './currency.js';
 
@@ -145,7 +145,7 @@ export function validateTrackPriceVersion({
   customerChargeAmount, insurerClaimAmount, postCoverageCustomerChargeAmount = null, effectiveDate,
 }) {
   const date = normalizeDateKey(effectiveDate);
-  if (!isDateKey(date)) return { error: 'invalid_price_effective_date' };
+  if (!isRecordDateKey(date)) return { error: 'invalid_price_effective_date' };
   const isAmount = (value) => value !== null && value !== undefined && value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
   if (!isAmount(customerChargeAmount)) return { error: 'invalid_default_customer_charge_amount' };
   if (!isAmount(insurerClaimAmount)) return { error: 'invalid_default_insurer_claim_amount' };

@@ -15,7 +15,7 @@
  * `update_student` (from a date, only when it differs from the price in force on it). The price typed
  * for one lesson is not a personal price: it is on the participant (`agreed_price_agorot`).
  */
-import { isDateKey, normalizeDateKey, todayKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey, todayKey } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
@@ -96,7 +96,7 @@ export async function withClientPriceToday(client, orgId, rows, { profileKey = '
 /** Checks a personal price version. `amount` is agorot or null (no personal price). */
 export function validateClientPriceVersion({ amount, effectiveDate }) {
   const date = normalizeDateKey(effectiveDate);
-  if (!isDateKey(date)) return { error: 'invalid_special_rate_effective_date' };
+  if (!isRecordDateKey(date)) return { error: 'invalid_special_rate_effective_date' };
   if (amount === null || amount === undefined || amount === '') return { value: { amount: null, effectiveDate: date } };
   const number = Number(amount);
   if (!Number.isInteger(number) || number < 0) return { error: 'invalid_special_rate' };

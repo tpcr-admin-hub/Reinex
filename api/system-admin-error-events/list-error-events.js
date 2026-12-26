@@ -60,6 +60,7 @@ export async function listErrorEvents(context, req, supabase) {
       { count: 'exact' },
     )
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
 
   if (supportCode) query = query.eq('support_code', supportCode);

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { isRecordDateKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
@@ -21,11 +22,6 @@ function normalizeUuid(value) {
   const normalized = normalizeString(value);
   if (!normalized) return '';
   return UUID_PATTERN.test(normalized) ? normalized : '';
-}
-
-function isIsoDate(value) {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(value).trim());
 }
 
 function normalizeTime(value) {
@@ -220,7 +216,7 @@ export default async function lessonTemplateOverrides(context, req) {
       return respond(context, 400, { message: 'invalid_template_id' });
     }
 
-    if (!targetDate || !isIsoDate(targetDate)) {
+    if (!targetDate || !isRecordDateKey(targetDate)) {
       return respond(context, 400, { message: 'invalid_target_date' });
     }
 

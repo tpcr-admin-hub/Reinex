@@ -19,7 +19,7 @@
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
-import { isDateKey, normalizeDateKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey } from './local-time.js';
 
 export const PAY_BASIS = Object.freeze({
   LESSON_HOURLY: 'lesson_hourly',
@@ -149,7 +149,7 @@ export function validateRateInput({ employeeId, payBasis, serviceId = null, rate
   if (normalizedBasis === PAY_BASIS.LEAVE_DAY && numericRate <= 0) return { error: 'invalid_leave_day_rate' };
 
   const normalizedDate = normalizeString(effectiveDate);
-  if (!isDateKey(normalizedDate)) return { error: 'invalid_effective_date' };
+  if (!isRecordDateKey(normalizedDate)) return { error: 'invalid_effective_date' };
 
   return {
     value: {

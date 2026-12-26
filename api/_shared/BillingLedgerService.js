@@ -2,6 +2,7 @@
 /* eslint-env node */
 import { coerceAgorot, FINANCE_LIMITS } from './currency.js';
 import { insertOnce, insertOnceByKey } from './insert-once.js';
+import { isRecordInstant } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 
 const STUDENT_ACCOUNT_TYPE = 'student';
@@ -47,15 +48,12 @@ function normalizeReasonCode(value, fallback = 'manual_rebuild') {
   return normalizeString(value).toLowerCase() || fallback;
 }
 
+/** The instant of a typed date; no date is now. A date that is not one is refused, never replaced. */
 function toIsoOrNow(value, clock) {
   const candidate = normalizeString(value);
-  if (candidate) {
-    const parsed = new Date(candidate);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toISOString();
-    }
-  }
-  return clock();
+  if (!candidate) return clock();
+  if (!isRecordInstant(candidate)) throw new Error('invalid_effective_date');
+  return new Date(candidate).toISOString();
 }
 
 // The UTC instant where a local period day starts, or where it ends (exclusive: the next local

@@ -31,6 +31,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/local-time.test.js`](../../api/_shared/local-time.test.js) | Local days, months and times in the org's zone, across clock changes. |
 | [`api/_shared/clock-change-rules.test.js`](../../api/_shared/clock-change-rules.test.js) | A lesson time skipped or repeated by a clock change, and its wording. |
 | [`api/_shared/query-chunks.test.js`](../../api/_shared/query-chunks.test.js) | Id lists are split into chunks (`selectInChunks`). |
+| [`tests/integration/import-candidates-paging.test.js`](../../tests/integration/import-candidates-paging.test.js) | The pages of the import candidates hold every row once; a page past the end is empty with the real total. |
+| [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found. |
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
 | [`api/_shared/error-events.test.js`](../../api/_shared/error-events.test.js) | A 5xx is saved with its support code; the system-admin error list. |
 | [`api/_shared/tenant-audit.test.js`](../../api/_shared/tenant-audit.test.js) | Record-access audit events; a refused attempt of a user outside the org stays out of that org's log and is limited per hour. |

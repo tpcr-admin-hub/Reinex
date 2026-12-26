@@ -11,7 +11,7 @@
  * A status is changed only through `set_client_profile_status` (database/setup-sql.js), which also
  * removes the client from unmarked, undocumented lessons in the suspended range in one transaction.
  */
-import { normalizeDateKey, todayKey } from './local-time.js';
+import { isRecordDateKey, normalizeDateKey, todayKey } from './local-time.js';
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 
@@ -94,9 +94,9 @@ export function validateStatusChange({ status, effectiveDate, returnDate = null 
   const normalizedStatus = normalizeStatusValue(status);
   if (!normalizedStatus) return { error: 'invalid_status' };
   const effective = normalizeDateKey(effectiveDate);
-  if (!effective) return { error: 'invalid_effective_date' };
+  if (!isRecordDateKey(effective)) return { error: 'invalid_effective_date' };
   const back = returnDate ? normalizeDateKey(returnDate) : null;
-  if (returnDate && !back) return { error: 'invalid_return_date' };
+  if (returnDate && !isRecordDateKey(back)) return { error: 'invalid_return_date' };
   if (back && normalizedStatus !== 'inactive') return { error: 'return_date_only_for_suspension' };
   if (back && back <= effective) return { error: 'return_date_before_effective_date' };
   return { value: { status: normalizedStatus, effectiveDate: effective, returnDate: back } };

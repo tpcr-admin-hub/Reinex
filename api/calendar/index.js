@@ -25,7 +25,7 @@ import {
   checkInstructorRateForLesson,
   hasLessonPayDateChanged,
 } from '../_shared/employee-finance.js';
-import { localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
+import { isRecordInstant, localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
 import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import { loadLessonDocumentation } from '../_shared/lesson-documentation.js';
@@ -878,7 +878,7 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
   }
-  if (Number.isNaN(Date.parse(body.datetime_start))) {
+  if (!isRecordInstant(body.datetime_start)) {
     return respond(context, 400, { message: 'invalid_datetime_start' });
   }
   const createOptions = readLessonCreateOptions(body);
@@ -1246,6 +1246,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
   }
 
   if (body.datetime_start !== undefined) {
+    if (!isRecordInstant(body.datetime_start)) return respond(context, 400, { message: 'invalid_datetime_start' });
     // A start moved into the hour the clock skips (spring forward) does not exist.
     const clockChangeRefusal = checkRequestedLessonStart(body);
     if (clockChangeRefusal) return respond(context, 422, clockChangeRefusal);

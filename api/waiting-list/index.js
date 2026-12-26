@@ -25,7 +25,7 @@ import { rowExistsInOrg } from '../_shared/org-row.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
-const STATUS_OPTIONS = new Set(['new', 'open', 'matched', 'closed', 'active', 'all']);
+const STATUS_OPTIONS = new Set(['new', 'open', 'matched', 'closed']);
 
 function respondWaitingListError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -46,13 +46,11 @@ function normalizeStatus(value, { allowAll = false } = {}) {
   if (normalized === 'canceled' || normalized === 'cancelled' || normalized === 'cancel') {
     return 'closed';
   }
-  if (normalized === 'active') {
-    return 'active';
+  // Words of the list's filter ("active" is new and open), never the status of an entry.
+  if (allowAll && (normalized === 'active' || normalized === 'all')) {
+    return normalized;
   }
-  if (allowAll && normalized === 'all') {
-    return 'all';
-  }
-  return STATUS_OPTIONS.has(normalized) && normalized !== 'all' ? normalized : '';
+  return STATUS_OPTIONS.has(normalized) ? normalized : '';
 }
 
 function normalizePreferredDays(value) {

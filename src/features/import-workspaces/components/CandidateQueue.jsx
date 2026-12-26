@@ -118,6 +118,12 @@ export function CandidateQueue({ workspaceId, sourceReference = null, patchedByI
         sourceReference: sourceReference || undefined,
         page,
       });
+      // The rows of the last page were approved: show the page that is now the last one.
+      const lastPage = Math.max(1, Math.ceil(result.total / result.pageSize));
+      if (page > lastPage) {
+        setPage(lastPage);
+        return;
+      }
       setData(result);
     } catch (err) {
       setError(err.message || 'שגיאה בטעינת מועמדים');

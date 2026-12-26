@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { todayKey } from '../_shared/local-time.js';
+import { isRecordDateKey, todayKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { withoutTemplateMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -54,11 +54,6 @@ function compareTemplatesByDayAndTime(left, right) {
 
 function normalizeTime(value) {
   return ceilClockTimeToGrid(value);
-}
-
-function isIsoDate(value) {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(value).trim());
 }
 
 function normalizeDateForCompare(dateValue, fallback) {
@@ -868,11 +863,11 @@ export default async function lessonTemplates(context, req) {
       return respond(context, 400, { message: 'invalid_service_duration' });
     }
 
-    if (!validFrom || !isIsoDate(validFrom)) {
+    if (!validFrom || !isRecordDateKey(validFrom)) {
       return respond(context, 400, { message: 'invalid_valid_from' });
     }
 
-    if (validUntil && !isIsoDate(validUntil)) {
+    if (validUntil && !isRecordDateKey(validUntil)) {
       return respond(context, 400, { message: 'invalid_valid_until' });
     }
 
@@ -1244,7 +1239,7 @@ export default async function lessonTemplates(context, req) {
 
     if (Object.prototype.hasOwnProperty.call(body, 'valid_from') || Object.prototype.hasOwnProperty.call(body, 'validFrom')) {
       const validFrom = normalizeString(body?.valid_from || body?.validFrom);
-      if (!validFrom || !isIsoDate(validFrom)) {
+      if (!validFrom || !isRecordDateKey(validFrom)) {
         return respond(context, 400, { message: 'invalid_valid_from' });
       }
       updates.valid_from = validFrom;
@@ -1252,7 +1247,7 @@ export default async function lessonTemplates(context, req) {
 
     if (Object.prototype.hasOwnProperty.call(body, 'valid_until') || Object.prototype.hasOwnProperty.call(body, 'validUntil')) {
       const validUntil = normalizeString(body?.valid_until || body?.validUntil);
-      if (validUntil && !isIsoDate(validUntil)) {
+      if (validUntil && !isRecordDateKey(validUntil)) {
         return respond(context, 400, { message: 'invalid_valid_until' });
       }
       updates.valid_until = validUntil || null;

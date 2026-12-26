@@ -14,6 +14,7 @@ import {
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
+import { isRecordDateKey } from '../_shared/local-time.js';
 
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 const VALID_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -154,6 +155,10 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
+    if ([validFrom, validUntil].some((date) => date && !isRecordDateKey(date))) {
+      return respond(context, 400, { message: 'invalid_date' });
+    }
+
     try {
       if (!await rowExistsInOrg(client, 'Employees', orgId, instructorEmployeeId)) {
         return respond(context, 404, { message: 'instructor_not_found' });
@@ -242,6 +247,9 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     if ('valid_until' in body) {
       updates.valid_until = normalizeString(body.valid_until || '') || null;
     }
+    if ([updates.valid_from, updates.valid_until].some((date) => date && !isRecordDateKey(date))) {
+      return respond(context, 400, { message: 'invalid_date' });
+    }
     if (body?.is_active != null) {
       updates.is_active = Boolean(body.is_active);
     }
@@ -261,7 +269,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       .select(
         'id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until, is_active, created_by, created_at, updated_at, metadata'
       )
-      .single();
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {

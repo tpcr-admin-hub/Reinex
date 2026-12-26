@@ -21,7 +21,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { localDateRangeUtc } from '../_shared/local-time.js';
+import { isRecordDateKey, isRecordInstant, localDateRangeUtc } from '../_shared/local-time.js';
 import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
 import {
   ACTIVE_LESSON_INSTANCE_STATUSES,
@@ -44,11 +44,6 @@ function respondLessonInstanceError(context, status, message, error, metadata = 
     error,
     metadata,
   });
-}
-
-function isIsoDate(value) {
-  if (typeof value !== 'string') return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
 }
 
 function buildUtcRange(dateString) {
@@ -479,7 +474,7 @@ export default async function lessonInstances(context, req) {
       }
     }
 
-    if (!date || !isIsoDate(date)) {
+    if (!date || !isRecordDateKey(date)) {
       return respond(context, 400, { message: 'invalid_date' });
     }
 
@@ -558,7 +553,7 @@ export default async function lessonInstances(context, req) {
         ? body.clientProfileIds
         : [];
 
-    if (!datetimeStart || Number.isNaN(Date.parse(datetimeStart))) {
+    if (!isRecordInstant(datetimeStart)) {
       return respond(context, 400, { message: 'invalid_datetime_start' });
     }
 

@@ -16,7 +16,7 @@ import {
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { dayTokenForDate, normalizeDayToken } from '../_shared/day-of-week.js';
 import { breakTemplateMatchesDate, normalizeBreakTemplateTime } from '../_shared/break-template-schedule.js';
-import { addDays, enumerateDateKeys, localDateKey, localDateRangeUtc, localDateTimeToUtc, localTime, weekdayOfDateKey } from '../_shared/local-time.js';
+import { addDays, enumerateDateKeys, isRecordDateKey, localDateKey, localDateRangeUtc, localDateTimeToUtc, localTime, weekdayOfDateKey } from '../_shared/local-time.js';
 import { chunkArray, readAllPages, selectInChunks } from '../_shared/query-chunks.js';
 import {
   describeLessonStartClockChange,
@@ -42,11 +42,6 @@ const APPLY_ERROR_MESSAGES = {
   plan_changed: 'התבנית או היומן השתנו בזמן היצירה, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
   break_insert_failed: 'ההפסקות הקבועות לא נוצרו בגלל תקלה. אפשר להריץ את היצירה שוב.',
 };
-
-function isIsoDate(value) {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(value).trim());
-}
 
 function enumerateDates(startDate, endDate) {
   return enumerateDateKeys(startDate, endDate);
@@ -213,7 +208,7 @@ function normalizeRetryItems(value) {
   for (const entry of value) {
     const templateId = normalizeString(entry?.template_id || entry?.templateId);
     const targetDate = normalizeString(entry?.target_date || entry?.targetDate);
-    if (!templateId || !targetDate || !isIsoDate(targetDate)) {
+    if (!templateId || !targetDate || !isRecordDateKey(targetDate)) {
       return { items: [], valid: false };
     }
 
@@ -587,13 +582,13 @@ export default async function calendarGenerate(context, req) {
   const dryRun = parseBoolean(body?.dry_run ?? body?.dryRun, true);
   const requestMode = retryItems.length > 0 ? 'retry_failed' : 'full_range';
 
-  if ((!isIsoDate(startDate) || !isIsoDate(endDate)) && retryItems.length > 0) {
+  if ((!isRecordDateKey(startDate) || !isRecordDateKey(endDate)) && retryItems.length > 0) {
     const sortedRetryDates = retryItems.map((item) => item.target_date).sort();
     startDate = sortedRetryDates[0] || '';
     endDate = sortedRetryDates[sortedRetryDates.length - 1] || '';
   }
 
-  if (!isIsoDate(startDate) || !isIsoDate(endDate)) {
+  if (!isRecordDateKey(startDate) || !isRecordDateKey(endDate)) {
     return respond(context, 400, { message: 'invalid_date_range' });
   }
 

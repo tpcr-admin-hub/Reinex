@@ -11,6 +11,7 @@ import {
   enumerateDateKeys,
   firstDayOfMonth,
   isDateKey,
+  isRecordDateKey,
   lastDayOfMonth,
   localDateKey,
   localDateRangeUtc,
@@ -92,7 +93,7 @@ function enumerateLocalDateRange(startDate, endDate) {
 }
 
 export function isYmdDate(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(normalizeString(value));
+  return isRecordDateKey(value);
 }
 
 function parseJsonValue(value, fallback) {

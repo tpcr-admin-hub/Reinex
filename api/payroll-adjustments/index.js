@@ -89,12 +89,16 @@ export default async function (context, req) {
     const employeeId = normalizeString(req?.query?.employee_id);
     const startDate = normalizeString(req?.query?.start_date);
     const endDate = normalizeString(req?.query?.end_date);
-    const entries = await listFinanceCorrections(supabase, orgId, {
-      employeeId,
-      startDate: isYmdDate(startDate) ? startDate : '',
-      endDate: isYmdDate(endDate) ? endDate : '',
-    });
-    return respond(context, 200, { entries });
+    try {
+      const entries = await listFinanceCorrections(supabase, orgId, {
+        employeeId,
+        startDate: isYmdDate(startDate) ? startDate : '',
+        endDate: isYmdDate(endDate) ? endDate : '',
+      });
+      return respond(context, 200, { entries });
+    } catch (loadError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_adjustments', error: loadError, orgId, userId });
+    }
   }
 
   const audit = (eventType, row) => logMoneyAudit(supabase, {

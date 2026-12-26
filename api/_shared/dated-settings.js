@@ -19,7 +19,7 @@
  * Adding a dated key is one line in DATED_SETTING_KEYS plus a migration that moves its rows.
  */
 import { normalizeString, withOrgScope } from './org-bff.js';
-import { isDateKey, normalizeDateKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey } from './local-time.js';
 import { selectInChunks } from './query-chunks.js';
 
 /**
@@ -145,7 +145,7 @@ export async function loadDatedSettingRows(client, orgId, keys = DATED_SETTING_K
 export function validateSettingEffectiveDate(effectiveDate) {
   const date = normalizeString(effectiveDate);
   if (!date) return { error: 'missing_effective_date' };
-  if (!isDateKey(date)) return { error: 'invalid_effective_date' };
+  if (!isRecordDateKey(date)) return { error: 'invalid_effective_date' };
   return { value: date };
 }
 

@@ -97,6 +97,7 @@ export default async function systemAdminAuditLog(context, req) {
         { count: 'exact' },
       )
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(offset, offset + limit - 1);
 
     if (excludePrefix) query = query.not('event_type', 'ilike', `${excludePrefix}%`);
