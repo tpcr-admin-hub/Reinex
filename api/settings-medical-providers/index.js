@@ -22,6 +22,7 @@ import {
   validateTrackPriceVersion,
 } from '../_shared/hmo-track-prices.js';
 import { todayKey } from '../_shared/local-time.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 
 const MAX_BODY_BYTES = 48 * 1024;
@@ -65,6 +66,13 @@ function readTrackPriceVersion(body, track, { isNew }) {
     return { error: 'missing_default_post_coverage_customer_charge_amount' };
   }
   return checked;
+}
+
+/** The code of a fund or a service that is not in the org; null when both are. */
+async function findMissingTrackReference(client, orgId, track) {
+  if (!await rowExistsInOrg(client, 'hmo_providers', orgId, track.provider_id)) return 'provider_not_found';
+  if (!await rowExistsInOrg(client, 'Services', orgId, track.service_id)) return 'service_not_found';
+  return null;
 }
 
 async function respondWithProviders(context, client, orgId, { namesOnly = false } = {}) {
@@ -197,6 +205,8 @@ export default async function (context, req) {
       if (createPrice.error) {
         return respond(context, 400, { message: createPrice.error });
       }
+      const missingReference = await findMissingTrackReference(supabase, orgId, track);
+      if (missingReference) return respond(context, 404, { message: missingReference });
 
       const { data, error } = await withOrgScope(supabase, 'hmo_provider_tracks', orgId)
         .insert({
@@ -219,6 +229,9 @@ export default async function (context, req) {
         actorUserId: authResult.data.user.id,
       });
       if (priceError) {
+        // A track without a price would be offered in authorizations and charge nothing.
+        const { error: removeError } = await withOrgScope(supabase, 'hmo_provider_tracks', orgId).delete().eq('id', data.id);
+        if (removeError) context.log?.error?.('settings-medical-providers: failed to remove a track without a price', { message: removeError.message, trackId: data.id });
         throw priceError;
       }
 
@@ -252,6 +265,7 @@ export default async function (context, req) {
         .maybeSingle();
 
       if (error) {
+        if (error.code === '23505') return respond(context, 409, { message: 'provider_already_exists' });
         throw error;
       }
       if (!data) {
@@ -287,6 +301,8 @@ export default async function (context, req) {
       if (priceVersion.error) {
         return respond(context, 400, { message: priceVersion.error });
       }
+      const missingReference = await findMissingTrackReference(supabase, orgId, track);
+      if (missingReference) return respond(context, 404, { message: missingReference });
 
       const { data, error } = await withOrgScope(supabase, 'hmo_provider_tracks', orgId)
         .update({
@@ -298,6 +314,7 @@ export default async function (context, req) {
         .maybeSingle();
 
       if (error) {
+        if (error.code === '23505') return respond(context, 409, { message: 'track_already_exists' });
         throw error;
       }
       if (!data) {

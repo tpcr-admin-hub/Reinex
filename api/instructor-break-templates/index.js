@@ -151,7 +151,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     if (!timeOfDay) {
       return respond(context, 400, { message: 'time_of_day_required' });
     }
-    if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
@@ -230,7 +230,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     }
     if (body?.duration_minutes != null) {
       const durationMinutes = Number(body.duration_minutes);
-      if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+      if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
         return respond(context, 400, { message: 'invalid_duration_minutes' });
       }
       updates.duration_minutes = durationMinutes;

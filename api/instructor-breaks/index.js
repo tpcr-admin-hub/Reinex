@@ -14,7 +14,7 @@ import {
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
-import { isRecordInstant } from '../_shared/local-time.js';
+import { isRecordInstant, localDateRangeUtc } from '../_shared/local-time.js';
 
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 
@@ -75,11 +75,13 @@ export default async function instructorBreaksHandler(context, req) {
     if (!startDate || !endDate) {
       return respond(context, 400, { message: 'start_date_and_end_date_required' });
     }
+    const range = localDateRangeUtc(startDate, endDate);
+    if (!range) return respond(context, 400, { message: 'invalid_date' });
 
     let query = withOrgScope(client, 'instructor_breaks', orgId)
       .select('id, instructor_employee_id, datetime_start, duration_minutes, break_type, note, created_by, created_at, updated_at, metadata')
-      .gte('datetime_start', `${startDate}T00:00:00.000Z`)
-      .lt('datetime_start', `${endDate}T23:59:59.999Z`)
+      .gte('datetime_start', range.startIso)
+      .lt('datetime_start', range.endExclusiveIso)
       .order('datetime_start', { ascending: true });
 
     if (!isAdminOrOffice(membership)) {
@@ -135,7 +137,7 @@ export default async function instructorBreaksHandler(context, req) {
     if (!isRecordInstant(datetimeStart)) {
       return respond(context, 400, { message: 'invalid_datetime_start' });
     }
-    if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
@@ -200,7 +202,7 @@ export default async function instructorBreaksHandler(context, req) {
     }
     if (body?.duration_minutes != null) {
       const durationMinutes = Number(body.duration_minutes);
-      if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+      if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
         return respond(context, 400, { message: 'invalid_duration_minutes' });
       }
       updates.duration_minutes = durationMinutes;

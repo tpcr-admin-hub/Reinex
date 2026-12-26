@@ -104,6 +104,8 @@ it('a service lasts whole minutes, up to a day', async () => {
     for (const [handler, method, body] of [
       [services, 'POST', { name: 'אורך', duration_minutes: minutes }],
       [services, 'PUT', { id: ids.service, duration_minutes: minutes }],
+      [breaks, 'POST', { instructor_employee_id: ids.employee, datetime_start: '2027-01-05T08:00:00Z', duration_minutes: minutes }],
+      [breakTemplates, 'POST', { instructor_employee_id: ids.employee, day_of_week: 'sunday', time_of_day: '12:00', valid_from: '2026-01-01', duration_minutes: minutes }],
       [conflicts, 'POST', { datetime_start: '2027-01-05T08:00:00Z', duration_minutes: minutes, instructor_employee_id: ids.employee, student_ids: [ids.student] }],
     ]) {
       const answer = await call(handler, org, method, { body });
@@ -112,4 +114,14 @@ it('a service lasts whole minutes, up to a day', async () => {
   }
   const [service] = await rowsOf('Services', org.orgId);
   assert.equal(Number(service.duration_minutes), 45);
+});
+
+it('the breaks of a day are those of the local day, also just after midnight', async () => {
+  const [night] = await insertRows('instructor_breaks', [{
+    org_id: org.orgId, instructor_employee_id: ids.employee, datetime_start: '2027-02-09T22:30:00Z', duration_minutes: 30, break_type: 'break',
+  }]);
+  const read = (day) => call(breaks, org, 'GET', { query: { start_date: day, end_date: day } });
+  const [before, own] = [await read('2027-02-09'), await read('2027-02-10')];
+  assert.deepEqual([before.body, own.body.map((row) => row.id)], [[], [night.id]], explain(own));
+  assert.equal((await read('2027-02-31')).status, 400);
 });
