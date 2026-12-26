@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { mergeSessionFormMetadata } from '../_shared/session-form-metadata.js';
 import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -499,55 +500,10 @@ export default async function (context, req) {
 
     payload = sessionFormResult.entries;
 
-    // If metadata provided for session_form_config, enforce cap and merge existing metadata
-    try {
-      const target = payload.find((p) => p.key === 'session_form_config' && Object.prototype.hasOwnProperty.call(p, 'metadata'));
-      if (target) {
-        // Read org permissions (organizations.permissions)
-        const permissions = await ensureOrgPermissions(supabase, orgId);
-        const enabled = permissions && (permissions.session_form_preanswers_enabled === true || permissions.session_form_preanswers_enabled === 'true');
-        const capRaw = permissions && permissions.session_form_preanswers_cap;
-        const cap = Number.parseInt(String(capRaw ?? '50'), 10);
-        const effectiveCap = Number.isFinite(cap) && cap > 0 ? cap : 50;
-
-        const incoming = target.metadata && typeof target.metadata === 'object' ? target.metadata : {};
-        const incomingMap = incoming.preconfigured_answers && typeof incoming.preconfigured_answers === 'object' ? incoming.preconfigured_answers : {};
-
-        // Fetch existing metadata to merge
-        const { data: existingRow } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('metadata')
-          .eq('key', 'session_form_config')
-          .maybeSingle();
-        const existingMeta = existingRow?.metadata && typeof existingRow.metadata === 'object' ? existingRow.metadata : {};
-
-        const merged = { ...existingMeta };
-        if (enabled) {
-          const normalizedMap = {};
-          for (const [qid, list] of Object.entries(incomingMap)) {
-            if (!qid || !Array.isArray(list)) continue;
-            const unique = [];
-            const seen = new Set();
-            for (const raw of list) {
-              if (typeof raw !== 'string') continue;
-              const t = raw.trim();
-              if (!t) continue;
-              if (seen.has(t)) continue;
-              seen.add(t);
-              unique.push(t);
-              if (unique.length >= effectiveCap) break;
-            }
-            normalizedMap[qid] = unique;
-          }
-          merged.preconfigured_answers = normalizedMap;
-        } else {
-          // Feature disabled: preserve existing metadata; do not write incoming preanswers
-        }
-
-        target.metadata = merged;
-      }
-    } catch (metaError) {
-      context.log?.error?.('settings metadata processing failed', { message: metaError?.message });
-      // continue without blocking the update
+    const { error: metadataError } = await mergeSessionFormMetadata(supabase, orgId, payload);
+    if (metadataError) {
+      context.log?.error?.('settings metadata processing failed', { message: metadataError.message });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_load_session_form_config' }, { error: metadataError, orgId, userId });
     }
 
     const { error } = payload.length
@@ -655,49 +611,10 @@ export default async function (context, req) {
 
     payload = sessionFormResult.entries;
 
-    // If metadata provided for session_form_config, enforce cap and merge existing metadata
-    try {
-      const target = payload.find((p) => p.key === 'session_form_config' && Object.prototype.hasOwnProperty.call(p, 'metadata'));
-      if (target) {
-        const permissions = await ensureOrgPermissions(supabase, orgId);
-        const enabled = permissions && (permissions.session_form_preanswers_enabled === true || permissions.session_form_preanswers_enabled === 'true');
-        const capRaw = permissions && permissions.session_form_preanswers_cap;
-        const cap = Number.parseInt(String(capRaw ?? '50'), 10);
-        const effectiveCap = Number.isFinite(cap) && cap > 0 ? cap : 50;
-
-        const incoming = target.metadata && typeof target.metadata === 'object' ? target.metadata : {};
-        const incomingMap = incoming.preconfigured_answers && typeof incoming.preconfigured_answers === 'object' ? incoming.preconfigured_answers : {};
-
-        const { data: existingRow } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('metadata')
-          .eq('key', 'session_form_config')
-          .maybeSingle();
-        const existingMeta = existingRow?.metadata && typeof existingRow.metadata === 'object' ? existingRow.metadata : {};
-
-        const merged = { ...existingMeta };
-        if (enabled) {
-          const normalizedMap = {};
-          for (const [qid, list] of Object.entries(incomingMap)) {
-            if (!qid || !Array.isArray(list)) continue;
-            const unique = [];
-            const seen = new Set();
-            for (const raw of list) {
-              if (typeof raw !== 'string') continue;
-              const t = raw.trim();
-              if (!t) continue;
-              if (seen.has(t)) continue;
-              seen.add(t);
-              unique.push(t);
-              if (unique.length >= effectiveCap) break;
-            }
-            normalizedMap[qid] = unique;
-          }
-          merged.preconfigured_answers = normalizedMap;
-        }
-        target.metadata = merged;
-      }
-    } catch (metaError) {
-      context.log?.error?.('settings metadata processing failed', { message: metaError?.message });
+    const { error: metadataError } = await mergeSessionFormMetadata(supabase, orgId, payload);
+    if (metadataError) {
+      context.log?.error?.('settings metadata processing failed', { message: metadataError.message });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_load_session_form_config' }, { error: metadataError, orgId, userId });
     }
 
     const { error } = payload.length
