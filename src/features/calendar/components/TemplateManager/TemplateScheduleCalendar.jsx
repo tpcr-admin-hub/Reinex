@@ -16,6 +16,8 @@ import { useDragEdgeScroll } from '../../hooks/useDragEdgeScroll.js';
 import { scrollToFirstEvent } from '@/features/calendar/utils/scrollToFirstEvent.js';
 import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { breakTypeLabel } from '../../utils/breakOptions.js';
+import { resolveSchedulerLicenseKey } from '../../utils/schedulerLicense.js';
+import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
 import { toast } from '@/lib/toast.jsx';
 import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 import '../reinex-fullcalendar.css';
@@ -481,6 +483,7 @@ export function TemplateScheduleCalendar({
   onWaitingListMatchClick,
   onMissingFormsClick,
 }) {
+  const runtimeConfig = useRuntimeConfig();
   const calendarRef = useRef(null);
   const gridRef = useRef(null);
   useDragEdgeScroll(gridRef);
@@ -629,7 +632,7 @@ export function TemplateScheduleCalendar({
           <FullCalendar
             ref={calendarRef}
             plugins={[resourceTimeGridPlugin, timeGridPlugin, interactionPlugin]}
-            schedulerLicenseKey="GPL-My-Project-Is-Open-Source"
+            schedulerLicenseKey={resolveSchedulerLicenseKey(runtimeConfig) || 'GPL-My-Project-Is-Open-Source'}
             initialView={initialView}
             initialDate={initialDate}
             locale={heLocale}

@@ -11,6 +11,7 @@ Do it when nobody works in the system: between step 6 and step 7 the deployed ve
 3. Protect `main`: a pull request, and the checks "Tests" and "Integrity Checks", are required.
 4. Repository secrets of the nightly backup: `APP_API_BASE_URL` and `BACKUP_SERVICE_KEY`.
 5. Keep a copy of every encryption key outside Azure ([`lost-key.md`](lost-key.md) says what is lost without each).
+6. A FullCalendar Premium licence, and its key in the repository variable `FULLCALENDAR_LICENSE_KEY` (Settings, Secrets and variables, Actions, Variables). **Why:** the calendar's instructor columns are a Premium feature. Without a key it runs under the GPL option, which does not fit this project's [licence](../../LICENSE).
 
 ## Every time
 1. **Merge to `main`.** The deploy job must stop at "Waiting for review". Do not approve it yet. If it did not stop, the environment `production` has no reviewer: cancel the run.

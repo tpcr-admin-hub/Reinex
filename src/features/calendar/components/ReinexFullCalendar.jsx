@@ -17,6 +17,7 @@ import { NARROW_SCREEN_QUERY, useMediaQuery } from '@/hooks/use-media-query.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
+import { resolveSchedulerLicenseKey } from '../utils/schedulerLicense.js';
 import { dayTokenForJsDay } from '@/lib/day-of-week.js';
 import {
   getAvailabilityWindowsForDay,
@@ -317,15 +318,6 @@ function resolveVisibleCalendarDate(info, nextViewMode) {
   }
 
   return null;
-}
-
-function resolveSchedulerLicenseKey(runtimeConfig) {
-  return (
-    runtimeConfig?.fullcalendarSchedulerLicenseKey
-    || runtimeConfig?.FULLCALENDAR_SCHEDULER_LICENSE_KEY
-    || import.meta.env.VITE_FULLCALENDAR_SCHEDULER_LICENSE_KEY
-    || undefined
-  );
 }
 
 function expandHexColor(hexColor) {
