@@ -32,6 +32,8 @@
 }
 
 .reinex-template-event-card {
+  position: relative;
+  container-type: inline-size;
   --reinex-template-accent: rgb(100 116 139);
   color: rgb(15 23 42);
   background:
@@ -100,6 +102,20 @@
   font-size: 0.7rem;
   padding-inline: 0.35rem;
   white-space: nowrap;
+}
+
+/* A narrow column (a week of several instructors on a laptop): the name gets the whole line. */
+@container (max-width: 8rem) {
+  .reinex-template-event-card__title svg,
+  .reinex-template-event-card__minutes {
+    display: none;
+  }
+
+  .reinex-template-event-card__badges {
+    position: absolute;
+    inset-inline-end: 0.25rem;
+    bottom: 0.25rem;
+  }
 }
 
 .reinex-template-clear-space-event {

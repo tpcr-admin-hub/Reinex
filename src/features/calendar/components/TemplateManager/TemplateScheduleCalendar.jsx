@@ -420,7 +420,7 @@ function TemplateEventContent({ event }) {
           <User className="h-3 w-3 shrink-0" />
           <span>{getTemplateStudentName(template)}</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="reinex-template-event-card__badges flex items-center gap-1">
           {missingFormsCount > 0 ? (
             <Badge className="reinex-template-event-card__missing-forms-badge cursor-pointer gap-0.5 bg-amber-100 text-amber-800 hover:bg-amber-200 border-amber-200">
               <AlertCircle className="h-2.5 w-2.5" />
@@ -435,7 +435,8 @@ function TemplateEventContent({ event }) {
       <div className="reinex-template-event-card__service">{getServiceName(template)}</div>
       <div className="reinex-template-event-card__time">
         <Clock className="h-3 w-3" />
-        {formatClock(template?.time_of_day)} · {Number(template?.duration_minutes) || 0} דק׳
+        <span>{formatClock(template?.time_of_day)}</span>
+        <span className="reinex-template-event-card__minutes">· {Number(template?.duration_minutes) || 0} דק׳</span>
       </div>
     </div>
   );
