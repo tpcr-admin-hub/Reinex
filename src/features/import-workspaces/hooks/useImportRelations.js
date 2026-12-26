@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { fetchCandidateRelations } from '../api/importWorkspacesApi.js';
 
 /**
@@ -40,19 +41,22 @@ export function useImportRelations(workspaceId) {
     indexRef.current = index;
   }, [groups]);
 
+  const latest = useLatestRequest();
+
   const load = useCallback(async () => {
     if (!workspaceId) return;
+    const isCurrent = latest.begin();
     setLoading(true);
     setError(null);
     try {
       const result = await fetchCandidateRelations(workspaceId);
-      setGroups(result?.groups || []);
+      if (isCurrent()) setGroups(result?.groups || []);
     } catch (err) {
-      setError(err.message || 'שגיאה בטעינת קשרי מועמדים');
+      if (isCurrent()) setError(err.message || 'שגיאה בטעינת קשרי מועמדים');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, latest]);
 
   // Fetch once on mount / workspace change
   useEffect(() => {
