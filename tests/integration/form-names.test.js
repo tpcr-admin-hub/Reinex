@@ -42,3 +42,17 @@ describe('a form name', () => {
     assert.equal((await rename(data[0].id, 'כפול')).status, 200);
   });
 });
+
+describe('a form for sending', () => {
+  it('is never a session report, and a service that asks for reports gets the published ones', async () => {
+    const { data, error } = await admin.from('forms').insert([['לשליחה', 'general'], ['דיווח', 'session_report']].map(([name, usage]) => ({
+      org_id: org.orgId, name, form_usage: usage, form_schema: { sections: [] }, published_at: new Date().toISOString(), metadata: { published_form_schema: { sections: [] }, published_version: 1 },
+    }))).select('id');
+    assert.equal(error, null);
+    const [general, report] = data.map((row) => row.id);
+    const offered = async (query) => (await call(forms, org, 'GET', { query: { selection_mode: 'delivery', ...query } })).body.map((row) => row.id);
+    const forClients = await offered({});
+    assert.ok(forClients.includes(general) && !forClients.includes(report));
+    assert.deepEqual(await offered({ form_usage: 'session_report' }), [report]);
+  });
+});

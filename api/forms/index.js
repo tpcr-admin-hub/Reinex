@@ -388,8 +388,9 @@ export default async function forms(context, req) {
           is_published: isPublishedFormRecord(row),
           requires_publish_migration: requiresPublishMigration(row),
         }));
-      // A session report is filled in by the staff, so it is never offered for sending to a client.
-      if (selectionMode === 'delivery') {
+      // A session report is filled in by the staff, so it is never offered for sending to a client;
+      // a service asks for exactly these, to choose its report.
+      if (selectionMode === 'delivery' && usageFilter !== 'session_report') {
         rows = rows.filter((row) => row?.form_usage !== 'session_report');
       }
       if (selectionMode === 'waiting_list_invite') {

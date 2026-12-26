@@ -386,10 +386,13 @@ export function createEmptyFormSchema() {
   };
 }
 
+/** The name a new section has in the builder; a client does not see it until the section gets a name. */
+export const NEW_SECTION_TITLE = 'סעיף חדש';
+
 export function createSection() {
   return {
     id: generateBuilderId('section'),
-    title: 'סעיף חדש',
+    title: NEW_SECTION_TITLE,
     description: '',
     items: [],
   };

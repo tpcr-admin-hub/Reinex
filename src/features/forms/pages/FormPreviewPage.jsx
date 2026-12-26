@@ -125,7 +125,7 @@ export default function FormPreviewPage() {
                 <h2 className="text-lg font-semibold text-slate-900">{formName}</h2>
                 <Badge variant="outline">תצוגה בלבד</Badge>
               </div>
-              <p className="text-sm text-slate-500">התצוגה משתמשת באותו רנדרר שמוצג ללקוחות, אך ללא שליחה בפועל.</p>
+              <p className="text-sm text-slate-500">כך הטופס נראה ללקוחות. שום דבר לא נשלח מכאן.</p>
             </CardContent>
           </Card>
 
