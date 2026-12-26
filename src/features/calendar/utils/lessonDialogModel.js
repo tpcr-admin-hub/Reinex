@@ -94,6 +94,12 @@ export function isGraceEligibleStatus(status) {
   return ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(String(status || '').trim().toLowerCase());
 }
 
+/** What a status means for the client's charge. A policy that is not loaded (null) promises nothing. */
+export function describeStatusCharge(policy, status) {
+  if (!policy) return 'חיוב לפי המדיניות';
+  return policy[status] ? 'יחויב לפי המדיניות' : 'ללא חיוב';
+}
+
 export function shouldShowGraceWaiver(policy, status) {
   const normalizedStatus = String(status || '').trim().toLowerCase();
   return isGraceEligibleStatus(normalizedStatus) && Boolean(policy?.[normalizedStatus]);

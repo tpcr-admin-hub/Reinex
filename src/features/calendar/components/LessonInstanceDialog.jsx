@@ -2123,15 +2123,15 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                     </div>
                   </div>
                   <div className="flex items-center gap-3 px-4 py-3 text-sm">
-                    {clinicCancellationChargesClients ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-500" />}
+                    {!billingPolicy || clinicCancellationChargesClients ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-500" />}
                     <span className="text-slate-700">
-                      {clinicCancellationChargesClients ? 'הלקוחות יחויבו לפי מדיניות הארגון' : 'ללא חיוב ללקוחות'}
+                      {!billingPolicy ? 'חיוב הלקוחות ייקבע לפי מדיניות הארגון' : clinicCancellationChargesClients ? 'הלקוחות יחויבו לפי מדיניות הארגון' : 'ללא חיוב ללקוחות'}
                     </span>
                   </div>
                   <div className="flex items-center gap-3 px-4 py-3 text-sm">
-                    {clinicCancellationPaysInstructor ? <Check className="h-4 w-4 shrink-0 text-emerald-500" /> : <X className="h-4 w-4 shrink-0 text-slate-400" />}
+                    {!instructorEarningsPolicy ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : clinicCancellationPaysInstructor ? <Check className="h-4 w-4 shrink-0 text-emerald-500" /> : <X className="h-4 w-4 shrink-0 text-slate-400" />}
                     <span className="text-slate-700">
-                      {clinicCancellationPaysInstructor ? 'ישולם שכר לפי מדיניות הארגון' : 'ללא שכר על המפגש'}
+                      {!instructorEarningsPolicy ? 'השכר ייקבע לפי מדיניות הארגון' : clinicCancellationPaysInstructor ? 'ישולם שכר לפי מדיניות הארגון' : 'ללא שכר על המפגש'}
                     </span>
                   </div>
                 </div>

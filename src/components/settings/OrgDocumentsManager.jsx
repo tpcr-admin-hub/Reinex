@@ -7,6 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { toast } from '@/lib/toast.jsx';
 import { reportDuplicateCheckFailure } from '@/features/students/api/duplicate-check-result.js';
 import { 
@@ -462,7 +464,10 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const [sortBy, setSortBy] = useState('uploaded_at'); // 'uploaded_at' | 'name' | 'expiration_date'
   const [sortOrder, setSortOrder] = useState('desc'); // 'asc' | 'desc'
   const [visibilityRestricted, setVisibilityRestricted] = useState(false);
-  const [memberVisibility, setMemberVisibility] = useState(false);
+  // null until the setting is loaded: a switch that shows "off" before that could be wrong.
+  const [memberVisibility, setMemberVisibility] = useState(null);
+  const [visibilityError, setVisibilityError] = useState(null);
+  const latestVisibility = useLatestRequest();
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [duplicateDialogState, setDuplicateDialogState] = useState({ open: false, message: '', onConfirm: null, onCancel: null });
   const [deleteDialogDocument, setDeleteDialogDocument] = useState(null);
@@ -522,18 +527,22 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const loadVisibilitySetting = useCallback(async () => {
     if (!session || !orgId || !canManage) return;
 
+    const isCurrent = latestVisibility.begin();
+    setMemberVisibility(null);
+    setVisibilityError(null);
     try {
       const response = await fetchSettingsValue({ 
         session, 
         orgId, 
         key: 'org_documents_member_visibility' 
       });
-      setMemberVisibility(response?.value === true || response?.value === 'true');
+      if (isCurrent()) setMemberVisibility(response?.value === true || response?.value === 'true');
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load visibility setting:', error);
-      setMemberVisibility(false);
+      setVisibilityError(error);
     }
-  }, [session, orgId, canManage]);
+  }, [session, orgId, canManage, latestVisibility]);
 
   // Save member visibility setting
   const handleVisibilityToggle = useCallback(async (enabled) => {
@@ -552,7 +561,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       toast.success(enabled ? 'גישת חברים הופעלה' : 'גישת חברים הוסרה');
     } catch (error) {
       console.error('Failed to save visibility setting:', error);
-      toast.error('שמירת ההגדרה נכשלה');
+      toast.apiError(error, { fallback: 'שמירת ההגדרה נכשלה.' });
       // Revert on error
       setMemberVisibility(!enabled);
     } finally {
@@ -908,7 +917,15 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
               </div>
 
           {/* Member Visibility Toggle (Admin Only) */}
-          {canManage && (
+          {canManage && visibilityError && (
+            <LoadFailedNotice
+              message='טעינת ההגדרה "אפשר צפייה לכלל חברי הצוות" נכשלה.'
+              error={visibilityError}
+              onRetry={loadVisibilitySetting}
+              className="rounded-lg border border-slate-200 bg-slate-50 py-4"
+            />
+          )}
+          {canManage && !visibilityError && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 sm:p-4">
               <div className="flex items-start sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex-1 min-w-0">
@@ -918,9 +935,9 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
                   </p>
                 </div>
                 <Switch
-                  checked={memberVisibility}
+                  checked={memberVisibility === true}
                   onCheckedChange={handleVisibilityToggle}
-                  disabled={savingVisibility}
+                  disabled={savingVisibility || memberVisibility === null}
                   aria-label="החלפת אפשרות צפייה לכלל חברי הצוות"
                   className="shrink-0"
                 />

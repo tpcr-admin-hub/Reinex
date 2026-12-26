@@ -28,6 +28,7 @@ import {
   readMissingLessonRate,
   resolveMutationError,
   shortId,
+  describeStatusCharge,
   shouldShowGraceWaiver,
   toLocalDateString,
   toUtcIsoString,
@@ -117,6 +118,9 @@ describe('lessonDialogModel: shouldShowGraceWaiver', () => {
   });
 
   it('hides the waiver when the policy does not charge the status', () => {
+    assert.equal(describeStatusCharge({ no_show: true }, 'no_show'), 'יחויב לפי המדיניות');
+    assert.equal(describeStatusCharge({ no_show: false }, 'no_show'), 'ללא חיוב');
+    assert.equal(describeStatusCharge(null, 'no_show'), 'חיוב לפי המדיניות', 'a policy that was not loaded does not promise "no charge"');
     assert.equal(shouldShowGraceWaiver(DEFAULT_BILLING_POLICY, 'no_show'), false);
     assert.equal(shouldShowGraceWaiver(DEFAULT_BILLING_POLICY, 'cancelled_student'), false);
     assert.equal(shouldShowGraceWaiver(undefined, 'no_show'), false);

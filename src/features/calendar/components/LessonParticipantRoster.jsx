@@ -41,6 +41,7 @@ import {
   getParticipantCardHref,
   getParticipantStatusDisplay,
   hasAttendanceMarkChanged,
+  describeStatusCharge,
   shouldShowGraceWaiver,
 } from '../utils/lessonDialogModel.js';
 import { DetailHint } from './DetailHint.jsx';
@@ -268,7 +269,7 @@ function AbsenceForm({
             >
               {getParticipantStatusDisplay(status).label}
               <span className={`text-[11px] font-semibold ${absenceForm.status === status ? 'text-primary' : 'text-slate-400'}`}>
-                {billingPolicy?.[status] ? 'יחויב לפי המדיניות' : 'ללא חיוב'}
+                {describeStatusCharge(billingPolicy, status)}
               </span>
             </button>
           ))}
