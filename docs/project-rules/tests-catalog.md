@@ -139,6 +139,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`tests/instructor-capabilities.test.js`](../../tests/instructor-capabilities.test.js) | Editing one service keeps the instructor's other services as they were. |
+| [`tests/integration/employee-create.test.js`](../../tests/integration/employee-create.test.js) | A new employee is saved with their services and break time, or not at all. |
 | [`tests/employee-overview.test.js`](../../tests/employee-overview.test.js) | The employee overview's scope and working days. |
 | [`tests/attendance-month-grid.test.js`](../../tests/attendance-month-grid.test.js) | The attendance month grid. |
 | [`api/_shared/rate-history.test.js`](../../api/_shared/rate-history.test.js) | Dated rates: their validation and which one is cancelable. |

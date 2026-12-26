@@ -600,6 +600,17 @@ export default async function (context, req) {
       });
     }
 
+    // A card without its services or break time would also refuse the next attempt: its number is taken.
+    const removeCreatedEmployee = async () => {
+      for (const [table, column] of [['instructor_profiles', 'employee_id'], ['Employees', 'id']]) {
+        const { error: removeError } = await withOrgScope(supabase, table, orgId).delete().eq(column, data.id);
+        if (removeError) {
+          context.log?.error?.('instructors failed to remove an employee that was not fully saved', { table, message: removeError.message, instructorId: data.id });
+          return;
+        }
+      }
+    };
+
     if (employeeType === 'instructor' && body?.break_time_minutes !== undefined) {
       const profilePayload = { employee_id: data.id };
       if (body?.break_time_minutes !== undefined) {
@@ -611,6 +622,7 @@ export default async function (context, req) {
 
       if (profileError) {
         context.log?.error?.('instructors failed to create instructor profile', { message: profileError.message });
+        await removeCreatedEmployee();
         return respondTrackedInstructorError(context, 500, 'failed_to_save_instructor_profile', profileError, {
           action: 'create_instructor_profile',
           orgId,
@@ -640,6 +652,7 @@ export default async function (context, req) {
         });
       } catch (serviceError) {
         context.log?.error?.('instructors failed to save instructor services', { message: serviceError.message });
+        await removeCreatedEmployee();
         return respondTrackedInstructorError(context, 500, 'failed_to_save_service_capabilities', serviceError, {
           action: 'create_service_capabilities',
           orgId,
