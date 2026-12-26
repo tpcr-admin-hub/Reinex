@@ -6986,7 +6986,8 @@ $function$;
 -- template's old place, from the new valid_from). A lesson is changed only while it is scheduled, not
 -- started, and the participants concerned are unmarked, with no form submission and no line sent to a
 -- fund, as in set_client_profile_status; the others stay and are counted in kept_lesson_count.
--- 'apply' removes the students (and a lesson left with none), or moves the lesson inside its week. A
+-- 'apply' removes the students (and a lesson left with none), or moves the lesson inside its week; a
+-- student who is not active on the new day leaves the lesson, and one who is only now active enters it. A
 -- lesson that cannot move (an overlap, a skipped clock hour, outside the template's dates) stays and is
 -- listed in unmoved. A student who joins enters the lessons in the template's place (or at its exception
 -- for the date) that nobody was marked or documented in; the others count in kept_lesson_count. One
@@ -7041,6 +7042,10 @@ DECLARE
   v_deleted integer := 0;
   v_moved integer := 0;
   v_unmoved jsonb := '[]'::jsonb;
+  v_away uuid[];
+  v_emptied uuid[] := ARRAY[]::uuid[];
+  v_back jsonb := '[]'::jsonb;
+  v_count integer;
   v_lesson record;
   v_date date;
   v_start timestamptz;
@@ -7359,6 +7364,45 @@ BEGIN
             updated_by = p_actor_user_id
         WHERE id = v_lesson.id AND org_id = p_org_id;
         v_moved := v_moved + 1;
+
+        -- The new day can be on the other side of the day a student leaves, is suspended or returns.
+        SELECT COALESCE(array_agg(statuses.client_profile_id) FILTER (WHERE statuses.now_away), ARRAY[]::uuid[]),
+          v_back || COALESCE(jsonb_agg(jsonb_build_object('lesson_instance_id', v_lesson.id, 'student_id', statuses.student_id))
+            FILTER (WHERE statuses.was_away AND NOT statuses.now_away AND statuses.has_place), '[]'::jsonb)
+        INTO v_away, v_back
+        FROM (
+          SELECT s.id AS student_id, s.client_profile_id,
+            COALESCE((
+              SELECT h.settings_value #>> '{}' FROM public.client_settings_history AS h
+              WHERE h.org_id = p_org_id AND h.client_profile_id = s.client_profile_id AND h.setting_key = 'status'
+                AND h.effective_date <= v_date
+              ORDER BY h.effective_date DESC LIMIT 1
+            ), 'active') = 'inactive' AS now_away,
+            COALESCE((
+              SELECT h.settings_value #>> '{}' FROM public.client_settings_history AS h
+              WHERE h.org_id = p_org_id AND h.client_profile_id = s.client_profile_id AND h.setting_key = 'status'
+                AND h.effective_date <= (v_lesson.datetime_start AT TIME ZONE v_zone)::date
+              ORDER BY h.effective_date DESC LIMIT 1
+            ), 'active') = 'inactive' AS was_away,
+            EXISTS (
+              SELECT 1 FROM public.lesson_template_participants AS ltp
+              WHERE ltp.org_id = p_org_id AND ltp.template_id = v_new.id AND ltp.student_id = s.id
+                AND (ltp.valid_until IS NULL OR ltp.valid_until >= v_date)
+                AND NOT s.id = ANY(v_add)
+            ) AS has_place
+          FROM public.students AS s
+          WHERE s.org_id = p_org_id AND (
+            s.id IN (SELECT ltp.student_id FROM public.lesson_template_participants AS ltp WHERE ltp.org_id = p_org_id AND ltp.template_id = v_new.id)
+            OR s.client_profile_id IN (SELECT lp.client_profile_id FROM public.lesson_participants AS lp WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = v_lesson.id)
+          )
+        ) AS statuses;
+        DELETE FROM public.lesson_participants AS lp
+        WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = v_lesson.id AND lp.client_profile_id = ANY(v_away);
+        GET DIAGNOSTICS v_count = ROW_COUNT;
+        IF v_count > 0 THEN
+          v_removed := v_removed + v_count;
+          v_emptied := v_emptied || v_lesson.id;
+        END IF;
       END IF;
     END LOOP;
 
@@ -7368,8 +7412,11 @@ BEGIN
         s.id AS student_id, s.client_profile_id
       FROM public.lesson_instances AS li
       JOIN public.students AS s
-        ON s.org_id = p_org_id AND s.id = ANY(v_add) AND s.client_profile_id = ANY(v_join_profiles)
-      WHERE li.org_id = p_org_id AND li.id = ANY(v_join_lessons)
+        ON s.org_id = p_org_id AND (
+          (s.id = ANY(v_add) AND s.client_profile_id = ANY(v_join_profiles) AND li.id = ANY(v_join_lessons))
+          OR v_back @> jsonb_build_array(jsonb_build_object('lesson_instance_id', li.id, 'student_id', s.id))
+        )
+      WHERE li.org_id = p_org_id AND li.id = ANY(v_join_lessons || v_move_ids)
       ORDER BY li.datetime_start, li.id, s.id
     LOOP
       SELECT NULLIF(isc.max_students, 0) INTO v_max
@@ -7422,6 +7469,13 @@ BEGIN
         );
       END IF;
     END LOOP;
+
+    DELETE FROM public.lesson_instances AS li
+    WHERE li.org_id = p_org_id AND li.id = ANY(v_emptied)
+      AND NOT EXISTS (SELECT 1 FROM public.lesson_participants AS lp WHERE lp.org_id = p_org_id AND lp.lesson_instance_id = li.id);
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    v_deleted := v_deleted + v_count;
+    v_moved := v_moved - v_count;
   END IF;
 
   RETURN jsonb_build_object(

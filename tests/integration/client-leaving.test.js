@@ -96,6 +96,26 @@ describe('a client who leaves the farm', () => {
     assert.equal((await templateRow(template)).valid_until, addDays(LEAVES, -1), 'the hour of the new student is not touched');
   });
 
+  it('a weekly hour that moves across the date: who left is not in the moved lesson, and who returns is', async () => {
+    const [stays, leaver, returns] = await seedStudents(org, 3, 'עובר');
+    const [template] = await seedTemplates(org, [{ day: 'monday', time: '14:00', students: [stays, leaver, returns] }]);
+    await leave(leaver, '2027-06-23');
+    await status(returns, { is_active: false, effective_date: '2027-06-14', return_date: '2027-06-22' });
+    await generate();
+    assert.deepEqual(await datesOf(template, leaver), [...BEFORE, '2027-06-21']);
+    assert.deepEqual(await datesOf(template, returns), ['2027-06-07', '2027-06-28']);
+
+    const moved = await call(lessonTemplatesHandler, org, {
+      method: 'PUT', bindingData: { templateId: template.id }, body: { day_of_week: 'thursday', future_lessons: 'apply' },
+    });
+    assertStatus(moved, 200);
+    const { moved_lesson_count: movedCount, removed_participant_count: removed, joined_participant_count: joined } = moved.body.future_lessons;
+    assert.deepEqual([movedCount, removed, joined], [4, 1, 1]);
+    assert.deepEqual(await datesOf(template, stays), ['2027-06-10', '2027-06-17', '2027-06-24', '2027-07-01']);
+    assert.deepEqual(await datesOf(template, leaver), ['2027-06-10', '2027-06-17']);
+    assert.deepEqual(await datesOf(template, returns), ['2027-06-10', '2027-06-24', '2027-07-01']);
+  });
+
   it('a return before the date takes the leaving back', async () => {
     const [, , , , leaver] = students;
     const [template] = await seedTemplates(org, [{ day: 'monday', time: '12:00', students: [leaver] }]);
