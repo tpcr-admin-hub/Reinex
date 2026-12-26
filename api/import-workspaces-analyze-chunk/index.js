@@ -3,7 +3,7 @@
 // Converts staged import_rows into import_candidates (Golden Records).
 // Runs in bounded chunks (max 100 rows); frontend drives iteration until complete.
 // Re-analyzing the same rows is idempotent via upsert on (workspace_id, source_row_id).
-import { dateKeyFromUtcCalendarDate } from '../_shared/local-time.js';
+import { readImportedBirthDate } from '../_shared/import-date.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   UUID_PATTERN,
@@ -120,59 +120,6 @@ function withIssuePresentation(issue) {
   };
 }
 
-function isValidDateParts(year, month, day) {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
-}
-
-function toIsoDate(year, month, day) {
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-// Date normalization — handles ISO strings, DD/MM/YYYY, Date objects, and Excel serials.
-function normalizeDate(raw) {
-  if (raw === null || raw === undefined || raw === '') {
-    return { provided: false, valid: true, value: null };
-  }
-  if (raw instanceof Date) {
-    if (isNaN(raw.getTime())) return { provided: true, valid: false, value: null };
-    return { provided: true, valid: true, value: dateKeyFromUtcCalendarDate(raw) };
-  }
-  // Excel serial date (number of days since 1900-01-01 with leap-year bug)
-  if (typeof raw === 'number') {
-    const date = new Date((raw - 25569) * 86400 * 1000);
-    return isNaN(date.getTime())
-      ? { provided: true, valid: false, value: null }
-      : { provided: true, valid: true, value: dateKeyFromUtcCalendarDate(date) };
-  }
-  const str = String(raw).trim();
-  if (!str) return { provided: false, valid: true, value: null };
-  // DD/MM/YYYY — common format in Israeli spreadsheets
-  const ddmmyyyy = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (ddmmyyyy) {
-    const [, d, m, y] = ddmmyyyy;
-    const day = Number(d);
-    const month = Number(m);
-    const year = Number(y);
-    return isValidDateParts(year, month, day)
-      ? { provided: true, valid: true, value: toIsoDate(year, month, day) }
-      : { provided: true, valid: false, value: null };
-  }
-  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (iso) {
-    const [, y, m, d] = iso;
-    const year = Number(y);
-    const month = Number(m);
-    const day = Number(d);
-    return isValidDateParts(year, month, day)
-      ? { provided: true, valid: true, value: toIsoDate(year, month, day) }
-      : { provided: true, valid: false, value: null };
-  }
-  return { provided: true, valid: false, value: null };
-}
-
 // Normalize all known candidate fields. Returns { data, fieldIssues } where
 // fieldIssues contains per-field format violations (severity: 'blocker').
 function normalizeCandidateData(mapped, entityType) {
@@ -254,8 +201,8 @@ function normalizeCandidateData(mapped, entityType) {
 
   // Date of birth
   if (data.date_of_birth !== null && data.date_of_birth !== undefined) {
-    const dateResult = normalizeDate(data.date_of_birth);
-    if (dateResult.provided && !dateResult.valid) {
+    const dateResult = readImportedBirthDate(data.date_of_birth);
+    if (!dateResult.valid) {
       fieldIssues.push({ code: 'invalid_field_format', severity: 'blocker', field: 'date_of_birth' });
     }
     data.date_of_birth = dateResult.valid ? dateResult.value : data.date_of_birth;

@@ -132,8 +132,10 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/hmo-authorization-form.test.js`](../../tests/hmo-authorization-form.test.js) | An HMO authorization draft is kept only when edited, and never over newer data. |
 | [`tests/csv-import-error.test.js`](../../tests/csv-import-error.test.js) | A failed CSV import shows the file problem in Hebrew and never a raw code. |
 | [`api/_shared/csv.test.js`](../../api/_shared/csv.test.js) | An uploaded CSV keeps commas, quotes and line breaks inside a cell; exported text is not run as a formula and comes back unchanged. |
+| [`api/_shared/import-date.test.js`](../../api/_shared/import-date.test.js) | An imported birth date is read with dots, slashes or two-digit years, day first; an impossible or future date is refused. |
 | [`src/lib/csv-decode.test.js`](../../src/lib/csv-decode.test.js) | The plain CSV of a Hebrew Excel is read as Hebrew, and UTF-8 as it is. |
 | [`src/lib/csv-cell.test.js`](../../src/lib/csv-cell.test.js) | A CSV cell written in the browser is quoted and is not run as a formula. |
+| [`src/features/import-workspaces/lib/spreadsheetValues.test.js`](../../src/features/import-workspaces/lib/spreadsheetValues.test.js) | An imported Excel sheet loses nothing quietly: columns of one name, dates, times, links, phones and identity numbers. |
 | [`student-lifecycle`](../../tests/automatic-tester/scripts/student-lifecycle.json) (scenario) | A student with a waiting-list entry, in the roster and on their profile; closing an entry asks first. |
 | [`student-suspension`](../../tests/automatic-tester/scripts/student-suspension.json) (scenario) | Schedule, cancel and set a suspension with a return date on the profile; a phone-only edit leaves it as it was. |
 | [`one-time-customer-lifecycle`](../../tests/automatic-tester/scripts/one-time-customer-lifecycle.json) (scenario) | A one-time customer is created and listed, a lesson with a typed price is charged that price, and their next lesson in the service asks for a price again. |
