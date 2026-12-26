@@ -202,6 +202,9 @@ export function describeRailStatus(fund) {
 
 export const STEP_TITLES = { prepare: 'הכנה', submit: 'הגשה', payment: 'תשלום', closed: 'סגור' };
 
+/** A month that still has days ahead is not closed, also when nothing in it waits now. */
+const monthIsOver = (month) => !month?.month || month.month < localDateKey(new Date()).slice(0, 7);
+
 /** The line under each of the four steps at the top of a fund's month. */
 export function describeStepDetail(key, month) {
   const totals = month?.totals || {};
@@ -223,7 +226,7 @@ export function describeStepDetail(key, month) {
     return `התקבל ${formatCurrency(payment.received)} מתוך ${formatCurrency(payment.expected)}${rejected}`;
   }
   if (payment.status === 'closed_with_gap') return `נסגר עם הפרש ${formatCurrency(payment.closure?.gap_amount || 0)}`;
-  if (month?.progress?.next?.action === 'done') return 'החודש סגור';
+  if (month?.progress?.next?.action === 'done') return monthIsOver(month) ? 'החודש סגור' : 'החודש עוד לא הסתיים';
   return 'אחרי תשלום מלא, או סגירה עם הפרש';
 }
 
@@ -270,7 +273,10 @@ export function describeNextStep(month) {
         secondary: next.can_close_with_gap ? 'close_with_gap' : null,
       };
     default:
-      return { text: `החודש סגור.${exceptions}`, action: null, label: '' };
+      return {
+        text: `${monthIsOver(month) ? 'החודש סגור.' : 'הכול טופל עד עכשיו. שיעורים שיסומנו עד סוף החודש יופיעו כאן.'}${exceptions}`,
+        action: null, label: '',
+      };
   }
 }
 

@@ -7,6 +7,7 @@ import { formatCurrency } from '@/lib/currency.js';
 import { toast } from '@/lib/toast.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { localDateKey } from '@/lib/local-time.js';
 import { downloadExcel } from '@/lib/excel-download.js';
 import { buildPayrollSheets } from '../lib/payroll-export.js';
 import { buildPayrollTableRows, formatMonthLabel, monthBounds } from '../lib/pay-summary.js';
@@ -110,7 +111,14 @@ export default function PayrollMonthTable({ payroll, loading, ready, failed = fa
     'excel',
     async (details) => {
       await downloadExcel(buildPayrollSheets(details, { orgName: org?.name, monthLabel }), `שכר ${monthLabel}.xlsx`);
-      toast.success('הקובץ ירד למחשב.');
+      const unmarked = (details?.employees || []).reduce((total, pay) => total + (Number(pay.unmarked_lesson_count) || 0), 0);
+      if (unmarked > 0 || end >= localDateKey(new Date())) {
+        toast.warning(unmarked > 0
+          ? `הקובץ ירד, אבל ${unmarked === 1 ? 'שיעור אחד עוד לא סומן' : `${unmarked} שיעורים עוד לא סומנו`} ביומן. אחרי הסימון כדאי להוריד שוב.`
+          : 'הקובץ ירד. החודש עוד לא הסתיים, ולכן הסכומים עוד ישתנו.');
+      } else {
+        toast.success('הקובץ ירד למחשב.');
+      }
     },
     'הכנת קובץ השכר נכשלה.',
   );

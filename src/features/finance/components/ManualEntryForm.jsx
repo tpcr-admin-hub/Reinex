@@ -303,7 +303,7 @@ export default function ManualEntryForm({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-indigo-800">החישוב הוא עזר בלבד. בפועל נשמרת תנועת זיכוי רגילה בלדר.</p>
+              <p className="text-xs text-indigo-800">החישוב רק עוזר למלא את הסכום.</p>
               <Button
                 type="button"
                 variant="outline"

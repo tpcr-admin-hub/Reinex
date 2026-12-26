@@ -160,6 +160,12 @@ test('the steps and the next step of a month', () => {
   assert.equal(gap.secondary, 'close_with_gap');
 });
 
+test('a month that is not over is not called closed when nothing in it waits', () => {
+  const done = (month) => describeNextStep({ month, progress: { next: { action: 'done' } }, lines: [], totals: {}, payment: {} }).text;
+  assert.match(done('2020-01'), /החודש סגור/);
+  assert.match(done('2999-01'), /הכול טופל עד עכשיו/);
+});
+
 test('the filters: needs attention by default, everything when nothing needs it', () => {
   const lines = [
     line('r', { stage: 'ready' }),
