@@ -69,6 +69,7 @@ const ABSENCES = ['no_show', 'cancelled_student', 'cancelled_clinic'];
 const SERVICE_PRICE = 18050;
 const PERSONAL_PRICE = 15033; // The first client's own price, from 1 November.
 const COPAY = 4510;
+const QUOTA = 3; // Lessons the fund approved; the next ones are charged in full.
 const BEGINNING = '2000-01-01';
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
@@ -153,7 +154,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
     const provider = await scoped('hmo_providers', { name: `קופה ${RUN_ID}` });
     seed.providerId = provider.id;
     const track = await scoped('hmo_provider_tracks', {
-      provider_id: provider.id, service_id: service.id, name: 'מסלול', payment_mode: 'partially_paid_by_hmo', default_post_coverage_policy: 'manual_block',
+      provider_id: provider.id, service_id: service.id, name: 'מסלול', payment_mode: 'partially_paid_by_hmo', default_post_coverage_policy: 'service_default',
     });
     await scoped('hmo_track_price_history', { track_id: track.id, effective_date: '2000-01-01', customer_charge_amount: COPAY, insurer_claim_amount: 12090 });
     for (let index = 0; index < 5; index += 1) {
@@ -166,7 +167,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
       if (client.fund) {
         await scoped('hmo_authorizations', {
           student_id: student.id, service_id: service.id, provider_id: provider.id, provider_track_id: track.id,
-          authorized_lessons: 100, valid_from: '2026-09-01', expires_at: '2027-08-31', status: 'active',
+          authorized_lessons: QUOTA, post_coverage_policy: 'service_default', valid_from: '2026-09-01', expires_at: '2027-08-31', status: 'active',
         });
       }
       clients.push(client);
@@ -189,7 +190,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
           });
           participants.push({ id: row.id, client, status: 'scheduled', waived: false, decision: 'unknown' });
         }
-        lessons.push({ id: lesson.id, date, service, instructor, participants });
+        lessons.push({ id: lesson.id, date, start: '10:00', service, instructor, participants });
       }
     }
   });
@@ -251,12 +252,12 @@ describe('the money screens agree after mixed office work (local stack)', () => 
   /** The office moves a lesson: to another day (also of the other month), instructor or service. */
   async function moveLesson(lesson) {
     const target = {};
-    if (random.chance(0.6)) target.date = randomDate();
+    if (random.chance(0.6)) Object.assign(target, { date: randomDate(), start: random.pick(['00:15', '10:00', '23:00']) });
     if (random.chance(0.4)) target.instructor = random.pick(instructors);
     if (random.chance(0.4)) target.service = random.pick(services);
     const answer = await call(calendarHandler, 'PUT', {
       id: lesson.id,
-      ...(target.date ? { datetime_start: `${target.date}T${random.pick(['00:15', '10:00', '23:00'])}:00${target.date < '2026-10-25' ? '+03:00' : '+02:00'}` } : {}),
+      ...(target.date ? { datetime_start: `${target.date}T${target.start}:00${target.date < '2026-10-25' ? '+03:00' : '+02:00'}` } : {}),
       ...(target.instructor ? { instructor_employee_id: target.instructor.id } : {}),
       ...(target.service ? { service_id: target.service.id } : {}),
     });
@@ -295,9 +296,16 @@ describe('the money screens agree after mixed office work (local stack)', () => 
   }
   const monthOf = (lesson) => lesson.date.slice(0, 7);
   const came = (participant) => ['scheduled', 'attended'].includes(participant.status); // A past lesson with no mark counts as attended.
+  /** The fund's lessons inside its quota: marked ones first, then past lessons nobody marked, each by date. */
+  function coveredRows() {
+    const rows = lessons.filter((lesson) => lesson.service === services[0])
+      .flatMap((lesson) => lesson.participants.filter((row) => row.client.fund && came(row)).map((row) => ({ row, date: lesson.date, start: lesson.start })));
+    const order = ({ row, date, start }) => `${row.status === 'attended' ? 0 : 1} ${date} ${start}`;
+    return new Set(rows.sort((a, b) => (order(a) < order(b) ? -1 : 1)).slice(0, QUOTA).map(({ row }) => row));
+  }
   function charge(lesson, participant) {
     if (!came(participant) && (participant.waived || !BILLING[participant.status])) return 0;
-    if (participant.client.fund && lesson.service === services[0]) return COPAY;
+    if (coveredRows().has(participant)) return COPAY;
     return participant.client.personal && lesson.date >= '2026-11-01' ? PERSONAL_PRICE : amountOn(lesson.service.prices, lesson.date);
   }
   function pays(participant) {
@@ -318,6 +326,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
       Promise.all(clients.map((client) => read(billingHandler, { view: 'wallet', client_profile_id: client.id }))),
     ]);
     const where = `seed ${SEED}, ${step}`;
+    const covered = coveredRows();
     for (const [index, client] of clients.entries()) {
       const balance = sum(client.money.filter((row) => !row.cancelled), (row) => row.amount) - chargesOf(client);
       const wallet = wallets[index];
@@ -339,10 +348,13 @@ describe('the money screens agree after mixed office work (local stack)', () => 
         assert.equal(row.total_amount, lessonPay + corrections, `${where}: the pay of instructor ${index} in ${month.key}`);
       }
       assert.equal(payrolls[position].totals.total_amount, sum(payrolls[position].employees, (row) => row.total_amount), `${where}: the pay total of ${month.key}`);
-      const attended = sum(lessons.filter((lesson) => monthOf(lesson) === month.key && lesson.service === services[0]), (lesson) => lesson.participants.filter((row) => row.client.fund && row.status === 'attended').length);
-      // The client has no identity number, so each lesson they came to waits for the office with that reason.
+      const attended = lessons.filter((lesson) => monthOf(lesson) === month.key && lesson.service === services[0])
+        .flatMap((lesson) => lesson.participants.filter((row) => row.client.fund && row.status === 'attended'));
+      // The client has no identity number, so each lesson they came to waits for the office with that
+      // reason, and a lesson after the quota also says so.
+      const expected = attended.map((row) => (covered.has(row) ? 'missing_identity_number' : 'quota_used,missing_identity_number'));
       const waiting = fundMonths[position].lines.filter((line) => line.stage === 'exception');
-      assert.deepEqual(waiting.map((line) => line.reasons), Array.from({ length: attended }, () => ['missing_identity_number']), `${where}: the lessons waiting for the fund in ${month.key}`);
+      assert.deepEqual(waiting.map((line) => line.reasons.join()).sort(), expected.sort(), `${where}: the lessons waiting for the fund in ${month.key}`);
       const rail = funds[position].funds.find((item) => item.provider.id === seed.providerId);
       if (rail) assert.deepEqual(rail.totals, fundMonths[position].totals, `${where}: the funds rail and the fund's month in ${month.key}`);
       else assert.equal(fundMonths[position].lines.length, 0, `${where}: a fund with lessons in ${month.key} is on the rail`);
