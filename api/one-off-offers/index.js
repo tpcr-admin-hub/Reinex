@@ -34,7 +34,7 @@ function rowsOf({ data, error }) {
 /** The free places of the range that have someone to call, and the people themselves by entry id. */
 async function loadOffers(client, orgId, startDate, endDate) {
   const entries = rowsOf(await readAllPages(() => withOrgScope(client, 'waiting_list_entries', orgId)
-    .select('id, client_profile_id, desired_service_id, preferred_days, preferred_times, priority_flag, status, notes, created_at, accepts_one_off, client_profile:client_profiles(first_name, middle_name, last_name, phone, onboarding_status), service:Services(name, duration_minutes, is_active)')
+    .select('id, client_profile_id, desired_service_id, preferred_days, preferred_times, priority_flag, status, notes, created_at, accepts_one_off, seeks_regular_slot, client_profile:client_profiles(first_name, middle_name, last_name, phone, onboarding_status), service:Services(name, duration_minutes, is_active)')
     .eq('accepts_one_off', true)
     .in('status', ONE_OFF_ENTRY_STATUSES)
     .order('id', { ascending: true })))
@@ -110,6 +110,8 @@ async function loadOffers(client, orgId, startDate, endDate) {
       service_name: entry.service.name,
       duration_minutes: entry.service.duration_minutes,
       notes: entry.notes || null,
+      seeks_regular_slot: entry.seeks_regular_slot,
+      entry_status: entry.status,
     }];
   }));
   for (const slot of slots) {

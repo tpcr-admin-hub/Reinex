@@ -45,7 +45,8 @@ export async function fetchStudentIdsByInstructor(tenantClient, instructorEmploy
 
   // Step 2: collect students linked via lesson_template_participants (group templates)
   const { data: participants, error: participantError } = await selectInChunks(
-    () => scope('lesson_template_participants').select('student_id'),
+    () => scope('lesson_template_participants').select('student_id')
+      .or(`valid_until.is.null,valid_until.gte.${todayKey()}`),
     'template_id',
     templateIds,
   );

@@ -26,14 +26,12 @@
     "continue_on_workflow_failure": true
   },
   "variables": {
-    "OTC_FIRST":  "לקוח",
-    "OTC_LAST":   "חד פעמי",
-    "OTC_PHONE":  "0509876543",
-    "OTC_ID":     "999000002"
+    "OTC_FIRST": "לקוח",
+    "OTC_LAST": "חד פעמי",
+    "OTC_PHONE": "0509876543",
+    "OTC_ID": "999000002"
   },
-
   "workflows": [
-
     {
       "id": "login-as-admin",
       "name": "Login as Admin",
@@ -54,7 +52,6 @@
         }
       ]
     },
-
     {
       "id": "navigate-to-otc-page",
       "name": "Navigate to One-Time Customers Page",
@@ -80,7 +77,6 @@
         }
       ]
     },
-
     {
       "id": "create-one-time-customer",
       "name": "Create New One-Time Customer",
@@ -131,9 +127,15 @@
           "action": "apiCall",
           "method": "POST",
           "endpoint": "/api/client-profiles",
-          "body": { "org_id": "{{TEST_ORG_ID}}", "first_name": "{{OTC_FIRST}}", "last_name": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}" },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "{{OTC_FIRST}}",
+            "last_name": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}"
+          },
           "expectedStatus": 400,
-          "expectedFields": { "message": "missing_contact" }
+          "expectedFields": {
+            "message": "missing_contact"
+          }
         },
         {
           "id": "fill-phone",
@@ -169,7 +171,6 @@
         }
       ]
     },
-
     {
       "id": "verify-customer-in-list",
       "name": "Verify Customer Appears in List",
@@ -202,7 +203,6 @@
         }
       ]
     },
-
     {
       "id": "view-customer-profile",
       "name": "View Customer Profile",
@@ -235,7 +235,6 @@
         }
       ]
     },
-
     {
       "id": "api-setup-priced-lesson",
       "name": "API – A service with no price, an instructor and a one-time customer",
@@ -385,7 +384,6 @@
         }
       ]
     },
-
     {
       "id": "ui-lesson-with-price",
       "name": "UI – A one-time customer's lesson is charged the price typed in the form",
@@ -502,7 +500,6 @@
         }
       ]
     },
-
     {
       "id": "api-lesson-charged",
       "name": "API – The lesson is charged the typed price, and an overlap needs a confirmation",
@@ -572,7 +569,72 @@
           }
         }
       ]
+    },
+    {
+      "id": "client-leaves",
+      "name": "A one-time customer leaves and comes back",
+      "steps": [
+        {
+          "id": "open-card",
+          "description": "Open the card",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/one-time-customers/{{PRICE_CLIENT_ID}}/overview"
+        },
+        {
+          "id": "menu",
+          "description": "Open the more-actions menu",
+          "action": "click",
+          "selector": "button:has-text('פעולות נוספות')"
+        },
+        {
+          "id": "choose-leave",
+          "description": "Choose 'עזיבה'",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('עזיבה')"
+        },
+        {
+          "id": "dialog",
+          "description": "The date to leave from",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog'] #leave-from"
+        },
+        {
+          "id": "confirm",
+          "description": "Confirm",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('רישום העזיבה')"
+        },
+        {
+          "id": "left",
+          "description": "The card says it",
+          "action": "waitForSelector",
+          "selector": "h1 + div:has-text('לא פעיל')"
+        },
+        {
+          "id": "shot-left",
+          "description": "Capture the card",
+          "action": "screenshot",
+          "name": "client-left"
+        },
+        {
+          "id": "menu-again",
+          "description": "Open the menu again",
+          "action": "click",
+          "selector": "button:has-text('פעולות נוספות')"
+        },
+        {
+          "id": "return",
+          "description": "Back to active",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('החזרה לפעילות')"
+        },
+        {
+          "id": "active",
+          "description": "Active again",
+          "action": "waitForSelector",
+          "selector": "h1 + div:text-is('לקוח/ה חד-פעמי/ת')"
+        }
+      ]
     }
-
   ]
 }

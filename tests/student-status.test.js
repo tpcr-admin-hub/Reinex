@@ -10,7 +10,7 @@ describe('how a student status reads on screen', () => {
   it('active today with a suspension from a later date', () => {
     const status = describeStudentStatus({ is_active: true, status_next: 'inactive', status_next_on: '2027-01-31' });
     assert.equal(status.state, 'suspension_scheduled');
-    assert.equal(status.label, 'פעיל · השהיה מ-31.01.2027');
+    assert.equal(status.label, 'פעיל עד 30.01.2027');
   });
 
   it('suspended with a return date says when the student comes back', () => {

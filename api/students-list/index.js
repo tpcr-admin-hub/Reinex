@@ -48,6 +48,7 @@ import {
 } from '../_shared/client-profiles.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import {
+  leaveClientFromDate,
   setClientProfileStatus,
   withStatusToday,
 } from '../_shared/client-status.js';
@@ -1449,9 +1450,13 @@ export default async function handler(context, req) {
   const effectiveDate = normalizeString(body?.effective_date ?? body?.effectiveDate) || todayKey();
   const returnDate = normalizeString(body?.return_date ?? body?.returnDate) || null;
   const oldIsActive = existingClientProfile.is_active !== false;
+  const isLeaving = body?.leaving === true;
+  if (isLeaving && (newIsActive || returnDate)) {
+    return respond(context, 400, { message: 'invalid_leaving' });
+  }
 
   // Nothing to do: the same status from today, with no return date and no change scheduled.
-  if (oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate && !existingClientProfile.status_next) {
+  if (!isLeaving && oldIsActive === newIsActive && effectiveDate === todayKey() && !returnDate && !existingClientProfile.status_next) {
     const { student: unchanged, error: loadError } = await loadStudentForResponse(supabase, orgId, studentId);
     if (loadError) {
       return respondStudentsListError(context, 500, 'failed_to_load_student', loadError, {
@@ -1464,15 +1469,16 @@ export default async function handler(context, req) {
 
   let statusChange;
   try {
-    statusChange = await setClientProfileStatus(supabase, {
+    const change = {
       orgId,
       clientProfileId: existingStudent.client_profile_id,
-      status: newIsActive ? 'active' : 'inactive',
       effectiveDate,
-      returnDate,
       notes: normalizeString(body?.notes) || null,
       actorUserId: userId,
-    });
+    };
+    statusChange = isLeaving
+      ? await leaveClientFromDate(supabase, change)
+      : await setClientProfileStatus(supabase, { ...change, status: newIsActive ? 'active' : 'inactive', returnDate });
   } catch (statusError) {
     if (statusError?.code === 'invalid_status_change' || statusError?.code === '22023') {
       return respond(context, 400, { message: statusError.message });
@@ -1508,7 +1514,7 @@ export default async function handler(context, req) {
     resourceId: studentId,
     details: {
       client_profile_id: existingStudent.client_profile_id,
-      status_change: newIsActive ? 'reactivated' : 'suspended',
+      status_change: newIsActive ? 'reactivated' : isLeaving ? 'left' : 'suspended',
       status_before: oldIsActive,
       status_after: newIsActive,
       effective_date: effectiveDate,

@@ -144,7 +144,9 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/lib/csv-cell.test.js`](../../src/lib/csv-cell.test.js) | A CSV cell written in the browser is quoted and is not run as a formula. |
 | [`src/features/import-workspaces/lib/spreadsheetValues.test.js`](../../src/features/import-workspaces/lib/spreadsheetValues.test.js) | An imported Excel sheet loses nothing quietly: columns of one name, dates, times, links, phones and identity numbers. |
 | [`student-lifecycle`](../../tests/automatic-tester/scripts/student-lifecycle.json) (scenario) | A student with a waiting-list entry, in the roster and on their profile; closing an entry asks first. |
-| [`student-suspension`](../../tests/automatic-tester/scripts/student-suspension.json) (scenario) | Schedule, cancel and set a suspension with a return date on the profile; a phone-only edit leaves it as it was. |
+| [`tests/integration/client-leaving.test.js`](../../tests/integration/client-leaving.test.js) | A leaving from a date: lessons until it are created, the ones after go, the place and the hour are free, the waiting list closes, for a student and for a client of single lessons; a return before the date takes it back, a later one lists the places that are gone. |
+| [`src/features/clients/utils/leaving-summary.test.js`](../../src/features/clients/utils/leaving-summary.test.js) | The message after a leaving names only what happened. |
+| [`student-suspension`](../../tests/automatic-tester/scripts/student-suspension.json) (scenario) | Schedule, cancel and set a suspension with a return date on the profile; a phone-only edit leaves it as it was; the student leaves. |
 | [`one-time-customer-lifecycle`](../../tests/automatic-tester/scripts/one-time-customer-lifecycle.json) (scenario) | A one-time customer is created and listed, a lesson with a typed price is charged that price, and their next lesson in the service asks for a price again. |
 
 ### Employees and instructors ([`50`](50-employees-and-instructors.md))

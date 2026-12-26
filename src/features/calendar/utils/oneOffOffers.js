@@ -45,6 +45,14 @@ export function offerBooking({ slot, person, time }) {
   };
 }
 
+/**
+ * The change of the waiting list entry of a person who wants no more offers: one who also waits for a
+ * regular place (or has one) keeps waiting, and the entry of anyone else closes.
+ */
+export function stopOffersChange(entry) {
+  return entry.seeks_regular_slot === false ? { status: 'closed' } : { accepts_one_off: false };
+}
+
 /** The body that records what a person answered about one place. */
 export function contactBody({ slot, candidate, time, outcome }) {
   return {

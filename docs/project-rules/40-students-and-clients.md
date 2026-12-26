@@ -67,6 +67,10 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
     - A lesson they cannot join (`group_full`, `student_overlap`) is returned in `conflicts`, and the student is not put back into it.
     - A date in a week already generated with no lesson of their regular place is returned in `missing_template_dates` (`not_generated`, `instructor_busy`, `student_busy`). The function does not create the lesson.
     - **Why:** the regular place is kept during a suspension, but the hour may have been given to someone else. The office must see it and find another time.
+  - **A leaving is a suspension with no return, and more.** `public.leave_client_from_date` (`leaveClientFromDate`; PATCH `leaving: true` on a student, `leave_from` on any client) also ends the client's places in the templates the day before (`lesson_template_participants.valid_until`), ends a template nobody has a place in any more, and closes their waiting list entries. It works for a client who is not a student.
+    - A return whose date is not after the leaving's first day takes everything back, from what the leaving kept in `lesson_templates.metadata.ended_by_leaving` and `waiting_list_entries.metadata.closed_by_leaving`. A place that is gone comes back in `lost_places` (`left`, `taken`).
+    - **Whoever reads `lesson_template_participants` leaves out places that ended:** `valid_until` is null or not before the day asked about.
+    - **Why:** a suspension keeps the regular place, so the place of a student who left looked taken in the templates and to the waiting list.
   - **Lesson generation** skips a student on the dates their client is inactive, legacy templates included, and reports them in `skipped_inactive_students`. A slot whose participants are all inactive is not created.
   - **Why:** a suspension needs a return date, and a past or future change must not rewrite lessons outside its range.
   - Suspending from the header or by saving the edit form as inactive goes through `SuspendStudentDialog`, one PATCH with the dates. Do not add an "inactive only" path that skips the lesson changes.

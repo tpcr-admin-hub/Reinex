@@ -1577,8 +1577,13 @@ CREATE TABLE IF NOT EXISTS public.lesson_template_participants (
   template_id uuid NOT NULL REFERENCES public.lesson_templates(id) ON DELETE CASCADE,
   student_id uuid NOT NULL REFERENCES public.students(id),
   created_at timestamptz NOT NULL DEFAULT now(),
+  -- The last day the student has this place; NULL while they keep it. Set when a client leaves the farm
+  -- from a date (leave_client_from_date). A row whose day has passed is not a place any more.
+  valid_until date NULL,
   CONSTRAINT lesson_template_participants_unique UNIQUE (template_id, student_id)
 );
+
+ALTER TABLE public.lesson_template_participants ADD COLUMN IF NOT EXISTS valid_until date NULL;
 
 CREATE INDEX IF NOT EXISTS lesson_template_participants_template_idx ON public.lesson_template_participants (org_id, template_id);
 CREATE INDEX IF NOT EXISTS lesson_template_participants_student_idx ON public.lesson_template_participants (org_id, student_id);
@@ -5487,6 +5492,9 @@ $function$;
 -- again: a date from today on, in a week that already has generated lessons, where the template has
 -- no lesson, is returned in missing_template_dates, with whether the slot is taken. Both lists let
 -- the office find another time.
+-- A return also takes back a leaving (leave_client_from_date) that has not started before the date: the
+-- places in the templates and the waiting list entries it closed. A place that is gone, because the client
+-- left earlier or its hour was given to somebody else, is returned in lost_places.
 -- The profile's updated_at moves, so an edit form opened before the change is refused (update_student).
 -- SECURITY INVOKER: called by the API's service_role after ensureMembership and the role check; it
 -- takes p_org_id. Execute privileges: the "Function execute privileges" section at the end.
@@ -5525,6 +5533,8 @@ DECLARE
   v_max integer;
   v_conflicts jsonb := '[]'::jsonb;
   v_missing jsonb := '[]'::jsonb;
+  v_lost jsonb := '[]'::jsonb;
+  v_place record;
 BEGIN
   IF p_status IS NULL OR p_status NOT IN ('active', 'inactive') THEN
     RAISE EXCEPTION 'invalid_status' USING ERRCODE = '22023';
@@ -5642,6 +5652,58 @@ BEGIN
   WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
   LIMIT 1;
 
+  -- A leaving that is taken back
+  IF p_status = 'active' THEN
+    FOR v_place IN
+      SELECT ltp.id, lt.id AS template_id, lt.day_of_week, lt.time_of_day, lt.is_active,
+        lt.valid_until AS template_until, ltp.valid_until, lt.metadata -> 'ended_by_leaving' AS ended,
+        (SELECT svc.name FROM public."Services" AS svc WHERE svc.id = lt.service_id AND svc.org_id = p_org_id) AS service_name
+      FROM public.lesson_template_participants AS ltp
+      JOIN public.lesson_templates AS lt ON lt.id = ltp.template_id AND lt.org_id = p_org_id
+      WHERE ltp.org_id = p_org_id
+        AND ltp.student_id = v_student_id
+        AND ltp.valid_until = (
+          SELECT max(latest.valid_until) FROM public.lesson_template_participants AS latest
+          WHERE latest.org_id = p_org_id AND latest.student_id = v_student_id
+        )
+      ORDER BY lt.id
+      FOR UPDATE OF ltp, lt
+    LOOP
+      v_reason := 'left';
+      IF v_place.valid_until >= p_effective_date - 1 AND (v_place.is_active OR v_place.ended IS NOT NULL) THEN
+        BEGIN
+          IF v_place.ended IS NOT NULL THEN
+            UPDATE public.lesson_templates
+            SET is_active = true,
+                valid_until = (v_place.ended ->> 'valid_until')::date,
+                metadata = NULLIF(metadata - 'ended_by_leaving', '{}'::jsonb)
+            WHERE id = v_place.template_id AND org_id = p_org_id;
+          END IF;
+          UPDATE public.lesson_template_participants SET valid_until = NULL WHERE id = v_place.id AND org_id = p_org_id;
+          UPDATE public.lesson_templates SET updated_at = clock_timestamp() WHERE id = v_place.template_id AND org_id = p_org_id;
+          v_reason := NULL;
+        EXCEPTION WHEN exclusion_violation THEN
+          -- The hour was given to another template of the instructor.
+          v_reason := 'taken';
+        END;
+      END IF;
+      IF v_reason IS NOT NULL THEN
+        v_lost := v_lost || jsonb_build_object(
+          'template_id', v_place.template_id, 'reason', v_reason, 'day_of_week', v_place.day_of_week,
+          'time', to_char(v_place.time_of_day, 'HH24:MI'), 'service_name', v_place.service_name
+        );
+      END IF;
+    END LOOP;
+
+    UPDATE public.waiting_list_entries
+    SET status = metadata #>> '{closed_by_leaving,status}',
+        accepts_one_off = (metadata #>> '{closed_by_leaving,accepts_one_off}')::boolean,
+        metadata = NULLIF(metadata - 'closed_by_leaving', '{}'::jsonb)
+    WHERE org_id = p_org_id
+      AND client_profile_id = p_client_profile_id
+      AND (metadata #>> '{closed_by_leaving,from}')::date >= p_effective_date;
+  END IF;
+
   IF v_back_from IS NOT NULL AND v_student_id IS NOT NULL THEN
     SELECT COALESCE(jsonb_agg(jsonb_build_object('d', h.effective_date, 's', h.settings_value #>> '{}')), '[]'::jsonb)
     INTO v_after
@@ -5655,7 +5717,7 @@ BEGIN
       AND (
         EXISTS (
           SELECT 1 FROM public.lesson_template_participants AS ltp
-          WHERE ltp.template_id = lt.id AND ltp.student_id = v_student_id
+          WHERE ltp.template_id = lt.id AND ltp.student_id = v_student_id AND ltp.valid_until IS NULL
         )
         OR (
           lt.student_id = v_student_id
@@ -5845,8 +5907,101 @@ BEGIN
     'kept_documented_participant_ids', to_jsonb(v_kept),
     'added_participant_count', v_added,
     'conflicts', v_conflicts,
-    'missing_template_dates', v_missing
+    'missing_template_dates', v_missing,
+    'lost_places', v_lost
   );
+END;
+$function$;
+
+-- A client who leaves the farm from a date, in one transaction (api/_shared/client-status.js,
+-- leaveClientFromDate). A suspension with no return date (set_client_profile_status), and in addition:
+--   the client's places in the weekly templates end the day before, so somebody else can have them. A
+--     template nobody has a place in any more ends with its last place, and the instructor's hour is free;
+--   their waiting list entries stop: a new or open one is closed, and a matched one gets no more offers of
+--     single lessons.
+-- What it changed is kept (lesson_templates.metadata.ended_by_leaving and
+-- waiting_list_entries.metadata.closed_by_leaving), so a return before the date takes all of it back.
+-- SECURITY INVOKER: called by the API's service_role after ensureMembership and the role check; it
+-- takes p_org_id. Execute privileges: the "Function execute privileges" section at the end.
+CREATE OR REPLACE FUNCTION public.leave_client_from_date(
+  p_org_id uuid,
+  p_client_profile_id uuid,
+  p_effective_date date,
+  p_notes text DEFAULT NULL,
+  p_actor_user_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $function$
+DECLARE
+  v_change jsonb;
+  v_student_id uuid;
+  v_template record;
+  v_last date;
+  v_freed integer := 0;
+  v_closed integer := 0;
+BEGIN
+  -- The lock of every lesson creation in the org: a running generation finishes first.
+  PERFORM pg_advisory_xact_lock(hashtextextended('create_lesson:' || p_org_id::text, 0));
+
+  v_change := public.set_client_profile_status(
+    p_org_id, p_client_profile_id, 'inactive', p_effective_date, NULL, p_notes, p_actor_user_id
+  );
+
+  SELECT s.id INTO v_student_id
+  FROM public.students AS s
+  WHERE s.org_id = p_org_id AND s.client_profile_id = p_client_profile_id
+  LIMIT 1;
+
+  FOR v_template IN
+    SELECT lt.id, lt.valid_from, lt.valid_until, lt.student_id
+    FROM public.lesson_templates AS lt
+    WHERE lt.org_id = p_org_id
+      AND lt.is_active
+      AND (lt.valid_until IS NULL OR lt.valid_until >= p_effective_date)
+      AND (lt.student_id = v_student_id OR EXISTS (
+        SELECT 1 FROM public.lesson_template_participants AS ltp
+        WHERE ltp.org_id = p_org_id AND ltp.template_id = lt.id AND ltp.student_id = v_student_id
+          AND (ltp.valid_until IS NULL OR ltp.valid_until >= p_effective_date)
+      ))
+    ORDER BY lt.id
+    FOR UPDATE
+  LOOP
+    -- The place is a row here, also when the template still names its one student in the old column.
+    INSERT INTO public.lesson_template_participants (org_id, template_id, student_id, valid_until)
+    VALUES (p_org_id, v_template.id, v_student_id, p_effective_date - 1)
+    ON CONFLICT (template_id, student_id) DO UPDATE SET valid_until = EXCLUDED.valid_until;
+    v_freed := v_freed + 1;
+
+    SELECT CASE WHEN bool_and(ltp.valid_until IS NOT NULL) THEN max(ltp.valid_until) END INTO v_last
+    FROM public.lesson_template_participants AS ltp
+    WHERE ltp.org_id = p_org_id AND ltp.template_id = v_template.id;
+
+    UPDATE public.lesson_templates AS lt
+    SET student_id = CASE WHEN lt.student_id = v_student_id THEN NULL ELSE lt.student_id END,
+        is_active = v_last IS NULL OR v_last >= lt.valid_from,
+        valid_until = CASE WHEN v_last >= lt.valid_from THEN LEAST(lt.valid_until, v_last) ELSE lt.valid_until END,
+        metadata = CASE WHEN v_last IS NULL OR lt.metadata ? 'ended_by_leaving' THEN lt.metadata
+          ELSE COALESCE(lt.metadata, '{}'::jsonb)
+            || jsonb_build_object('ended_by_leaving', jsonb_build_object('valid_until', lt.valid_until)) END,
+        updated_at = clock_timestamp()
+    WHERE lt.id = v_template.id AND lt.org_id = p_org_id;
+  END LOOP;
+
+  UPDATE public.waiting_list_entries AS wle
+  SET status = CASE WHEN wle.status = 'matched' THEN wle.status ELSE 'closed' END,
+      accepts_one_off = CASE WHEN wle.status = 'matched' THEN false ELSE wle.accepts_one_off END,
+      metadata = COALESCE(wle.metadata, '{}'::jsonb) || jsonb_build_object('closed_by_leaving', jsonb_build_object(
+        'from', p_effective_date, 'status', wle.status, 'accepts_one_off', wle.accepts_one_off
+      ))
+  WHERE wle.org_id = p_org_id
+    AND wle.client_profile_id = p_client_profile_id
+    AND (wle.status IN ('new', 'open') OR (wle.status = 'matched' AND wle.accepts_one_off));
+  GET DIAGNOSTICS v_closed = ROW_COUNT;
+
+  RETURN v_change || jsonb_build_object('freed_place_count', v_freed, 'closed_waiting_count', v_closed);
 END;
 $function$;
 
@@ -6946,6 +7101,7 @@ BEGIN
           FROM public.lesson_template_participants AS ltp
           JOIN public.students AS s ON s.id = ltp.student_id AND s.org_id = p_org_id
           WHERE ltp.org_id = p_org_id AND ltp.template_id = p_template_id AND s.client_profile_id = joining.id
+            AND ltp.valid_until IS NULL
         );
     END IF;
 
@@ -7129,7 +7285,7 @@ BEGIN
 
   INSERT INTO public.lesson_template_participants (org_id, template_id, student_id)
   SELECT DISTINCT p_org_id, v_new.id, wanted.id FROM unnest(v_add) AS wanted(id)
-  ON CONFLICT (template_id, student_id) DO NOTHING;
+  ON CONFLICT (template_id, student_id) DO UPDATE SET valid_until = NULL;
 
   -- The future lessons ----------------------------------------------------------------------
   IF p_future_lessons = 'apply' THEN
@@ -8179,6 +8335,7 @@ AS $function$
      AND lt.org_id = p_org_id
      AND lt.is_active
     WHERE ltp.org_id = p_org_id
+      AND (ltp.valid_until IS NULL OR ltp.valid_until >= (now() AT TIME ZONE 'Asia/Jerusalem')::date)
   ),
   links AS (
     SELECT DISTINCT ON (l.template_id, l.student_id) l.*
@@ -8530,6 +8687,7 @@ AS $$
       AND (t.student_id = ANY (client.student_ids) OR EXISTS (
         SELECT 1 FROM public.lesson_template_participants AS tp
         WHERE tp.org_id = p_org_id AND tp.template_id = t.id AND tp.student_id = ANY (client.student_ids)
+          AND (tp.valid_until IS NULL OR tp.valid_until >= (now() AT TIME ZONE 'Asia/Jerusalem')::date)
       ))
   )
   SELECT GREATEST(
@@ -8867,6 +9025,8 @@ REVOKE ALL ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[
 GRANT EXECUTE ON FUNCTION public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[]) TO service_role;
 REVOKE ALL ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.leave_client_from_date(uuid, uuid, date, text, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;
+GRANT EXECUTE ON FUNCTION public.leave_client_from_date(uuid, uuid, date, text, uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.client_status_in_versions(jsonb, date) FROM PUBLIC, anon, authenticated, service_role, app_user;
 GRANT EXECUTE ON FUNCTION public.client_status_in_versions(jsonb, date) TO service_role;
 REVOKE ALL ON FUNCTION public.ensure_student_for_client_profile(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role, app_user;

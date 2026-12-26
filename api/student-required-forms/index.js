@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { todayKey } from '../_shared/local-time.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
@@ -847,6 +848,7 @@ async function getCompliance(context, req, { controlClient, orgId }) {
       readRows(withOrgScope(client, 'lesson_template_participants', orgId)
         .select('template:lesson_templates!inner(service_id, is_active)')
         .eq('student_id', student.id)
+        .or(`valid_until.is.null,valid_until.gte.${todayKey()}`)
         .eq('template.is_active', true)),
     ]);
     const serviceIds = Array.from(new Set([
@@ -906,6 +908,7 @@ async function getComplianceBulk(context, req, { controlClient, orgId }) {
     const participants = (await readRows(selectInChunks(
       () => withOrgScope(client, 'lesson_template_participants', orgId)
         .select('id, template_id, student_id, student:students(id, client_profile_id)')
+        .or(`valid_until.is.null,valid_until.gte.${todayKey()}`)
         .order('id', { ascending: true }),
       'template_id',
       Array.from(serviceIdByTemplate.keys()),

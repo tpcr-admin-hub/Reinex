@@ -21,7 +21,7 @@ export async function updateStudentFromForm(payload, { orgId, session, withoutSt
  * versions and removes the undocumented scheduled lessons of the suspension in one transaction.
  * Returns the student with `status_change` (the counts of what changed).
  */
-export async function changeStudentStatus(student, { isActive, effectiveDate = '', returnDate = '', notes = '' }, { orgId, session } = {}) {
+export async function changeStudentStatus(student, { isActive, effectiveDate = '', returnDate = '', notes = '', leaving = false }, { orgId, session } = {}) {
   if (!student?.id || !orgId) {
     throw new Error('missing_student_update_context');
   }
@@ -30,6 +30,7 @@ export async function changeStudentStatus(student, { isActive, effectiveDate = '
     body: {
       org_id: orgId,
       is_active: Boolean(isActive),
+      leaving: leaving || undefined,
       effective_date: effectiveDate || undefined,
       return_date: returnDate || undefined,
       notes: notes || undefined,

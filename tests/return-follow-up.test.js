@@ -10,6 +10,18 @@ describe('regular lessons that did not come back with a returning student', () =
     assert.deepEqual(describeReturnFollowUp({ conflicts: [], missing_template_dates: [] }), []);
   });
 
+  it('lists the regular places that ended when the client left', () => {
+    const groups = describeReturnFollowUp({
+      lost_places: [
+        { template_id: 't1', reason: 'taken', day_of_week: 'monday', time: '10:00', service_name: 'רכיבה' },
+        { template_id: 't2', reason: 'left', day_of_week: 'tuesday', time: '12:00', service_name: 'רכיבה' },
+      ],
+    });
+    assert.deepEqual(groups.map((group) => [group.title, group.dates]), [['רכיבה · יום שני · 10:00', []], ['רכיבה · יום שלישי · 12:00', []]]);
+    assert.match(groups[0].reason, /ניתן בינתיים/);
+    assert.match(groups[1].reason, /התפנה בעזיבה/);
+  });
+
   it('groups the dates of one regular lesson and reason, and links each date to the calendar', () => {
     const groups = describeReturnFollowUp({
       conflicts: [

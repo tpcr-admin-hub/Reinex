@@ -128,7 +128,8 @@ async function findStudentTemplateConflicts(client, orgId, {
   const { data: participantMatches, error: participantError } = await selectInChunks(
     () => withOrgScope(client, 'lesson_template_participants', orgId)
       .select('template_id, student_id')
-      .in('template_id', overlappingIds),
+      .in('template_id', overlappingIds)
+      .or(`valid_until.is.null,valid_until.gte.${validFrom}`),
     'student_id',
     studentIds,
   );
@@ -202,7 +203,7 @@ function buildTemplateSelect() {
     'metadata',
     'instructor:Employees(id, first_name, middle_name, last_name, email)',
     'service:Services(id, name, duration_minutes, color, required_forms)',
-    'participants:lesson_template_participants(id, student_id, student:students(id, client_profile_id, client_profile:client_profiles(id, first_name, middle_name, last_name, phone, email)))',
+    'participants:lesson_template_participants(id, student_id, valid_until, student:students(id, client_profile_id, client_profile:client_profiles(id, first_name, middle_name, last_name, phone, email)))',
   ].join(',');
 }
 
@@ -213,6 +214,8 @@ function normalizeTemplateParticipant(row) {
   return {
     id: row.id,
     student_id: row.student_id,
+    // The last day of the place, when the student leaves the farm from a date.
+    valid_until: row.valid_until || null,
     student: student
       ? {
           id: student.id,
@@ -229,9 +232,10 @@ function normalizeTemplateParticipant(row) {
 
 function normalizeTemplateRecord(template) {
   if (!template || typeof template !== 'object') return template;
-  const participants = Array.isArray(template.participants)
-    ? template.participants.map(normalizeTemplateParticipant)
-    : [];
+  const today = todayKey();
+  const participants = (Array.isArray(template.participants) ? template.participants : [])
+    .filter((row) => !row?.valid_until || row.valid_until >= today)
+    .map(normalizeTemplateParticipant);
   return {
     ...template,
     // Keep legacy student_id field for backward compat with generator fallback.
@@ -752,7 +756,8 @@ export default async function lessonTemplates(context, req) {
     // Resolve template IDs for this student via lesson_template_participants
     const { data: studentParticipantRows, error: participantLookupError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
       .select('template_id')
-      .eq('student_id', studentId);
+      .eq('student_id', studentId)
+      .or(`valid_until.is.null,valid_until.gte.${todayKey()}`);
 
     if (participantLookupError) {
       context.log?.error?.('lesson-templates failed to resolve student template ids', {
@@ -1395,7 +1400,8 @@ export default async function lessonTemplates(context, req) {
       // Collect all students currently in this template plus any being added.
       const { data: existingParticipants, error: participantsError } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
         .select('student_id')
-        .eq('template_id', templateId);
+        .eq('template_id', templateId)
+        .or(`valid_until.is.null,valid_until.gte.${todayKey()}`);
       if (participantsError) {
         return tracked500('failed_to_update_lesson_template', participantsError);
       }

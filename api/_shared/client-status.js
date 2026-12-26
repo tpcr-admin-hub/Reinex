@@ -140,6 +140,28 @@ export async function setClientProfileStatus(client, {
   return data;
 }
 
+/**
+ * A client who leaves the farm from a date: a suspension with no return date, which also frees their
+ * places in the weekly templates and closes their waiting list entries (leave_client_from_date). A
+ * return before the date takes all of it back. Returns the summary of setClientProfileStatus with
+ * `freed_place_count` and `closed_waiting_count`, or throws.
+ */
+export async function leaveClientFromDate(client, { orgId, clientProfileId, effectiveDate, notes = null, actorUserId = null }) {
+  const checked = validateStatusChange({ status: 'inactive', effectiveDate });
+  if (checked.error) {
+    throw Object.assign(new Error(checked.error), { code: 'invalid_status_change' });
+  }
+  const { data, error } = await client.rpc('leave_client_from_date', {
+    p_org_id: orgId,
+    p_client_profile_id: clientProfileId,
+    p_effective_date: checked.value.effectiveDate,
+    p_notes: normalizeString(notes) || null,
+    p_actor_user_id: actorUserId || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
 const VIEW_COLUMNS = 'client_profile_id, is_active, status_since, next_status, next_status_on';
 
 /**

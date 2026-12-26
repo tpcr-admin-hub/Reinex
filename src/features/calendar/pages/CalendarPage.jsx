@@ -16,7 +16,7 @@ import { useCalendarAutoRefresh } from '../hooks/useCalendarAutoRefresh.js';
 import { useCalendarInstances, useCalendarInstructors, useInstructorBreaks, useOneOffOffers } from '../hooks/useCalendar';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import OneOffOffersDialog from '../components/OneOffOffersDialog.jsx';
-import { contactBody, groupOffers, offerBooking, offerKey } from '../utils/oneOffOffers.js';
+import { contactBody, groupOffers, offerBooking, offerKey, stopOffersChange } from '../utils/oneOffOffers.js';
 import AddBreakDialog from '../components/AddBreakDialog';
 import EditBreakDialog from '../components/EditBreakDialog';
 import ReinexFullCalendar from '../components/ReinexFullCalendar';
@@ -286,6 +286,31 @@ export default function CalendarPage() {
     } finally {
       setBusyOfferEntryId('');
     }
+  };
+
+  const saveOfferEntry = async (entryId, change, before) => {
+    setBusyOfferEntryId(entryId);
+    try {
+      await authenticatedFetch(`waiting-list/${entryId}`, { method: 'PUT', body: { org_id: activeOrgId, ...change, expected: before } });
+      await refetchOffers({ silent: true });
+      return true;
+    } catch (error) {
+      toast.apiError(error, { fallback: 'עדכון רשומת ההמתנה נכשל.' });
+      return false;
+    } finally {
+      setBusyOfferEntryId('');
+    }
+  };
+
+  // The person asked not to be called again. One press, and one to take it back.
+  const handleOfferStop = async ({ candidate, person }) => {
+    const change = stopOffersChange(person);
+    const before = 'status' in change ? { status: person.entry_status } : { accepts_one_off: true };
+    if (!(await saveOfferEntry(candidate.entry_id, change, before))) return;
+    toast.success(`${person.name}: לא יוצעו עוד מפגשים מזדמנים.`, {
+      duration: 10000,
+      action: { label: 'ביטול', onClick: () => { void saveOfferEntry(candidate.entry_id, before, change); } },
+    });
   };
 
   // The answer is saved first, so a colleague sees that this person is being booked.
@@ -693,6 +718,7 @@ export default function CalendarPage() {
         busyEntryId={busyOfferEntryId}
         onContact={recordOfferAnswer}
         onBook={handleOfferBook}
+        onStop={handleOfferStop}
       />
 
       <ManualGenerationDialog

@@ -20,7 +20,7 @@ export default function ReturnFollowUpDialog({ statusChange, onClose }) {
       >
         <DialogHeader>
           <DialogTitle>שיעורים קבועים שלא חזרו ליומן</DialogTitle>
-          <DialogDescription>התלמיד פעיל. לשיעורים האלה צריך למצוא זמן אחר או להשלים אותם ביומן.</DialogDescription>
+          <DialogDescription>התלמיד פעיל. לשיעורים האלה צריך למצוא זמן אחר, לשבץ מחדש או להשלים אותם ביומן.</DialogDescription>
         </DialogHeader>
         <ul className="space-y-2" data-testid="return-follow-up">
           {groups.map((group) => (

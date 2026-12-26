@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Copy, Pencil, Send } from 'lucide-react';
+import { Copy, LogOut, Pencil, Play, Send } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import ProfileMasterStrip from '@/components/ui/ProfileMasterStrip.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -8,6 +8,8 @@ import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
+import LeaveClientDialog from '@/features/clients/components/LeaveClientDialog.jsx';
+import { describeStudentStatus } from '@/features/students/utils/student-status.js';
 import CreateClientProfileDialog from '@/features/clients/components/CreateClientProfileDialog.jsx';
 
 function getInitials(profile) {
@@ -29,6 +31,8 @@ export default function OneTimeCustomerHeader({
   const { session } = useSupabase();
   const [sendFormDialogOpen, setSendFormDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [isReturning, setIsReturning] = useState(false);
   const [summary, setSummary] = useState({ formsCount: null, balance: 0, debt: 0 });
 
   const loadSummary = useCallback(async () => {
@@ -78,6 +82,23 @@ export default function OneTimeCustomerHeader({
   }, [loadSummary]);
 
   if (!clientProfile) return null;
+
+  const statusView = describeStudentStatus(clientProfile);
+  const changeStatus = (change) => authenticatedFetch(`client-profiles/${clientProfile.id}`, {
+    method: 'PATCH', session, body: { org_id: activeOrgId, ...change },
+  });
+  const handleReturn = async () => {
+    setIsReturning(true);
+    try {
+      await changeStatus({ returning: true });
+      toast.success('הלקוח/ה פעיל/ה');
+      await onUpdated?.();
+    } catch (error) {
+      toast.apiError(error, { fallback: 'ההחזרה לפעילות נכשלה.' });
+    } finally {
+      setIsReturning(false);
+    }
+  };
 
   const subtitleParts = [];
   if (clientProfile?.identity_number) subtitleParts.push(`ת.ז. ${clientProfile.identity_number}`);
@@ -129,6 +150,17 @@ export default function OneTimeCustomerHeader({
         toast.success('מזהה הועתק');
       },
     },
+    ...(canEdit ? [{ separator: true }, statusView.state === 'active' ? {
+      label: 'עזיבה',
+      icon: <LogOut className="h-4 w-4" />,
+      onClick: () => setLeaveDialogOpen(true),
+      className: 'text-red-600 focus:text-red-600',
+    } : {
+      label: statusView.state === 'suspension_scheduled' ? 'ביטול ההפסקה המתוכננת' : 'החזרה לפעילות',
+      icon: <Play className="h-4 w-4" />,
+      onClick: () => { void handleReturn(); },
+      disabled: isReturning,
+    }] : []),
   ];
 
   return (
@@ -138,11 +170,21 @@ export default function OneTimeCustomerHeader({
         backLabel="חזרה ללקוחות חד-פעמיים"
         avatarFallback={getInitials(clientProfile)}
         name={getFullName(clientProfile)}
-        status={{ label: 'לקוח/ה חד-פעמי/ת', className: 'border-sky-200 bg-sky-50 text-sky-700' }}
+        status={statusView.state === 'active'
+          ? { label: 'לקוח/ה חד-פעמי/ת', className: 'border-sky-200 bg-sky-50 text-sky-700' }
+          : { label: `לקוח/ה חד-פעמי/ת · ${statusView.label}`, className: 'border-amber-200 bg-amber-50 text-amber-800' }}
         subtitle={subtitleParts.join(' · ')}
         kpis={kpis}
         primaryActions={primaryActions}
         moreActions={moreActions}
+      />
+
+      <LeaveClientDialog
+        open={leaveDialogOpen}
+        onOpenChange={setLeaveDialogOpen}
+        name={getFullName(clientProfile)}
+        onLeave={async (date) => (await changeStatus({ leave_from: date }))?.status_change || null}
+        onDone={() => onUpdated?.()}
       />
 
       <SendFormDialog

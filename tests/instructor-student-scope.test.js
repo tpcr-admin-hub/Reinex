@@ -33,6 +33,8 @@ function buildStore() {
     ],
     lesson_template_participants: [
       { org_id: ORG, template_id: 't-group', student_id: STUDENT_GROUP },
+      // Left the farm: the place ended.
+      { org_id: ORG, template_id: 't-group', student_id: 'student-who-left', valid_until: '2020-01-01' },
     ],
   };
 }

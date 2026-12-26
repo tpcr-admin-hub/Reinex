@@ -247,7 +247,7 @@ export default function OneTimeCustomersPage() {
                       {profile.identity_number || 'ללא תעודת זהות'}
                     </div>
                   </div>
-                  <Badge variant="secondary">חד-פעמי/ת</Badge>
+                  <Badge variant={profile.is_active === false ? 'outline' : 'secondary'}>{profile.is_active === false ? 'לא פעיל/ה' : 'חד-פעמי/ת'}</Badge>
                 </div>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">

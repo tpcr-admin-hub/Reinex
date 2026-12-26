@@ -36,6 +36,8 @@ const ACTION_LABELS_HE = {
   'calendar.lesson_participant.status_transition_applied': 'סטטוס ההשתתפות השתנה',
   'client_profile.created': 'נוצר לקוח',
   'client_profile.updated': 'פרטי לקוח עודכנו',
+  'client_profile.left': 'נרשמה עזיבה של לקוח',
+  'client_profile.returned': 'לקוח חזר לפעילות',
   'client_profile.required_form_field_update': 'פרטי לקוח עודכנו מטופס',
   'client_profile.guardian_linked_from_waiting_list_intake': 'שויך אפוטרופוס מטופס קליטה',
   'client_profile.waiting_list_intake_profile_updated': 'פרטי לקוח עודכנו מטופס קליטה',

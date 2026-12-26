@@ -378,6 +378,31 @@
           "state": "visible"
         },
         {
+          "id": "stop",
+          "description": "The person asks not to be called again",
+          "action": "click",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}'] button:has-text('להפסיק להציע')"
+        },
+        {
+          "id": "stopped",
+          "description": "They are out of the list at once",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}']",
+          "state": "hidden"
+        },
+        {
+          "id": "take-back",
+          "description": "The message takes it back",
+          "action": "click",
+          "selector": "[data-sonner-toast] button:has-text('ביטול')"
+        },
+        {
+          "id": "offered-again",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_2}}']",
+          "description": "They are in the list again"
+        },
+        {
           "id": "book",
           "description": "Book Uri",
           "action": "click",

@@ -1513,10 +1513,20 @@ export default function WaitingListPage() {
                             סימון כלא נבדק
                           </Button>
                         ) : null}
-                        {['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase()) ? (
+                        {['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase())
+                          || (selectedEntry.status === 'matched' && selectedEntry.accepts_one_off && !selectedEntry.seeks_regular_slot) ? (
                           <Button variant="outline" size="sm" onClick={() => setEntryToClose(selectedEntry)} className="gap-2">
                             <XCircle className="h-4 w-4" />
                             סגירת הרשומה
+                          </Button>
+                        ) : null}
+                        {selectedEntry.accepts_one_off && selectedEntry.seeks_regular_slot && selectedEntry.status !== 'closed' ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => updateWaitingListEntry(selectedEntry, { accepts_one_off: false }, 'לא יוצעו עוד מפגשים מזדמנים.')}
+                          >
+                            הפסקת הצעות מזדמנות
                           </Button>
                         ) : null}
                         {selectedEntry.status !== 'pending_form' ? (

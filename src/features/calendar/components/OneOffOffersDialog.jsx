@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatLocalDateTime } from '@/lib/local-time.js';
 import { outcomeLabel } from '../utils/oneOffOffers.js';
 
-function Candidate({ slot, candidate, person, busy, onContact, onBook }) {
+function Candidate({ slot, candidate, person, busy, onContact, onBook, onStop }) {
   const [time, setTime] = useState(candidate.start_times[0]);
   const contact = candidate.last_contact;
   const act = (outcome) => onContact({ slot, candidate, person, time, outcome });
@@ -43,6 +43,7 @@ function Candidate({ slot, candidate, person, busy, onContact, onBook }) {
         </Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => act('no_answer')}>לא ענה</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => act('not_now')}>לא מתאים הפעם</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onStop({ candidate, person })}>להפסיק להציע</Button>
         {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-label="שומרים" /> : null}
         {contact ? (
           <span className="text-xs text-muted-foreground">
@@ -55,7 +56,7 @@ function Candidate({ slot, candidate, person, busy, onContact, onBook }) {
 }
 
 /** Who from the waiting list can take a free place of one instructor on one day. */
-export default function OneOffOffersDialog({ open, onClose, instructorName, dateLabel, slots, people, busyEntryId, onContact, onBook }) {
+export default function OneOffOffersDialog({ open, onClose, instructorName, dateLabel, slots, people, busyEntryId, onContact, onBook, onStop }) {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
@@ -79,6 +80,7 @@ export default function OneOffOffersDialog({ open, onClose, instructorName, date
                   busy={busyEntryId === candidate.entry_id}
                   onContact={onContact}
                   onBook={onBook}
+                  onStop={onStop}
                 />
               ))}
             </ul>

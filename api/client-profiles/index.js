@@ -13,6 +13,8 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { todayKey } from '../_shared/local-time.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 import { logRecordAccess, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   coerceBooleanFlag,
@@ -30,7 +32,7 @@ import {
   fetchPrimaryGuardiansByClientProfileIds,
   maskIfAnonymized,
 } from '../_shared/client-profiles.js';
-import { applyStatusToday, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
+import { applyStatusToday, leaveClientFromDate, setClientProfileStatus, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
@@ -424,6 +426,34 @@ export default async function handler(context, req) {
 
   if (!clientProfileId || !UUID_PATTERN.test(clientProfileId)) {
     return respond(context, 400, { message: 'invalid_client_profile_id' });
+  }
+
+  // The client leaves from a date, or comes back today (also before the date came): one change of its
+  // own, with what it did to the calendar.
+  const isReturning = body?.returning === true;
+  if (isReturning || Object.prototype.hasOwnProperty.call(body, 'leave_from')) {
+    try {
+      if (!(await rowExistsInOrg(supabase, 'client_profiles', orgId, clientProfileId))) {
+        return respond(context, 404, { message: 'client_profile_not_found' });
+      }
+      const change = { orgId, clientProfileId, actorUserId: userId };
+      const statusChange = isReturning
+        ? await setClientProfileStatus(supabase, { ...change, status: 'active', effectiveDate: todayKey() })
+        : await leaveClientFromDate(supabase, { ...change, effectiveDate: normalizeString(body.leave_from) });
+      await logTenantAuditEvent(supabase, {
+        orgId,
+        actorUserId: userId,
+        eventType: isReturning ? 'client_profile.returned' : 'client_profile.left',
+        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+        resourceType: 'client_profile',
+        resourceId: clientProfileId,
+        details: isReturning ? {} : { leave_from: normalizeString(body.leave_from) },
+      });
+      return respond(context, 200, { ...(await loadClientProfile(supabase, orgId, clientProfileId)), status_change: statusChange });
+    } catch (leaveError) {
+      if (leaveError?.code === 'invalid_status_change') return respond(context, 400, { message: leaveError.message });
+      return respondTracked(context, 500, { message: 'failed_to_update_client_status' }, undefined, { error: leaveError });
+    }
   }
 
   const normalized = buildUpdatePayload(body);

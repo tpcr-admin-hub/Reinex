@@ -15,6 +15,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { withEmbeddedStatusToday } from '../_shared/client-status.js';
+import { todayKey } from '../_shared/local-time.js';
 import { readAllPages } from '../_shared/query-chunks.js';
 import { logRecordAccess } from '../_shared/tenant-audit.js';
 
@@ -142,6 +143,7 @@ export default async function handler(context, req) {
   const [templatesRead, servicesRead, guardiansRead, tagsRead] = await Promise.all([
     readAllPages(() => withOrgScope(supabase, 'lesson_template_participants', orgId)
       .select('student_id, lesson_templates!inner(instructor_employee_id, service_id, day_of_week, time_of_day, is_active)')
+      .or(`valid_until.is.null,valid_until.gte.${todayKey()}`)
       .order('id')),
     readAllPages(() => withOrgScope(supabase, 'Services', orgId).select('id, name').order('id')),
     readAllPages(() => withOrgScope(supabase, 'client_guardians', orgId)

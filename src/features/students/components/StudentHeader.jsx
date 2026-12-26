@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Copy, Loader2, Pause, Pencil, Play, Send } from 'lucide-react';
+import { AlertCircle, Copy, Loader2, LogOut, Pause, Pencil, Play, Send } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import ProfileMasterStrip from '@/components/ui/ProfileMasterStrip.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -10,6 +10,7 @@ import { describeStudentStatus } from '@/features/students/utils/student-status.
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import SuspendStudentDialog from '@/features/students/components/SuspendStudentDialog.jsx';
+import LeaveClientDialog from '@/features/clients/components/LeaveClientDialog.jsx';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
@@ -53,6 +54,7 @@ export default function StudentHeader({
   const { session } = useSupabase();
   const { activeOrg } = useOrg();
   const [suspendDialogOpen, setSuspendDialogOpen] = useState(false);
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [sendFormDialogOpen, setSendFormDialogOpen] = useState(false);
   const [isSuspendingOrDeleting, setIsSuspendingOrDeleting] = useState(false);
   const [localStudentOverride, setLocalStudentOverride] = useState(null);
@@ -65,8 +67,8 @@ export default function StudentHeader({
   const activeOrgId = activeOrg?.id || '';
   const isSuspended = !isStudentActive(displayStudent);
   const statusView = describeStudentStatus(displayStudent);
-  // "ביטול השהיה" makes the student active from today onward; it also cancels a suspension that
-  // is scheduled ahead.
+  // The return makes the student active from today onward; it also cancels a suspension or a leaving
+  // that is scheduled ahead.
   const canReactivate = isSuspended || statusView.state === 'suspension_scheduled';
   const medicalFlags = useMemo(
     () => (Array.isArray(displayStudent?.medical_flags) ? displayStudent.medical_flags : []),
@@ -155,18 +157,18 @@ export default function StudentHeader({
     if (!activeOrgId || isSuspendingOrDeleting) return;
 
     setIsSuspendingOrDeleting(true);
-    const toastId = toast.loading('מבטלים את ההשהיה...');
+    const toastId = toast.loading('שומרים...');
     try {
       const saved = await changeStudentStatus(displayStudent, { isActive: true }, { orgId: activeOrgId, session });
       // The saved status shows even when the refresh below fails.
       setLocalStudentOverride(saved);
-      toast.success('ההשהיה בוטלה', { id: toastId });
+      toast.success('התלמיד פעיל', { id: toastId });
       await onStatusChanged?.(saved?.status_change || null);
       void loadBalance();
     } catch (error) {
       console.error('Failed to reactivate student', error);
       toast.dismiss(toastId);
-      toast.apiError(error, { action: 'ביטול השהיה', fallback: 'ביטול ההשהיה נכשל.' });
+      toast.apiError(error, { action: 'החזרת תלמיד לפעילות', fallback: 'ההחזרה לפעילות נכשלה.' });
     } finally {
       setIsSuspendingOrDeleting(false);
     }
@@ -231,7 +233,7 @@ export default function StudentHeader({
     },
     { separator: true },
     {
-      label: canReactivate ? 'ביטול השהיה' : 'השהיה',
+      label: isSuspended ? 'החזרה לפעילות' : canReactivate ? 'ביטול ההפסקה המתוכננת' : 'השהיה',
       icon: isSuspendingOrDeleting
         ? <Loader2 className="h-4 w-4 animate-spin" />
         : canReactivate
@@ -247,6 +249,13 @@ export default function StudentHeader({
       disabled: isUpdating || isSuspendingOrDeleting,
       className: 'text-amber-600 focus:text-amber-600',
     },
+    ...(isSuspended && !templatesCount ? [] : [{
+      label: 'עזיבה',
+      icon: <LogOut className="h-4 w-4" />,
+      onClick: () => setLeaveDialogOpen(true),
+      disabled: isUpdating || isSuspendingOrDeleting,
+      className: 'text-red-600 focus:text-red-600',
+    }]),
   ] : [
     {
       label: 'העתקת מזהה',
@@ -286,6 +295,22 @@ export default function StudentHeader({
         onSuccess={async (statusChange) => {
           await onStatusChanged?.(statusChange);
           await loadBalance();
+        }}
+      />
+
+      <LeaveClientDialog
+        open={leaveDialogOpen}
+        onOpenChange={setLeaveDialogOpen}
+        name={formatStudentName(displayStudent)}
+        onLeave={async (date) => {
+          const saved = await changeStudentStatus(displayStudent, {
+            isActive: false, leaving: true, effectiveDate: date,
+          }, { orgId: activeOrgId, session });
+          return saved?.status_change || null;
+        }}
+        onDone={async (statusChange) => {
+          await onStatusChanged?.(statusChange);
+          await Promise.all([loadBalance(), loadTemplatesCount()]);
         }}
       />
 

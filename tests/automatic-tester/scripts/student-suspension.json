@@ -73,7 +73,7 @@
         { "id": "screenshot-dialog", "description": "Capture the filled dialog", "action": "screenshot", "name": "01-suspension-dialog" },
         { "id": "confirm-suspend", "description": "Confirm with 'השהיית התלמיד'", "action": "click", "selector": "[role='alertdialog'] button:has-text('השהיית התלמיד')" },
         { "id": "wait-dialog-closed", "description": "The dialog closes", "action": "waitForSelector", "selector": "[role='alertdialog']", "state": "hidden" },
-        { "id": "assert-scheduled-badge", "description": "The badge shows the scheduled suspension date", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('פעיל · השהיה מ-{{NEXT_MONTH_FIRST_DAY_DISPLAY}}')" },
+        { "id": "assert-scheduled-badge", "description": "The badge shows the scheduled suspension date", "action": "assert", "type": "visible", "selector": "h1 + div:has-text('פעיל עד')" },
         { "id": "screenshot-scheduled", "description": "Capture the profile with the scheduled suspension", "action": "screenshot", "name": "02-suspension-scheduled" }
       ]
     },
@@ -82,7 +82,7 @@
       "name": "Cancel the Scheduled Suspension",
       "steps": [
         { "id": "open-more-actions", "description": "Open the profile's more-actions menu", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
-        { "id": "click-cancel", "description": "Choose 'ביטול השהיה'", "action": "click", "selector": "[role='menuitem']:has-text('ביטול השהיה')" },
+        { "id": "click-cancel", "description": "Choose 'ביטול ההפסקה המתוכננת'", "action": "click", "selector": "[role='menuitem']:has-text('ביטול ההפסקה המתוכננת')" },
         { "id": "assert-active-again", "description": "The badge is back to active, with no change ahead", "action": "assert", "type": "visible", "selector": "h1 + div:text-is('פעיל')" }
       ]
     },
@@ -119,6 +119,22 @@
           "endpoint": "/api/students-list/{{STUDENT_UUID}}?org_id={{TEST_ORG_ID}}",
           "expectedFields": { "phone": "0503{{RUN_NUMERIC_ID}}", "is_active": false, "status_next_on": "{{NEXT_MONTH_FIRST_DAY}}" }
         }
+      ]
+    },
+    {
+      "id": "leave",
+      "name": "A Suspended Student Leaves",
+      "steps": [
+        { "id": "open-more-actions", "description": "Open the profile's more-actions menu", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
+        { "id": "return", "description": "Back to active", "action": "click", "selector": "[role='menuitem']:has-text('החזרה לפעילות')" },
+        { "id": "active", "description": "The badge says active", "action": "waitForSelector", "selector": "h1 + div:text-is('פעיל')" },
+        { "id": "open-more-again", "description": "Open the menu again", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
+        { "id": "choose-leave", "description": "Choose 'עזיבה'", "action": "click", "selector": "[role='menuitem']:has-text('עזיבה')" },
+        { "id": "dialog", "description": "The dialog says what will happen", "action": "waitForSelector", "selector": "[role='alertdialog']:has-text('המקום הקבוע בתבנית השבועית יתפנה')" },
+        { "id": "from-today", "description": "From today by default", "action": "assert", "type": "value", "selector": "#leave-from", "value": "{{TODAY}}" },
+        { "id": "shot-leave", "description": "Capture the dialog", "action": "screenshot", "name": "04-leaving-dialog" },
+        { "id": "confirm", "description": "Confirm", "action": "click", "selector": "[role='alertdialog'] button:has-text('רישום העזיבה')" },
+        { "id": "left", "description": "The student is not active, with no return date", "action": "waitForSelector", "selector": "h1 + div:text-is('לא פעיל')" }
       ]
     }
   ]

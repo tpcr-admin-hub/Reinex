@@ -163,11 +163,14 @@ Students List
 └── Student row (click) → Student Detail Page `/students/:id`
 
 Student Detail `/students/:id/:tab?`
-├── Header status badge: פעיל / פעיל · השהיה מ-… / מושהה, חוזר ב-… / לא פעיל
+├── Header status badge: פעיל / פעיל עד … / מושהה, חוזר ב-… / לא פעיל
 ├── ⋮ → השהיה → Suspend Dialog: from date (today by default), optional return date; scheduled
 │   lessons in the range that were not documented are removed; the student stays in templates
-├── ⋮ → ביטול השהיה: active from today (also cancels a suspension scheduled ahead); a dialog then
-│   lists lessons that overlap, are full or are missing, with links to the calendar
+├── ⋮ → עזיבה → Leave Dialog: the first day without lessons (today by default). Planned lessons from it go,
+│   the regular place is free from it, and the waiting list entries close. Also on the card of a one-time client
+├── ⋮ → החזרה לפעילות (or "ביטול ההפסקה המתוכננת" before the date): active from today; before the date it takes
+│   a leaving back whole; a dialog then lists regular places that are gone, and lessons that overlap, are full
+│   or are missing, with links to the calendar
 ├── Tab: סקירה (Overview)
 │   ├── Personal info, contact, guardians
 │   └── Quick-edit fields

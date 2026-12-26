@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { contactBody, groupOffers, offerBooking, offerCountLabel, offerKey } from './oneOffOffers.js';
+import { contactBody, groupOffers, offerBooking, offerCountLabel, offerKey, stopOffersChange } from './oneOffOffers.js';
 
 const candidate = (id, client, outcome) => ({ entry_id: id, client_profile_id: client, last_contact: outcome ? { outcome } : null });
 const slot = (start, candidates, extra = {}) => ({ id: start, kind: 'free', date: '2026-06-01', instructor_id: 'dana', start, candidates, ...extra });
@@ -31,6 +31,11 @@ test('booking opens with the hour, the length of the service, and the student or
   assert.equal(booking.selection.end - booking.selection.start, 45 * 60000);
   assert.deepEqual(booking.participant, { client_profile_id: 'c1' });
   assert.deepEqual(offerBooking({ slot: slot('08:00', []), person: { ...person, student_id: 's1' }, time: '08:15' }).participant, { student_id: 's1' });
+});
+
+test('stopping the offers keeps the wait for a regular place', () => {
+  assert.deepEqual(stopOffersChange({ seeks_regular_slot: true }), { accepts_one_off: false });
+  assert.deepEqual(stopOffersChange({ seeks_regular_slot: false }), { status: 'closed' });
 });
 
 test('the hour of a call is the farm\'s hour', () => {

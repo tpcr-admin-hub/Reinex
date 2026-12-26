@@ -93,6 +93,11 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/students-list (PATCH) after ensureMembership and the admin/office check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
   {
+    signature: 'public.leave_client_from_date(uuid, uuid, date, text, uuid)',
+    grants: ['service_role'],
+    reason: 'api/students-list and api/client-profiles (PATCH) after ensureMembership and the admin/office check; it takes p_org_id. SECURITY INVOKER.',
+  },
+  {
     signature: 'public.client_status_in_versions(jsonb, date)',
     grants: ['service_role'],
     reason: 'set_client_profile_status calls it as the caller.',

@@ -640,7 +640,7 @@ export default async function calendarGenerate(context, req) {
   // Fall back to template.student_id for old records not yet migrated.
   const { data: templateParticipantRows, error: templateParticipantsError } = await selectInChunks(
     () => withOrgScope(supabase, 'lesson_template_participants', orgId)
-      .select('template_id, student_id')
+      .select('template_id, student_id, valid_until')
       .order('id', { ascending: true }),
     'template_id',
     templateRows.map((r) => r.id),
@@ -655,10 +655,13 @@ export default async function calendarGenerate(context, req) {
   // Build templateId -> [student_id, ...] map.
   // If a template has no rows in lesson_template_participants, fall back to student_id column.
   const participantsByTemplateId = new Map();
+  // The last day of a place, for a student who leaves the farm from a date.
+  const placeEnds = new Map();
   for (const row of templateParticipantRows || []) {
     if (!row?.template_id || !row?.student_id) continue;
     const existing = participantsByTemplateId.get(row.template_id) || [];
     existing.push(row.student_id);
+    if (row.valid_until) placeEnds.set(`${row.template_id}|${row.student_id}`, row.valid_until);
     participantsByTemplateId.set(row.template_id, existing);
   }
   // Apply fallback for templates with no participant rows (pre-migration)
@@ -914,6 +917,7 @@ export default async function calendarGenerate(context, req) {
       // A student suspended or inactive on this date stays in the template but gets no lesson.
       const resolvedParticipants = [];
       for (const participant of templateParticipants) {
+        if (date > (placeEnds.get(`${template.id}|${participant.student_id}`) || date)) continue;
         const statusRows = statusRowsByProfileId.get(participant.client_profile_id) || [];
         if (participant.client_profile_id && clientStatusOnDate(statusRows, date) === 'inactive') {
           skippedInactiveStudents.push({

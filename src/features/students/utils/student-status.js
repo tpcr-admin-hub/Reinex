@@ -1,11 +1,12 @@
 import { formatDateKey } from '../../../lib/date-key-format.js';
+import { addDays } from '../../../lib/local-time.js';
 
 /**
  * How a student's dated status reads on screen. The API sends `is_active` (today) and the next
  * scheduled change (`status_next`, `status_next_on`) from client_settings_history.
  *
  * - active: "פעיל"
- * - suspension_scheduled: active today, inactive from a later date: "פעיל · השהיה מ-…"
+ * - suspension_scheduled: active today, and suspended or leaving from a later date: "פעיל עד …" (the last day)
  * - suspended: inactive today with a return date: "מושהה, חוזר ב-…"
  * - inactive: inactive with no return date: "לא פעיל"
  */
@@ -16,7 +17,7 @@ export function describeStudentStatus(student) {
 
   if (isActive) {
     if (next === 'inactive' && nextOn) {
-      return { state: 'suspension_scheduled', label: `פעיל · השהיה מ-${formatDateKey(nextOn)}`, changesOn: nextOn };
+      return { state: 'suspension_scheduled', label: `פעיל עד ${formatDateKey(addDays(nextOn, -1))}`, changesOn: nextOn };
     }
     return { state: 'active', label: 'פעיל', changesOn: null };
   }

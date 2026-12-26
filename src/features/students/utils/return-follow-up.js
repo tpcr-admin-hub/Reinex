@@ -1,3 +1,5 @@
+import { dayLabel } from '../../../lib/day-of-week.js';
+
 const REASON_TEXT = {
   student_overlap: 'יש לתלמיד שיעור אחר באותו זמן.',
   student_busy: 'יש לתלמיד שיעור אחר באותו זמן.',
@@ -17,8 +19,8 @@ function reasonText(item) {
 /**
  * The regular lessons a returning student did not get back, from the `status_change` of a student
  * save (api/students-list): lessons that exist and have no place, and dates with no lesson. One
- * group per regular lesson and reason, each with its dates and a link to the calendar. Empty when
- * everything came back.
+ * group per regular lesson and reason, each with its dates and a link to the calendar. The regular places
+ * that ended when the client left come first, with no dates. Empty when everything came back.
  */
 export function describeReturnFollowUp(statusChange) {
   const items = [
@@ -43,5 +45,13 @@ export function describeReturnFollowUp(statusChange) {
       to: `/calendar?date=${item.date}${item.lesson_instance_id ? `&lesson=${item.lesson_instance_id}` : ''}`,
     });
   }
-  return [...groups.values()];
+  const lost = (Array.isArray(statusChange?.lost_places) ? statusChange.lost_places : []).map((place) => ({
+    key: `place|${place.template_id}`,
+    title: [place.service_name || 'שיעור', dayLabel(place.day_of_week), place.time].filter(Boolean).join(' · '),
+    reason: place.reason === 'taken'
+      ? 'המקום הקבוע ניתן בינתיים לתלמיד אחר. צריך לשבץ מחדש.'
+      : 'המקום הקבוע התפנה בעזיבה. כדי לחזור אליו צריך לשבץ מחדש.',
+    dates: [],
+  }));
+  return [...lost, ...groups.values()];
 }
