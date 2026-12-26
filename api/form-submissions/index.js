@@ -21,7 +21,7 @@ import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
 import { resolveStudentSubmissionsSubject } from '../_shared/submission-subject.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import {
   buildSharedBlockMap,
   collectSharedBlockIds,
@@ -1817,6 +1817,12 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     });
   }
 
+  // The form is saved and does not open again: from here a failure is tracked, and the person who
+  // filled it in gets the confirmation.
+  const trackAfterSave = (message, error, metadata) => trackErrorEvent(context, req, controlClient, {
+    status: 500, message, error, orgId, metadata: { ...metadata, submission_id: submissionId },
+  });
+
   const { error: updateOtpError } = await withOrgScope(controlClient, 'otp_challenges', orgId)
     .update({
       status: 'verified',
@@ -1829,9 +1835,8 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
       message: updateOtpError?.message,
       challengeId: access.challenge_id,
     });
-    return respondFormSubmissionError(context, 500, 'failed_to_submit_form', updateOtpError, {
+    await trackAfterSave('failed_to_update_otp', updateOtpError, {
       action: 'update_otp_for_submit',
-      submission_id: submissionId,
       challenge_id: access.challenge_id,
     });
   }
@@ -1849,9 +1854,8 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
       message: cleanupError?.message,
       submissionId,
     });
-    return respondFormSubmissionError(context, 500, 'failed_to_cleanup_routing', cleanupError, {
+    await trackAfterSave('failed_to_cleanup_routing', cleanupError, {
       action: 'cleanup_active_routing_after_submit',
-      submission_id: submissionId,
     });
   }
 

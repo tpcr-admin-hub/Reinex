@@ -33,7 +33,7 @@ import {
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
 import { normalizePreferredTimesToGrid } from '../_shared/time-grid.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import {
   getNowIso,
   getFutureIso,
@@ -891,7 +891,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
   });
 
   const { data: submission, error: submissionError } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('id, client_profile_id, student_id, form_id, answers, metadata, submitted_at')
+    .select('id, client_profile_id, student_id, form_id, answers, alert_flags, metadata, otp_metadata, submitted_at')
     .eq('id', submissionId)
     .maybeSingle();
 
@@ -1249,6 +1249,24 @@ async function submitPublicInvite(context, req, { controlClient }) {
     },
   });
 
+  // The form is marked as submitted before the entries, so that of two submits at once only one writes
+  // them. When an entry fails the form opens again: otherwise the family could not send it a second time,
+  // and the request would be on no list. A second submit updates the entries that were already written.
+  const reopenAndFail = async (error, metadata) => {
+    const { error: reopenError } = await withOrgScope(client, 'form_submissions', orgId)
+      .update({
+        answers: submission.answers, alert_flags: submission.alert_flags, submitted_at: submission.submitted_at,
+        metadata: submission.metadata, otp_metadata: submission.otp_metadata,
+      })
+      .eq('id', submissionId);
+    if (reopenError) {
+      context.log?.error?.('waiting-list-intake failed to open the form again', { message: reopenError.message, submissionId });
+    }
+    return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', error, {
+      ...metadata, submission_id: submissionId, form_opened_again: !reopenError,
+    });
+  };
+
   for (const serviceId of requestedServiceIds) {
     const intakeMetadata = {
       source: 'waiting_list_intake',
@@ -1279,9 +1297,8 @@ async function submitPublicInvite(context, req, { controlClient }) {
         clientProfileId: submission.client_profile_id,
         serviceId,
       });
-      return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', existingEntryError, {
+      return reopenAndFail(existingEntryError, {
         action: 'load_existing_waiting_list_entry',
-        submission_id: submissionId,
         client_profile_id: submission.client_profile_id,
         service_id: serviceId,
       });
@@ -1307,9 +1324,8 @@ async function submitPublicInvite(context, req, { controlClient }) {
           message: updateEntryError.message,
           entryId: existingEntry.id,
         });
-        return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', updateEntryError, {
+        return reopenAndFail(updateEntryError, {
           action: 'update_waiting_list_entry_from_intake',
-          submission_id: submissionId,
           entry_id: existingEntry.id,
           service_id: serviceId,
         });
@@ -1351,9 +1367,8 @@ async function submitPublicInvite(context, req, { controlClient }) {
           clientProfileId: submission.client_profile_id,
           serviceId,
         });
-        return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', insertEntryError || new Error('waiting-list insert returned no id'), {
+        return reopenAndFail(insertEntryError || new Error('waiting-list insert returned no id'), {
           action: 'insert_waiting_list_entry_from_intake',
-          submission_id: submissionId,
           client_profile_id: submission.client_profile_id,
           service_id: serviceId,
         });
@@ -1386,10 +1401,10 @@ async function submitPublicInvite(context, req, { controlClient }) {
       message: cleanupError.message,
       inviteToken,
     });
-    return respondWaitingListIntakeError(context, 500, 'failed_to_submit_intake', cleanupError, {
-      action: 'cleanup_invite_routing_after_submit',
-      submission_id: submissionId,
-      invite_token: inviteToken,
+    // Everything is saved and a submitted form does not open again, so the family gets its confirmation.
+    await trackErrorEvent(context, req, controlClient, {
+      status: 500, message: 'failed_to_cleanup_routing', error: cleanupError, orgId,
+      metadata: { action: 'cleanup_invite_routing_after_submit', submission_id: submissionId },
     });
   }
 
