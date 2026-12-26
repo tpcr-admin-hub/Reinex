@@ -1,7 +1,7 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { readEnv, respond as _respond, ensureMembership, isAdminRole, withUserMessage } from '../_shared/org-bff.js';
+import { readEnv, respond as _respond, ensureMembership, isAdminRole, withOrgScope, withUserMessage } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { splitDisplayName } from '../_shared/account-profile.js';
@@ -101,6 +101,21 @@ async function handleDelete(context, req, supabase, membershipId){
   if (targetRole === 'owner'){ respond(context,403,{message: 'cannot_remove_owner'}); return; }
   if (!actorIsOwner && targetRole === 'admin'){ respond(context,403,{message: 'admin_cannot_remove_admin'}); return; }
   if (target.user_id === authUser.id){ respond(context,403,{message: 'cannot_remove_yourself'}); return; }
+  // The employee file stays, without the account: only then can the person be invited again from it.
+  // First, so that a failure leaves a member who can be removed again.
+  const unlinked = await withOrgScope(supabase, 'Employees', target.org_id).update({ user_id: null }).eq('user_id', target.user_id);
+  if (unlinked.error){
+    await respondTrackedMembershipError(context,500,'failed_to_remove_member',unlinked.error,{
+      action: 'unlink_employee_file',
+      orgId: target.org_id,
+      userId: authUser.id,
+      membershipId,
+      targetUserId: target.user_id,
+      table: 'Employees',
+      operation: 'update',
+    });
+    return;
+  }
   const del = await supabase.from('org_memberships').delete().eq('id', membershipId);
   if (del.error){
     await respondTrackedMembershipError(context,500,'failed_to_remove_member',del.error,{

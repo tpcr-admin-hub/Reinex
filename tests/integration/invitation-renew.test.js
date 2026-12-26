@@ -13,8 +13,9 @@ import { after, before, it } from 'node:test';
 
 import linkUserHandler from '../../api/instructors-link-user/index.js';
 import invitationsHandler from '../../api/invitations/index.js';
+import membershipsHandler from '../../api/org-memberships/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
-import { admin, call, cleanup, explain, insertRows, rowsOf, RUN_ID, seedOrg, seedUser } from './students-fixture.js';
+import { admin, call, cleanup, explain, insertRows, rowsOf, RUN_ID, seedMember, seedOrg, seedUser } from './students-fixture.js';
 
 const mails = [];
 const mailServer = http.createServer((req, res) => {
@@ -116,4 +117,21 @@ it('one user is linked to one employee file', async () => {
   const answer = await accept(user, invitation.id);
   assert.deepEqual([answer.status, answer.body.message], [409, 'member_already_linked'], explain(answer));
   assert.equal((await rowsOf('Employees', org.orgId, { user_id: user.userId })).length, 1);
+});
+
+it('a member who was removed is invited back from the employee file', async () => {
+  const member = await seedMember(org, 'member', 'invite-back');
+  const email = `invite-back-${RUN_ID}@test.local`;
+  const [employee] = await insertRows('Employees', [{ org_id: org.orgId, first_name: 'גל', last_name: 'לוי', employee_id: 'inv-5', employee_type: 'instructor', user_id: member.userId, email }]);
+  const [membership] = await rowsOf('org_memberships', org.orgId, { user_id: member.userId });
+  const removed = await call(membershipsHandler, org, 'DELETE', { params: { restOfPath: membership.id } });
+  assert.equal(removed.status, 200, explain(removed));
+  const file = async () => (await rowsOf('Employees', org.orgId, { id: employee.id }))[0];
+  assert.deepEqual([(await file()).user_id, (await file()).is_active], [null, true]);
+
+  const invited = await call(linkUserHandler, org, 'POST', { env, body: { employee_id: employee.id, email } });
+  assert.equal(invited.status, 200, explain(invited));
+  const joined = await accept(member, invited.body.invitation_id);
+  assert.equal(joined.status, 200, explain(joined));
+  assert.equal((await file()).user_id, member.userId);
 });
