@@ -13,6 +13,7 @@ import {
   UUID_PATTERN,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { findClientProfileByIdentityNumber } from '../_shared/client-profiles.js';
 import { withStatusToday } from '../_shared/client-status.js';
 
 function respondStudentsCheckIdError(context, status, message, error, metadata = {}) {
@@ -106,10 +107,7 @@ export default async function (context, req) {
   const excludeIdRaw = normalizeString(req?.query?.exclude_id || req?.query?.excludeId || '');
   const excludeId = excludeIdRaw && UUID_PATTERN.test(excludeIdRaw) ? excludeIdRaw : '';
 
-  let profileQuery = withOrgScope(supabase, 'client_profiles', orgId)
-    .select('id, first_name, last_name, identity_number')
-    .eq('identity_number', identityNumber)
-    .limit(1);
+  let excludedProfileId = '';
 
   if (excludeId) {
     const { data: excludedStudent, error: excludedStudentError } = await withOrgScope(supabase, 'students', orgId)
@@ -129,11 +127,13 @@ export default async function (context, req) {
     }
 
     if (excludedStudent?.client_profile_id) {
-      profileQuery = profileQuery.neq('id', excludedStudent.client_profile_id);
+      excludedProfileId = excludedStudent.client_profile_id;
     }
   }
 
-  const { data: foundProfile, error } = await profileQuery.maybeSingle();
+  const { data: foundProfile, error } = await findClientProfileByIdentityNumber(supabase, identityNumber, {
+    orgId, excludeId: excludedProfileId,
+  });
 
   if (error) {
     context.log?.error?.('[students-check-id] Database query failed', {

@@ -22,7 +22,7 @@ import {
   buildStudentSearchFilter,
   filterStudentsBySearchTerms,
 } from '../_shared/student-search.js';
-import { coerceIdentityNumber } from '../_shared/student-validation.js';
+import { coerceIdentityNumber, identitySpellings } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 import { withStatusToday } from '../_shared/client-status.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
@@ -196,7 +196,7 @@ export default async function importLinkSearch(context, req) {
     }
     const { data, error } = await withOrgScope(supabase, 'client_profiles', orgId)
       .select(PROFILE_COLUMNS)
-      .eq('identity_number', idResult.value)
+      .in('identity_number', identitySpellings(idResult.value))
       .limit(MAX_RESULTS);
     if (error) {
       context.log?.error?.('import-link-search: identity lookup failed', { message: error.message });

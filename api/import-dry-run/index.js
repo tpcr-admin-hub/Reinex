@@ -378,10 +378,7 @@ async function simulateLesson(supabase, orgId, candidateData) {
 
 async function simulateLessonParticipant(supabase, orgId, candidateData) {
   const identity = normalizeString(candidateData?.identity_number);
-  const { data: profile, error } = await withOrgScope(supabase, 'client_profiles', orgId)
-    .select('id, first_name, last_name')
-    .eq('identity_number', identity)
-    .maybeSingle();
+  const { data: profile, error } = await findClientProfileByIdentityNumber(supabase, identity, { orgId });
   if (error) throw error;
   return {
     outcome: profile?.id ? 'create' : 'blocked',

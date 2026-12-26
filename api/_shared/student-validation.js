@@ -79,6 +79,17 @@ export function coerceIdentityNumber(raw) {
   return coerceNationalId(raw);
 }
 
+/**
+ * The ways one identity number may be saved: with the zeros it starts with, or without some of them
+ * (a person or a spreadsheet leaves them out). A lookup by identity number looks for all of them.
+ */
+export function identitySpellings(identityNumber) {
+  const digits = identityNumber.replace(/^0+/, '');
+  const spellings = new Set([identityNumber]);
+  for (let length = Math.max(digits.length, 5); length <= 9; length += 1) spellings.add(digits.padStart(length, '0'));
+  return [...spellings];
+}
+
 export function coerceEmail(raw) {
   if (raw === null || raw === undefined) {
     return { value: null, valid: true };

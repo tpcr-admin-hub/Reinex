@@ -2,7 +2,7 @@
 import { UUID_PATTERN, normalizeString, withOrgScope } from './org-bff.js';
 import {
   coerceEmail,
-  coerceIdentityNumber,
+  coerceIdentityNumber, identitySpellings,
   coerceNotificationMethod,
   coerceBirthDate,
   coerceTags,
@@ -86,15 +86,16 @@ export async function findClientProfileByIdentityNumber(tenantClient, identityNu
 
   let query = withOrgScope(tenantClient, 'client_profiles', normalizedOrgId)
     .select('*')
-    .eq('identity_number', normalized.value)
-    .limit(1);
+    .in('identity_number', identitySpellings(normalized.value))
+    .order('id');
 
   if (excludeId) {
     query = query.neq('id', excludeId);
   }
 
-  const { data, error } = await query.maybeSingle();
-  return { data, error };
+  const { data, error } = await query;
+  if (error) return { data: null, error };
+  return { data: data.find((profile) => profile.identity_number === normalized.value) || data[0] || null, error: null };
 }
 
 export async function findClientProfileById(tenantClient, orgId, clientProfileId) {

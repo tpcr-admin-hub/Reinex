@@ -18,6 +18,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/currency.js`](../../api/_shared/currency.js)
 - [`../../api/_shared/csv.js`](../../api/_shared/csv.js): `parseCsv` reads an uploaded file, `csvText` writes free text into an exported one
 - [`../../api/_shared/guardian-relationship.js`](../../api/_shared/guardian-relationship.js): `readGuardianRelationship` turns a written relationship (`אמא`) into the code the database holds
+- `findClientProfileByIdentityNumber` in [`../../api/_shared/client-profiles.js`](../../api/_shared/client-profiles.js) for every lookup of a client by identity number (`identitySpellings` in [`../../api/_shared/student-validation.js`](../../api/_shared/student-validation.js) for a list). **Why:** a number may be saved without the zeros it starts with, and an exact comparison makes the client twice.
 - [`../../api/_shared/day-of-week.js`](../../api/_shared/day-of-week.js)
 - [`../../api/_shared/time-grid.js`](../../api/_shared/time-grid.js)
 - [`../../api/_shared/instructor-colors.js`](../../api/_shared/instructor-colors.js)

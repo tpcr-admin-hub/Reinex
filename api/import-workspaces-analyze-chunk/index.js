@@ -3,6 +3,7 @@
 // Converts staged import_rows into import_candidates (Golden Records).
 // Runs in bounded chunks (max 100 rows); frontend drives iteration until complete.
 // Re-analyzing the same rows is idempotent via upsert on (workspace_id, source_row_id).
+import { readAllPages, selectInChunks } from '../_shared/query-chunks.js';
 import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { readImportedBirthDate } from '../_shared/import-date.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
@@ -21,6 +22,7 @@ import {
 import {
   validateIsraeliPhone,
   coerceIdentityNumber,
+  identitySpellings,
   coerceEmail,
   coerceOptionalText,
 } from '../_shared/student-validation.js';
@@ -804,9 +806,9 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
 
   const [duplicateIdResult, duplicateEmailResult, importIdentityResult] = await Promise.all([
     identityNumbers.length > 0
-      ? withOrgScope(supabase, 'client_profiles', orgId)
-          .select('id, identity_number, first_name, middle_name, last_name')
-          .in('identity_number', identityNumbers)
+      ? selectInChunks(() => withOrgScope(supabase, 'client_profiles', orgId)
+          .select('id, identity_number, first_name, middle_name, last_name'),
+        'identity_number', [...new Set(identityNumbers.flatMap(identitySpellings))])
       : Promise.resolve({ data: [], error: null }),
     emails.length > 0
       ? withOrgScope(supabase, 'client_profiles', orgId)
@@ -814,10 +816,11 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
           .in('email', emails)
       : Promise.resolve({ data: [], error: null }),
     identityNumbers.length > 0
-      ? withOrgScope(supabase, 'import_candidates', orgId)
-          .select('source_row_id, candidate_data, status')
+      ? readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
+          .select('id, source_row_id, candidate_data, status')
           .eq('workspace_id', workspaceId)
           .eq('entity_type', 'customer')
+          .order('id'))
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -851,10 +854,11 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
   let existingGuardianLinksForPrimary = [];
   if (normalized.some((item) => item.entityType === 'guardian_link')) {
     const currentRowIdSetForPrimary = new Set(rowIds);
-    const { data: existingGuardianLinks, error: guardianPrimaryError } = await withOrgScope(supabase, 'import_candidates', orgId)
-      .select('source_row_id, candidate_data, status')
+    const { data: existingGuardianLinks, error: guardianPrimaryError } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
+      .select('id, source_row_id, candidate_data, status')
       .eq('workspace_id', workspaceId)
-      .eq('entity_type', 'guardian_link');
+      .eq('entity_type', 'guardian_link')
+      .order('id'));
     if (guardianPrimaryError) {
       context.log?.error?.('import-workspaces-analyze-chunk: guardian primary lookup failed', {
         message: guardianPrimaryError.message,
@@ -885,10 +889,10 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
 
   // Build lookup maps for O(1) access
   const existingByIdNum = new Map(
-    (duplicateIdResult.data || []).map((r) => [r.identity_number, {
+    (duplicateIdResult.data || []).flatMap((r) => identitySpellings(r.identity_number).map((spelling) => [spelling, {
       id: r.id,
       name: compactName([r.first_name, r.middle_name, r.last_name]),
-    }]),
+    }])),
   );
   const existingByEmail = new Map(
     (duplicateEmailResult.data || []).map((r) => [r.email, r.id]),
