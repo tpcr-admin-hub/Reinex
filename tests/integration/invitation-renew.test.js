@@ -14,7 +14,7 @@ import { after, before, it } from 'node:test';
 import linkUserHandler from '../../api/instructors-link-user/index.js';
 import invitationsHandler from '../../api/invitations/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
-import { call, cleanup, explain, insertRows, rowsOf, RUN_ID, seedOrg, seedUser } from './students-fixture.js';
+import { admin, call, cleanup, explain, insertRows, rowsOf, RUN_ID, seedOrg, seedUser } from './students-fixture.js';
 
 const mails = [];
 const mailServer = http.createServer((req, res) => {
@@ -82,4 +82,38 @@ it('two open invitations to one address are answered as one that is waiting', as
   const linked = await call(linkUserHandler, org, 'POST', { env, body: { employee_id: employee.id, email } });
   assert.deepEqual([linked.status, linked.body.message], [409, 'invitation_already_pending'], explain(linked));
   assert.equal(mails.length, 0);
+});
+
+const accept = (as, invitationId) => call(invitationsHandler, { ...as, orgId: org.orgId }, 'POST', { env, params: { restOfPath: `${invitationId}/accept` } });
+const roleOf = async (userId) => (await rowsOf('org_memberships', org.orgId, { user_id: userId })).map((row) => [row.role, row.is_active]);
+
+it('an old invitation does not change the role of a member, and accepting one closes the others', async () => {
+  const user = await seedUser('accept-role');
+  const email = `accept-role-${RUN_ID}@test.local`;
+  const invite = () => ({ org_id: org.orgId, email, role: 'instructor', invited_by: org.userId, token: crypto.randomUUID(), expires_at: new Date(Date.now() + 3 * DAY).toISOString() });
+  const [first, second] = await insertRows('org_invitations', [invite(), invite()]);
+  const joined = await accept(user, first.id);
+  assert.equal(joined.status, 200, explain(joined));
+  assert.deepEqual(await roleOf(user.userId), [['member', true]]);
+  assert.equal((await rowsOf('org_invitations', org.orgId, { id: second.id }))[0].status, 'revoked');
+
+  const [later] = await insertRows('org_invitations', [invite()]);
+  const { error } = await admin.from('org_memberships').update({ role: 'admin' }).eq('org_id', org.orgId).eq('user_id', user.userId);
+  assert.ifError(error);
+  const again = await accept(user, later.id);
+  assert.equal(again.status, 200, explain(again));
+  assert.deepEqual(await roleOf(user.userId), [['admin', true]]);
+});
+
+it('one user is linked to one employee file', async () => {
+  const user = await seedUser('accept-two');
+  const email = `accept-two-${RUN_ID}@test.local`;
+  const [invitation] = await insertRows('org_invitations', [{ org_id: org.orgId, email, role: 'instructor', invited_by: org.userId, token: crypto.randomUUID(), expires_at: new Date(Date.now() + 3 * DAY).toISOString() }]);
+  await insertRows('Employees', [
+    { org_id: org.orgId, first_name: 'א', last_name: 'ב', employee_id: 'inv-3', employee_type: 'instructor', user_id: user.userId },
+    { org_id: org.orgId, first_name: 'א', last_name: 'ב', employee_id: 'inv-4', employee_type: 'instructor', metadata: { invitation_pending: { invitation_id: invitation.id } } },
+  ].map((row) => ({ user_id: null, metadata: {}, ...row })));
+  const answer = await accept(user, invitation.id);
+  assert.deepEqual([answer.status, answer.body.message], [409, 'member_already_linked'], explain(answer));
+  assert.equal((await rowsOf('Employees', org.orgId, { user_id: user.userId })).length, 1);
 });

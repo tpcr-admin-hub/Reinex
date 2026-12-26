@@ -209,6 +209,25 @@ async function finalizeEmployeeInvitationLink(context, supabase, invitation, aut
     throw error;
   }
 
+  // One user has one employee file in an organisation: the reports and the calendar find it by the user.
+  const { data: otherFiles, error: otherFilesError } = await supabase
+    .from('Employees')
+    .select('id')
+    .eq('org_id', invitation.org_id)
+    .eq('user_id', authUser.id)
+    .neq('id', employee.id)
+    .limit(1);
+  if (otherFilesError) {
+    throw otherFilesError;
+  }
+  if (otherFiles.length > 0) {
+    const error = new Error('user already linked to another employee');
+    error.statusCode = 409;
+    error.code = 'member_already_linked';
+    error.employeeId = employee.id;
+    throw error;
+  }
+
   const nextMetadata = stripEmployeeInvitationPending(employee.metadata, invitation.id);
   const updateResult = await supabase
     .from('Employees')
@@ -1072,11 +1091,21 @@ async function acceptInvitation(context, req, supabase, invitationId) {
 
   // The role the inviting admin's invitation carries. An invitation never makes an admin or an owner.
   const grantedRole = invitation.role === 'office' ? 'office' : 'member';
-  const membershipResult = await supabase
+  // Whoever is a member already keeps the role they have now.
+  let membershipResult = await supabase
     .from('org_memberships')
-    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: grantedRole, is_active: true }, { onConflict: 'org_id,user_id' })
     .select('id')
+    .eq('org_id', invitation.org_id)
+    .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
+  if (!membershipResult.error && !membershipResult.data) {
+    membershipResult = await supabase
+      .from('org_memberships')
+      .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: grantedRole, is_active: true }, { onConflict: 'org_id,user_id' })
+      .select('id')
+      .maybeSingle();
+  }
 
   if (membershipResult.error) {
     context.log?.error?.('invitations failed to insert membership', {
@@ -1094,10 +1123,21 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  const updateResult = await supabase
+  // The other open invitations of this address end here: a link that stays open could bring back a
+  // member who was removed. This one is closed last, so a failure leaves something to try again.
+  let updateResult = await supabase
     .from('org_invitations')
-    .update({ status: STATUS_ACCEPTED })
-    .eq('id', invitation.id);
+    .update({ status: STATUS_REVOKED })
+    .eq('org_id', invitation.org_id)
+    .eq('email', invitation.email)
+    .eq('status', STATUS_PENDING)
+    .neq('id', invitation.id);
+  if (!updateResult.error) {
+    updateResult = await supabase
+      .from('org_invitations')
+      .update({ status: STATUS_ACCEPTED })
+      .eq('id', invitation.id);
+  }
 
   if (updateResult.error) {
     context.log?.error?.('invitations failed to mark accepted', {

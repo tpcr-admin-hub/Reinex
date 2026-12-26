@@ -78,6 +78,8 @@ export const API_ERROR_MESSAGES = {
   lesson_instance_not_found: 'השיעור לא נמצא.',
   lesson_not_started: 'לא ניתן לתעד דיווח עבור שיעור שטרם התחיל.',
   lesson_template_not_found: 'התבנית לא נמצאה.',
+  member_already_linked: 'המשתמש כבר מקושר לכרטיס עובד אחר.',
+  employee_already_linked: 'כרטיס העובד כבר מקושר למשתמש אחר.',
   method_not_allowed: 'הפעולה אינה נתמכת במסך הזה.',
   missing_bearer: 'ההתחברות פגה. התחברו מחדש ונסו שוב.',
   missing_bearer_token: 'ההתחברות פגה. התחברו מחדש ונסו שוב.',
