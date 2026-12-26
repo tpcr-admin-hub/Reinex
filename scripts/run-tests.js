@@ -10,56 +10,30 @@
  *                                          stack (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
  *                                          SUPABASE_ANON_KEY), one file at a time.
  *
- * A new test file outside tests/integration/ joins the unit suite by itself. A new integration
- * test that needs only the database is added to INTEGRATION_FILES.
+ * A new test file joins its suite by itself once git tracks it.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import process from 'node:process';
 
-// Not listed: e2e-smoke and isolation-stress-test need a running Functions host.
-export const INTEGRATION_FILES = [
-  'tests/integration/api-access.test.js',
-  'tests/integration/attendance-lesson-status.test.js',
-  'tests/integration/audit-content.test.js',
-  'tests/integration/backup-restore.test.js',
-  'tests/integration/billing-facts.test.js',
-  'tests/integration/billing-scale.test.js',
-  'tests/integration/billing-stale-statistics.test.js',
-  'tests/integration/browser-access.test.js',
-  'tests/integration/browser-access-migration.test.js',
-  'tests/integration/calendar-generation.test.js',
-  'tests/integration/charge-waiver.test.js',
-  'tests/integration/client-privacy.test.js',
-  'tests/integration/client-status.test.js',
-  'tests/integration/dated-billing.test.js',
-  'tests/integration/form-access.test.js',
-  'tests/integration/hmo-track-prices.test.js',
-  'tests/integration/history-log.test.js',
-  'tests/integration/leave-save.test.js',
-  'tests/integration/lesson-create.test.js',
-  'tests/integration/money-once.test.js',
-  'tests/integration/org-access.test.js',
-  'tests/integration/org-features.test.js',
-  'tests/integration/required-form-send-submit.test.js',
-  'tests/integration/stale-edits.test.js',
-  'tests/integration/storage-endpoints.test.js',
-  'tests/integration/org-purge.test.js',
-  'tests/integration/student-history.test.js',
-  'tests/integration/students-lists.test.js',
-  'tests/integration/students-return.test.js',
-  'tests/integration/students-write.test.js',
-  'tests/integration/support-session.test.js',
-  'tests/integration/template-access.test.js',
-  'tests/integration/template-changes.test.js',
-];
+// Everything else in tests/integration/ runs. A file is named here only when it needs more than the database.
+export const INTEGRATION_EXCEPTIONS = {
+  'tests/integration/e2e-smoke.test.js': 'needs a running Functions host',
+  'tests/integration/migrate.test.js': 'npm run test:migrations',
+  'tests/integration/migrations-upgrade.test.js': 'npm run test:migrations',
+};
+
+function trackedFiles(...patterns) {
+  const output = execFileSync('git', ['ls-files', '--', ...patterns], { encoding: 'utf8' });
+  return output.split('\n').map((line) => line.trim()).filter(Boolean);
+}
 
 export function unitFiles() {
-  const output = execFileSync(
-    'git',
-    ['ls-files', '--', 'api/**/*.test.js', 'src/**/*.test.js', 'scripts/**/*.test.js', 'tests/*.test.js'],
-    { encoding: 'utf8' },
-  );
-  return output.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('tests/integration/'));
+  return trackedFiles('api/**/*.test.js', 'src/**/*.test.js', 'scripts/**/*.test.js', 'tests/*.test.js')
+    .filter((file) => !file.startsWith('tests/integration/'));
+}
+
+export function integrationFiles() {
+  return trackedFiles('tests/integration/*.test.js').filter((file) => !Object.hasOwn(INTEGRATION_EXCEPTIONS, file));
 }
 
 const suite = process.argv[2];
@@ -67,7 +41,7 @@ let args;
 if (suite === 'unit') {
   args = ['--test', ...unitFiles()];
 } else if (suite === 'integration') {
-  args = ['--test', '--test-concurrency=1', ...INTEGRATION_FILES];
+  args = ['--test', '--test-concurrency=1', ...integrationFiles()];
 } else {
   console.error('Usage: node scripts/run-tests.js <unit|integration>');
   process.exit(2);
