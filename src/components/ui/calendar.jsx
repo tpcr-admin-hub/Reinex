@@ -18,6 +18,7 @@ function Calendar({
   buttonVariant = "ghost",
   formatters,
   components,
+  labels,
   ...props
 }) {
   const defaultClassNames = getDefaultClassNames()
@@ -31,6 +32,7 @@ function Calendar({
         className
       )}
       captionLayout={captionLayout}
+      labels={{ labelPrevious: () => 'החודש הקודם', labelNext: () => 'החודש הבא', ...labels }}
       formatters={{
         formatMonthDropdown: (date) =>
           date.toLocaleString("default", { month: "short" }),

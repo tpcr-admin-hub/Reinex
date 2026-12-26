@@ -112,7 +112,7 @@ export function LessonImpactStrip({
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               {saving ? 'שומרים...' : 'אישור'}
-              {!saving ? <kbd className="rounded bg-white/20 px-1 text-[10px] font-bold">Enter</kbd> : null}
+              {!saving ? <kbd className="hidden rounded md:inline bg-white/20 px-1 text-[10px] font-bold">Enter</kbd> : null}
             </Button>
           </span>
           {unchanged ? <span id="lesson-impact-strip-unchanged" className="sr-only">{ATTENDANCE_MARK_UNCHANGED_REASON}</span> : null}

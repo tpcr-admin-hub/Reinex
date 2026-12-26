@@ -517,7 +517,7 @@ export default function ServicesPage() {
                     <TableHead>שם</TableHead>
                     <TableHead className="hidden sm:table-cell">משך</TableHead>
                     <TableHead className="hidden sm:table-cell">{PAYMENT_MODEL_LABEL}</TableHead>
-                    <TableHead>מחיר לקוח חד-פעמי</TableHead>
+                    <TableHead>מחיר לשיעור</TableHead>
                     <TableHead className="hidden sm:table-cell">צבע</TableHead>
                     <TableHead className="hidden sm:table-cell">סטטוס</TableHead>
                     <TableHead>פעולות</TableHead>

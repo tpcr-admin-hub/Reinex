@@ -15,7 +15,9 @@ const Toaster = ({
       <Sonner
         theme={theme}
         className="toaster group"
+        containerAriaLabel="הודעות"
         toastOptions={{
+          closeButtonAriaLabel: 'סגירת ההודעה',
           classNames: {
             toast:
               "group toast pointer-events-auto group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg",
