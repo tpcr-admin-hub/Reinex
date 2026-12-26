@@ -32,6 +32,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/clock-change-rules.test.js`](../../api/_shared/clock-change-rules.test.js) | A lesson time skipped or repeated by a clock change, and its wording. |
 | [`api/_shared/query-chunks.test.js`](../../api/_shared/query-chunks.test.js) | Id lists are split into chunks (`selectInChunks`). |
 | [`tests/integration/import-candidates-paging.test.js`](../../tests/integration/import-candidates-paging.test.js) | The pages of the import candidates hold every row once; a page past the end is empty with the real total. |
+| [`tests/integration/import-commit.test.js`](../../tests/integration/import-commit.test.js) | Approving imported rows links guardians from a Hebrew file, keeps a saved relationship, and matches a service by its exact name. |
 | [`tests/integration/import-link-search.test.js`](../../tests/integration/import-link-search.test.js) | The search that links an imported row to a client: by a parent, first ten by name, a failed part is an error. |
 | [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found; a service lasts whole minutes, up to a day. |
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
@@ -133,6 +134,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/csv-import-error.test.js`](../../tests/csv-import-error.test.js) | A failed CSV import shows the file problem in Hebrew and never a raw code. |
 | [`api/_shared/csv.test.js`](../../api/_shared/csv.test.js) | An uploaded CSV keeps commas, quotes and line breaks inside a cell; exported text is not run as a formula and comes back unchanged. |
 | [`api/_shared/import-date.test.js`](../../api/_shared/import-date.test.js) | An imported birth date is read with dots, slashes or two-digit years, day first; an impossible or future date is refused. |
+| [`api/_shared/guardian-relationship.test.js`](../../api/_shared/guardian-relationship.test.js) | A guardian relationship is read from Hebrew words, and every option the screens offer has a code. |
 | [`src/lib/csv-decode.test.js`](../../src/lib/csv-decode.test.js) | The plain CSV of a Hebrew Excel is read as Hebrew, and UTF-8 as it is. |
 | [`src/lib/csv-cell.test.js`](../../src/lib/csv-cell.test.js) | A CSV cell written in the browser is quoted and is not run as a formula. |
 | [`src/features/import-workspaces/lib/spreadsheetValues.test.js`](../../src/features/import-workspaces/lib/spreadsheetValues.test.js) | An imported Excel sheet loses nothing quietly: columns of one name, dates, times, links, phones and identity numbers. |

@@ -1,3 +1,4 @@
+import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout.jsx';
@@ -264,7 +265,7 @@ export default function OneTimeCustomersPage() {
                 </div>
                 {profile.guardian ? (
                   <div className="rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-                    איש קשר: {renderDisplayName(profile.guardian)}{profile.guardian.relationship ? ` • ${profile.guardian.relationship}` : ''}
+                    איש קשר: {renderDisplayName(profile.guardian)}{profile.guardian.relationship ? ` • ${guardianRelationshipLabel(profile.guardian.relationship)}` : ''}
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between gap-2">

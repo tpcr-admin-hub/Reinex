@@ -1,3 +1,4 @@
+import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -331,13 +332,7 @@ export default function EditStudentForm({
                 value={values.guardianRelationship}
                 onChange={(value) => handleSelectChange('guardianRelationship', value)}
                 onOpenChange={onSelectOpenChange}
-                options={[
-                  { value: 'father', label: 'אב' },
-                  { value: 'mother', label: 'אם' },
-                  { value: 'self', label: 'עצמי' },
-                  { value: 'caretaker', label: 'מטפל' },
-                  { value: 'other', label: 'אחר' },
-                ]}
+                options={GUARDIAN_RELATIONSHIP_OPTIONS}
                 placeholder="בחירת קרבה"
                 required
                 disabled={isSubmitting}

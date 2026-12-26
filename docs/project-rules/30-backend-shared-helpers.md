@@ -17,6 +17,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/storage-encryption.js`](../../api/_shared/storage-encryption.js)
 - [`../../api/_shared/currency.js`](../../api/_shared/currency.js)
 - [`../../api/_shared/csv.js`](../../api/_shared/csv.js): `parseCsv` reads an uploaded file, `csvText` writes free text into an exported one
+- [`../../api/_shared/guardian-relationship.js`](../../api/_shared/guardian-relationship.js): `readGuardianRelationship` turns a written relationship (`אמא`) into the code the database holds
 - [`../../api/_shared/day-of-week.js`](../../api/_shared/day-of-week.js)
 - [`../../api/_shared/time-grid.js`](../../api/_shared/time-grid.js)
 - [`../../api/_shared/instructor-colors.js`](../../api/_shared/instructor-colors.js)

@@ -24,6 +24,7 @@ import {
   coerceBirthDate,
   coerceBooleanFlag,
 } from '../_shared/student-validation.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { normalizeFieldSource } from '../_shared/import-mapping.js';
 import { buildRelationGroups } from '../_shared/import-relations.js';
 
@@ -164,24 +165,9 @@ function normalizeRelatedCandidate(candidate) {
 }
 
 function normalizeRelationship(raw) {
-  const value = coerceOptionalText(raw).value;
-  if (!value) return { value: null, valid: true };
-  const normalized = value.trim().toLowerCase();
-  const map = {
-    אבא: 'father',
-    אב: 'father',
-    father: 'father',
-    אמא: 'mother',
-    אם: 'mother',
-    mother: 'mother',
-    עצמי: 'self',
-    self: 'self',
-    מטפל: 'caretaker',
-    caretaker: 'caretaker',
-    אחר: 'other',
-    other: 'other',
-  };
-  if (map[normalized]) return { value: map[normalized], valid: true };
+  if (!normalizeString(raw)) return { value: null, valid: true };
+  const code = readGuardianRelationship(raw);
+  if (code) return { value: code, valid: true };
   return { value: 'other', valid: false };
 }
 

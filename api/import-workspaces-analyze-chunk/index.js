@@ -3,6 +3,7 @@
 // Converts staged import_rows into import_candidates (Golden Records).
 // Runs in bounded chunks (max 100 rows); frontend drives iteration until complete.
 // Re-analyzing the same rows is idempotent via upsert on (workspace_id, source_row_id).
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { readImportedBirthDate } from '../_shared/import-date.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
@@ -266,7 +267,14 @@ function normalizeCandidateData(mapped, entityType) {
 
   if (entityType === 'guardian_link') {
     if (data.relationship !== null && data.relationship !== undefined) {
-      data.relationship = coerceOptionalText(data.relationship).value;
+      const text = coerceOptionalText(data.relationship).value;
+      const code = readGuardianRelationship(text);
+      if (text && !code) {
+        fieldIssues.push({
+          code: 'invalid_field_format', severity: 'warning', field: 'relationship', message: `הקרבה "${text}" אינה ברשימה. קישור חדש יישמר עם הקרבה "אחר".`,
+        });
+      }
+      data.relationship = code || text;
     }
     const rawPrimary = data.is_primary;
     if (rawPrimary === null || rawPrimary === undefined || rawPrimary === '') {

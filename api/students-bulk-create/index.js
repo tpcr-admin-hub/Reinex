@@ -23,6 +23,7 @@ import {
   coerceIdentityNumber,
 } from '../_shared/student-validation.js';
 import { parseCsv } from '../_shared/csv.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
@@ -99,32 +100,6 @@ const COLUMN_MAP = {
   'guardian_relationship': 'guardian_relationship',
   'guardianrelationship': 'guardian_relationship',
 };
-
-// Hebrew → English relationship values
-const RELATIONSHIP_MAP = {
-  'אב': 'father',
-  'אבא': 'father',
-  'father': 'father',
-  'dad': 'father',
-  'אם': 'mother',
-  'אמא': 'mother',
-  'mother': 'mother',
-  'mom': 'mother',
-  'עצמי': 'self',
-  'עצמית': 'self',
-  'self': 'self',
-  'מטפל': 'caretaker',
-  'מטפלת': 'caretaker',
-  'caretaker': 'caretaker',
-  'אחר': 'other',
-  'אחרת': 'other',
-  'other': 'other',
-};
-
-function normalizeRelationship(raw) {
-  const normalized = normalizeString(raw).toLowerCase();
-  return RELATIONSHIP_MAP[normalized] || null;
-}
 
 function normalizeTagsInput(raw) {
   if (typeof raw !== 'string') return raw;
@@ -381,7 +356,7 @@ export default async function handler(context, req) {
         continue;
       }
 
-      guardianRelationship = normalizeRelationship(fields.guardian_relationship);
+      guardianRelationship = readGuardianRelationship(fields.guardian_relationship);
       if (!guardianRelationship) {
         failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_guardian_relationship', message: `קשר לתלמיד "${fields.guardian_relationship}" אינו חוקי. ערכים חוקיים: אבא, אמא, מטפל, מטפלת, עצמי, אחר` }));
         continue;

@@ -1,3 +1,4 @@
+import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -143,11 +144,6 @@ function getGuardianName(guardian) {
 }
 
 const NOTIFICATION_METHOD_HE = { whatsapp: 'WhatsApp', email: 'אימייל' };
-
-const RELATIONSHIP_HE = {
-  father: 'אב', mother: 'אם', guardian: 'אפוטרופוס',
-  grandparent: 'סב/סבתא', other: 'אחר',
-};
 
 function CardSpinner() {
   return (
@@ -343,7 +339,7 @@ export default function StudentOverviewTab({ student }) {
                 <div className="flex-1 min-w-0">
                   <p className="font-medium">{getGuardianName(guardian)}</p>
                   <p className="text-xs text-muted-foreground">
-                    {RELATIONSHIP_HE[guardian.relationship] || guardian.relationship || ''}
+                    {guardianRelationshipLabel(guardian.relationship)}
                   </p>
                 </div>
               </div>

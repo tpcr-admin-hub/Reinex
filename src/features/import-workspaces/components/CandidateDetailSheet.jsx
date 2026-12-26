@@ -1,3 +1,4 @@
+import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import { useState, useEffect } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
@@ -42,12 +43,8 @@ const FIELD_LABELS = {
   status_inference:         'מקור הצעת הסטטוס',
 };
 
-const CUSTOMER_TYPE_LABELS = {
-  student:            'תלמיד/ה',
-  one_time_customer:  'לקוח/ה חד-פעמי/ת',
-};
-
 const SELECT_FIELD_OPTIONS = {
+  relationship: GUARDIAN_RELATIONSHIP_OPTIONS,
   customer_type: [
     { value: 'student',           label: 'תלמיד/ה' },
     { value: 'one_time_customer', label: 'לקוח/ה חד-פעמי/ת' },
@@ -367,7 +364,8 @@ function hasValue(field, data) {
 }
 
 function displayValue(field, value) {
-  if (field === 'customer_type') return CUSTOMER_TYPE_LABELS[value] || value || '—';
+  const option = SELECT_FIELD_OPTIONS[field]?.find((item) => item.value === value);
+  if (option) return option.label;
   if (field === 'is_active') return value === true ? 'פעיל/ה' : value === false ? 'לא פעיל/ה' : '—';
   if (BOOLEAN_FIELDS.has(field)) return value ? 'כן' : 'לא';
   if (value === null || value === undefined || value === '') return '—';

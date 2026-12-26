@@ -36,6 +36,8 @@ import {
 } from '../_shared/client-profiles.js';
 import { validateIsraeliPhone, coerceEmail, coerceBirthDate } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
+import { readAllPages } from '../_shared/query-chunks.js';
 import { mergeMetadata } from '../_shared/metadata-utils.js';
 import { createActorClient } from '../_shared/history-actor.js';
 
@@ -255,6 +257,18 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
   if (guardianError) throw new Error(`failed_to_find_guardian:${guardianError.message}`);
   if (!guardian?.id) throw new Error('guardian_link_guardian_not_found');
 
+  // A file without a relationship, or with a word the system does not hold, adds nothing to a saved one.
+  let relationship = readGuardianRelationship(data.relationship);
+  if (!relationship) {
+    const { data: saved, error: savedError } = await withOrgScope(supabase, 'client_guardians', orgId)
+      .select('relationship')
+      .eq('client_profile_id', clientProfileId)
+      .eq('guardian_id', guardian.id)
+      .maybeSingle();
+    if (savedError) throw new Error(`failed_to_load_guardian_link:${savedError.message}`);
+    relationship = saved?.relationship || 'other';
+  }
+
   const requestedPrimary = data.is_primary === true;
   if (requestedPrimary) {
     const { error: demoteError } = await withOrgScope(supabase, 'client_guardians', orgId)
@@ -268,7 +282,7 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
       org_id: orgId,
       client_profile_id: clientProfileId,
       guardian_id: guardian.id,
-      relationship: normalizeString(data.relationship) || null,
+      relationship,
       is_primary: requestedPrimary,
     }, { onConflict: 'org_id,client_profile_id,guardian_id' });
   if (upsertError) throw new Error(`failed_to_link_guardian:${upsertError.message}`);
@@ -296,16 +310,22 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
   return { clientProfileId, guardianId: guardian.id };
 }
 
+/** The service of that name; the case of Latin letters does not matter, and an active one comes first. */
+async function findServiceByName(supabase, orgId, name) {
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'Services', orgId)
+    .select('id, name, duration_minutes')
+    .order('is_active', { ascending: false })
+    .order('id'));
+  const wanted = name.toLowerCase();
+  return { data: data?.find((service) => normalizeString(service.name).toLowerCase() === wanted) || null, error };
+}
+
 async function commitService(supabase, orgId, candidate) {
   const { candidate_data: data = {} } = candidate;
   const serviceName = normalizeString(data.service_name);
   if (!serviceName) throw new Error('service_name_required');
 
-  const { data: existing, error: lookupError } = await withOrgScope(supabase, 'Services', orgId)
-    .select('id, duration_minutes')
-    .ilike('name', serviceName)
-    .limit(1)
-    .maybeSingle();
+  const { data: existing, error: lookupError } = await findServiceByName(supabase, orgId, serviceName);
   if (lookupError) throw new Error(`failed_to_lookup_service:${lookupError.message}`);
   const durationMinutes = Number.parseInt(data.duration_minutes, 10);
   const validDuration = Number.isInteger(durationMinutes) && durationMinutes > 0 ? durationMinutes : null;
@@ -448,11 +468,7 @@ async function commitLesson(supabase, orgId, workspaceId, candidate) {
 
   const instructor = await findEmployeeByExternalId(supabase, orgId, sourceSystem, sourceInstructorId);
   if (!instructor?.id) throw new Error('lesson_instructor_not_found');
-  const { data: service, error: serviceError } = await withOrgScope(supabase, 'Services', orgId)
-    .select('id, duration_minutes')
-    .ilike('name', serviceName)
-    .limit(1)
-    .maybeSingle();
+  const { data: service, error: serviceError } = await findServiceByName(supabase, orgId, serviceName);
   if (serviceError) throw new Error(`failed_to_find_lesson_service:${serviceError.message}`);
   if (!service?.id) throw new Error('lesson_service_not_found');
 

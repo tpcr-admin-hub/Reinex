@@ -1,3 +1,4 @@
+import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useState, useEffect } from 'react';
 import { Upload, CheckCircle2, XCircle, Loader2, AlertTriangle, UserPlus, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,14 +10,6 @@ import { csvImportErrorMessage } from '../lib/csv-import-error.js';
 const TEMPLATE_CSV = `שם פרטי,שם משפחה,שם אמצעי (רשות),מספר זהות,טלפון,אימייל (רשות),הערות (רשות),תגיות (רשות),פעיל (רשות),שם פרטי אפוטרופוס,שם משפחה אפוטרופוס (רשות),טלפון אפוטרופוס,קשר לתלמיד
 # ישראל (דוגמא - לא יהיה כלול ביצירה),ישראלי,,123456789,0501234567,,,,כן,,,
 # רחל (דוגמא - לא יהיה כלול ביצירה),כהן,,987654321,,,,,כן,שרה,כהן,0527654321,אמא`;
-
-const RELATIONSHIP_LABELS = {
-  father: 'אבא',
-  mother: 'אמא',
-  self: 'עצמי',
-  caretaker: 'מטפל/ת',
-  other: 'אחר',
-};
 
 // Single conflict card shown in preview step
 function GuardianConflictCard({ conflict, resolution, onChoose }) {
@@ -312,7 +305,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
                         <td className="px-3 py-2 font-mono text-xs">{row.identity_number}</td>
                         <td className="px-3 py-2 text-xs text-neutral-600">
                           {row.guardian_first_name
-                            ? `${[row.guardian_first_name, row.guardian_last_name].filter(Boolean).join(' ')} (${RELATIONSHIP_LABELS[row.guardian_relationship] || row.guardian_relationship})`
+                            ? `${[row.guardian_first_name, row.guardian_last_name].filter(Boolean).join(' ')} (${guardianRelationshipLabel(row.guardian_relationship)})`
                             : '—'}
                         </td>
                       </tr>
