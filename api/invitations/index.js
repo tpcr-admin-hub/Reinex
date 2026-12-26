@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { findEmployeeByPendingInvitation } from '../_shared/pending-invitation.js';
+import { findEmployeeByPendingInvitation, findPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { auditErrorCode } from '../_shared/audit-content.js';
@@ -343,26 +343,6 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     return { userId: authUser.id };
   }
   return { userId: null };
-}
-
-async function findPendingInvitation(supabase, orgId, email) {
-  const invitationResult = await supabase
-    .from('org_invitations')
-    .select('id, status, expires_at')
-    .eq('org_id', orgId)
-    .eq('email', email)
-    .in('status', [STATUS_PENDING])
-    .maybeSingle();
-
-  if (invitationResult.error) {
-    return { error: invitationResult.error };
-  }
-
-  if (!invitationResult.data) {
-    return { invitation: null };
-  }
-
-  return { invitation: invitationResult.data };
 }
 
 async function markInvitationExpired(supabase, invitationId) {
@@ -768,7 +748,7 @@ async function handleCreateInvitation(context, req, supabase) {
   }
 
   let persistedInvitation = null;
-  if (resendPending && pendingInvitation?.id) {
+  if (pendingInvitation) {
     try {
       persistedInvitation = await rotatePendingInvitation(supabase, pendingInvitation.id, {
         invited_by: authUser.id,

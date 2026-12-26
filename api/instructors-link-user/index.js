@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -120,18 +121,6 @@ function shouldSendAuthInviteEmail(authUser) {
     return true;
   }
   return !authUser.email_confirmed_at;
-}
-
-async function findPendingInvitation(supabase, orgId, email) {
-  const { data, error } = await supabase
-    .from('org_invitations')
-    .select('id, status, expires_at')
-    .eq('org_id', orgId)
-    .eq('email', email)
-    .eq('status', 'pending')
-    .maybeSingle();
-
-  return { invitation: data, error };
 }
 
 async function markInvitationExpired(supabase, invitationId) {
@@ -393,7 +382,7 @@ async function sendInvitationFlow({
     }
   }
 
-  if (resendPending && pendingInvitation?.id) {
+  if (pendingInvitation) {
     try {
       await rotatePendingInvitation(supabase, pendingInvitation.id, {
         invited_by: userId,

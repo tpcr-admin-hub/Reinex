@@ -1,6 +1,23 @@
 /* eslint-env node */
 import { withOrgScope } from './org-bff.js';
 
+/**
+ * The invitation of an address that waits for an answer, or null: { invitation, error }. It may have
+ * passed its date; inviting again renews this row, so one person has one invitation. Of two, the last.
+ */
+export async function findPendingInvitation(supabase, orgId, email) {
+  const { data, error } = await supabase
+    .from('org_invitations')
+    .select('id, status, expires_at')
+    .eq('org_id', orgId)
+    .eq('email', email)
+    .eq('status', 'pending')
+    .order('expires_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return { invitation: data ?? null, error };
+}
+
 /** The employee file that a pending invitation was sent for, or null. */
 export async function findEmployeeByPendingInvitation(supabase, orgId, invitation) {
   if (!orgId) return null;
