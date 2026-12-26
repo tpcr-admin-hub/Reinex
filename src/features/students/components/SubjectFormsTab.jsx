@@ -14,6 +14,7 @@ import {
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import { Link } from 'react-router-dom';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import ResendOtpDialog from '@/features/students/components/ResendOtpDialog.jsx';
 import SendRequiredFormDialog from '@/features/students/components/SendRequiredFormDialog.jsx';
@@ -708,6 +709,15 @@ export default function SubjectFormsTab({
                                     ) : null}
                                   </div>
                                 )}
+
+                                {submission.metadata?.identity_number_conflict_client_profile_id ? (
+                                  <p className="text-sm text-amber-800">
+                                    תעודת הזהות שמולאה בטופס שייכת ללקוח אחר ולא נשמרה כאן.{' '}
+                                    <Link className="font-medium underline" to={`/one-time-customers/${submission.metadata.identity_number_conflict_client_profile_id}`}>
+                                      לכרטיס הלקוח
+                                    </Link>
+                                  </p>
+                                ) : null}
 
                                 {submission.alertsCount > 0 && Array.isArray(submission?.alert_flags?.hits) ? (
                                   <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">

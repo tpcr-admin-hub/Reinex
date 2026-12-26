@@ -37,6 +37,7 @@ import {
 import { resolvePublicAppBaseUrl } from '../_shared/public-app-url.js';
 import { resolveClientProfileDeliveryDestination } from '../_shared/form-delivery-destination.js';
 import { formatInstant } from '../_shared/local-time.js';
+import { applyRequiredFormAnswers, findIdentityConflict } from '../_shared/required-form-answers.js';
 const OTP_DIGITS = 6;
 const OTP_TTL_MINUTES = 15;
 const ROUTING_CATEGORY = 'form_submission';
@@ -1697,9 +1698,10 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     alert_rules: [],
   };
   let formVersionMetadataAtSubmission = {};
+  let isRequiredForm = false;
   if (submission.form_id && UUID_PATTERN.test(String(submission.form_id))) {
     const { data: formRecord, error: formError } = await withOrgScope(controlClient, 'forms', orgId)
-      .select('id, name, is_active, version, form_schema, alert_rules, visibility_rules, metadata, published_at')
+      .select('id, name, form_usage, is_active, version, form_schema, alert_rules, visibility_rules, metadata, published_at')
       .eq('id', submission.form_id)
       .maybeSingle();
     if (formError) {
@@ -1718,6 +1720,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
       if (!formRecord.is_active) {
         return respond(context, 404, { message: 'form_not_found' });
       }
+      isRequiredForm = formRecord.form_usage === 'required_form';
       formVersionMetadataAtSubmission = resolveFormVersionMetadata(formRecord, { suffix: 'at_submission' });
       try {
         publicFormState = await resolvePublicFormStateWithSharedBlocks(controlClient, orgId, formRecord, { allowDraftFallback: false });
@@ -1753,6 +1756,17 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     answers: preparedAnswers,
   });
 
+  let identityConflictProfileId = null;
+  try {
+    if (isRequiredForm) {
+      identityConflictProfileId = await findIdentityConflict(controlClient, { orgId, clientProfileId: submission.client_profile_id, answers: preparedAnswers });
+    }
+  } catch (error) {
+    return respondFormSubmissionError(context, 500, 'failed_to_submit_form', error, {
+      action: 'check_identity_number_for_submit', submission_id: submissionId,
+    });
+  }
+
   const { data: finalized, error: updateSubmissionError } = await withOrgScope(controlClient, 'form_submissions', orgId)
     .update({
       answers: preparedAnswers,
@@ -1775,6 +1789,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
         alert_rules_snapshot: publicFormState.alert_rules,
         submit_ip: ipAddress || null,
         submit_ip_at: nowIso,
+        ...(identityConflictProfileId ? { identity_number_conflict_client_profile_id: identityConflictProfileId } : {}),
       },
     })
     .eq('id', submissionId)
@@ -1794,6 +1809,13 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
 
   // Two submits at once: the first one is kept.
   if (!finalized?.length) return respond(context, 409, { message: 'submission_already_finalized' });
+
+  if (isRequiredForm) {
+    await applyRequiredFormAnswers(context, req, controlClient, {
+      orgId, clientProfileId: submission.client_profile_id, submissionId, answers: preparedAnswers, identityConflictProfileId,
+      origin: 'api/form-submissions',
+    });
+  }
 
   const { error: updateOtpError } = await withOrgScope(controlClient, 'otp_challenges', orgId)
     .update({

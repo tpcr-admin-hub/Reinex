@@ -103,3 +103,39 @@ test('a form sent from the general dialog opens by its own link and counts as th
     assert.deepEqual([again.status, again.body.message], [409, 'submission_already_finalized'], explain(again));
   }
 });
+
+const LINKS = {
+  'its own dialog': async (client, answers) => {
+    const sent = await send(client.clientProfileId, client.studentId);
+    return call(requiredForms, org, 'POST', { params: { action: 'submit' }, body: { invite_token: sent.body.invite_token, answers } });
+  },
+  'the general dialog': async (client, answers) => {
+    const { body: { submission_id, otp } } = await call(formSubmissions, org, 'POST', {
+      body: { form_id: form.id, client_profile_id: client.clientProfileId, student_id: client.studentId, delivery_method: 'whatsapp' },
+    });
+    await call(formSubmissions, org, 'POST', { params: { action: 'verify' }, body: { submission_id, otp } });
+    return call(formSubmissions, org, 'PUT', { params: { action: 'submit' }, body: { submission_id, otp, answers } });
+  },
+};
+
+for (const [link, fillIn] of Object.entries(LINKS)) test(`a form sent from ${link} updates the card: what cannot be saved is left out alone, and the office is told`, async () => {
+  const [identityNumber, ownNumber] = link === 'its own dialog' ? ['10005', '10007'] : ['10006', '10008'];
+  const other = await addStudent(org, 'חמישי');
+  const client = await addStudent(org, 'שישי');
+  await admin.from('client_profiles').update({ identity_number: identityNumber }).eq('id', other.clientProfileId);
+  await admin.from('client_profiles').update({ identity_number: ownNumber, phone: '0500000013', email: 'old@test.local' }).eq('id', client.clientProfileId);
+  const submitted = await fillIn(client, {
+    rf_first_name: 'שם חדש', rf_identity_number: identityNumber, rf_phone: '12', rf_email: 'not-an-email', rf_date_of_birth: '2015-03-04',
+    rf_guardian_first_name: 'הורה',
+  });
+  assert.equal(submitted.status, 200, explain(submitted));
+  const [card] = await rowsOf('client_profiles', org.orgId, { id: client.clientProfileId });
+  assert.deepEqual(
+    [card.first_name, card.date_of_birth, card.identity_number, card.phone, card.email],
+    ['שם חדש', '2015-03-04', ownNumber, '0500000013', 'old@test.local'],
+  );
+  const [saved] = await rowsOf('form_submissions', org.orgId, { client_profile_id: client.clientProfileId });
+  assert.equal(saved.answers.rf_identity_number, identityNumber, 'the answer itself is kept');
+  assert.equal((await rowsOf('client_guardians', org.orgId, { client_profile_id: client.clientProfileId })).length, 1);
+  assert.equal(saved.metadata.identity_number_conflict_client_profile_id, other.clientProfileId);
+});

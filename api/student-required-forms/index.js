@@ -27,7 +27,7 @@ import {
 } from '../_shared/forms-runtime.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
-import { coerceBirthDate } from '../_shared/student-validation.js';
+import { applyRequiredFormAnswers, findIdentityConflict } from '../_shared/required-form-answers.js';
 import {
   getNowIso,
   buildInviteLink,
@@ -37,10 +37,6 @@ import {
   sendInviteEmail,
 } from '../_shared/form-routing.js';
 import { resolveClientProfileDeliveryDestination } from '../_shared/form-delivery-destination.js';
-import {
-  createOrReuseGuardianByParts,
-  upsertClientGuardianLink,
-} from '../_shared/client-profiles.js';
 
 const ROUTING_CATEGORY = 'required_form';
 const WORKFLOW_KIND = 'required_form';
@@ -673,6 +669,13 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
     formId: form.id,
   });
 
+  let identityConflictProfileId;
+  try {
+    identityConflictProfileId = await findIdentityConflict(client, { orgId, clientProfileId: submission.client_profile_id, answers: preparedAnswers });
+  } catch (error) {
+    return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error, orgId });
+  }
+
   const nowIso = getNowIso();
   const { data: finalized, error: updateError } = await withOrgScope(client, 'form_submissions', orgId)
     .update({
@@ -684,6 +687,7 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
         workflow_status: 'submitted',
         submitted_at: nowIso,
         schema_snapshot: schemaSnapshot,
+        ...(identityConflictProfileId ? { identity_number_conflict_client_profile_id: identityConflictProfileId } : {}),
       },
       otp_metadata: {
         ...(submission.otp_metadata && typeof submission.otp_metadata === 'object' ? submission.otp_metadata : {}),
@@ -703,86 +707,10 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
   // Two submits at once: the first one is kept.
   if (!finalized?.length) return respond(context, 409, { message: 'invite_already_completed' });
 
-  // Apply required-form built-in field updates.
-  // Any rf_* answer keys map 1:1 to client_profiles columns or guardian fields.
-  // These updates are best-effort — a failure here does not roll back the submission.
-  const rfClientProfilePatch = {};
-  const rfFirstName = normalizeString(preparedAnswers?.rf_first_name);
-  const rfLastName = normalizeString(preparedAnswers?.rf_last_name);
-  const rfIdentityNumber = String(preparedAnswers?.rf_identity_number || '').replace(/\D/g, '').trim();
-  const rfPhone = String(preparedAnswers?.rf_phone || '').replace(/[^\d]/g, '').trim();
-  const rfEmail = normalizeString(preparedAnswers?.rf_email).toLowerCase();
-  // An impossible date stays in the answers and does not replace the profile's.
-  const rfDateOfBirth = coerceBirthDate(preparedAnswers?.rf_date_of_birth).value;
-
-  if (rfFirstName) rfClientProfilePatch.first_name = rfFirstName;
-  if (rfLastName) rfClientProfilePatch.last_name = rfLastName;
-  if (rfIdentityNumber) rfClientProfilePatch.identity_number = rfIdentityNumber;
-  if (rfPhone) rfClientProfilePatch.phone = rfPhone;
-  if (rfEmail) rfClientProfilePatch.email = rfEmail;
-  if (rfDateOfBirth) rfClientProfilePatch.date_of_birth = rfDateOfBirth;
-
-  if (Object.keys(rfClientProfilePatch).length > 0) {
-    rfClientProfilePatch.updated_at = nowIso;
-    const { error: profilePatchError } = await withOrgScope(client, 'client_profiles', orgId)
-      .update(rfClientProfilePatch)
-      .eq('id', submission.client_profile_id);
-    if (profilePatchError) {
-      context.log?.warn?.('student-required-forms failed to patch client_profile from rf_ answers', {
-        message: profilePatchError?.message,
-        clientProfileId: submission.client_profile_id,
-      });
-    } else {
-      await writeTenantAudit(context, client, {
-        orgId,
-        correlationId: randomUUID(),
-        actorUserId: null,
-        eventType: 'client_profile.required_form_field_update',
-        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
-        resourceType: 'client_profile',
-        resourceId: submission.client_profile_id,
-        details: {
-          origin: 'api/student-required-forms',
-          submission_id: submissionId,
-          updated_fields: Object.keys(rfClientProfilePatch).filter((field) => field !== 'updated_at'),
-        },
-      });
-    }
-  }
-
-  const rfGuardianFirstName = normalizeString(preparedAnswers?.rf_guardian_first_name);
-  const rfGuardianLastName = normalizeString(preparedAnswers?.rf_guardian_last_name) || null;
-  const rfGuardianPhone = String(preparedAnswers?.rf_guardian_phone || '').replace(/[^\d]/g, '').trim() || null;
-  const rfGuardianEmail = normalizeString(preparedAnswers?.rf_guardian_email).toLowerCase() || null;
-  const rfGuardianRelationshipRaw = normalizeString(preparedAnswers?.rf_guardian_relationship);
-  const rfGuardianRelationship = ['father', 'mother', 'caretaker', 'other'].includes(rfGuardianRelationshipRaw)
-    ? rfGuardianRelationshipRaw
-    : 'other';
-
-  if (rfGuardianFirstName) {
-    try {
-      const guardianResult = await createOrReuseGuardianByParts(client, {
-        orgId,
-        firstName: rfGuardianFirstName,
-        lastName: rfGuardianLastName,
-        phone: rfGuardianPhone,
-        email: rfGuardianEmail,
-      });
-      if (guardianResult?.guardianId) {
-        await upsertClientGuardianLink(client, {
-          orgId,
-          clientProfileId: submission.client_profile_id,
-          guardianId: guardianResult.guardianId,
-          relationship: rfGuardianRelationship,
-        });
-      }
-    } catch (guardianError) {
-      context.log?.warn?.('student-required-forms failed to create/link guardian from rf_ answers', {
-        message: guardianError?.message,
-        clientProfileId: submission.client_profile_id,
-      });
-    }
-  }
+  await applyRequiredFormAnswers(context, req, client, {
+    orgId, clientProfileId: submission.client_profile_id, submissionId, answers: preparedAnswers, identityConflictProfileId,
+    origin: 'api/student-required-forms',
+  });
 
   // Delete the routing row (one-time use)
   await controlClient.from('active_routing').delete().eq('id', inviteToken);

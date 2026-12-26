@@ -32,6 +32,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/clock-change-rules.test.js`](../../api/_shared/clock-change-rules.test.js) | A lesson time skipped or repeated by a clock change, and its wording. |
 | [`api/_shared/query-chunks.test.js`](../../api/_shared/query-chunks.test.js) | Id lists are split into chunks (`selectInChunks`). |
 | [`tests/integration/import-candidates-paging.test.js`](../../tests/integration/import-candidates-paging.test.js) | The pages of the import candidates hold every row once; a page past the end is empty with the real total. |
+| [`tests/integration/import-link-search.test.js`](../../tests/integration/import-link-search.test.js) | The search that links an imported row to a client: by a parent, first ten by name, a failed part is an error. |
 | [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found; a service lasts whole minutes, up to a day. |
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
 | [`api/_shared/error-events.test.js`](../../api/_shared/error-events.test.js) | A 5xx is saved with its support code; the system-admin error list. |
@@ -123,7 +124,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/students-write.test.js`](../../tests/integration/students-write.test.js) | Creating and editing a student is all or nothing, once per request, and refuses a stale edit; tags by id; guardians for the office only. |
 | [`tests/integration/students-return.test.js`](../../tests/integration/students-return.test.js) | A return from a suspension reports the full, overlapping and missing lessons. |
 | [`tests/integration/students-lists.test.js`](../../tests/integration/students-lists.test.js) | The client, report and required-form lists at 500 students, a failed read is an error, and the audit log keeps no values. |
-| [`tests/integration/required-form-send-submit.test.js`](../../tests/integration/required-form-send-submit.test.js) | A required form is sent only for a student of that client and org, and of two submits at once one is kept. |
+| [`tests/integration/required-form-send-submit.test.js`](../../tests/integration/required-form-send-submit.test.js) | A required form is sent only for a student of that client and org, of two submits at once one is kept, and its built-in answers update the card by both links. |
 | [`tests/integration/student-history.test.js`](../../tests/integration/student-history.test.js) | A student's history lists changes only; the full log also keeps who opened the record. |
 | [`tests/student-update.test.js`](../../tests/student-update.test.js) | An edit sends only the changed fields with the loaded version, and a refused save reads in Hebrew. |
 | [`tests/return-follow-up.test.js`](../../tests/return-follow-up.test.js) | What the list after a return from suspension says about full, overlapping and missing lessons. |
