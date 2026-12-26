@@ -1386,8 +1386,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         canInvite={canManageAccounts}
         orgId={orgId}
         session={session}
-        onSuccess={async () => {
+        onSuccess={async (newId) => {
           await refetchInstructors();
+          // The next step is the new employee's services and hours, so their card is the open one.
+          if (newId) {
+            setSearchTerm('');
+            selectEmployee(newId);
+          }
           await fetchOverviewInstances();
         }}
       />

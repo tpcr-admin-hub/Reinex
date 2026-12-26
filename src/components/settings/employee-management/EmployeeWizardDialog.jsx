@@ -44,7 +44,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
     isDirty: open && !createdEmployeeId && Object.keys(EMPTY_FORM).some((field) => formData[field] !== EMPTY_FORM[field]),
     busy: isSubmitting,
     onClose: () => {
-      if (createdEmployeeId) onSuccess?.();
+      if (createdEmployeeId) onSuccess?.(createdEmployeeId);
       closeAndReset();
     },
   });
@@ -88,7 +88,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
         return;
       }
       closeAndReset();
-      await onSuccess?.();
+      await onSuccess?.(result.id);
     } catch (error) {
       console.error('Failed to create employee', error);
       toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
@@ -124,7 +124,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
       }
       setPendingInviteConflict(null);
       closeAndReset();
-      if (onSuccess) onSuccess();
+      if (onSuccess) onSuccess(createdEmployeeId);
     } catch (error) {
       console.error('Failed to send invitation', error);
       if (publicErrorCode(error) === 'invitation_already_pending') {
@@ -142,7 +142,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
 
   const handleSkipInvitation = () => {
     closeAndReset();
-    if (onSuccess) onSuccess();
+    if (onSuccess) onSuccess(createdEmployeeId);
   };
 
   return (
