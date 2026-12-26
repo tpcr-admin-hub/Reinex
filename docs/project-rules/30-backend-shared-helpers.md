@@ -16,7 +16,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/permissions-utils.js`](../../api/_shared/permissions-utils.js)
 - [`../../api/_shared/storage-encryption.js`](../../api/_shared/storage-encryption.js)
 - [`../../api/_shared/currency.js`](../../api/_shared/currency.js)
-- [`../../api/_shared/csv.js`](../../api/_shared/csv.js)
+- [`../../api/_shared/csv.js`](../../api/_shared/csv.js): `parseCsv` reads an uploaded file, `csvText` writes free text into an exported one
 - [`../../api/_shared/day-of-week.js`](../../api/_shared/day-of-week.js)
 - [`../../api/_shared/time-grid.js`](../../api/_shared/time-grid.js)
 - [`../../api/_shared/instructor-colors.js`](../../api/_shared/instructor-colors.js)

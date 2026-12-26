@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { toast } from '@/lib/toast.jsx';
+import { readCsvFile } from '@/lib/csv-decode.js';
 import { Download, FileWarning, UploadCloud, HelpCircle, ArrowRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -130,7 +131,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
     setImportError('');
 
     try {
-      const text = await selectedFile.text();
+      const text = await readCsvFile(selectedFile);
       setCsvText(text); // Store for later use when confirming
       
       const payload = await authenticatedFetch('students-maintenance-import', {

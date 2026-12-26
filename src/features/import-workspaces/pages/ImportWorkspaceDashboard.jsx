@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout';
+import { csvCell } from '@/lib/csv-cell.js';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -1280,7 +1281,6 @@ export default function ImportWorkspaceDashboard() {
     }
     if (problematic.length === 0) return;
 
-    const escape = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const header = ['entity_type', 'status', 'source_name', 'blocking_issues_count', 'issues'].join(',');
     const rows = problematic.map(c => {
       const name = [c.candidate_data?.first_name, c.candidate_data?.last_name].filter(Boolean).join(' ')
@@ -1289,11 +1289,11 @@ export default function ImportWorkspaceDashboard() {
         || c.candidate_data?.name
         || '';
       return [
-        escape(c.entity_type),
-        escape(c.status),
-        escape(name),
-        escape(c.blocking_issues_count),
-        escape(JSON.stringify(c.issues ?? [])),
+        csvCell(c.entity_type),
+        csvCell(c.status),
+        csvCell(name),
+        csvCell(c.blocking_issues_count),
+        csvCell(JSON.stringify(c.issues ?? [])),
       ].join(',');
     });
 

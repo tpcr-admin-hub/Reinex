@@ -13,7 +13,7 @@
 
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
-import jschardet from 'jschardet';
+import { decodeCsvBytes } from '@/lib/csv-decode.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -171,26 +171,8 @@ async function parseExcel(buffer) {
 }
 
 async function parseCsv(buffer) {
-  postProgress(10, 'detecting_encoding');
-
-  // Detect encoding from first 8 KB — use binary string (Buffer not available in browser)
-  const probeBytes = new Uint8Array(buffer.slice(0, 8192));
-  let binaryStr = '';
-  for (let i = 0; i < probeBytes.length; i++) binaryStr += String.fromCharCode(probeBytes[i]);
-  const detected = jschardet.detect(binaryStr);
-  const encoding = (detected?.encoding || 'UTF-8').toUpperCase();
-
   postProgress(20, 'decoding_text');
-
-  // Decode the buffer to a string
-  let text;
-  try {
-    const decoder = new TextDecoder(encoding === 'ASCII' ? 'utf-8' : encoding);
-    text = decoder.decode(buffer);
-  } catch {
-    // fallback to utf-8 if the detected encoding is not supported
-    text = new TextDecoder('utf-8').decode(buffer);
-  }
+  const text = decodeCsvBytes(buffer);
 
   postProgress(30, 'parsing_csv');
 

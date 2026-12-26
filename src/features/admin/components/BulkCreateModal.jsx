@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Upload, CheckCircle2, XCircle, Loader2, AlertTriangle, UserPlus, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { readCsvFile } from '@/lib/csv-decode.js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { csvImportErrorMessage } from '../lib/csv-import-error.js';
@@ -16,15 +17,6 @@ const RELATIONSHIP_LABELS = {
   caretaker: 'מטפל/ת',
   other: 'אחר',
 };
-
-function readFileAsText(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(e.target.result);
-    reader.onerror = () => reject(new Error('failed_to_read_file'));
-    reader.readAsText(file, 'UTF-8');
-  });
-}
 
 // Single conflict card shown in preview step
 function GuardianConflictCard({ conflict, resolution, onChoose }) {
@@ -101,7 +93,7 @@ export default function BulkCreateModal({ open, onClose, orgId, onRefresh }) {
     setSelectedFile(file);
     setError('');
     try {
-      const text = await readFileAsText(file);
+      const text = await readCsvFile(file);
       setCsvText(text);
     } catch {
       setError('קריאת הקובץ נכשלה. יש לבחור קובץ CSV.');

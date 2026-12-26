@@ -12,6 +12,7 @@ import { after, before, describe, it } from 'node:test';
 
 import studentsListHandler from '../../api/students-list/index.js';
 import bulkCreateHandler from '../../api/students-bulk-create/index.js';
+import maintenanceExportHandler from '../../api/students-maintenance-export/index.js';
 import maintenanceImportHandler from '../../api/students-maintenance-import/index.js';
 import guardiansHandler from '../../api/guardians/index.js';
 import tagsHandler from '../../api/settings-student-tags/index.js';
@@ -286,6 +287,25 @@ describe('the maintenance file', () => {
     assert.equal(after.body.notes_internal, 'הערה חדשה');
     assert.equal(after.body.is_active, false);
     assert.equal(after.body.metadata.intake_notes, 'שיחת היכרות');
+  });
+
+  it('a file that was exported and imported back changes nothing, also with a note of several lines', async () => {
+    const student = await created();
+    const notes = '=שורה ראשונה, עם "מרכאות"\nשורה שנייה\n- שורה שלישית';
+    await update(student.id, { notes_internal: notes });
+    const file = await call(maintenanceExportHandler, org, 'GET');
+    assert.equal(file.status, 200, explain(file));
+    const text = Buffer.from(file.body).toString('utf8');
+    assert.ok(text.includes("\"'=שורה ראשונה"), 'the note is not a formula in the file');
+    const before = await rowsOf('client_profiles', org.orgId, { id: student.client_profile_id });
+    const result = await importCsv(text);
+    assert.equal(result.status, 200, explain(result));
+    assert.deepEqual(result.body.failed, [], explain(result));
+    const after = await call(studentsListHandler, org, 'GET', { params: { studentId: student.id } });
+    assert.equal(after.body.notes_internal, notes);
+    const [profile] = await rowsOf('client_profiles', org.orgId, { id: student.client_profile_id });
+    assert.deepEqual([profile.first_name, profile.last_name, profile.phone], [before[0].first_name, before[0].last_name, before[0].phone]);
+    assert.deepEqual((await importCsv('student_id,notes\n1,"לא נסגר')).body.message, 'malformed_csv');
   });
 
   it('refuses the identity number of another client', async () => {

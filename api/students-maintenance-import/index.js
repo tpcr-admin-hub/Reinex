@@ -124,6 +124,9 @@ export default async function handler(context, req) {
   }
 
   const parsed = parseCsv(csvText);
+  if (parsed.malformed) {
+    return respond(context, 400, { message: 'malformed_csv' });
+  }
   if (!parsed.columns.length || !parsed.rows.length) {
     return respond(context, 400, { message: 'empty_csv' });
   }

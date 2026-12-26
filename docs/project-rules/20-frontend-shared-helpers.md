@@ -35,6 +35,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Password reset requests should use [`../../src/api/password-reset.js`](../../src/api/password-reset.js) instead of calling `supabase.auth.resetPasswordForEmail(...)` directly from UI/auth context
 - `toAgorot`, `toShekel`, `coerceAgorot`, `formatCurrency`
 - `downloadExcel` in [`../../src/lib/excel-download.js`](../../src/lib/excel-download.js) for every Excel file the browser creates
+- `readCsvFile` in [`../../src/lib/csv-decode.js`](../../src/lib/csv-decode.js) for the text of every CSV the user uploads, and `csvCell` in [`../../src/lib/csv-cell.js`](../../src/lib/csv-cell.js) for a CSV the browser writes. **Why:** a Hebrew Excel saves CSV as windows-1255, and free text that starts with `=` runs as a formula.
 - `parseDateStrict`, `toISODateString`, `isValidRange`, `isFullMonthRange`
 - Dates and time zones: `todayKey`, `localDateKey`, `localTime`, `dateKeyFromCalendarDate`, `addDays`, `firstDayOfMonth`, `formatInstant` and the rest of [`../../src/lib/local-time.js`](../../src/lib/local-time.js) (re-export of the API module; rules in `00-core-rules.md` "Dates and time zones")
 - `normalizeDayToken`, `dayLabel`, `daySortValue`

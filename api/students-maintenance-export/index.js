@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { respondTrackedError } from '../_shared/error-events.js';
 import Papa from 'papaparse';
+import { csvText } from '../_shared/csv.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -337,18 +338,18 @@ export default async function handler(context, req) {
         if (contactPhone) contactPhone = `="${contactPhone}"`;
 
         return {
-          extraction_reason: extractionReason,
+          extraction_reason: csvText(extractionReason),
           system_uuid: s.id || '',
-          name: fullName,
+          name: csvText(fullName),
           national_id: s.identity_number || '',
-          contact_name: s.contactName || '',
+          contact_name: csvText(s.contactName),
           contact_phone: contactPhone,
-          assigned_instructor_name: instructorLookup.get(s.assigned_instructor_id) || '',
-          default_service: serviceLookup.get(s.service_id) || '',
+          assigned_instructor_name: csvText(instructorLookup.get(s.assigned_instructor_id)),
+          default_service: csvText(serviceLookup.get(s.service_id)),
           default_day_of_week: dayOfWeek,
           default_session_time: sessionTime,
-          notes: s.notes_internal || '',
-          tags: tags.join('; '),
+          notes: csvText(s.notes_internal),
+          tags: csvText(tags.join('; ')),
           is_active: s.is_active === false ? 'לא' : 'כן',
         };
       })
