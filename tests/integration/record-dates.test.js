@@ -98,3 +98,18 @@ it('a break another person already deleted is not found, not a server error', as
     assert.equal(answer.status, 404, explain(answer));
   }
 });
+
+it('a service lasts whole minutes, up to a day', async () => {
+  for (const minutes of [0, -45, 45.5, 4500, 1e15]) {
+    for (const [handler, method, body] of [
+      [services, 'POST', { name: 'אורך', duration_minutes: minutes }],
+      [services, 'PUT', { id: ids.service, duration_minutes: minutes }],
+      [conflicts, 'POST', { datetime_start: '2027-01-05T08:00:00Z', duration_minutes: minutes, instructor_employee_id: ids.employee, student_ids: [ids.student] }],
+    ]) {
+      const answer = await call(handler, org, method, { body });
+      assert.equal(answer.status, 400, `${method} ${minutes}: ${explain(answer)}`);
+    }
+  }
+  const [service] = await rowsOf('Services', org.orgId);
+  assert.equal(Number(service.duration_minutes), 45);
+});

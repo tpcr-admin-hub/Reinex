@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { isServiceDuration } from '../_shared/service-duration.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
@@ -322,7 +323,7 @@ export default async function services(context, req) {
     }
 
     const durationResult = normalizeOptionalNumber(body?.duration_minutes ?? body?.durationMinutes);
-    if (!durationResult.valid) {
+    if (!durationResult.valid || (durationResult.value !== null && !isServiceDuration(durationResult.value))) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
@@ -451,7 +452,7 @@ export default async function services(context, req) {
 
     if (Object.prototype.hasOwnProperty.call(body, 'duration_minutes') || Object.prototype.hasOwnProperty.call(body, 'durationMinutes')) {
       const durationResult = normalizeOptionalNumber(body?.duration_minutes ?? body?.durationMinutes);
-      if (!durationResult.valid) {
+      if (!durationResult.valid || (durationResult.value !== null && !isServiceDuration(durationResult.value))) {
         return respond(context, 400, { message: 'invalid_duration_minutes' });
       }
       updates.duration_minutes = durationResult.value;

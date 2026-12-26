@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { isServiceDuration } from '../_shared/service-duration.js';
 import { isRecordInstant } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -100,7 +101,7 @@ async function handleConflictCheck(context, body, supabase, orgId) {
   if (!isRecordInstant(body.datetime_start)) {
     return respond(context, 400, { message: 'invalid_datetime_start' });
   }
-  if (!(Number(body.duration_minutes) > 0)) {
+  if (!isServiceDuration(Number(body.duration_minutes))) {
     return respond(context, 400, { message: 'missing_or_invalid_duration_minutes' });
   }
   if (!body.instructor_employee_id) {

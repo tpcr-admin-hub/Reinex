@@ -32,7 +32,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/clock-change-rules.test.js`](../../api/_shared/clock-change-rules.test.js) | A lesson time skipped or repeated by a clock change, and its wording. |
 | [`api/_shared/query-chunks.test.js`](../../api/_shared/query-chunks.test.js) | Id lists are split into chunks (`selectInChunks`). |
 | [`tests/integration/import-candidates-paging.test.js`](../../tests/integration/import-candidates-paging.test.js) | The pages of the import candidates hold every row once; a page past the end is empty with the real total. |
-| [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found. |
+| [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found; a service lasts whole minutes, up to a day. |
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
 | [`api/_shared/error-events.test.js`](../../api/_shared/error-events.test.js) | A 5xx is saved with its support code; the system-admin error list. |
 | [`api/_shared/tenant-audit.test.js`](../../api/_shared/tenant-audit.test.js) | Record-access audit events; a refused attempt of a user outside the org stays out of that org's log and is limited per hour. |
@@ -105,7 +105,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/lib/analytics/posthog.test.js`](../../src/lib/analytics/posthog.test.js) | Analytics events and URLs carry no personal data, and what is on the screen is never collected. |
 | [`api/_shared/text-escaping.test.js`](../../api/_shared/text-escaping.test.js) | Text a person typed goes into an email body and a database filter as text only. |
 | [`tests/whatsapp-message-templates.test.js`](../../tests/whatsapp-message-templates.test.js) | WhatsApp form messages end with the org's signature. |
-| [`leaving-unsaved-work`](../../tests/automatic-tester/scripts/leaving-unsaved-work.json) (scenario) | A menu link asks before it drops a form's unsaved changes. |
+| [`leaving-unsaved-work`](../../tests/automatic-tester/scripts/leaving-unsaved-work.json) (scenario) | A menu link, another tab or shared block, and closing the settings window ask before unsaved changes are dropped. |
 | [`accessibility`](../../tests/automatic-tester/scripts/accessibility.json) (scenario) | The readable-font mode switches the app's font and back. |
 | [`admin-workflows`](../../tests/automatic-tester/scripts/admin-workflows.json) (scenario) | The main admin pages open after login. |
 

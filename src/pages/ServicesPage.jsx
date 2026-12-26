@@ -42,6 +42,7 @@ import {
 } from '@/features/sessions/config/default-report-form.js';
 
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
+import { isServiceDuration } from '@/lib/service-duration.js';
 
 const NO_REPORT_FORM_VALUE = '__none__';
 const PREANSWERABLE_TYPES = new Set(['short_text', 'long_text']);
@@ -291,7 +292,7 @@ export default function ServicesPage() {
     }
 
     const durationNumber = formValues.durationMinutes === '' ? null : Number(formValues.durationMinutes);
-    if (formValues.durationMinutes !== '' && (!Number.isFinite(durationNumber) || durationNumber <= 0)) {
+    if (durationNumber !== null && !isServiceDuration(durationNumber)) {
       return;
     }
     const defaultCustomerChargeAmount = formValues.defaultCustomerChargeAmount === '' ? null : toAgorot(formValues.defaultCustomerChargeAmount);
@@ -417,8 +418,8 @@ export default function ServicesPage() {
   };
 
   const nameError = touched.name && !formValues.name.trim() ? 'יש להזין שם שירות.' : '';
-  const durationError = touched.durationMinutes && formValues.durationMinutes !== '' && (!Number.isFinite(Number(formValues.durationMinutes)) || Number(formValues.durationMinutes) <= 0)
-    ? 'יש להזין משך תקין.'
+  const durationError = touched.durationMinutes && formValues.durationMinutes !== '' && !isServiceDuration(Number(formValues.durationMinutes))
+    ? 'יש להזין משך בדקות שלמות, עד 24 שעות.'
     : '';
   const editedPrice = formValues.defaultCustomerChargeAmount === '' ? null : toAgorot(formValues.defaultCustomerChargeAmount);
   const priceChanged = Boolean(formValues.id) && editedPrice !== formValues.currentPrice;
