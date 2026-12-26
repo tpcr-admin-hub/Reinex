@@ -548,7 +548,11 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
         const data = await searchLinkTargets({ query: q, entityType: candidate?.entity_type });
         if (!cancelled) setLinkResults(data?.results || []);
       } catch (err) {
-        if (!cancelled) setLinkError(err.message || 'שגיאה בחיפוש');
+        if (!cancelled) {
+          // The results of the previous text do not belong to this one.
+          setLinkResults([]);
+          setLinkError(err.message || 'שגיאה בחיפוש');
+        }
       } finally {
         if (!cancelled) setLinkLoading(false);
       }
@@ -1275,7 +1279,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                         disabled={linking}
                       />
                     </div>
-                    {!linkLoading && linkQuery.trim().length >= 2 && linkResults.length === 0 && (
+                    {!linkLoading && !linkError && linkQuery.trim().length >= 2 && linkResults.length === 0 && (
                       <p className="text-xs text-muted-foreground">לא נמצאו רשומות מתאימות.</p>
                     )}
                     {linkResults.map((profile) => (
