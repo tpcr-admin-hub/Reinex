@@ -14,7 +14,16 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 const UPLOAD_REFUSAL_MESSAGES = {
   unsupported_file_type: 'סוג הקובץ אינו נתמך. אפשר להעלות PDF, תמונה, Word או Excel.',
   file_too_large: 'הקובץ גדול מדי.',
+  invalid_document_date: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
+  storage_not_configured: 'האחסון עדיין לא הוגדר.',
 };
+
+/** Which files of an upload were not saved, and why: a line for each. */
+export function refusedFilesText(payload) {
+  return (payload?.errors || [])
+    .map(({ fileName, error }) => `${fileName}: ${UPLOAD_REFUSAL_MESSAGES[error] || 'ההעלאה נכשלה.'}`)
+    .join('\n');
+}
 
 /** The error to show when an upload answered 2xx and saved no file, or null. */
 export function uploadRefusal(payload) {

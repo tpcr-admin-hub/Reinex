@@ -177,6 +177,35 @@ describe('documents', () => {
     assert.equal(body.errors[0].error, 'unsupported_file_type');
   });
 
+  it('several files chosen for one required document all count for it, and a refused file says why', async () => {
+    const boundary = 'several';
+    const field = (name, value) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const file = (name, content) => `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/pdf\r\n\r\n${content}\r\n`;
+    const definitionId = randomUUID();
+    const answer = await call(documents, 'POST', 'office', {
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      body: Buffer.from([
+        field('org_id', orgs.own.id), field('entity_type', 'student'), field('entity_id', students.mine.id), field('definition_id', definitionId),
+        ...['צד א.pdf', 'צד ב.pdf', 'שנה.pdf'].map((name, index) => `${file(name, `%PDF-1.7 ${name}`)}${field('expiration_date', ['', '2027-05-01', '0026-05-01'][index])}`),
+        `--${boundary}--\r\n`,
+      ].join('')),
+    });
+    assert.deepEqual(answer.body.files.map((row) => [row.original_name, row.definition_id, row.expiration_date || null]), [
+      ['צד א.pdf', definitionId, null], ['צד ב.pdf', definitionId, '2027-05-01'],
+    ]);
+    assert.deepEqual(answer.body.errors, [{ fileName: 'שנה.pdf', error: 'invalid_document_date' }]);
+  });
+
+  it('a document keeps a name and real dates', async () => {
+    const document = await addDocument('student', students.mine.id);
+    const edit = (body) => call(documents, 'PUT', 'office', { params: { id: document.id }, body });
+    for (const [body, code] of [[{ name: '  ' }, 'document_name_required'], [{ name: null }, 'document_name_required'], [{ expiration_date: '0026-05-01' }, 'invalid_document_date'], [{ relevant_date: '2026-02-31' }, 'invalid_document_date']]) {
+      const answer = await edit(body);
+      assert.deepEqual([answer.status, answer.body.error], [400, code], JSON.stringify(answer.body));
+    }
+    assert.equal((await edit({ name: 'אישור', relevant_date: '1998-01-01', expiration_date: '' })).status, 200);
+  });
+
   it('the office and an admin delete a student document, an instructor does not', async () => {
     const remove = (as, id) => call(documents, 'DELETE', as, { params: { id } });
     const [first, second] = [await addDocument('student', students.mine.id), await addDocument('student', students.mine.id)];

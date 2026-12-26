@@ -8,6 +8,7 @@
  * DELETE /api/documents/{id} - Delete document
  */
 
+import { isRecordDateKey } from '../_shared/local-time.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureMembership, readEnv, respond, withOrgScope } from '../_shared/org-bff.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
@@ -84,6 +85,15 @@ async function handleGet(req, client, orgId, userId, userRole) {
   return { status: 200, body: { documents: (documents || []).map((document) => ({ ...document, url: undefined })) } };
 }
 
+/** Certificates may be older than the records of the farm. */
+const isDocumentDate = (value) => isRecordDateKey(value, { earliest: '1950-01-01' });
+
+/** A Hebrew file name arrives as the bytes of its UTF-8 text. */
+function decodeFileName(fileName) {
+  // eslint-disable-next-line no-control-regex
+  return /[^\x00-\x7F]/.test(fileName) ? Buffer.from(fileName, 'latin1').toString('utf8') : fileName;
+}
+
 /**
  * POST - Upload document
  */
@@ -138,7 +148,7 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
   // Process each file
   for (let i = 0; i < fileParts.length; i++) {
     const filePart = fileParts[i];
-    const fileName = filePart.filename;
+    const fileName = decodeFileName(filePart.filename);
     
     try {
       // Validate file
@@ -156,29 +166,24 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
       }
       const { type: fileType, extension: ext } = detected;
 
-      // Decode Hebrew filename
-      let decodedFileName = fileName;
-      try {
-        // eslint-disable-next-line no-control-regex
-        if (fileName.match(/[^\x00-\x7F]/)) {
-          const latinBuffer = Buffer.from(fileName, 'latin1');
-          decodedFileName = latinBuffer.toString('utf8');
-        }
-      } catch (err) {
-        console.warn('Filename decoding failed, using original:', err);
-      }
-
       // Extract per-file metadata (indexed to match file order)
       const customName = customNameParts[i] ? customNameParts[i].data.toString('utf8') : null;
       const relevantDate = relevantDateParts[i] ? relevantDateParts[i].data.toString('utf8') : null;
       const expirationDate = expirationDateParts[i] ? expirationDateParts[i].data.toString('utf8') : null;
-      const definitionId = definitionIdParts[i] ? definitionIdParts[i].data.toString('utf8') : null;
+      // One definition is the definition of every file of the request (both sides of one form).
+      const definitionPart = definitionIdParts.length === 1 ? definitionIdParts[0] : definitionIdParts[i];
+      const definitionId = definitionPart ? definitionPart.data.toString('utf8') : null;
+
+      if ([relevantDate, expirationDate].some((date) => date && !isDocumentDate(date))) {
+        errors.push({ fileName, error: 'invalid_document_date' });
+        continue;
+      }
 
       // Generate file hash
       const hash = createHash('md5').update(fileBuffer).digest('hex');
 
       // Build final file name
-      const baseNameWithoutExt = decodedFileName.replace(/\.[^.]*$/, '');
+      const baseNameWithoutExt = fileName.replace(/\.[^.]*$/, '');
       const baseName = customName || baseNameWithoutExt;
       const finalName = entityName ? `${baseName} - ${entityName}` : baseName;
 
@@ -246,7 +251,7 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
         entity_type: entityType,
         entity_id: entityId,
         name: finalName,
-        original_name: decodedFileName,
+        original_name: fileName,
         relevant_date: relevantDate || null,
         expiration_date: expirationDate || null,
         resolved: false,
@@ -340,7 +345,7 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
       uploadedFiles.push({
         id: fileId,
         name: finalName,
-        original_name: decodedFileName,
+        original_name: fileName,
         relevant_date: relevantDate,
         expiration_date: expirationDate,
         path: storagePath,
@@ -398,7 +403,11 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
     return { status: 400, body: { error: 'document_id_required' } };
   }
 
-  const { name, relevant_date, expiration_date, resolved } = req.body;
+  const { name, relevant_date, expiration_date, resolved } = req.body || {};
+  if (name !== undefined && !String(name ?? '').trim()) return { status: 400, body: { error: 'document_name_required' } };
+  if ([relevant_date, expiration_date].some((date) => date && !isDocumentDate(date))) {
+    return { status: 400, body: { error: 'invalid_document_date' } };
+  }
 
   // Fetch existing document
   const { data: existingDoc, error: fetchError } = await withOrgScope(client, 'Documents', orgId)

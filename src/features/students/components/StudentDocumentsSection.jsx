@@ -13,7 +13,7 @@ import { format, parseISO, isBefore, startOfDay } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { getAuthClient } from '@/lib/supabase-manager.js';
-import { useDocuments } from '@/hooks/useDocuments';
+import { refusedFilesText, useDocuments } from '@/hooks/useDocuments';
 import { checkDocumentDuplicate } from '@/features/students/api/documents-check.js';
 import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
@@ -517,7 +517,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                 toast.warning(`הועלו ${summary.uploaded} מתוך ${summary.total} קבצים`, {
                   id: toastId,
                   duration: 5000,
-                  description: `${summary.failed} קבצים נכשלו`
+                  description: refusedFilesText(result),
                 });
               } else {
                 toast.success(`${summary.uploaded} קבצים הועלו`, {

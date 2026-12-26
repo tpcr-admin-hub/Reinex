@@ -39,6 +39,8 @@ export const API_ERROR_MESSAGES = {
   internal_error: 'אירעה שגיאה פנימית. נסו שוב.',
   internal_server_error: 'אירעה שגיאה פנימית. נסו שוב.',
   invalid_duration_minutes: 'משך הזמן אינו תקין. יש להזין מספר דקות שלם וסביר.',
+  invalid_document_date: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
+  document_name_required: 'יש להזין שם למסמך.',
   invalid_date: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_attendance_date: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_datetime_start: 'התאריך אינו תקין. כדאי לבדוק את השנה.',

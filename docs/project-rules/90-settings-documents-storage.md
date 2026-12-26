@@ -51,6 +51,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - A browser gets a file address only from `getDownloadUrl`: signed, for 5 minutes, for a preview too. The bucket needs no public address, and the stored `url` is not returned. **Why:** a permanent address of a medical document works for anyone who has it.
 - The files of an import workspace are only those under `imports/<org_id>/<workspace_id>/` (`api/_shared/import-object-keys.js`). **Why:** the workspace's config is written by the browser.
 - For employee/instructor documents, `entity_type='instructor'` is historical naming only; the canonical entity id is the `Employees.id` row, and self-service permission checks must resolve through `Employees.user_id`.
+- In one upload (`POST /api/documents`) the names and dates are matched to the files by their order, so the screen sends an empty value where there is none; one `definition_id` is the definition of every file in the request. **Why:** both sides of a form are two files of one required document.
 - Storage supports managed mode and BYOS through the driver factory; do not branch provider logic in every endpoint.
   - The profile is `organizations.storage_profile` (jsonb, `mode`: `managed` or `byos`). `api/cross-platform/storage-config/` only validates and stores it (a BYOS endpoint must be `https://` on the public internet, which the driver checks again when it connects); it never creates buckets.
   - Managed storage reads `SYSTEM_R2_*` from the Function App settings and keeps every object under `managed/<org_id>/…`.
