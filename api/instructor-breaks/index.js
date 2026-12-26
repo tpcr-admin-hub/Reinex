@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -16,6 +17,7 @@ import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
 import { isRecordInstant, localDateRangeUtc } from '../_shared/local-time.js';
 
+const BREAK_COLUMNS = 'id, instructor_employee_id, datetime_start, duration_minutes, break_type, note, created_by, created_at, updated_at, metadata';
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 
 function normalizeString(value) {
@@ -141,10 +143,19 @@ export default async function instructorBreaksHandler(context, req) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
+    const values = {
+      instructor_employee_id: instructorEmployeeId,
+      datetime_start: datetimeStart,
+      duration_minutes: durationMinutes,
+      break_type: breakType,
+      note,
+    };
     try {
       if (!await rowExistsInOrg(client, 'Employees', orgId, instructorEmployeeId)) {
         return respond(context, 404, { message: 'instructor_not_found' });
       }
+      const saved = await findIdenticalRow(client, orgId, 'instructor_breaks', values, BREAK_COLUMNS);
+      if (saved) return respond(context, 200, saved);
     } catch (lookupError) {
       return respondTrackedError(context, req, client, {
         status: 500, message: 'failed_to_create_instructor_break', orgId, userId: user.id, error: lookupError,
@@ -152,16 +163,8 @@ export default async function instructorBreaksHandler(context, req) {
     }
 
     const { data, error } = await withOrgScope(client, 'instructor_breaks', orgId)
-      .insert({
-        org_id: orgId,
-        instructor_employee_id: instructorEmployeeId,
-        datetime_start: datetimeStart,
-        duration_minutes: durationMinutes,
-        break_type: breakType,
-        note,
-        created_by: user.id,
-      })
-      .select('id, instructor_employee_id, datetime_start, duration_minutes, break_type, note, created_by, created_at, updated_at, metadata')
+      .insert({ org_id: orgId, ...values, created_by: user.id })
+      .select(BREAK_COLUMNS)
       .single();
 
     if (error) {

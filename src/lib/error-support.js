@@ -94,6 +94,8 @@ export const API_ERROR_MESSAGES = {
   not_a_member: 'אין לכם גישה לארגון הזה.',
   participant_did_not_attend: 'לא ניתן לתעד דיווח עבור תלמיד שלא הגיע לשיעור.',
   permission_denied: 'אין לכם הרשאה לבצע את הפעולה.',
+  client_already_exists: 'כבר קיים כרטיס עם אותו שם ואותם פרטי קשר. אם מדובר באדם אחר, יש להוסיף תעודת זהות או שם אמצעי.',
+  service_name_taken: 'כבר קיים שירות פעיל בשם הזה. יש לבחור שם אחר.',
   form_name_taken: 'כבר קיים טופס בשם הזה. יש לבחור שם אחר.',
   report_already_exists: 'כבר קיים דיווח עבור שיעור זה.',
   report_form_not_published: 'טופס הדיווח של השירות עדיין לא פורסם.',

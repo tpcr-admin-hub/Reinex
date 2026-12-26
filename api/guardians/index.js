@@ -1,3 +1,4 @@
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -287,12 +288,22 @@ async function handlePost(context, body, client, orgId, userId) {
     return respond(context, 400, { error: 'invalid_email' });
   }
 
-  const payload = {
+  const values = {
     first_name: firstNameResult.value,
     middle_name: middleNameResult.value,
     last_name: lastNameResult.value,
     phone: phone.value,
     email: emailResult.value,
+  };
+  try {
+    const saved = await findIdenticalRow(client, orgId, 'guardians', values);
+    if (saved) return respond(context, 200, { guardian: toGuardianResponse(saved) });
+  } catch (lookupError) {
+    return respondGuardiansError(context, 500, 'database_error', lookupError, { action: 'create_guardian' });
+  }
+
+  const payload = {
+    ...values,
     metadata: {
       created_by: userId,
       created_at: new Date().toISOString(),

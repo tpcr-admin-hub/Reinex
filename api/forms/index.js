@@ -14,7 +14,7 @@ import {
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
-import { isFormNameTaken } from '../_shared/form-name.js';
+import { isNameTaken } from '../_shared/name-taken.js';
 import {
   buildSharedBlockMap,
   collectSharedBlockIds,
@@ -412,7 +412,7 @@ export default async function forms(context, req) {
       return respond(context, 400, { message: 'missing_form_name' });
     }
     try {
-      if (await isFormNameTaken(supabase, orgId, name)) return respond(context, 409, { message: 'form_name_taken' });
+      if (await isNameTaken(supabase, orgId, 'forms', name)) return respond(context, 409, { message: 'form_name_taken' });
     } catch (nameError) {
       return respondTracked(context, 500, { message: 'failed_to_create_form' }, undefined, { error: nameError, metadata: { action: 'check_form_name' } });
     }
@@ -694,7 +694,7 @@ export default async function forms(context, req) {
       // Only a new name is checked, so forms that already share one can still be saved.
       if (name !== existing.name) {
         try {
-          if (await isFormNameTaken(supabase, orgId, name, { exceptFormId: formId })) return respond(context, 409, { message: 'form_name_taken' });
+          if (await isNameTaken(supabase, orgId, 'forms', name, { exceptId: formId })) return respond(context, 409, { message: 'form_name_taken' });
         } catch (nameError) {
           return respondTracked(context, 500, { message: 'failed_to_update_form' }, undefined, { error: nameError, metadata: { action: 'check_form_name' } });
         }

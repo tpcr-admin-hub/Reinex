@@ -111,7 +111,7 @@
           "description": "Enter customer last name",
           "action": "fill",
           "selector": "#client-last-name",
-          "value": "{{OTC_LAST}}"
+          "value": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}"
         },
         {
           "id": "submit-without-contact",
@@ -131,7 +131,7 @@
           "action": "apiCall",
           "method": "POST",
           "endpoint": "/api/client-profiles",
-          "body": { "org_id": "{{TEST_ORG_ID}}", "first_name": "{{OTC_FIRST}}", "last_name": "{{OTC_LAST}}" },
+          "body": { "org_id": "{{TEST_ORG_ID}}", "first_name": "{{OTC_FIRST}}", "last_name": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}" },
           "expectedStatus": 400,
           "expectedFields": { "message": "missing_contact" }
         },

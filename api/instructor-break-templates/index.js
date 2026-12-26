@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -128,7 +129,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // POST — create a break template (admin/owner only)
   // ---------------------------------------------------------------
   if (method === 'POST') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -159,10 +160,23 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 400, { message: 'invalid_date' });
     }
 
+    const values = {
+      instructor_employee_id: instructorEmployeeId,
+      day_of_week: dayOfWeek,
+      time_of_day: timeOfDay,
+      duration_minutes: durationMinutes,
+      break_type: breakType,
+      note,
+      valid_from: validFrom,
+      valid_until: validUntil,
+      is_active: true,
+    };
     try {
       if (!await rowExistsInOrg(client, 'Employees', orgId, instructorEmployeeId)) {
         return respond(context, 404, { message: 'instructor_not_found' });
       }
+      const saved = await findIdenticalRow(client, orgId, 'instructor_break_templates', values);
+      if (saved) return respond(context, 200, saved);
     } catch (lookupError) {
       return respondTrackedError(context, req, client, {
         status: 500, message: 'failed_to_create_break_template', orgId, userId: user.id, error: lookupError,
@@ -170,19 +184,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     }
 
     const { data, error } = await withOrgScope(client, 'instructor_break_templates', orgId)
-      .insert({
-        org_id: orgId,
-        instructor_employee_id: instructorEmployeeId,
-        day_of_week: dayOfWeek,
-        time_of_day: timeOfDay,
-        duration_minutes: durationMinutes,
-        break_type: breakType,
-        note,
-        valid_from: validFrom || null,
-        valid_until: validUntil || null,
-        is_active: true,
-        created_by: user.id,
-      })
+      .insert({ org_id: orgId, ...values, created_by: user.id })
       .select(
         'id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until, is_active, created_by, created_at, updated_at, metadata'
       )
@@ -206,7 +208,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // PUT — update a break template (admin/owner only)
   // ---------------------------------------------------------------
   if (method === 'PUT') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -292,7 +294,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // DELETE — soft-deactivate (admin/owner only)
   // ---------------------------------------------------------------
   if (method === 'DELETE') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 

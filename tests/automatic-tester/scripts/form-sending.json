@@ -220,7 +220,7 @@
           "endpoint": "/api/services",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{REQUIRED_SERVICE_NAME}}",
+            "name": "{{REQUIRED_SERVICE_NAME}} {{RUN_NUMERIC_ID}}",
             "duration_minutes": 45,
             "payment_model": "fixed_rate",
             "required_forms": [

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -336,6 +337,19 @@ export default async function handler(context, req) {
     const notificationMethodResult = coerceNotificationMethod(body?.default_notification_method ?? body?.defaultNotificationMethod);
     if (!notificationMethodResult.valid) {
       return respond(context, 400, { message: 'invalid_notification_method' });
+    }
+
+    // With an identity number the client is found by it. Without one, the same full name with the same
+    // contact is the client that was saved a moment ago.
+    if (!identityNumberResult.value) {
+      try {
+        const saved = await findIdenticalRow(supabase, orgId, 'client_profiles', {
+          first_name: firstName, middle_name: middleName, last_name: lastName, phone: phoneResult.value, email: emailResult.value,
+        }, 'id');
+        if (saved) return respond(context, 409, { message: 'client_already_exists', client_profile_id: saved.id });
+      } catch (lookupError) {
+        return respondTracked(context, 500, { message: 'failed_to_create_client_profile' }, undefined, { error: lookupError });
+      }
     }
 
     let result;

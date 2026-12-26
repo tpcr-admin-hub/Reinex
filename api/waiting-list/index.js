@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -507,6 +508,8 @@ export default async function waitingList(context, req) {
     try {
       const foreignReference = await findForeignReference(supabase, orgId, payload);
       if (foreignReference) return respond(context, 400, { message: foreignReference });
+      const saved = await findIdenticalRow(supabase, orgId, 'waiting_list_entries', payload, buildWaitingListSelect());
+      if (saved) return respond(context, 200, saved);
     } catch (referenceError) {
       return respondWaitingListError(context, 500, 'failed_to_create_waiting_list', referenceError, {
         action: 'check_waiting_list_references',
