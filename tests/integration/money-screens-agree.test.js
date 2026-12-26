@@ -1,7 +1,8 @@
 /**
  * Every money screen says the same amounts after a long, mixed day of office work, against a local
- * Supabase stack. A sequence of marks, waivers, payments, adjustments and cancellations goes through
- * the API, some of them together, and a small model in this file keeps what each client owes and what
+ * Supabase stack. A sequence of marks, waivers, payments, adjustments, cancellations, lessons moved to
+ * another day, instructor or service, and prices and rates from a date goes through the API, some of them
+ * together, and a small model in this file keeps what each client owes and what
  * each instructor earned. The client's wallet, the clients overview, the pay of the month and the
  * fund's month must all agree with the model, to the agora.
  *
@@ -20,6 +21,9 @@ import billingHandler from '../../api/billing/index.js';
 import attendanceHandler from '../../api/calendar-attendance/index.js';
 import adjustmentsHandler from '../../api/payroll-adjustments/index.js';
 import payrollHandler from '../../api/payroll/index.js';
+import calendarHandler from '../../api/calendar/index.js';
+import ratesHandler from '../../api/employee-rates/index.js';
+import servicesHandler from '../../api/services/index.js';
 import { createActorClient } from '../../api/_shared/history-actor.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 
@@ -65,6 +69,8 @@ const ABSENCES = ['no_show', 'cancelled_student', 'cancelled_clinic'];
 const SERVICE_PRICE = 18050;
 const PERSONAL_PRICE = 15033; // The first client's own price, from 1 November.
 const COPAY = 4510;
+const BEGINNING = '2000-01-01';
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 // What this file created; the after hook removes it (cleanup-test-orgs.js).
 const cleanup = { orgIds: [], userIds: [] };
@@ -75,13 +81,14 @@ describe('the money screens agree after mixed office work (local stack)', () => 
   const random = createRandom(SEED);
   const clients = [];
   const instructors = [];
+  const services = [];
   const lessons = [];
 
-  async function call(handler, method, body = {}, query = {}) {
+  async function call(handler, method, body = {}, query = {}, token = seed.token) {
     const context = { env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY }, log: Object.assign(() => {}, { error: () => {}, warn: () => {}, info: () => {} }), res: null, bindingData: {} };
     await handler(context, {
       method,
-      headers: { authorization: `Bearer ${seed.token}`, 'x-org-id': seed.orgId },
+      headers: { authorization: `Bearer ${token}`, 'x-org-id': seed.orgId },
       query: { org_id: seed.orgId, ...query },
       params: {},
       body: { org_id: seed.orgId, ...body },
@@ -97,30 +104,50 @@ describe('the money screens agree after mixed office work (local stack)', () => 
   }
 
   before(async () => {
-    const email = `money-agree-${RUN_ID}@test.local`;
-    const password = crypto.randomBytes(12).toString('hex');
-    const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (error) throw new Error(`create user failed: ${error.message}`);
-    cleanup.userIds.push(created.user.id);
-    const org = await insertRow('organizations', { name: `money-agree ${RUN_ID}`, slug: `money-agree-${RUN_ID}`, created_by: created.user.id });
+    const signUp = async (label) => {
+      const email = `${label}-${RUN_ID}@test.local`;
+      const password = crypto.randomBytes(12).toString('hex');
+      const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+      if (error) throw new Error(`create user failed: ${error.message}`);
+      cleanup.userIds.push(created.user.id);
+      const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
+      const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
+      if (signInError) throw new Error(`sign in failed: ${signInError.message}`);
+      return { id: created.user.id, token: session.session.access_token };
+    };
+    const office = await signUp('money-agree');
+    const manager = await signUp('money-agree-admin'); // Prices are an admin's.
+    seed.token = office.token;
+    seed.adminToken = manager.token;
+    const org = await insertRow('organizations', { name: `money-agree ${RUN_ID}`, slug: `money-agree-${RUN_ID}`, created_by: manager.id });
     seed.orgId = org.id;
     cleanup.orgIds.push(org.id);
     const scoped = (table, row) => insertRow(table, { org_id: org.id, ...row });
-    await scoped('org_memberships', { user_id: created.user.id, role: 'office' });
-    const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
-    const { data: session, error: signInError } = await anon.auth.signInWithPassword({ email, password });
-    if (signInError) throw new Error(`sign in failed: ${signInError.message}`);
-    seed.token = session.session.access_token;
+    await scoped('org_memberships', { user_id: office.id, role: 'office' });
+    await scoped('org_memberships', { user_id: manager.id, role: 'admin' });
 
     await scoped('SettingsHistory', { key: 'billing_consumption_policy', effective_date: '2000-01-01', settings_value: BILLING });
     await scoped('SettingsHistory', { key: 'instructor_earnings_policy', effective_date: '2000-01-01', settings_value: EARNINGS });
-    const service = await scoped('Services', { name: `רכיבה ${RUN_ID}`, duration_minutes: 45 });
-    await scoped('service_price_history', { service_id: service.id, effective_date: '2000-01-01', amount: SERVICE_PRICE });
+    // The fund covers the first service only.
+    for (const [name, minutes, price] of [['רכיבה', 45, SERVICE_PRICE], ['טיפול', 50, 22075]]) {
+      const row = await scoped('Services', { name: `${name} ${RUN_ID}`, duration_minutes: minutes });
+      await scoped('service_price_history', { service_id: row.id, effective_date: BEGINNING, amount: price });
+      services.push({ id: row.id, minutes, prices: [{ from: BEGINNING, amount: price }] });
+    }
+    const [service] = services;
 
-    for (const [index, rate] of [{ pay_basis: 'lesson_hourly', rate: 10001, lesson: 7501 }, { pay_basis: 'lesson_flat', rate: 6033, lesson: 6033 }].entries()) {
+    for (const [index, basis] of ['lesson_hourly', 'lesson_flat'].entries()) {
       const employee = await scoped('Employees', { first_name: 'מדריך', last_name: `${index}`, employee_id: `ma-${index}-${RUN_ID}` });
-      await scoped('RateHistory', { employee_id: employee.id, service_id: service.id, pay_basis: rate.pay_basis, rate: rate.rate, effective_date: '2000-01-01' });
-      instructors.push({ id: employee.id, lesson: rate.lesson, corrections: [] });
+      const instructor = { id: employee.id, basis, corrections: [], rates: new Map() };
+      for (const [place, item] of services.entries()) {
+        const rate = [10001, 6033][index] + place * 707;
+        await scoped('RateHistory', { employee_id: employee.id, service_id: item.id, pay_basis: basis, rate, effective_date: BEGINNING });
+        await scoped('instructor_service_capabilities', {
+          employee_id: employee.id, service_id: item.id, max_students: 5, availability_windows: DAYS.map((day) => ({ day, start: '00:00', end: '23:59' })),
+        });
+        instructor.rates.set(item, [{ from: BEGINNING, amount: rate }]);
+      }
+      instructors.push(instructor);
     }
 
     const provider = await scoped('hmo_providers', { name: `קופה ${RUN_ID}` });
@@ -148,8 +175,9 @@ describe('the money screens agree after mixed office work (local stack)', () => 
     for (const month of MONTHS) {
       for (let day = 1; day <= 8; day += 1) {
         const instructor = random.pick(instructors);
+        const date = `${month.key}-${String(day * 3).padStart(2, '0')}`;
         const lesson = await scoped('lesson_instances', {
-          datetime_start: `${month.key}-${String(day * 3).padStart(2, '0')}T10:00:00+02:00`, duration_minutes: 45, instructor_employee_id: instructor.id,
+          datetime_start: `${date}T10:00:00+02:00`, duration_minutes: 45, instructor_employee_id: instructor.id,
           service_id: service.id, status: 'scheduled', created_source: 'one_time',
         });
         const first = random.int(0, clients.length - 1);
@@ -161,10 +189,12 @@ describe('the money screens agree after mixed office work (local stack)', () => 
           });
           participants.push({ id: row.id, client, status: 'scheduled', waived: false, decision: 'unknown' });
         }
-        lessons.push({ id: lesson.id, month: month.key, instructor, participants });
+        lessons.push({ id: lesson.id, date, service, instructor, participants });
       }
     }
   });
+
+  const randomDate = () => `${random.pick(MONTHS).key}-${String(random.int(1, 30)).padStart(2, '0')}`;
 
   // ---- The office's actions: each one goes through the API and, when it is saved, into the model.
 
@@ -218,13 +248,57 @@ describe('the money screens agree after mixed office work (local stack)', () => 
     instructor.corrections.push({ month, amount: deduction ? -amount : amount });
   }
 
+  /** The office moves a lesson: to another day (also of the other month), instructor or service. */
+  async function moveLesson(lesson) {
+    const target = {};
+    if (random.chance(0.6)) target.date = randomDate();
+    if (random.chance(0.4)) target.instructor = random.pick(instructors);
+    if (random.chance(0.4)) target.service = random.pick(services);
+    const answer = await call(calendarHandler, 'PUT', {
+      id: lesson.id,
+      ...(target.date ? { datetime_start: `${target.date}T${random.pick(['00:15', '10:00', '23:00'])}:00${target.date < '2026-10-25' ? '+03:00' : '+02:00'}` } : {}),
+      ...(target.instructor ? { instructor_employee_id: target.instructor.id } : {}),
+      ...(target.service ? { service_id: target.service.id } : {}),
+    });
+    assert.equal(answer.status, 200, `move: ${JSON.stringify(answer.body)}`);
+    Object.assign(lesson, target);
+  }
+
+  const setFrom = (versions, from, amount) => {
+    const same = versions.find((version) => version.from === from);
+    if (same) same.amount = amount;
+    else versions.push({ from, amount });
+  };
+
+  async function changePrice(service) {
+    const [from, amount] = [randomDate(), random.int(5000, 30000)];
+    const answer = await call(servicesHandler, 'PUT', { id: service.id, default_customer_charge_amount: amount, price_effective_date: from }, {}, seed.adminToken);
+    assert.equal(answer.status, 200, `price: ${JSON.stringify(answer.body)}`);
+    setFrom(service.prices, from, amount);
+  }
+
+  async function changeRate(instructor) {
+    const [service, from, amount] = [random.pick(services), randomDate(), random.int(3000, 20000)];
+    const answer = await call(ratesHandler, 'POST', {
+      employee_id: instructor.id, service_id: service.id, pay_basis: instructor.basis, rate: amount, effective_date: from, replace_existing: true,
+    });
+    assert.equal(answer.status, 200, `rate: ${JSON.stringify(answer.body)}`);
+    setFrom(instructor.rates.get(service), from, amount);
+  }
+
   // ---- The model: the product's rules in a few lines, not the code that computes them.
 
+  const amountOn = (versions, date) => versions.filter((version) => version.from <= date).sort((a, b) => (a.from < b.from ? 1 : -1))[0].amount;
+  function lessonPayOf(lesson) {
+    const rate = amountOn(lesson.instructor.rates.get(lesson.service), lesson.date);
+    return lesson.instructor.basis === 'lesson_flat' ? rate : Math.round((rate * lesson.service.minutes) / 60);
+  }
+  const monthOf = (lesson) => lesson.date.slice(0, 7);
   const came = (participant) => ['scheduled', 'attended'].includes(participant.status); // A past lesson with no mark counts as attended.
   function charge(lesson, participant) {
     if (!came(participant) && (participant.waived || !BILLING[participant.status])) return 0;
-    if (participant.client.fund) return COPAY;
-    return participant.client.personal && lesson.month >= '2026-11' ? PERSONAL_PRICE : SERVICE_PRICE;
+    if (participant.client.fund && lesson.service === services[0]) return COPAY;
+    return participant.client.personal && lesson.date >= '2026-11-01' ? PERSONAL_PRICE : amountOn(lesson.service.prices, lesson.date);
   }
   function pays(participant) {
     if (came(participant)) return true;
@@ -232,7 +306,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
     return !participant.waived && EARNINGS[participant.status];
   }
   const sum = (list, amountOf) => list.reduce((total, item) => total + amountOf(item), 0);
-  const chargesOf = (client, month = '') => sum(lessons.filter((lesson) => !month || lesson.month === month),
+  const chargesOf = (client, month = '') => sum(lessons.filter((lesson) => !month || monthOf(lesson) === month),
     (lesson) => sum(lesson.participants.filter((row) => row.client === client), (row) => charge(lesson, row)));
 
   async function compareScreens(step) {
@@ -260,12 +334,12 @@ describe('the money screens agree after mixed office work (local stack)', () => 
     for (const [position, month] of MONTHS.entries()) {
       for (const [index, instructor] of instructors.entries()) {
         const row = payrolls[position].employees.find((item) => item.employee_id === instructor.id);
-        const lessonPay = sum(lessons.filter((lesson) => lesson.month === month.key && lesson.instructor === instructor && lesson.participants.some(pays)), () => instructor.lesson);
+        const lessonPay = sum(lessons.filter((lesson) => monthOf(lesson) === month.key && lesson.instructor === instructor && lesson.participants.some(pays)), lessonPayOf);
         const corrections = sum(instructor.corrections.filter((item) => item.month === month.key), (item) => item.amount);
         assert.equal(row.total_amount, lessonPay + corrections, `${where}: the pay of instructor ${index} in ${month.key}`);
       }
       assert.equal(payrolls[position].totals.total_amount, sum(payrolls[position].employees, (row) => row.total_amount), `${where}: the pay total of ${month.key}`);
-      const attended = sum(lessons.filter((lesson) => lesson.month === month.key), (lesson) => lesson.participants.filter((row) => row.client.fund && row.status === 'attended').length);
+      const attended = sum(lessons.filter((lesson) => monthOf(lesson) === month.key && lesson.service === services[0]), (lesson) => lesson.participants.filter((row) => row.client.fund && row.status === 'attended').length);
       // The client has no identity number, so each lesson they came to waits for the office with that reason.
       const waiting = fundMonths[position].lines.filter((line) => line.stage === 'exception');
       assert.deepEqual(waiting.map((line) => line.reasons), Array.from({ length: attended }, () => ['missing_identity_number']), `${where}: the lessons waiting for the fund in ${month.key}`);
@@ -286,6 +360,7 @@ describe('the money screens agree after mixed office work (local stack)', () => 
       }
       for (let index = 0; index < 3; index += 1) actions.push(() => addMoney(random.pick(clients)));
       actions.push(() => cancelMoney(random.pick(clients)), () => correctPay(random.pick(instructors)));
+      actions.push(() => moveLesson(random.pick(lessons)), () => moveLesson(random.pick(lessons)), () => changePrice(random.pick(services)), () => changeRate(random.pick(instructors)));
       for (const action of actions) await action();
       await compareScreens(`round ${round}`);
     }
