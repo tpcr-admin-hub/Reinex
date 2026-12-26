@@ -117,7 +117,7 @@ it('a sealed minor keeps the period without keeping the birth date', async () =>
     p_org_id: org.orgId, p_student_id: child.studentId, p_client_profile_id: child.profileId,
     p_rows: [{
       table: 'client_profiles', id: child.profileId, sealed: 'cipher',
-      expected: { identity_number: null, phone: null, email: null, date_of_birth: profile.date_of_birth, metadata: null, pii_encrypted_data: null },
+      expected: { identity_number: null, phone: null, email: null, date_of_birth: profile.date_of_birth, safety_note: null, metadata: null, pii_encrypted_data: null },
     }],
   });
   assert.ifError(error);
