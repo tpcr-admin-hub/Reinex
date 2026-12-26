@@ -1,4 +1,6 @@
 /* eslint-env node */
+import { Buffer } from 'node:buffer';
+
 import { respondTrackedError } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond, parseRequestBody } from '../_shared/org-bff.js';
@@ -7,6 +9,9 @@ import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
 import { escapeHtml } from '../_shared/html.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
+// The form is open to everybody and each notification uses the mail quota that invitations and forms
+// need. Over this many requests in an hour a request is only saved; the last mail says so.
+const MAX_NOTIFICATIONS_PER_HOUR = 20;
 
 function normalizeString(value) {
   return String(value ?? '').trim();
@@ -114,6 +119,10 @@ export default async function contactRequest(context, req) {
   }
 
   const body = parseRequestBody(req);
+  // The header can be missing.
+  if (Buffer.byteLength(JSON.stringify(body ?? {})) > MAX_BODY_BYTES) {
+    return respond(context, 413, { message: 'payload_too_large' });
+  }
 
   // Honeypot — bots fill this field, humans never see it. Silent success to avoid detection.
   if (normalizeString(body?.website)) {
@@ -161,17 +170,23 @@ export default async function contactRequest(context, req) {
 
   // Send notification email — best-effort; failure does not block the response
   try {
+    const { count: lastHour, error: countError } = await supabase
+      .from('contact_requests')
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', new Date(Date.now() - 60 * 60 * 1000).toISOString());
+    if (countError) throw new Error(countError.message);
+
     const brevoConfig = readBrevoConfig(env);
     const notificationEmail =
       normalizeString(env?.CONTACT_NOTIFICATION_EMAIL || env?.APP_CONTACT_NOTIFICATION_EMAIL) ||
       brevoConfig.senderEmail;
 
-    if (brevoConfig.apiKey && notificationEmail) {
+    if (brevoConfig.apiKey && notificationEmail && lastHour <= MAX_NOTIFICATIONS_PER_HOUR) {
       await sendAndLogBrevoEmail(
         supabase,
         {
           to: notificationEmail,
-          subject: `בקשת גישה חדשה מ-${orgName}`,
+          subject: `בקשת גישה חדשה מ-${orgName}${lastHour === MAX_NOTIFICATIONS_PER_HOUR ? ' (בקשות נוספות בשעה הקרובה נשמרות בלי מייל)' : ''}`,
           htmlContent: buildNotificationHtml({ name, orgName, email, phone, message }),
           textContent: `בקשת גישה חדשה\n\nשם: ${name}\nארגון: ${orgName}\nאימייל: ${email}\nטלפון: ${phone || '—'}\nהודעה: ${message || '—'}`,
           senderName: 'ריינקס',
