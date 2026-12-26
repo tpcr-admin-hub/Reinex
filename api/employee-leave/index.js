@@ -500,20 +500,20 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     }
   }
 
-  const overlappingLeaveDays = await fetchApprovedLeaveDays(client, orgId, {
+  const loadOverlappingDays = () => fetchApprovedLeaveDays(client, orgId, {
     employeeId,
     startDate,
     endDate,
     excludeEntryId: existingEntry?.id || '',
   });
+  const refuseOverlap = (leaveDays) => respond(context, 409, {
+    code: 'leave_conflict',
+    message: 'leave_conflicts_with_existing_leave',
+    leave_days: leaveDays,
+  });
 
-  if (overlappingLeaveDays.length > 0) {
-    return respond(context, 409, {
-      code: 'leave_conflict',
-      message: 'leave_conflicts_with_existing_leave',
-      leave_days: overlappingLeaveDays,
-    });
-  }
+  const overlappingLeaveDays = await loadOverlappingDays();
+  if (overlappingLeaveDays.length > 0) return refuseOverlap(overlappingLeaveDays);
 
   const operationalConflict = await assertNoOperationalConflictsForLeave(client, orgId, {
     employeeId,
@@ -561,6 +561,8 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     if (saveError.code === 'P0002') {
       return respond(context, 404, { message: 'leave_entry_not_found' });
     }
+    // Another request saved leave on one of these days after the check above.
+    if (saveError.code === '23505') return refuseOverlap(await loadOverlappingDays());
     return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_entry', saveError, {
       action: existingEntry ? 'update_leave_entry' : 'create_leave_entry',
       orgId,

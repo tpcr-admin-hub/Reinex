@@ -158,16 +158,18 @@ export default async function employeeRates(context, req) {
       }
     }
 
-    const existingRows = await loadRateHistoryRows(supabase, orgId, { employeeIds: [input.employeeId] });
-    const { warnings, existingOnDate } = buildRateChangeWarnings(existingRows, input, todayKey());
+    const loadRateWarnings = async () => buildRateChangeWarnings(
+      await loadRateHistoryRows(supabase, orgId, { employeeIds: [input.employeeId] }), input, todayKey(),
+    );
+    const refuseExisting = ({ existingOnDate: existingRate, warnings: rateWarnings }) => respond(context, 409, {
+      message: 'rate_exists_on_date',
+      existing_rate: existingRate,
+      warnings: rateWarnings,
+    });
 
-    if (existingOnDate && body?.replace_existing !== true) {
-      return respond(context, 409, {
-        message: 'rate_exists_on_date',
-        existing_rate: existingOnDate,
-        warnings,
-      });
-    }
+    const loaded = await loadRateWarnings();
+    const { warnings, existingOnDate } = loaded;
+    if (existingOnDate && body?.replace_existing !== true) return refuseExisting(loaded);
 
     const notes = normalizeString(body?.notes) || null;
     const payload = {
@@ -205,6 +207,11 @@ export default async function employeeRates(context, req) {
         .insert(payload)
         .select('id, employee_id, service_id, pay_basis, rate, effective_date, created_at, notes, metadata')
         .single();
+      if (error?.code === '23505') {
+        // Another request saved a rate for this date after the check above.
+        const current = await loadRateWarnings();
+        if (current.existingOnDate) return refuseExisting(current);
+      }
       if (error) throw error;
       saved = data;
     }

@@ -159,6 +159,16 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.deepEqual(rows[0].metadata, { reason: 'previous_system', idempotency_key: 'balance-1' });
   });
 
+  it('one leave and one rate sent twice together are saved once, and the other answer is a refusal', async () => {
+    const twice = (handler, body) => Promise.all([1, 2].map(() => call(handler, 'POST', body)));
+    const leave = await twice(leaveHandler, { entity_type: 'leave_entry', employee_id: seed.employeeId, leave_type: 'unpaid', start_date: '2024-02-05', end_date: '2024-02-06' });
+    assert.deepEqual(leave.map((answer) => answer.status).sort(), [201, 409], JSON.stringify(leave.map((answer) => answer.body)));
+    assert.equal(leave.find((answer) => answer.status === 409).body.message, 'leave_conflicts_with_existing_leave');
+    const rate = await twice(ratesHandler, { employee_id: seed.employeeId, pay_basis: 'lesson_hourly', service_id: seed.serviceId, rate: 77, effective_date: '2024-02-05' });
+    assert.deepEqual(rate.map((answer) => answer.status).sort(), [200, 409], JSON.stringify(rate.map((answer) => answer.body)));
+    assert.equal(rate.find((answer) => answer.status === 409).body.existing_rate.rate, 77);
+  });
+
   it('a payment cancelled twice together has one reversal', async () => {
     const account = await insertRow('ledger_accounts', { org_id: seed.orgId, account_type: 'client_profile', client_profile_id: seed.profileId });
     const payment = await insertRow('ledger_transactions', {
