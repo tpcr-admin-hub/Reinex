@@ -49,7 +49,7 @@ export default function InviteUserDialog({ open, onOpenChange, activeOrgId, sess
           expiresAt: error?.data?.expiresAt || null,
         });
       } else {
-        toast.error(error?.message || 'שליחת ההזמנה נכשלה. ודא שהכתובת תקינה ונסה שוב.');
+        toast.apiError(error, { fallback: 'שליחת ההזמנה נכשלה. יש לבדוק את הכתובת ולנסות שוב.' });
       }
     } finally {
       setIsInviting(false);

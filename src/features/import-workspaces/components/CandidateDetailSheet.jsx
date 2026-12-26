@@ -1153,7 +1153,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   disabled={runningDryRun || busy}
                 >
                   <Zap className="h-4 w-4" />
-                  {runningDryRun ? 'בודק ללא ייבוא…' : activeDryRunSummary ? 'בדוק שוב ללא ייבוא' : 'בדוק ללא ייבוא'}
+                  {runningDryRun ? 'בודקים ללא ייבוא…' : activeDryRunSummary ? 'בדיקה חוזרת ללא ייבוא' : 'בדיקה ללא ייבוא'}
                 </Button>
                 <p className="text-xs text-muted-foreground">
                   הבדיקה מראה מה יקרה בייבוא הסופי, בלי ליצור או לעדכן נתונים בפועל.

@@ -758,7 +758,7 @@ export default function SessionFormManager({
             </div>
             <Button onClick={loadQuestions} variant="outline" className="gap-2" disabled={isLoading}>
               <Loader2 className="h-4 w-4" aria-hidden="true" />
-              נסה שוב
+              ניסיון נוסף
             </Button>
           </div>
         ) : (
@@ -905,7 +905,7 @@ export default function SessionFormManager({
                               <div className="flex items-center justify-between">
                                 <h4 className="text-sm font-semibold text-slate-800">תשובות מוכנות (עד {cap})</h4>
                                 <Button type="button" variant="outline" size="sm" onClick={() => handleAddPreanswer(question.id)} className="gap-2">
-                                  <Plus className="h-4 w-4" aria-hidden="true" /> הוסף תשובה
+                                  <Plus className="h-4 w-4" aria-hidden="true" /> הוספת תשובה
                                 </Button>
                               </div>
                               <div className="space-y-2">
@@ -948,7 +948,7 @@ export default function SessionFormManager({
                                 className="gap-2"
                               >
                                 <ListPlus className="h-4 w-4" aria-hidden="true" />
-                                הוסף אפשרות
+                                הוספת אפשרות
                               </Button>
                             </div>
                             <div className="space-y-3">
@@ -1058,7 +1058,7 @@ export default function SessionFormManager({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Button type="button" variant="outline" onClick={handleAddQuestion} className="gap-2">
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                הוסף שאלה חדשה
+                הוספת שאלה חדשה
               </Button>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span>שינויים שמורים: {isDirty ? 'לא' : 'כן'}</span>

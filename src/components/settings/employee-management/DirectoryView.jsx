@@ -211,7 +211,7 @@ export default function DirectoryView({ session, orgId, canLoad }) {
         <div className="flex gap-2">
           <Button onClick={() => setShowManualDialog(true)} size="sm" variant="outline">
             <UserPlus className="me-2 h-4 w-4" />
-            הוסף ידני
+            הוספה ידנית
           </Button>
           <Button onClick={() => setShowInviteDialog(true)} size="sm">
             <MailPlus className="me-2 h-4 w-4" />
@@ -295,7 +295,7 @@ export default function DirectoryView({ session, orgId, canLoad }) {
                                   ) : null;
                                 })
                               ) : (
-                                <span className="text-muted-foreground text-sm">בחר סיווגים...</span>
+                                <span className="text-muted-foreground text-sm">בחירת סיווגים</span>
                               )}
                             </div>
                             <ChevronDown className="ms-2 h-4 w-4 shrink-0 opacity-50" />

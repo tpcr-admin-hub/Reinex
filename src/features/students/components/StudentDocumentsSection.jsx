@@ -540,7 +540,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           } else {
             try {
               const errorData = JSON.parse(xhr.responseText);
-              toast.error(createSupportAwareApiError(errorData, xhr.status, 'העלאת הקבצים נכשלה').message, { id: toastId });
+              toast.apiError(createSupportAwareApiError(errorData, xhr.status), { fallback: 'העלאת הקבצים נכשלה.', id: toastId });
             } catch {
               toast.error('העלאת הקבצים נכשלה.', { id: toastId });
             }
