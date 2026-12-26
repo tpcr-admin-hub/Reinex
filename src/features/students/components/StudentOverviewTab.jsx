@@ -1,6 +1,6 @@
 import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
+import { AlertTriangle, Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
@@ -489,6 +489,12 @@ export default function StudentOverviewTab({ student }) {
             <div className="w-9 h-9 rounded-lg bg-gray-100 text-gray-500 hidden sm:flex items-center justify-center text-lg">👤</div>
             <h3 className="font-semibold text-zinc-800">פרטים אישיים</h3>
           </div>
+          {student?.safety_note ? (
+            <p className="flex items-start gap-1.5 text-sm font-semibold text-red-800" data-safety-note>
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 whitespace-pre-line break-words"><span className="sr-only">חשוב לדעת בשיעור: </span>{student.safety_note}</span>
+            </p>
+          ) : null}
           <dl className="text-sm space-y-3">
             <DetailRow label="שם מלא" value={[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')} />
             {student.identity_number && <DetailRow label="תעודת זהות" value={student.identity_number} />}

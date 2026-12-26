@@ -17,6 +17,7 @@ export function studentFormToPayload(values) {
     dateOfBirth: values.dateOfBirth || null,
     phone: text(values.phone),
     email: text(values.email),
+    safetyNote: text(values.safetyNote),
     medicalProvider: text(values.medicalProvider),
     notificationMethod: values.notificationMethod || 'whatsapp',
     specialRate: values.specialRate === '' || values.specialRate == null ? null : toAgorot(values.specialRate),
@@ -71,6 +72,7 @@ const SAVE_ERROR_MESSAGES = {
   'invalid identity number': 'מספר הזהות אינו תקין. יש להזין 5–12 ספרות.',
   'invalid phone': 'מספר הטלפון אינו תקין.',
   'invalid email': 'כתובת האימייל אינה תקינה.',
+  'invalid safety note': 'הטקסט ב"חשוב לדעת בשיעור" ארוך מדי (עד 200 תווים).',
   guardian_not_found: 'האפוטרופוס שנבחר כבר לא קיים. יש לבחור אפוטרופוס מחדש.',
 };
 

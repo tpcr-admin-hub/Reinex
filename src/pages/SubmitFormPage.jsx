@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import SectionedFormRenderer from '@/features/forms/components/SectionedFormRenderer.jsx';
+import { clearAnswersDraft, readAnswersDraft, saveAnswersDraft } from '@/features/forms/lib/answers-draft.js';
 import { focusFirstInvalidField } from '@/features/forms/lib/focus-invalid.js';
 import { buildInitialAnswers, getVisibleSections, normalizeFormSchema, normalizeVisibilityRules, validateVisibleAnswers } from '@/features/forms/lib/form-schema.js';
 import { normalizePreferredTimeRangeToGrid, ceilClockTimeToGrid } from '@/lib/time-grid.js';
@@ -289,6 +290,29 @@ export default function SubmitFormPage() {
   const [refusedSubmits, setRefusedSubmits] = useState(0);
   const messageRef = useRef(null);
   const openFormRef = useRef(null);
+  // Under which name this form's answers are kept in the tab until they are sent.
+  const draftId = submissionId || inviteToken;
+  const [draftRestored, setDraftRestored] = useState(false);
+  const emptyForm = useRef(null);
+  const startedFrom = useRef('');
+
+  /** Opens the form with what was already filled in this tab, if anything was. */
+  const fillForm = (id, schema, intake = null) => {
+    const emptyAnswers = buildInitialAnswers(schema);
+    emptyForm.current = { answers: emptyAnswers, intake };
+    const draft = readAnswersDraft(id, schema);
+    setDraftRestored(Boolean(draft));
+    setAnswers({ ...emptyAnswers, ...draft?.answers });
+    if (intake) setIntakeValues({ ...intake, ...draft?.intake });
+  };
+
+  const startOver = () => {
+    clearAnswersDraft(draftId);
+    setDraftRestored(false);
+    setAnswers(emptyForm.current?.answers || {});
+    if (emptyForm.current?.intake) setIntakeValues(emptyForm.current.intake);
+    startedFrom.current = JSON.stringify([emptyForm.current?.answers || {}, emptyForm.current?.intake || intakeValues]);
+  };
 
   const canVerify = Boolean(identityNumber.trim() && otp.trim().length === 6);
 
@@ -393,29 +417,29 @@ export default function SubmitFormPage() {
         const normalizedSchema = normalizeFormSchema(payload?.form_schema || {});
         setFormSchema(normalizedSchema);
         setVisibilityRules(normalizeVisibilityRules(payload?.visibility_rules));
-        setAnswers(buildInitialAnswers(normalizedSchema));
+        const formId = String(payload?.submission_id || payload?.invite_token || invite);
         setFormName(String(payload?.form_name || ''));
         setFormDescription(String(payload?.form_description || ''));
 
         if (flow === 'required_form') {
           setInviteServiceName(String(payload?.service_name || ''));
           setInviteRequiredFormLabel(String(payload?.required_form_label || ''));
-          setIntakeValues((prev) => ({
-            ...prev,
+          fillForm(formId, normalizedSchema, {
+            ...intakeValues,
             studentFirstName: String(payload?.prospect?.first_name || ''),
             studentLastName: String(payload?.prospect?.last_name || ''),
             identityNumber: String(payload?.prospect?.identity_number || ''),
             phone: String(payload?.prospect?.phone || ''),
             email: String(payload?.prospect?.email || ''),
-          }));
+          });
         } else {
           setInviteConfig({
             primaryServiceId: String(payload?.intake_config?.primary_service_id || ''),
             allowAdditionalServices: Boolean(payload?.intake_config?.allow_additional_services),
             serviceOptions: Array.isArray(payload?.intake_config?.service_options) ? payload.intake_config.service_options : [],
           });
-          setIntakeValues((prev) => ({
-            ...prev,
+          fillForm(formId, normalizedSchema, {
+            ...intakeValues,
             studentFirstName: String(payload?.prospect?.student_first_name || ''),
             studentLastName: String(payload?.prospect?.student_last_name || ''),
             contactName: String(payload?.prospect?.contact_name || ''),
@@ -431,7 +455,7 @@ export default function SubmitFormPage() {
             preferredTimesByDay: {},
             additionalServiceIds: [],
             notes: '',
-          }));
+          });
         }
         setStep('form');
       } catch (loadError) {
@@ -450,6 +474,8 @@ export default function SubmitFormPage() {
     return () => {
       cancelled = true;
     };
+    // The empty intake values are read once, when the link is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   useEffect(() => {
@@ -466,19 +492,22 @@ export default function SubmitFormPage() {
     }
   }, [searchParams]);
 
-  // Answers are kept nowhere until they are sent, so leaving a started form asks first.
-  const startedFrom = useRef('');
+  // Until they are sent the answers are only in this tab, so closing a started form asks first.
   const filled = JSON.stringify([answers, intakeValues]);
   useEffect(() => {
-    if (step === 'form') startedFrom.current = filled;
+    if (step === 'form') startedFrom.current = draftRestored ? '' : filled;
+    if (step === 'done' || step === 'sent') clearAnswersDraft(draftId);
     // Only the values the form opened with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
   useEffect(() => {
     if (step !== 'form' || startedFrom.current === filled) return undefined;
+    saveAnswersDraft(draftId, { schema: formSchema, answers, intake: submissionMode === 'invite' ? intakeValues : null });
     const askFirst = (event) => event.preventDefault();
     window.addEventListener('beforeunload', askFirst);
     return () => window.removeEventListener('beforeunload', askFirst);
+    // `filled` stands for the answers and the intake values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filled, step]);
 
   const dismissLegalNotice = () => {
@@ -520,13 +549,14 @@ export default function SubmitFormPage() {
       const normalizedSchema = normalizeFormSchema(payload?.form_schema || {});
       setFormSchema(normalizedSchema);
       setVisibilityRules(normalizeVisibilityRules(payload?.visibility_rules));
-      setAnswers(buildInitialAnswers(normalizedSchema));
+      fillForm(String(payload?.submission_id || submissionId || ''), normalizedSchema);
       setFormName(String(payload?.form_name || ''));
       setFormDescription(String(payload?.form_description || ''));
       setFormFor([payload?.organization_name, payload?.client_first_name && `הטופס עבור ${payload.client_first_name}`].filter(Boolean).join(' · '));
       setStep('form');
     } catch (verifyError) {
       if (verifyError?.alreadySent) {
+        clearAnswersDraft(access.submission_id);
         showAlreadySent();
         return;
       }
@@ -843,6 +873,12 @@ export default function SubmitFormPage() {
 
             {step === 'form' && (
               <div className="space-y-5">
+                {draftRestored ? (
+                  <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-sm text-slate-700" data-draft-restored>
+                    <span>התשובות שמילאתם קודם נשמרו.</span>
+                    <Button type="button" variant="link" className="px-1" onClick={startOver}>מילוי מההתחלה</Button>
+                  </div>
+                ) : null}
                 {submissionMode === 'invite' && inviteFlow === 'required_form' && (
                   <div className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-slate-50 p-5 shadow-sm">
                     <div className="flex items-start gap-3">

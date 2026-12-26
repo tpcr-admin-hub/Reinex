@@ -399,6 +399,7 @@ function ParticipantRow(props) {
   const status = participant.participant_status || 'scheduled';
   const isScheduled = status === 'scheduled';
   const name = getParticipantDisplayName(participant, 'לא ידוע');
+  const safetyNote = participant.client_profile?.safety_note || '';
   const reminder = localReminderState[participant.id] || {};
   const hasSent = reminder.reminder_sent ?? participant.reminder_sent ?? false;
   const hasConfirmed = reminder.reminder_seen ?? participant.reminder_seen ?? false;
@@ -437,6 +438,12 @@ function ParticipantRow(props) {
             {(!isScheduled || lessonStarted) ? <span aria-hidden="true" className="text-slate-300">·</span> : null}
             <ContactText contact={contact} />
           </div>
+          {safetyNote ? (
+            <div className="flex items-start gap-1.5 text-sm font-semibold text-red-800" data-safety-note>
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 whitespace-pre-line break-words"><span className="sr-only">חשוב לדעת: </span>{safetyNote}</span>
+            </div>
+          ) : null}
         </div>
 
         <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1 sm:gap-0.5">

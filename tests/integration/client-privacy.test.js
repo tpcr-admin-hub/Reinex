@@ -70,7 +70,7 @@ const hold = (client, action) => call(clientPrivacy, { action, client_profile_id
 async function seedClient(firstName, { active = false } = {}) {
   const [profile] = await insertRows('client_profiles', [{
     org_id: org.orgId, first_name: firstName, last_name: 'בדיקה', identity_number: `${IDENTITY}`.replace(/.$/, String(seedClient.count % 10)),
-    phone: PHONE, email: EMAIL, date_of_birth: '2015-03-04', metadata: { origin: NOTE },
+    phone: PHONE, email: EMAIL, date_of_birth: '2015-03-04', safety_note: NOTE, metadata: { origin: NOTE },
   }]);
   seedClient.count += 1;
   const [student] = await insertRows('students', [{
@@ -100,7 +100,7 @@ const expectAnswer = (answer, status, message) => assert.deepEqual([answer.statu
 
 function assertOriginal({ details }, { profile, student, guardian }) {
   assert.equal(details.client.first_name, profile.first_name);
-  for (const field of ['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']) {
+  for (const field of ['identity_number', 'phone', 'email', 'date_of_birth', 'safety_note', 'metadata']) {
     assert.deepEqual(details.client.values[field], profile[field], field);
   }
   for (const field of ['notes_internal', 'medical_provider', 'medical_flags', 'metadata']) assert.deepEqual(details.student.values[field], student[field], field);
@@ -232,7 +232,7 @@ it('a sealing that fails in the middle writes nothing', async () => {
     p_org_id: org.orgId, p_student_id: client.studentId, p_client_profile_id: client.profileId,
     p_rows: [
       row('students', before.student, ['notes_internal', 'medical_provider', 'medical_flags', 'metadata']),
-      row('client_profiles', before.profile, ['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']),
+      row('client_profiles', before.profile, ['identity_number', 'phone', 'email', 'date_of_birth', 'safety_note', 'metadata']),
       // The guardian was edited after it was read.
       row('guardians', before.guardian, ['phone', 'email', 'metadata'], { phone: '+972500000099' }),
     ],

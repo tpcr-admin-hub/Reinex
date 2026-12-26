@@ -19,6 +19,7 @@ import GuardianSelector from './GuardianSelector.jsx';
 import BirthDateField from './BirthDateField.jsx';
 import { birthDateError } from '@/features/students/utils/birth-date-error.js';
 import { focusFirstInvalidField } from '@/features/forms/lib/focus-invalid.js';
+import SafetyNoteField from '@/features/clients/components/SafetyNoteField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 
 const EMPTY_INITIAL_VALUES = Object.freeze({});
@@ -36,6 +37,7 @@ function buildInitialValuesKey(initialValues) {
     value.guardianRelationship ?? '',
     value.phone ?? '',
     value.email ?? '',
+    value.safetyNote ?? '',
     value.medicalProvider ?? '',
     value.notificationMethod ?? 'whatsapp',
     value.specialRate ?? '',
@@ -234,6 +236,7 @@ export default function AddStudentForm({
       guardianRelationship: values.guardianRelationship || null,
       phone: values.phone.trim() || null,
       email: values.email.trim() || null,
+      safetyNote: values.safetyNote.trim() || null,
       medicalProvider: values.medicalProvider.trim() || null,
       notificationMethod: values.notificationMethod || 'whatsapp',
       specialRate: values.specialRate ? parseFloat(values.specialRate) : null,
@@ -425,6 +428,12 @@ export default function AddStudentForm({
               description="לא חובה"
             />
           </div>
+
+          <SafetyNoteField
+            value={values.safetyNote}
+            onChange={(nextValue) => handleSelectChange('safetyNote', nextValue)}
+            disabled={isSubmitting}
+          />
 
           <MedicalProviderField
             value={values.medicalProvider}

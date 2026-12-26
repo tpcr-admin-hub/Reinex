@@ -18,7 +18,7 @@ import { selectInChunks } from './query-chunks.js';
 /** The columns sealed in each table. seal_client_pii (database/setup-sql.js) empties the same ones. */
 export const SEALED_FIELDS = Object.freeze({
   students: Object.freeze(['notes_internal', 'medical_provider', 'medical_flags', 'metadata']),
-  client_profiles: Object.freeze(['identity_number', 'phone', 'email', 'date_of_birth', 'metadata']),
+  client_profiles: Object.freeze(['identity_number', 'phone', 'email', 'date_of_birth', 'safety_note', 'metadata']),
   guardians: Object.freeze(['phone', 'email', 'metadata']),
 });
 

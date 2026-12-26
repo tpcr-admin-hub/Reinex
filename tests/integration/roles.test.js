@@ -43,6 +43,7 @@ let assigned;
 let single;
 let past;
 let hidden;
+let hiddenLesson;
 
 after(() => cleanupTestOrgs(cleanup));
 
@@ -83,7 +84,7 @@ before(async () => {
   ]);
   await seedLesson(single, 3);
   await seedLesson(past, -(SINGLE_LESSON_VISIBLE_DAYS + 2));
-  await seedLesson(hidden, 5, { status: 'cancelled' });
+  ({ lesson: hiddenLesson } = await seedLesson(hidden, 5, { status: 'cancelled' }));
 });
 
 describe('the students an instructor sees', () => {
@@ -120,6 +121,31 @@ describe('an instructor and the team', () => {
       const text = JSON.stringify((await call(handler, org, { method: 'GET', as: teacher })).body);
       assert.ok(!text.includes('colleague@example.test') && !text.includes('0509998877'), text.slice(0, 300));
     }
+  });
+});
+
+describe('what is important to know in a lesson', () => {
+  const notesIn = async (as) => {
+    const range = { start_date: addDays(todayKey(), -60), end_date: addDays(todayKey(), 10) };
+    const { body } = await call(calendar, org, { method: 'GET', as, query: range });
+    return JSON.stringify(body);
+  };
+
+  it('is written by the office and read in the lesson, by whoever gives it', async () => {
+    const write = (student, safetyNote, as = office) => call(studentsList, org, {
+      method: 'PUT', as, bindingData: { studentId: student.studentId }, body: { safety_note: safetyNote },
+    });
+    assertStatus(await write(single, 'אלרגיה לדבורים'), 200);
+    assertStatus(await write(hidden, 'משאף בתיק'), 200);
+    assertStatus(await write(single, 'א'.repeat(201)), 400);
+    assertStatus(await write(single, 'שונה', teacher), 403);
+
+    await admin.from('lesson_instances').update({ instructor_employee_id: org.employeeIds[1] })
+      .eq('org_id', org.orgId).eq('id', hiddenLesson.id);
+    const forTeacher = await notesIn(teacher);
+    assert.ok(forTeacher.includes('אלרגיה לדבורים') && !forTeacher.includes('משאף בתיק'));
+    const forOffice = await notesIn(office);
+    assert.ok(forOffice.includes('אלרגיה לדבורים') && forOffice.includes('משאף בתיק'));
   });
 });
 

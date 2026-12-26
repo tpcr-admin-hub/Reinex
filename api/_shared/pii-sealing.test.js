@@ -20,11 +20,11 @@ const keysOf = (current, old = '') => readPiiKeys({ STUDENT_PII_ENCRYPTION_KEY: 
 const code = (expected) => (error) => error.code === expected;
 
 const profile = {
-  id: 'p1', identity_number: '000000018', phone: '+972500000000', email: null, date_of_birth: '2015-03-04',
+  id: 'p1', identity_number: '000000018', phone: '+972500000000', email: null, date_of_birth: '2015-03-04', safety_note: 'אלרגיה לדבורים',
   metadata: { note: 'הערה', list: [1, 2] }, pii_encrypted_data: null,
 };
 const emptied = (row, sealed) => ({
-  ...row, identity_number: null, phone: null, email: null, date_of_birth: null, metadata: null, pii_encrypted_data: sealed,
+  ...row, identity_number: null, phone: null, email: null, date_of_birth: null, safety_note: null, metadata: null, pii_encrypted_data: sealed,
 });
 
 /** A value in the format from before key ids. */
@@ -43,7 +43,7 @@ it('sealed values open to what they were, and the stored text shows none of them
   const row = emptied(profile, sealed);
   assert.equal(isRowSealed('client_profiles', row), true);
   assert.deepEqual(openRow(keys, 'client_profiles', row).values, {
-    identity_number: '000000018', phone: '+972500000000', date_of_birth: '2015-03-04', metadata: profile.metadata,
+    identity_number: '000000018', phone: '+972500000000', date_of_birth: '2015-03-04', safety_note: 'אלרגיה לדבורים', metadata: profile.metadata,
   });
 });
 

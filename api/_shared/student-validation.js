@@ -122,6 +122,14 @@ export function coerceOptionalText(value) {
   return { value: null, valid: false };
 }
 
+/** What whoever gives the lesson must know: short, because it is read at a glance (src/features/clients/utils/safety-note.js). */
+const SAFETY_NOTE_MAX_LENGTH = 200;
+
+export function coerceSafetyNote(value) {
+  const result = coerceOptionalText(value);
+  return result.valid && (result.value?.length ?? 0) > SAFETY_NOTE_MAX_LENGTH ? { value: null, valid: false } : result;
+}
+
 export function coerceBooleanFlag(raw, { defaultValue = null, allowUndefined = true } = {}) {
   if (raw === undefined) {
     return { value: defaultValue, valid: allowUndefined, provided: false };

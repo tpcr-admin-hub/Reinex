@@ -27,6 +27,9 @@ export function createStudentFormState(student) {
     phone: student?.phone || '',
     email: student?.email || '',
 
+    // What whoever gives the lesson must know
+    safetyNote: student?.safety_note || '',
+
     // Medical provider
     medicalProvider: student?.medical_provider || '',
     

@@ -199,3 +199,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   `one_off_offer_contacts` (the calls made about a single free place).
 - `0044_template_place_end.sql` - `lesson_template_participants.valid_until`, the last day a student has a place in
   a weekly template. Run it before `setup-sql.js`, whose `leave_client_from_date` fills it.
+- `0045_client_safety_note.sql` - `client_profiles.safety_note`, what whoever gives the lesson must know about a
+  client. Run it before `setup-sql.js`, whose student functions write it.

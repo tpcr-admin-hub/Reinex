@@ -614,7 +614,8 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
               last_name,
               phone,
               email,
-              default_notification_method
+              default_notification_method,
+              safety_note
             )
           ),
           client_profile:client_profiles(
@@ -624,7 +625,8 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             last_name,
             phone,
             email,
-            default_notification_method
+            default_notification_method,
+            safety_note
           )
         ),
         service:Services(
@@ -793,6 +795,8 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
               phone: resolvedProfile.phone ?? null,
               email: resolvedProfile.email ?? null,
               default_notification_method: resolvedProfile.default_notification_method ?? 'whatsapp',
+              // Shown only in the lesson window: not in the calendar, a reminder or a message.
+              safety_note: resolvedProfile.safety_note ?? null,
               primary_guardian: resolvedGuardian ? {
                 id: resolvedGuardian.id,
                 first_name: resolvedGuardian.first_name,

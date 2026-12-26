@@ -1063,12 +1063,16 @@ CREATE TABLE IF NOT EXISTS public.client_profiles (
   onboarding_status text NOT NULL DEFAULT 'not_started',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  safety_note text NULL,
   metadata jsonb NULL,
   CONSTRAINT client_profiles_default_notification_method_check CHECK (default_notification_method IN ('whatsapp','email')),
   CONSTRAINT client_profiles_onboarding_status_check CHECK (onboarding_status IN ('not_started','pending_forms','approved'))
 );
 
 
+
+-- What whoever gives the lesson must know about the client: shown in the lesson window.
+ALTER TABLE public.client_profiles ADD COLUMN IF NOT EXISTS safety_note text NULL;
 
 CREATE INDEX IF NOT EXISTS client_profiles_name_idx ON public.client_profiles (org_id, first_name, last_name);
 
@@ -4604,7 +4608,7 @@ CREATE INDEX IF NOT EXISTS client_profiles_privacy_status_idx
 --
 -- Bucket contents:
 --   students         : notes_internal, medical_provider, metadata
---   client_profiles  : identity_number, phone, email, date_of_birth, metadata
+--   client_profiles  : identity_number, phone, email, date_of_birth, safety_note, metadata
 --   guardians        : phone, email, metadata
 --
 -- Names (first_name, middle_name, last_name) are intentionally excluded
@@ -4837,7 +4841,7 @@ BEGIN
     ELSIF v_row ->> 'table' = 'client_profiles' THEN
       SELECT jsonb_build_object(
         'identity_number', identity_number, 'phone', phone, 'email', email,
-        'date_of_birth', date_of_birth, 'metadata', metadata, 'pii_encrypted_data', pii_encrypted_data
+        'date_of_birth', date_of_birth, 'safety_note', safety_note, 'metadata', metadata, 'pii_encrypted_data', pii_encrypted_data
       ) INTO v_current
       FROM public.client_profiles
       WHERE org_id = p_org_id AND id = v_id AND id = p_client_profile_id
@@ -4848,7 +4852,8 @@ BEGIN
       UPDATE public.client_profiles
       SET pii_encrypted_data = v_sealed, privacy_status = 'anonymized',
         minor_records_until = COALESCE(make_date(EXTRACT(YEAR FROM date_of_birth)::integer + 26, 12, 31), minor_records_until),
-        identity_number = NULL, phone = NULL, email = NULL, date_of_birth = NULL, metadata = NULL
+        identity_number = NULL, phone = NULL, email = NULL, date_of_birth = NULL,
+        safety_note = NULL, metadata = NULL
       WHERE org_id = p_org_id AND id = v_id;
 
     ELSIF v_row ->> 'table' = 'guardians' THEN
@@ -6156,11 +6161,11 @@ BEGIN
   END IF;
 
   INSERT INTO public.client_profiles
-    (org_id, first_name, middle_name, last_name, identity_number, phone, email, date_of_birth,
+    (org_id, first_name, middle_name, last_name, identity_number, phone, email, date_of_birth, safety_note,
       default_notification_method, tags, onboarding_status, metadata)
   VALUES
     (p_org_id, v_profile.first_name, v_profile.middle_name, v_profile.last_name, v_profile.identity_number,
-      v_profile.phone, v_profile.email, v_profile.date_of_birth,
+      v_profile.phone, v_profile.email, v_profile.date_of_birth, v_profile.safety_note,
       COALESCE(v_profile.default_notification_method, 'whatsapp'), v_profile.tags,
       COALESCE(v_profile.onboarding_status, 'not_started'), v_profile.metadata)
   RETURNING * INTO v_profile;
@@ -6322,6 +6327,7 @@ BEGIN
       phone = v_new_profile.phone,
       email = v_new_profile.email,
       date_of_birth = v_new_profile.date_of_birth,
+      safety_note = v_new_profile.safety_note,
       default_notification_method = v_new_profile.default_notification_method,
       tags = v_new_profile.tags,
       onboarding_status = v_new_profile.onboarding_status,

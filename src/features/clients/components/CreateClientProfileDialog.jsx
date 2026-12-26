@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
+import SafetyNoteField from './SafetyNoteField.jsx';
 import { birthDateError } from '@/features/students/utils/birth-date-error.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
@@ -20,6 +21,7 @@ const INITIAL_FORM = {
   phone: '',
   email: '',
   defaultNotificationMethod: 'whatsapp',
+  safetyNote: '',
 };
 
 function formOf(client) {
@@ -33,6 +35,7 @@ function formOf(client) {
     phone: client.phone || '',
     email: client.email || '',
     defaultNotificationMethod: client.default_notification_method || 'whatsapp',
+    safetyNote: client.safety_note || '',
   };
 }
 
@@ -117,6 +120,7 @@ export default function CreateClientProfileDialog({
         phone: formData.phone.trim() || null,
         email: formData.email.trim() || null,
         default_notification_method: formData.defaultNotificationMethod,
+        safety_note: formData.safetyNote.trim() || null,
       };
 
       const payload = isEditMode
@@ -253,6 +257,15 @@ export default function CreateClientProfileDialog({
               </Select>
             </div>
           </div>
+
+          <SafetyNoteField
+            id="client-safety-note"
+            value={formData.safetyNote}
+            onChange={(safetyNote) => setFormData((prev) => ({ ...prev, safetyNote }))}
+            orgId={orgId}
+            clientProfileId={isEditMode ? clientProfileId : ''}
+            disabled={isSubmitting}
+          />
 
           <DialogFooter className="sm:justify-start">
             <div className="flex w-full gap-2 max-sm:[&>button]:flex-1 sm:justify-end">

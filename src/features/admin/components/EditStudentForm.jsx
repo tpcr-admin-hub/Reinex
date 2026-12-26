@@ -12,6 +12,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import StudentTagsField from './StudentTagsField.jsx';
+import SafetyNoteField from '@/features/clients/components/SafetyNoteField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 import GuardianSelector from './GuardianSelector.jsx';
 import BirthDateField from './BirthDateField.jsx';
@@ -340,6 +341,14 @@ export default function EditStudentForm({
               />
             ) : null}
           </div>
+
+          <SafetyNoteField
+            value={values.safetyNote}
+            onChange={(nextValue) => handleSelectChange('safetyNote', nextValue)}
+            orgId={loadedStudent?.org_id}
+            clientProfileId={loadedStudent?.client_profile_id}
+            disabled={isSubmitting}
+          />
 
           <MedicalProviderField
             value={values.medicalProvider}

@@ -2,13 +2,14 @@
   "meta": {
     "id": "calendar-phone",
     "name": "Calendar on a phone — a visible lesson and its attendance",
-    "description": "At 375x812 the calendar shows the day's lessons: the lesson is visible, opens on a click, and its attendance is marked. Before the narrow layout the grid had no height on a phone, so no lesson was visible.",
-    "version": "1.0.0",
-    "last_validated_at": "2026-12-25T00:00:00Z",
+    "description": "At 375x812 the calendar shows the day's lessons: the lesson is visible, opens on a click, and its attendance is marked. Before the narrow layout the grid had no height on a phone, so no lesson was visible. What the office wrote as important to know is on the student card and in the lesson window, not in the calendar.",
+    "version": "1.1.0",
+    "last_validated_at": "2026-12-26T00:00:00Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
-        "/calendar"
+        "/calendar",
+        "/students/:id/:tab?"
       ],
       "api_endpoints": [
         "GET /api/services",
@@ -189,7 +190,13 @@
             "phone": "0501234519"
           },
           "store": "STUDENT_UUID",
-          "storeField": "id"
+          "storeField": "id",
+          "stores": [
+            {
+              "variable": "CLIENT_ID",
+              "field": "client_profile_id"
+            }
+          ]
         },
         {
           "id": "create-lesson",
@@ -209,6 +216,143 @@
           },
           "store": "INSTANCE_ID",
           "storeField": "id"
+        },
+        {
+          "id": "create-form",
+          "action": "apiCall",
+          "description": "A health form",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/forms",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "בריאות {{RUN_NUMERIC_ID}}",
+            "form_schema": {}
+          },
+          "store": "FORM_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "create-submission",
+          "action": "apiCall",
+          "description": "The student has a submitted form with an answer marked as a red flag",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/form_submissions",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "form_id": "{{FORM_ID}}",
+            "client_profile_id": "{{CLIENT_ID}}",
+            "student_id": "{{STUDENT_UUID}}",
+            "source": "web",
+            "answers": {},
+            "otp_metadata": {},
+            "metadata": {
+              "workflow_status": "submitted"
+            },
+            "alert_flags": {
+              "has_red_flags": true,
+              "highest_severity": "high",
+              "hits": [
+                {
+                  "question_id": "q1",
+                  "question_label": "אלרגיות",
+                  "answer_value": true,
+                  "severity": "high"
+                }
+              ]
+            }
+          },
+          "store": "SUBMISSION_ID",
+          "storeField": "0.id"
+        }
+      ]
+    },
+    {
+      "id": "ui-safety-note",
+      "name": "UI – What is important to know is written on the student card, on a phone",
+      "steps": [
+        {
+          "id": "open-card",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/students/{{STUDENT_UUID}}",
+          "description": "Open the student card"
+        },
+        {
+          "id": "edit",
+          "action": "click",
+          "selector": "button:has-text('עריכה')",
+          "first": true,
+          "description": "Open the edit form"
+        },
+        {
+          "id": "offered",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-safety-suggestion]:has-text('אלרגיות: כן')",
+          "description": "The answer marked as a red flag is offered"
+        },
+        {
+          "id": "not-copied",
+          "action": "assert",
+          "type": "value",
+          "selector": "#safety-note",
+          "value": "",
+          "description": "It is not copied by itself"
+        },
+        {
+          "id": "copy",
+          "action": "click",
+          "selector": "[role='dialog'] [data-safety-suggestion] button:has-text('העתקה לשדה')",
+          "description": "Copy it"
+        },
+        {
+          "id": "copied",
+          "action": "assert",
+          "type": "value",
+          "selector": "#safety-note",
+          "value": "אלרגיות: כן",
+          "description": "The field holds the answer"
+        },
+        {
+          "id": "write",
+          "action": "fill",
+          "selector": "#safety-note",
+          "value": "אלרגיה לדבורים, המזרק נמצא בתיק האדום ליד השער. בעת עקיצה מתקשרים מיד לאמא ולמד\"א",
+          "description": "Write what to do"
+        },
+        {
+          "id": "shot-form",
+          "action": "screenshot",
+          "name": "00-phone-safety-field",
+          "description": "Capture the field"
+        },
+        {
+          "id": "save",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירת שינויים')",
+          "description": "Save"
+        },
+        {
+          "id": "on-card",
+          "action": "waitForSelector",
+          "selector": "[data-safety-note]:has-text('המזרק נמצא בתיק האדום')",
+          "description": "The card shows it"
+        },
+        {
+          "id": "shot-card",
+          "action": "screenshot",
+          "name": "00-phone-safety-card",
+          "description": "Capture the card"
         }
       ]
     },
@@ -230,6 +374,13 @@
           "description": "The lesson is visible"
         },
         {
+          "id": "not-in-calendar",
+          "action": "assert",
+          "type": "hidden",
+          "selector": ".reinex-calendar-event:has-text('אלרגיה')",
+          "description": "The calendar itself does not show what is important to know"
+        },
+        {
           "id": "shot-day",
           "action": "screenshot",
           "name": "01-phone-day",
@@ -247,6 +398,19 @@
           "action": "waitForSelector",
           "selector": "[role='dialog'] [data-participant-row]:has-text('נייד {{RUN_NUMERIC_ID}}')",
           "description": "The roster shows the student"
+        },
+        {
+          "id": "note-visible",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[role='dialog'] [data-participant-row] [data-safety-note]:has-text('המזרק נמצא בתיק האדום')",
+          "description": "What is important to know is under the name"
+        },
+        {
+          "id": "shot-lesson",
+          "action": "screenshot",
+          "name": "01-phone-lesson-note",
+          "description": "Capture the lesson window"
         },
         {
           "id": "mark-attended",

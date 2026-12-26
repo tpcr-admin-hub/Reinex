@@ -7,6 +7,7 @@ import {
   coerceBirthDate,
   coerceTags,
   validateIsraeliPhone,
+  coerceSafetyNote,
 } from './student-validation.js';
 import { setClientProfileStatus, takeStatusFromPayload } from './client-status.js';
 import { todayKey } from './local-time.js';
@@ -26,6 +27,7 @@ function normalizeProfilePayload(payload = {}) {
   const phoneResult = validateIsraeliPhone(payload.phone);
   const emailResult = coerceEmail(payload.email);
   const dateOfBirthResult = coerceBirthDate(payload.date_of_birth ?? payload.dateOfBirth);
+  const safetyNoteResult = coerceSafetyNote(payload.safety_note ?? payload.safetyNote);
   const notificationMethodResult = coerceNotificationMethod(payload.default_notification_method ?? payload.defaultNotificationMethod ?? payload.delivery_method ?? payload.deliveryMethod);
   const tagsResult = coerceTags(payload.tags);
   const metadataResult = typeof payload.metadata === 'object' && payload.metadata !== null && !Array.isArray(payload.metadata)
@@ -48,6 +50,7 @@ function normalizeProfilePayload(payload = {}) {
       && phoneResult.valid
       && emailResult.valid
       && dateOfBirthResult.valid
+      && safetyNoteResult.valid
       && notificationMethodResult.valid
       && tagsResult.valid
       && metadataResult.valid
@@ -62,6 +65,7 @@ function normalizeProfilePayload(payload = {}) {
       phone: phoneResult.value,
       email: emailResult.value,
       date_of_birth: dateOfBirthResult.value,
+      safety_note: safetyNoteResult.value,
       default_notification_method: notificationMethodResult.value || 'whatsapp',
       tags: tagsResult.value,
       onboarding_status: onboardingStatus,
@@ -353,6 +357,7 @@ const ANONYMIZED_PROFILE_NULLS = Object.freeze({
   phone: null,
   email: null,
   date_of_birth: null,
+  safety_note: null,
   metadata: null,
 });
 
@@ -360,7 +365,7 @@ const ANONYMIZED_PROFILE_NULLS = Object.freeze({
  * Mask sensitive fields for a client_profile row before it is returned to callers.
  *
  * Always strips the internal `pii_encrypted_data` bucket column.
- * Nulls encrypted fields (identity_number, phone, email, date_of_birth, metadata)
+ * Nulls encrypted fields (identity_number, phone, email, date_of_birth, safety_note, metadata)
  * when privacy_status === 'anonymized'.
  *
  * Optimised for tight roster loops:

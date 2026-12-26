@@ -23,6 +23,7 @@ import {
   coerceNotificationMethod,
   coerceOnboardingStatus,
   coerceBirthDate,
+  coerceSafetyNote,
   coerceTags,
   validateIsraeliPhone,
 } from '../_shared/student-validation.js';
@@ -148,6 +149,12 @@ function buildUpdatePayload(body) {
     const result = coerceBirthDate(body.date_of_birth ?? body.dateOfBirth);
     if (!result.valid) return { error: 'invalid_date_of_birth' };
     updates.date_of_birth = result.value;
+    hasAny = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'safety_note')) {
+    const result = coerceSafetyNote(body.safety_note);
+    if (!result.valid) return { error: 'invalid_safety_note' };
+    updates.safety_note = result.value;
     hasAny = true;
   }
   if (Object.prototype.hasOwnProperty.call(body, 'default_notification_method') || Object.prototype.hasOwnProperty.call(body, 'defaultNotificationMethod')) {
@@ -336,6 +343,11 @@ export default async function handler(context, req) {
       return respond(context, 400, { message: 'invalid_date_of_birth' });
     }
 
+    const safetyNoteResult = coerceSafetyNote(body?.safety_note);
+    if (!safetyNoteResult.valid) {
+      return respond(context, 400, { message: 'invalid_safety_note' });
+    }
+
     const notificationMethodResult = coerceNotificationMethod(body?.default_notification_method ?? body?.defaultNotificationMethod);
     if (!notificationMethodResult.valid) {
       return respond(context, 400, { message: 'invalid_notification_method' });
@@ -365,6 +377,7 @@ export default async function handler(context, req) {
         phone: phoneResult.value,
         email: emailResult.value,
         date_of_birth: dateOfBirthResult.value,
+        safety_note: safetyNoteResult.value,
         default_notification_method: notificationMethodResult.value || 'whatsapp',
         onboarding_status: 'not_started',
         is_active: true,

@@ -34,6 +34,7 @@ import {
   coerceEmail,
   validateIsraeliPhone,
   coerceBirthDate,
+  coerceSafetyNote,
   coerceNotificationMethod,
   coerceOptionalNumeric,
   coerceOptionalJsonb,
@@ -65,6 +66,7 @@ const CLIENT_PROFILE_FIELD_NAMES = new Set([
   'last_name',
   'identity_number',
   'date_of_birth',
+  'safety_note',
   'phone',
   'email',
   'default_notification_method',
@@ -85,6 +87,7 @@ const VALIDATION_MESSAGES = {
   guardian_relationship_required: 'guardian relationship is required when linking a guardian',
   invalid_guardian_relationship: 'invalid guardian relationship',
   invalid_date_of_birth: 'invalid date of birth',
+  invalid_safety_note: 'invalid safety note',
   invalid_notification_method: 'invalid notification method',
   invalid_special_rate: 'invalid special rate',
   invalid_medical_flags: 'invalid medical flags',
@@ -130,6 +133,7 @@ function mergeStudentWithClientProfile(studentRow, clientProfileRow, guardian = 
     full_name: buildClientProfileDisplayName(profile.id ? profile : student),
     identity_number: profile.identity_number ?? student.identity_number ?? null,
     date_of_birth: profile.date_of_birth ?? student.date_of_birth ?? null,
+    safety_note: profile.safety_note ?? null,
     phone: profile.phone ?? student.phone ?? null,
     email: profile.email ?? student.email ?? null,
     default_notification_method: profile.default_notification_method ?? student.default_notification_method ?? 'whatsapp',
@@ -150,6 +154,7 @@ function mergeStudentWithClientProfile(studentRow, clientProfileRow, guardian = 
           full_name: buildClientProfileDisplayName(profile),
           identity_number: profile.identity_number,
           date_of_birth: profile.date_of_birth,
+          safety_note: profile.safety_note ?? null,
           phone: profile.phone,
           email: profile.email,
           default_notification_method: profile.default_notification_method || 'whatsapp',
@@ -537,6 +542,11 @@ function buildStudentPayload(body) {
     return { error: 'invalid_date_of_birth' };
   }
 
+  const safetyNoteResult = coerceSafetyNote(body?.safety_note ?? body?.safetyNote);
+  if (!safetyNoteResult.valid) {
+    return { error: 'invalid_safety_note' };
+  }
+
   const notificationMethodResult = coerceNotificationMethod(body?.default_notification_method ?? body?.notificationMethod);
   if (!notificationMethodResult.valid) {
     return { error: 'invalid_notification_method' };
@@ -585,6 +595,7 @@ function buildStudentPayload(body) {
       last_name: lastName,
       identity_number: identityNumberResult.value,
       date_of_birth: dateOfBirthResult.value,
+      safety_note: safetyNoteResult.value,
       phone: phoneResult.value,
       email: emailResult.value,
       medical_provider: medicalProviderResult.value,
@@ -657,6 +668,15 @@ function buildStudentUpdates(body) {
       return { error: 'invalid_date_of_birth' };
     }
     updates.date_of_birth = value;
+    hasAny = true;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'safety_note') || Object.prototype.hasOwnProperty.call(body, 'safetyNote')) {
+    const { value, valid } = coerceSafetyNote(body.safety_note ?? body.safetyNote);
+    if (!valid) {
+      return { error: 'invalid_safety_note' };
+    }
+    updates.safety_note = value;
     hasAny = true;
   }
 

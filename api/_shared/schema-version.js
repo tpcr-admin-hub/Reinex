@@ -47,4 +47,5 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0042_voided_session_reports',
   '0043_one_off_offers',
   '0044_template_place_end',
+  '0045_client_safety_note',
 ]);

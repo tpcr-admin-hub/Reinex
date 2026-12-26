@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mail, Phone, UserRound } from 'lucide-react';
+import { AlertTriangle, Mail, Phone, UserRound } from 'lucide-react';
 import { Badge } from '@/components/ui/badge.jsx';
 import { ageOn } from '@/lib/birth-date.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
@@ -26,6 +26,12 @@ export default function OneTimeCustomerOverviewTab({ clientProfile }) {
             <div className="w-9 h-9 rounded-lg bg-violet-100 text-violet-600 flex items-center justify-center text-lg">👤</div>
             <h3 className="font-semibold text-zinc-800">פרטי לקוח/ה</h3>
           </div>
+          {clientProfile?.safety_note ? (
+            <p className="flex items-start gap-1.5 text-sm font-semibold text-red-800" data-safety-note>
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 whitespace-pre-line break-words"><span className="sr-only">חשוב לדעת בשיעור: </span>{clientProfile.safety_note}</span>
+            </p>
+          ) : null}
           <dl className="text-sm space-y-3">
             <DetailRow label="שם מלא" value={renderDisplayName(clientProfile)} />
             <DetailRow label="תעודת זהות" value={clientProfile.identity_number} />
