@@ -78,7 +78,7 @@ An action that writes several rows which must agree with each other (an entry an
 - `resolveBearerAuthorization`, `json`
 - `readEnv`, `respond`, `parseRequestBody`, `normalizeString`, `normalizeNullableId`
 - Input from a request:
-  - `rowExistsInOrg(client, table, orgId, id)` ([`../../api/_shared/org-row.js`](../../api/_shared/org-row.js)) before saving an id from the body as a reference. **Why:** the foreign key checks only that the row exists, in any org.
+  - `rowExistsInOrg(client, table, orgId, id)` ([`../../api/_shared/org-row.js`](../../api/_shared/org-row.js)) before saving an id from the body as a reference, `rowsExistInOrg(client, table, orgId, ids)` for a list of them. **Why:** the foreign key checks only that the row exists, in any org.
   - `containsFilterValue(text)` ([`../../api/_shared/filter-text.js`](../../api/_shared/filter-text.js)) for a search text inside `.or(...)`. **Why:** a comma or a parenthesis in the text is filter syntax.
   - `escapeHtml(value)` ([`../../api/_shared/html.js`](../../api/_shared/html.js)) for every value in an email body.
 - `ensureMembership`, `isAdminRole`, `isAdminOrOffice`, `resolveOrgId`, `createSingleClient`, `withOrgScope`

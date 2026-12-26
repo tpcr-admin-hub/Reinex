@@ -1,4 +1,5 @@
 import { UUID_PATTERN, withOrgScope } from './org-bff.js';
+import { selectInChunks } from './query-chunks.js';
 
 /**
  * Whether the org has a row with this id. Every id that comes in a request body and is saved as a
@@ -9,4 +10,14 @@ export async function rowExistsInOrg(client, table, orgId, id) {
   const { data, error } = await withOrgScope(client, table, orgId).select('id').eq('id', id).maybeSingle();
   if (error) throw error;
   return Boolean(data);
+}
+
+/** The same check for a list of ids: true when every one of them is a row of the org. */
+export async function rowsExistInOrg(client, table, orgId, ids) {
+  const wanted = new Set(ids.map((id) => String(id || '').toLowerCase()));
+  if (wanted.size === 0) return true;
+  if ([...wanted].some((id) => !UUID_PATTERN.test(id))) return false;
+  const { data, error } = await selectInChunks(() => withOrgScope(client, table, orgId).select('id'), 'id', [...wanted]);
+  if (error) throw error;
+  return data.length === wanted.size;
 }

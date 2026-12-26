@@ -13,6 +13,7 @@ import {
   withUserMessage,
 } from '../_shared/org-bff.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { rowsExistInOrg } from '../_shared/org-row.js';
 import { parseJsonBodyWithLimit, validateInstructorCreate, validateInstructorUpdate } from '../_shared/validation.js';
 import { ensureInstructorColors } from '../_shared/instructor-colors.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
@@ -499,6 +500,13 @@ export default async function (context, req) {
     if (!serviceCapabilitiesInput.valid) {
       return respond(context, 400, { message: 'invalid_service_capabilities' });
     }
+    try {
+      if (!await rowsExistInOrg(supabase, 'Services', orgId, serviceCapabilitiesInput.value.map((capability) => capability.service_id))) {
+        return respond(context, 400, { message: 'invalid_service_id' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_check_services', error: referenceError, orgId });
+    }
 
     if (validation.userId) {
       const { data: membership, error: membershipError } = await supabase
@@ -728,6 +736,13 @@ export default async function (context, req) {
     }
     if (!serviceCapabilitiesInput.valid) {
       return respond(context, 400, { message: 'invalid_service_capabilities' });
+    }
+    try {
+      if (!await rowsExistInOrg(supabase, 'Services', orgId, serviceCapabilitiesInput.value.map((capability) => capability.service_id))) {
+        return respond(context, 400, { message: 'invalid_service_id' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_check_services', error: referenceError, orgId });
     }
 
     const { data: existingEmployee, error: fetchError } = await withOrgScope(supabase, 'Employees', orgId)

@@ -1,5 +1,6 @@
 /* eslint-env node */
 import { isNameTaken } from '../_shared/name-taken.js';
+import { rowsExistInOrg } from '../_shared/org-row.js';
 import { isServiceDuration } from '../_shared/service-duration.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -370,6 +371,14 @@ export default async function services(context, req) {
       return respond(context, 400, { message: 'invalid_required_forms' });
     }
 
+    try {
+      if (!await rowsExistInOrg(supabase, 'forms', orgId, (requiredFormsResult.value ?? []).map((entry) => entry.form_id))) {
+        return respond(context, 400, { message: 'invalid_required_forms' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: referenceError, orgId });
+    }
+
     const reportFormIdResult = normalizeOptionalUuid(body?.report_form_id ?? body?.reportFormId);
     if (!reportFormIdResult.valid) {
       return respond(context, 400, { message: 'invalid_report_form_id' });
@@ -527,6 +536,13 @@ export default async function services(context, req) {
       const requiredFormsResult = normalizeRequiredForms(body?.required_forms ?? body?.requiredForms);
       if (!requiredFormsResult.valid) {
         return respond(context, 400, { message: 'invalid_required_forms' });
+      }
+      try {
+        if (!await rowsExistInOrg(supabase, 'forms', orgId, (requiredFormsResult.value ?? []).map((entry) => entry.form_id))) {
+          return respond(context, 400, { message: 'invalid_required_forms' });
+        }
+      } catch (referenceError) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: referenceError, orgId });
       }
       updates.required_forms = requiredFormsResult.value ?? [];
     }
