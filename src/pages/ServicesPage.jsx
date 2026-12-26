@@ -1091,7 +1091,7 @@ export default function ServicesPage() {
               <Button type="button" variant="ghost" onClick={requestClose} disabled={isSubmitting}>
                 ביטול
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting || creatingDefaultReportForm}>
                 {isSubmitting ? 'שומרים...' : 'שמירה'}
               </Button>
             </div>
