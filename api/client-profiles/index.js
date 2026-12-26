@@ -30,7 +30,7 @@ import {
   maskIfAnonymized,
 } from '../_shared/client-profiles.js';
 import { applyStatusToday, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { parseStudentSearchQuery } from '../_shared/student-search.js';
@@ -370,7 +370,15 @@ export default async function handler(context, req) {
     try {
       profile = await loadClientProfile(supabase, orgId, result.clientProfileId);
     } catch (profileError) {
-      return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: profileError });
+      if (result.action !== 'created') {
+        return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: profileError });
+      }
+      // The client is saved. An error would invite a second attempt, and that would add the client twice.
+      await trackErrorEvent(context, req, supabase, {
+        status: 500, message: 'failed_to_load_client_profile', error: profileError, orgId, userId,
+        metadata: { action: 'load_created_client_profile', client_profile_id: result.clientProfileId },
+      });
+      profile = mergeClientProfile({ ...result.afterState, is_active: true }, null, null);
     }
 
     try {

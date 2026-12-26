@@ -1046,6 +1046,13 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
       ttlMinutes,
     }));
   } catch (artifactError) {
+    // No link or code reached anyone: a form left as "sent" would wait for an answer that cannot come.
+    for (const [table, column] of [['otp_challenges', 'metadata->>submission_id'], ['form_submissions', 'id']]) {
+      const { error: removeError } = await withOrgScope(controlClient, table, orgId).delete().eq(column, submission.id);
+      if (removeError) {
+        context.log?.error?.('form-submissions failed to remove a form that was not sent', { table, message: removeError.message, submissionId: submission.id });
+      }
+    }
     const message = String(artifactError?.message || '');
     if (message.startsWith('failed_to_create_otp:')) {
       context.log?.error?.('form-submissions failed to create otp challenge', {

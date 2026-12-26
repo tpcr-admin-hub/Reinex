@@ -419,17 +419,19 @@ export default async function services(context, req) {
       });
       if (priceError) {
         context.log?.error?.('services failed to save the price of a new service', { message: priceError.message, serviceId: data.id });
+        // A service without its price would bill nothing, and a second attempt would add it twice.
+        const { error: removeError } = await withOrgScope(supabase, 'Services', orgId).delete().eq('id', data.id);
+        if (removeError) {
+          context.log?.error?.('services failed to remove a service that was saved without its price', { message: removeError.message, serviceId: data.id });
+        }
         return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: priceError, orgId });
       }
     }
 
-    let createdPriceRows;
-    try {
-      createdPriceRows = await loadServicePriceRows(supabase, orgId);
-    } catch (priceError) {
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: priceError, orgId });
-    }
-    return respond(context, 201, withPrice(data, createdPriceRows));
+    // A new service has only the price that was just saved.
+    return respond(context, 201, withPrice(data, createPrice ? [{
+      service_id: data.id, effective_date: createPrice.value.effectiveDate, amount: createPrice.value.amount, notes: null, created_at: data.created_at ?? new Date().toISOString(),
+    }] : []));
   }
 
   if (method === 'PUT') {
