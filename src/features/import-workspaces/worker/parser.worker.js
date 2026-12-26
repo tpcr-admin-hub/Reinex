@@ -14,7 +14,7 @@
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import { decodeCsvBytes } from '@/lib/csv-decode.js';
-import { normaliseRow, parseExcelSheet } from '../lib/spreadsheetValues.js';
+import { parseExcelSheet, parseTable } from '../lib/spreadsheetValues.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -99,23 +99,18 @@ async function parseCsv(buffer) {
   postProgress(30, 'parsing_csv');
 
   const result = Papa.parse(text, {
-    header: true,
-    skipEmptyLines: true,
-    transformHeader: (h) => h.trim(),
+    skipEmptyLines: 'greedy',
   });
 
   if (result.errors.length > 0 && result.data.length === 0) {
     throw new Error(`csv_parse_error: ${result.errors[0].message}`);
   }
 
-  const headers = result.meta.fields ?? [];
-  if (headers.length === 0) throw new Error('csv_no_headers');
-
   postProgress(60, 'normalising_rows');
 
-  const rows = result.data.map((rawObj) => normaliseRow(rawObj, headers));
-
-  return { headers, rows };
+  const table = parseTable(result.data);
+  if (!table) throw new Error('csv_no_headers');
+  return table;
 }
 
 // ---------------------------------------------------------------------------

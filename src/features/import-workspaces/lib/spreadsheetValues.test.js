@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { normaliseValue, parseExcelSheet } from './spreadsheetValues.js';
+import { normaliseValue, parseExcelSheet, parseTable } from './spreadsheetValues.js';
 
-async function readBack(rows) {
+async function readBack(rows, merged) {
   const written = new ExcelJS.Workbook();
-  written.addWorksheet('תלמידים').addRows(rows);
+  const sheet = written.addWorksheet('תלמידים');
+  sheet.addRows(rows);
+  if (merged) sheet.mergeCells(merged);
   const read = new ExcelJS.Workbook();
   await read.xlsx.load(await written.xlsx.writeBuffer());
   return parseExcelSheet(read.worksheets[0]);
@@ -43,6 +45,27 @@ test('an identity number gets back the zeros Excel dropped, only when its check 
   assert.equal(normaliseValue(10018, 'ת.ז'), '10018');
 });
 
-test('a sheet without names is not read', async () => {
-  assert.equal(await readBack([[null, null], ['א', 'ב']]), null);
+test('a title or an empty row above the column names is not taken for them', async () => {
+  const table = [['שם', 'טלפון'], ['דנה', '0501111111']];
+  const expected = [{ שם: 'דנה', טלפון: '0501111111' }];
+  assert.deepEqual((await readBack([['רשימת תלמידים 2026'], ...table], 'A1:B1')).rows, expected);
+  assert.deepEqual((await readBack([['רשימת תלמידים 2026'], [], ...table])).rows, expected);
+  assert.deepEqual((await readBack([[null, null], ...table])).rows, expected);
+});
+
+test('a table whose first row has one name only keeps its first person', async () => {
+  const { headers, rows } = await readBack([['שם'], ['דנה', 'לוי'], ['נועם', 'כהן']]);
+  assert.deepEqual([headers, rows.length], [['שם', 'עמודה 2'], 2]);
+});
+
+test('an empty sheet is not read', async () => {
+  assert.equal(await readBack([]), null);
+});
+
+test('a CSV table is read in the same way, also when its rows differ in length', () => {
+  const table = [['רשימת תלמידים'], ['שם', 'טלפון', 'טלפון'], ['דנה', '050-1111111', '0502222222', 'הערה']];
+  assert.deepEqual(parseTable(table), {
+    headers: ['שם', 'טלפון', 'טלפון (2)', 'עמודה 4'],
+    rows: [{ שם: 'דנה', טלפון: '0501111111', 'טלפון (2)': '0502222222', 'עמודה 4': 'הערה' }],
+  });
 });

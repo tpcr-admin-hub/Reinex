@@ -53,10 +53,6 @@ export function normaliseValue(raw, header) {
   return text;
 }
 
-export function normaliseRow(rawObj, headers) {
-  return Object.fromEntries(headers.map((header) => [header, normaliseValue(rawObj[header], header)]));
-}
-
 /** The name if it is free, else "name (2)", "name (3)"... */
 function uniqueName(name, taken) {
   let candidate = name;
@@ -65,19 +61,37 @@ function uniqueName(name, taken) {
   return candidate;
 }
 
-/** An exceljs sheet as { headers, rows, sheetName }, or null when its first row has no names. */
-export function parseExcelSheet(sheet) {
-  const titles = Array.from({ length: sheet.columnCount }, (_, index) => (
-    normaliseValue(sheet.getRow(1).getCell(index + 1).value, '') ?? ''
-  ));
-  if (!titles.some(Boolean)) return null;
+const COLUMN_NAME_RE = /שם|משפחה|טלפון|נייד|ת\.?ז|זהות|תאריך|לידה|מייל|כתובת|הורה|אמא|אבא|קרבה|מדריך|שירות|הערות|name|phone|mobile|mail|birth|date|\bid\b/i;
+const HEADER_SEARCH_ROWS = 10;
 
-  const cells = [];
-  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    if (rowNumber > 1) cells.push(titles.map((_, index) => row.getCell(index + 1).value));
-  });
+const textsOf = (row) => Array.from(row, (cell) => normaliseValue(cell, '') ?? '');
 
-  const taken = new Set(titles.filter((title, index) => title && titles.indexOf(title) === index));
+/**
+ * The index of the row with the column names: the first one that is not empty. When it holds one text
+ * only (a title above the table; a merged cell repeats its text), it is the first row below with two
+ * known column names. -1 when every row is empty.
+ */
+function findHeaderRow(table) {
+  let first = -1;
+  for (const [index, row] of table.slice(0, HEADER_SEARCH_ROWS).entries()) {
+    const names = new Set(textsOf(row).filter(Boolean));
+    if (first < 0 && names.size > 0) first = index;
+    if (first === index && names.size > 1) return index;
+    if ([...names].filter((name) => COLUMN_NAME_RE.test(name)).length > 1) return index;
+  }
+  return first;
+}
+
+/** A table as { headers, rows } from its rows of cells, or null when it has no column names. */
+export function parseTable(table) {
+  const headerRow = findHeaderRow(table);
+  if (headerRow < 0) return null;
+  const cells = table.slice(headerRow + 1);
+  const width = table.reduce((longest, row) => Math.max(longest, row.length), 0);
+  const names = textsOf(table[headerRow]);
+  const titles = Array.from({ length: width }, (_, index) => names[index] ?? '');
+
+  const taken = new Set(titles.filter(Boolean));
   const columns = titles
     .map((title, index) => ({ title, index, first: titles.indexOf(title) === index }))
     .filter(({ title, index }) => title || cells.some((row) => normaliseValue(row[index], '') !== null))
@@ -89,5 +103,15 @@ export function parseExcelSheet(sheet) {
   const rows = cells
     .map((row) => Object.fromEntries(columns.map(({ header, index }) => [header, normaliseValue(row[index], header)])))
     .filter((row) => Object.values(row).some((value) => value !== null));
-  return { headers: columns.map(({ header }) => header), rows, sheetName: sheet.name };
+  return { headers: columns.map(({ header }) => header), rows };
+}
+
+/** An exceljs sheet as { headers, rows, sheetName }, or null when it has no column names. */
+export function parseExcelSheet(sheet) {
+  const table = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    table.push(Array.from({ length: sheet.columnCount }, (_, column) => row.getCell(column + 1).value));
+  });
+  const parsed = parseTable(table);
+  return parsed && { ...parsed, sheetName: sheet.name };
 }
