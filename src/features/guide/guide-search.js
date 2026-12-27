@@ -1,4 +1,5 @@
 import { isAdminOrOffice, isAdminRole } from '../students/utils/endpoints.js';
+import { findWithLayoutFix } from '../../lib/keyboard-layout.js';
 
 const PUNCTUATION = /["'”“״׳.,:;?!()/\\-]/g;
 const LAST_LETTERS = { ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' };
@@ -55,16 +56,18 @@ function topicScore(topic, words) {
  */
 export function findTopics(chapters, { role = '', query = '', reports = true } = {}) {
   const fits = (topic) => (!role || topic.roles.includes(role)) && (reports || !topic.reports);
-  const typed = normalize(query).split(' ').filter(Boolean);
-  const asked = typed.filter((word) => !QUESTION_WORDS.has(word));
-  const words = asked.length ? asked : typed;
   const kept = chapters.map((chapter) => ({ ...chapter, topics: chapter.topics.filter(fits) })).filter((chapter) => chapter.topics.length);
-  if (!words.length) return kept;
-  const found = kept.flatMap((chapter) => chapter.topics)
-    .map((topic) => ({ topic, ...topicScore(topic, words) }))
-    .sort((a, b) => b.matched - a.matched || b.score - a.score)
-    .filter((item, index, all) => item.matched > 0 && item.matched === all[0].matched)
-    .map((item) => item.topic);
+  if (!normalize(query)) return kept;
+  const found = findWithLayoutFix(query, (text) => {
+    const typed = normalize(text).split(' ').filter(Boolean);
+    const asked = typed.filter((word) => !QUESTION_WORDS.has(word));
+    const words = asked.length ? asked : typed;
+    return kept.flatMap((chapter) => chapter.topics)
+      .map((topic) => ({ topic, ...topicScore(topic, words) }))
+      .sort((a, b) => b.matched - a.matched || b.score - a.score)
+      .filter((item, index, all) => item.matched > 0 && item.matched === all[0].matched)
+      .map((item) => item.topic);
+  });
   return found.length ? [{ id: 'found', title: 'תוצאות החיפוש', topics: found }] : [];
 }
 

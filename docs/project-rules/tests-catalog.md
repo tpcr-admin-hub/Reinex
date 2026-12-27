@@ -240,6 +240,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/finance-calendar-workflows.test.js`](../../tests/finance-calendar-workflows.test.js) | A lesson's status change moves its live charge. |
 | [`tests/client-wallet.test.js`](../../tests/client-wallet.test.js) | The client statement and the clients overview (server). |
 | [`tests/wallet-statement.test.js`](../../tests/wallet-statement.test.js) | The wallet statement on screen. |
+| [`tests/keyboard-layout.test.js`](../../tests/keyboard-layout.test.js) | A search typed on an English keyboard finds the Hebrew, only when the search as typed found nothing. |
 | [`api/_shared/insert-once.test.js`](../../api/_shared/insert-once.test.js) | A money or balance row is saved once per request, also in a race. |
 | [`tests/entry-key.test.js`](../../tests/entry-key.test.js) | The key a money form sends: when it stays and when it changes. |
 | [`api/_shared/BillingLedgerService.test.js`](../../api/_shared/BillingLedgerService.test.js) | Money entries: validation, idempotency, the cap, reversal. |

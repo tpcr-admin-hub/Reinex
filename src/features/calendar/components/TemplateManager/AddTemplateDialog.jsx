@@ -28,6 +28,7 @@ import {
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { MissingRateNotice } from '../MissingRateNotice.jsx';
 import { todayKey } from '@/lib/local-time.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function formatTemplateTime(timeString) {
   if (!timeString) return '—';
@@ -369,14 +370,10 @@ export function AddTemplateDialog({
     [selectedStudents],
   );
   const addStudentResults = useMemo(() => {
-    const query = addStudentQuery.trim().toLowerCase();
-    return (students || [])
-      .filter((s) => !selectedStudentIdSet.has(s.id))
-      .filter((s) => {
-        if (!query) return true;
-        return `${s.first_name || ''} ${s.middle_name || ''} ${s.last_name || ''} ${s.identity_number || ''}`.toLowerCase().includes(query);
-      })
-      .slice(0, 12);
+    const free = (students || []).filter((s) => !selectedStudentIdSet.has(s.id));
+    return findWithLayoutFix(addStudentQuery.trim().toLowerCase(), (query) => free.filter((s) => (
+      `${s.first_name || ''} ${s.middle_name || ''} ${s.last_name || ''} ${s.identity_number || ''}`.toLowerCase().includes(query)
+    ))).slice(0, 12);
   }, [students, selectedStudentIdSet, addStudentQuery]);
 
   function handleAddStudent(student) {

@@ -30,6 +30,7 @@ import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { FutureLessonsChoice } from './FutureLessonsChoice.jsx';
 import { MissingRateNotice } from '../MissingRateNotice.jsx';
 import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function formatTime(timeString) {
   return ceilClockTimeToGrid(timeString);
@@ -270,14 +271,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
   // Participants search: students not already in the template
   const currentParticipantIdSet = new Set(participants.map((p) => p.student_id));
-  const addParticipantResults = (students || [])
-    .filter((s) => !currentParticipantIdSet.has(s.id))
-    .filter((s) => {
-      const q = addParticipantQuery.trim().toLowerCase();
-      if (!q) return true;
-      return `${getPersonName(s)} ${s.identity_number || ''}`.toLowerCase().includes(q);
-    })
-    .slice(0, 12);
+  const freeStudents = (students || []).filter((s) => !currentParticipantIdSet.has(s.id));
+  const addParticipantResults = findWithLayoutFix(addParticipantQuery.trim().toLowerCase(), (query) => (
+    freeStudents.filter((s) => `${getPersonName(s)} ${s.identity_number || ''}`.toLowerCase().includes(query))
+  )).slice(0, 12);
 
   function editField(field, value) {
     setHasTyped(true);

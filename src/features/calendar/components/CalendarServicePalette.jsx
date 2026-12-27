@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input.jsx';
 import { Badge } from '@/components/ui/badge.jsx';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx';
 import { useServices } from '@/hooks/useOrgData.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function normalizePositiveDuration(value) {
   const minutes = Number(value);
@@ -48,17 +49,12 @@ export default function CalendarServicePalette({ triggerClassName = 'w-full just
     [services],
   );
 
-  const filteredServices = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    if (!normalizedSearch) {
-      return activeServices;
-    }
-
-    return activeServices.filter((service) => (
-      service.displayName.toLowerCase().includes(normalizedSearch)
-      || String(service?.description || '').toLowerCase().includes(normalizedSearch)
-    ));
-  }, [activeServices, search]);
+  const filteredServices = useMemo(() => (
+    findWithLayoutFix(search.trim().toLowerCase(), (query) => activeServices.filter((service) => (
+      service.displayName.toLowerCase().includes(query)
+      || String(service?.description || '').toLowerCase().includes(query)
+    )))
+  ), [activeServices, search]);
 
   useEffect(() => {
     if (!open || !dragContainerEl) {

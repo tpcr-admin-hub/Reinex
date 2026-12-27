@@ -55,6 +55,7 @@ import {
   hasOwnOneOffTimes,
   resolveEntryPerson,
 } from '@/features/waiting-list/lib/entry-form.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const DAYS_OF_WEEK = [
   { value: 0, label: 'ראשון', labelShort: 'א' },
@@ -512,8 +513,7 @@ export default function WaitingListPage() {
   );
   const normalizedSearchQuery = useMemo(() => normalizeSearchText(searchQuery), [searchQuery]);
   const sortedEntries = useMemo(
-    () => [...entries]
-      .filter((entry) => entryMatchesSearch(entry, normalizedSearchQuery))
+    () => [...findWithLayoutFix(normalizedSearchQuery, (query) => entries.filter((entry) => entryMatchesSearch(entry, query)))]
       .sort(compareWaitingListEntries),
     [entries, normalizedSearchQuery]
   );

@@ -51,6 +51,7 @@ import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
 import { availabilityFacts } from './employee-overview.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const REQUEST = { idle: 'idle', loading: 'loading' };
 const TAB_KEYS = {
@@ -380,23 +381,21 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   }, [canLoad, canManageAccounts, disableDirectory, enableDirectory]);
 
   const filteredEmployees = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
-    return instructors
+    const shown = instructors
       .filter((employee) => showInactive || employee.is_active)
       .filter((employee) => {
         if (filterKey === FILTER_INSTRUCTORS) return getEmployeeType(employee) === 'instructor';
         if (filterKey === FILTER_OFFICE) return getEmployeeType(employee) === 'office';
         if (filterKey === FILTER_NO_USER) return !employee.user_id;
         return true;
-      })
-      .filter((employee) => {
-        if (!query) return true;
-        return [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(query);
       });
+    return findWithLayoutFix(searchTerm.trim().toLowerCase(), (query) => shown.filter((employee) => (
+      [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(query)
+    )));
   }, [filterKey, instructors, searchTerm, showInactive]);
 
   const currentEmployee = useMemo(() => {

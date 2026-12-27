@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const PAGE_SIZE = 50;
 const RELATIVE_FORMATTER = new Intl.RelativeTimeFormat('he-IL', { numeric: 'auto' });
@@ -238,7 +239,7 @@ export default function AuditLogViewer({ session, orgId }) {
   const visibleLogs = useMemo(() => {
     if (!filterText) return logs;
 
-    return logs.filter((log) => toSearchText(log).includes(filterText));
+    return findWithLayoutFix(filterText, (query) => logs.filter((log) => toSearchText(log).includes(query)));
   }, [logs, filterText]);
 
   async function fetchLogs({ cursor = null, append = false } = {}) {

@@ -6,6 +6,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { Search, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { cn } from '@/lib/utils.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const TAB_ORG = 'org';
 const TAB_PERSONAL = 'personal';
@@ -34,11 +35,10 @@ export default function PreanswersPickerDialog({
   const [answerToDelete, setAnswerToDelete] = useState(null);
 
   const shownAnswers = activeTab === TAB_PERSONAL ? personalAnswers : answers;
-  const filteredAnswers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return shownAnswers;
-    return shownAnswers.filter((answer) => String(answer).toLowerCase().includes(q));
-  }, [shownAnswers, searchQuery]);
+  const filteredAnswers = useMemo(() => findWithLayoutFix(
+    searchQuery.trim().toLowerCase(),
+    (query) => shownAnswers.filter((answer) => String(answer).toLowerCase().includes(query)),
+  ), [shownAnswers, searchQuery]);
   const isFull = Boolean(preanswersCapLimit) && personalAnswers.length >= preanswersCapLimit;
 
   const insert = (answer) => {

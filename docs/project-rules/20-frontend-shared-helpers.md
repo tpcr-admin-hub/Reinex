@@ -21,7 +21,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../src/lib/utils.js`](../../src/lib/utils.js)
 - [`../../src/lib/error-utils.js`](../../src/lib/error-utils.js)
 - [`../../src/lib/invite-tokens.js`](../../src/lib/invite-tokens.js)
-- [`../../src/lib/external-links.js`](../../src/lib/external-links.js)
 
 ## Shared helpers to reuse
 - `cn` (classname merger via `clsx` + `tailwind-merge`) in [`../../src/lib/utils.js`](../../src/lib/utils.js) — use this for all conditional className composition
@@ -44,7 +43,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - `normalizeAvailabilityWindows`, `getAvailabilitySummary`, `buildAvailabilityTimeSlots`
 - `ceilClockTimeToGrid`, `normalizePreferredTimeRangeToGrid` for 15-minute calendar/waiting-list time normalization
 - `extractRegistrationTokens`, `extractInvitationToken`, `buildInvitationSearch`
-- `normalizeExternalHttpUrl`
+- `findWithLayoutFix`, `fetchWithLayoutFix` in [`../../src/lib/keyboard-layout.js`](../../src/lib/keyboard-layout.js): every search box uses one of them. A search that finds nothing runs again with the Hebrew letters on the same keys ("bugv" finds "נועה").
 - WhatsApp message text helpers in [`../../src/lib/whatsapp-message-templates.js`](../../src/lib/whatsapp-message-templates.js) for organization signatures and shared form / waiting-list / reminder wording.
 
 ## Known patterns / do not reinvent

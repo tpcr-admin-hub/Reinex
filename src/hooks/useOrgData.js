@@ -36,6 +36,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { fetchWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function resolveOrgAndSession({ orgId: orgIdOverride, session: sessionOverride }, contextOrgId, contextSession) {
   const orgId = orgIdOverride ?? contextOrgId ?? null;
@@ -45,6 +46,12 @@ function resolveOrgAndSession({ orgId: orgIdOverride, session: sessionOverride }
 
 function shouldInclude(value) {
   return value !== undefined && value !== null && `${value}`.trim() !== '';
+}
+
+/** A list, or a page of one, with no rows. */
+function isEmptyList(payload) {
+  if (Array.isArray(payload)) return payload.length === 0;
+  return Array.isArray(payload?.data) && payload.data.length === 0 && !payload.total;
 }
 
 function buildSearchParamsString(baseParams = {}, orgId) {
@@ -136,11 +143,6 @@ function useOrgDataResource({
     return stableParamsRef.current.value;
   }, [paramsKey, params]);
 
-  // Create stable query string from params - only changes when actual param values change
-  const queryString = useMemo(() => {
-    return buildSearchParamsString(stableParams, orgId);
-  }, [stableParams, orgId]);
-
   // Fetch function - stable reference, only recreates when critical deps change
   const fetchResource = useCallback(async () => {
     const isCurrent = latest.begin();
@@ -159,8 +161,11 @@ function useOrgDataResource({
     setError('');
 
     try {
-      const url = `${path}${queryString ? `?${queryString}` : ''}`;
-      const payload = await authenticatedFetch(url, { session: sessionRef.current });
+      const load = (search) => {
+        const queryString = buildSearchParamsString({ ...stableParams, search }, orgId);
+        return authenticatedFetch(`${path}${queryString ? `?${queryString}` : ''}`, { session: sessionRef.current });
+      };
+      const payload = await fetchWithLayoutFix(stableParams.search, load, isEmptyList);
       if (!isCurrent()) return;
       const mapped = stableMapResponse(payload);
       // Keep objects as-is (e.g., { employees, unlinked_members }); normalize only primitives
@@ -174,7 +179,7 @@ function useOrgDataResource({
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [enabled, orgId, resetOnDisable, queryString, stableMapResponse, path, resource, latest]);
+  }, [enabled, orgId, resetOnDisable, stableParams, stableMapResponse, path, resource, latest]);
 
   // Auto-fetch when dependencies change
   useEffect(() => {

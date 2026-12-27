@@ -4,6 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useListKeyboard } from '@/components/ui/helpers/useListKeyboard.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 /**
  * ComboBoxInput - Input with dropdown suggestions (allows free text + selection from list)
@@ -111,12 +112,10 @@ export default function ComboBoxInput({
   }
 
   const filtered = React.useMemo(() => {
-    const q = String(query || '').toLowerCase().trim();
-    if (!q) return normalizedOptions;
-    return normalizedOptions.filter((opt) => {
+    return findWithLayoutFix(String(query || '').toLowerCase().trim(), (q) => normalizedOptions.filter((opt) => {
       const searchText = String(opt.searchText || '').toLowerCase();
       return opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q) || searchText.includes(q);
-    });
+    }));
   }, [query, normalizedOptions]);
 
   const commitOption = React.useCallback((option) => {

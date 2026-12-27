@@ -20,6 +20,7 @@ import { resolveUserErrorMessage, publicErrorCode } from '@/lib/error-support.js
 import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function createDraft(blockType = SHARED_BLOCK_TYPES.QUESTION) {
   if (blockType === SHARED_BLOCK_TYPES.TEXT) {
@@ -218,14 +219,12 @@ export default function FormBlocksPage() {
   }, [isDirty]);
 
   const filteredBlocks = useMemo(() => {
-    const normalizedSearch = searchTerm.trim();
-    return blocks.filter((block) => {
-      if (typeFilter !== 'all' && block.block_type !== typeFilter) return false;
-      if (!normalizedSearch) return true;
-      return `${block.name || ''} ${block.content_schema?.label || ''} ${block.content_schema?.title || ''} ${block.content_schema?.content || ''}`
+    const ofType = blocks.filter((block) => typeFilter === 'all' || block.block_type === typeFilter);
+    return findWithLayoutFix(searchTerm.trim().toLowerCase(), (query) => ofType.filter((block) => (
+      `${block.name || ''} ${block.content_schema?.label || ''} ${block.content_schema?.title || ''} ${block.content_schema?.content || ''}`
         .toLowerCase()
-        .includes(normalizedSearch.toLowerCase());
-    });
+        .includes(query)
+    )));
   }, [blocks, searchTerm, typeFilter]);
 
   const handleCreate = () => confirmLeave(() => {

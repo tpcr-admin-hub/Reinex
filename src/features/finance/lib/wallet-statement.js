@@ -7,6 +7,7 @@ import { DAY_OPTIONS } from '../../../lib/day-of-week.js';
 import { formatCurrency } from '../../../lib/currency.js';
 import { weekdayOfDateKey } from '../../../lib/local-time.js';
 import { formatDayMonth, formatMonthKey } from './pay-summary.js';
+import { findWithLayoutFix } from '../../../lib/keyboard-layout.js';
 
 /** Sent on window after a wallet change, so a header showing the balance reloads it. */
 export const WALLET_CHANGED_EVENT = 'reinex:wallet-changed';
@@ -174,11 +175,12 @@ export function walletPath(row) {
 
 /** Filters the overview rows by name and by the chosen filter; keeps the server's order. */
 export function filterOverviewRows(rows = [], { search = '', filter = 'all' } = {}) {
-  const term = search.trim().toLowerCase();
-  return (rows || []).filter((row) => {
-    if (term && !String(row.name || '').toLowerCase().includes(term)) return false;
+  const shown = (rows || []).filter((row) => {
     if (filter === 'receivable') return row.balance < 0;
     if (filter === 'unmarked') return row.unmarked_count > 0;
     return true;
   });
+  return findWithLayoutFix(search.trim().toLowerCase(), (term) => (
+    shown.filter((row) => String(row.name || '').toLowerCase().includes(term))
+  ));
 }

@@ -71,6 +71,7 @@ import {
   useLessonSessionReports,
   useLessonVersions,
 } from '../hooks/useLessonDialogData.js';
+import { fetchWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function getDayTokenForDateString(dateString) {
   if (!dateString) return null;
@@ -996,9 +997,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setIsSearchingStudents(true);
     setError(null);
     try {
-      const results = await authenticatedFetch('students-search', {
-        params: { q: query, org_id: org.id },
-      });
+      const results = await fetchWithLayoutFix(
+        query,
+        (q) => authenticatedFetch('students-search', { params: { q, org_id: org.id } }),
+        (rows) => !rows?.length,
+      );
       if (requestId !== latestStudentSearchRequestIdRef.current) {
         return;
       }
