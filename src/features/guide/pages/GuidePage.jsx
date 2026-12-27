@@ -9,7 +9,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { visibleNavItems } from '@/components/layout/nav-items.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { CHAPTERS } from '../content.js';
-import { findTopics, guideRole, topicsOfScreen } from '../guide-search.js';
+import { findTopics, GUIDES_OF_ROLE, guideRole, topicsOfScreen } from '../guide-search.js';
 import GuideTopic from '../components/GuideTopic.jsx';
 
 const ROLES = [
@@ -58,7 +58,8 @@ export default function GuidePage() {
   const reports = useSessionReportsEnabled();
   const ownRole = guideRole(orgRole);
   const [chosenRole, setChosenRole] = useState('');
-  const role = chosenRole || ownRole;
+  const guides = GUIDES_OF_ROLE[ownRole];
+  const role = guides.includes(chosenRole) ? chosenRole : ownRole;
   const [query, setQuery] = useState('');
   const [printing, setPrinting] = useState(false);
   const from = useRef(state?.from || '');
@@ -67,7 +68,8 @@ export default function GuidePage() {
   const shown = useMemo(() => findTopics(CHAPTERS, { role, query, reports }), [role, query, reports]);
   const here = useMemo(() => (query ? [] : topicsOfScreen(inOrder, from.current)), [inOrder, query]);
   const all = inOrder.flatMap((chapter) => chapter.topics);
-  const topic = CHAPTERS.flatMap((chapter) => chapter.topics).find((item) => item.id === topicId) || null;
+  const topic = CHAPTERS.flatMap((chapter) => chapter.topics)
+    .find((item) => item.id === topicId && item.roles.some((reader) => guides.includes(reader))) || null;
   const place = all.findIndex((item) => item.id === topicId);
   const next = place >= 0 ? all[place + 1] : null;
   const screens = useMemo(
@@ -113,9 +115,9 @@ export default function GuidePage() {
               onKeyDown={(event) => { if (event.key === 'Enter' && query && shown.length) navigate(`/guide/${shown[0].topics[0].id}`); }}
             />
           </div>
-          {ownRole === 'instructor' ? null : (
+          {guides.length === 1 ? null : (
             <div role="group" aria-label="המדריך עבור" className="flex gap-1">
-              {ROLES.map(({ value, label }) => (
+              {ROLES.filter(({ value }) => guides.includes(value)).map(({ value, label }) => (
                 <button
                   key={value}
                   type="button"

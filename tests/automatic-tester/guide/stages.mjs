@@ -435,7 +435,7 @@ async function schedule({ person }) {
   ];
   await rachel.go('/calendar/templates');
   for (const [index, [names, instructor, service, day, hour]] of lessons.entries()) {
-    await rachel.button('תבנית חדשה').click();
+    await rachel.button('שיעור קבוע חדש').click();
     for (const name of names) {
       await rachel.button('הוספת תלמיד/ה').click();
       await rachel.dialog().getByRole('button', { name: new RegExp(name) }).click();
@@ -447,19 +447,19 @@ async function schedule({ person }) {
     await page.fill('#template-valid-from', '2026-12-01');
     await rachel.settle();
     await rachel.choose(page.locator('#template-time'), hour);
-    if (!index) await rachel.picture('template-new', { area: rachel.dialog(), marks: [rachel.button('הוספת תלמיד/ה'), page.locator('#template-instructor'), page.locator('#template-day'), page.locator('#template-valid-from'), rachel.button('יצירת תבנית')] });
-    await rachel.button('יצירת תבנית').click();
+    if (!index) await rachel.picture('template-new', { area: rachel.dialog(), marks: [rachel.button('הוספת תלמיד/ה'), page.locator('#template-instructor'), page.locator('#template-day'), page.locator('#template-valid-from'), rachel.button('יצירת שיעור קבוע')] });
+    await rachel.button('יצירת שיעור קבוע').click();
     await rachel.settle();
-    const anyway = rachel.button('יצירת התבנית בכל זאת');
+    const anyway = rachel.button('יצירת השיעור הקבוע בכל זאת');
     if (await anyway.count()) await anyway.click();
     await rachel.settle();
   }
   await rachel.button('שבוע').click();
   await rachel.picture('templates-week');
   await rachel.go('/calendar');
-  await rachel.button('יצירה מתבניות').click();
+  await rachel.button('מילוי היומן').click();
   for (const [from, until, picture] of [['2026-12-01', '2026-12-31', true], ['2027-01-01', '2027-01-31', false]]) {
-    if (!picture) await rachel.button('יצירה מתבניות').click();
+    if (!picture) await rachel.button('מילוי היומן').click();
     await page.fill('#generation-start-date', from);
     await page.fill('#generation-end-date', until);
     await rachel.button('תצוגה מקדימה').click();

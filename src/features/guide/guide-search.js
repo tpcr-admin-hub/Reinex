@@ -10,6 +10,13 @@ export function guideRole(role) {
   return isAdminOrOffice(role) ? 'office' : 'instructor';
 }
 
+/** Whose guides a role reads: its own and those of the roles it manages, its own first. */
+export const GUIDES_OF_ROLE = {
+  manager: ['manager', 'office', 'instructor'],
+  office: ['office', 'instructor'],
+  instructor: ['instructor'],
+};
+
 // "איך מבטלים שיעור" looks for "מבטלים שיעור".
 const QUESTION_WORDS = new Set(normalize('איך עושים אני רוצה צריך צריכה אפשר של את על לא יש אין מה מי לי שלי כל עם גם זה אם מתי איפה למה אחרי כמו').split(' '));
 const PREFIXES = 'הבלשכומ';

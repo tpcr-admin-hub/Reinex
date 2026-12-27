@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { CHAPTERS } from './content.js';
-import { findTopics, guideRole, topicsOfScreen } from './guide-search.js';
+import { findTopics, GUIDES_OF_ROLE, guideRole, topicsOfScreen } from './guide-search.js';
 
 const PICTURES = JSON.parse(fs.readFileSync(new URL('./pictures.json', import.meta.url), 'utf8'));
 const FILES = new URL('../../../public/guide/', import.meta.url);
@@ -39,6 +39,7 @@ test('the roles read only what they can do', () => {
   const instructor = findTopics(CHAPTERS, { role: 'instructor' }).flatMap((chapter) => chapter.topics.map((topic) => topic.id));
   for (const id of ['phone-day', 'session-report', 'join']) assert.ok(instructor.includes(id), id);
   for (const id of ['payment', 'template', 'services', 'payroll']) assert.ok(!instructor.includes(id), id);
+  assert.deepEqual(GUIDES_OF_ROLE, { manager: ['manager', 'office', 'instructor'], office: ['office', 'instructor'], instructor: ['instructor'] });
   const withoutReports = findTopics(CHAPTERS, { role: 'instructor', reports: false }).flatMap((chapter) => chapter.topics.map((topic) => topic.id));
   assert.ok(!withoutReports.includes('session-report'));
 });
