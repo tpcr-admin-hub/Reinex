@@ -105,7 +105,7 @@
 | שארית | `settings/api/index`, `lib/settings-client` | קריאת הגדרות ישנות | `settings/api/settings` |
 | שארית | `admin/ui/index`, `onboarding/index`, `tourConfig`, `instructors/utils/name-utils` | קובצי קיצור או קובץ ריק, בלי קוד משלהם | הייבוא הישיר |
 
-**החלטת הבעלים, 27.12:** "הוחלף" ו"שארית" נמחקו (28 קבצים). ה"חצי אפויים" נשארים עד שהבעלים יחליט, ואיתם `settings/api/index`, כי `EmploymentScopeSettings` משתמש בו.
+**החלטת הבעלים, 27.12:** "הוחלף" ו"שארית" נמחקו (28 קבצים). אחר כך אושר להסיר גם את ה"חצי אפויים" (9 קבצים), חוץ מתיקון ההקלדה: הוא נכתב מחדש ועובד בכל שדות החיפוש ([`keyboard-layout.js`](../../../src/lib/keyboard-layout.js)).
 
 ## Issues
 
