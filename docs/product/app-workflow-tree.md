@@ -63,7 +63,7 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 Top Bar
 ├── [לוגו הארגון] → /select-org
 ├── Accessibility button
-├── [מדריך] → /guide, on the topics of the screen it was opened from (on a phone: "תפריט" → "מדריך למשתמש")
+├── [עזרה] → /guide, on the topics of the screen it was opened from (on a phone: "תפריט" → "עזרה")
 ├── [הגדרות אישיות] → /account
 ├── [עדכונים] → what is new
 └── [התנתקות] → signs out of this device → /login

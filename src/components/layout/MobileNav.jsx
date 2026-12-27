@@ -56,7 +56,7 @@ export default function MobileNav({ confirmLeave, onOpenGuide, onOpenChangelog, 
   const primaryItems = items.filter((item) => PRIMARY_KEYS.includes(item.key)).slice(0, MAX_PRIMARY);
   const drawerItems = items.filter((item) => !primaryItems.includes(item));
   const accountActions = [
-    { key: 'guide', label: 'מדריך למשתמש', icon: CircleHelp, run: onOpenGuide },
+    { key: 'guide', label: 'עזרה', icon: CircleHelp, run: onOpenGuide },
     { key: 'account', label: 'הגדרות אישיות', icon: UserCog, run: () => confirmLeave(() => navigate('/account')) },
     { key: 'updates', label: 'עדכונים', icon: Megaphone, run: onOpenChangelog },
     { key: 'sign-out', label: 'התנתקות', icon: LogOut, run: () => confirmLeave(onSignOut) },

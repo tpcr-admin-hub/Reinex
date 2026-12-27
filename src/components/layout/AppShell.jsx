@@ -320,7 +320,7 @@ export default function AppShell({ children }) {
                   className="hidden min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border bg-surface px-sm py-xs text-xs font-medium text-neutral-600 transition hover:bg-neutral-100 md:inline-flex"
                 >
                   <CircleHelp className="h-4 w-4" aria-hidden="true" />
-                  <span>מדריך</span>
+                  <span>עזרה</span>
                 </button>
                 <button
                   type="button"
