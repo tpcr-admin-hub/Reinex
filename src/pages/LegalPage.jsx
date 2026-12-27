@@ -62,7 +62,7 @@ function LegalSection({ section }) {
 
 function LegalIndex() {
   return (
-    <LegalLayout title="מסמכי מדיניות ומשפט" summary="טיוטות MVP ציבוריות עבור Reinex. המסמכים אינם ייעוץ משפטי ודורשים בדיקה לפני השקה חיצונית.">
+    <LegalLayout title="מסמכי מדיניות ומשפט" summary="טיוטות MVP ציבוריות עבור Reinex. המסמכים אינם ייעוץ משפטי.">
       <div className="grid gap-4 md:grid-cols-2">
         {legalPages.map((page) => (
           <Link
@@ -75,8 +75,7 @@ function LegalIndex() {
                 <FileText className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{page.priority}</p>
-                <h2 className="mt-1 text-lg font-bold text-slate-950 group-hover:text-blue-700">{page.title}</h2>
+                <h2 className="text-lg font-bold text-slate-950 group-hover:text-blue-700">{page.title}</h2>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{page.summary}</p>
               </div>
             </div>
