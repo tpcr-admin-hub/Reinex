@@ -37,6 +37,7 @@ import {
 import { resolvePublicAppBaseUrl } from '../_shared/public-app-url.js';
 import { resolveClientProfileDeliveryDestination } from '../_shared/form-delivery-destination.js';
 import { formatInstant } from '../_shared/local-time.js';
+import { readPublicAnswers } from '../_shared/public-answers.js';
 import { applyRequiredFormAnswers, findIdentityConflict } from '../_shared/required-form-answers.js';
 const OTP_DIGITS = 6;
 const OTP_TTL_MINUTES = 15;
@@ -1637,7 +1638,6 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
   const body = parseRequestBody(req);
   const submissionId = normalizeString(body?.submission_id || body?.submissionId);
   const otpCode = normalizeOtp(body?.otp);
-  const answers = normalizeJsonObject(body?.answers, {});
   const ipAddress = resolveClientIp(req);
 
   if (!UUID_PATTERN.test(submissionId) || otpCode.length !== OTP_DIGITS) {
@@ -1752,9 +1752,16 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     }
   }
 
+  const read = readPublicAnswers({
+    formSchema: publicFormState.form_schema,
+    visibilityRules: publicFormState.visibility_rules,
+    answers: body?.answers,
+  });
+  if (read.refusal) return respond(context, read.refusal.message === 'answers_too_large' ? 413 : 400, { message: read.refusal.message });
+
   const preparedAnswers = prepareAnswersForStorage({
     formSchema: publicFormState.form_schema,
-    answers,
+    answers: read.answers,
     env,
   });
   const alertFlags = evaluateAlertFlags({

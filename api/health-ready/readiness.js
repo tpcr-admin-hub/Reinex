@@ -2,6 +2,7 @@
 import { findLatestCompletedBackup } from '../_shared/backup-history.js';
 import { findSettingProblems } from '../_shared/env-contract.js';
 import { EXPECTED_MIGRATIONS } from '../_shared/schema-version.js';
+import { readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 
 // The nightly backup runs every 24 hours; two more hours cover a late start.
 export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
@@ -34,17 +35,31 @@ async function countStaleOrgs(client, now) {
   }
 }
 
+/** The public settings of Supabase Auth. */
+async function loadAuthSettings(env) {
+  const { supabaseUrl, serviceRoleKey } = readSupabaseAdminConfig(env);
+  const response = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+    headers: { apikey: serviceRoleKey }, signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`auth settings answered ${response.status}`);
+  return response.json();
+}
+
 /**
- * Whether this deployment can serve: its settings, its database, the schema the code expects and a
+ * Whether this deployment can serve: its settings, the sign-in service, its database, the schema the code expects and a
  * recent backup of every org. Reads only.
  * @returns {Promise<{ ready: boolean, code: string, detail?: string }>}
  */
-export async function evaluateReadiness({ env, client, now = Date.now() }) {
+export async function evaluateReadiness({ env, client, now = Date.now(), readAuthSettings = loadAuthSettings }) {
   const { missing, invalid } = findSettingProblems(env);
   if (missing.length || invalid.length || !client) {
     return problem('settings_incomplete', `missing: ${missing.join(', ') || '-'}; wrong format: ${invalid.join(', ') || '-'}`);
   }
   try {
+    // An invitation belongs to the owner of its address, so Supabase must confirm addresses.
+    const auth = await readAuthSettings(env);
+    if (auth.mailer_autoconfirm !== false) return problem('settings_incomplete', 'Supabase Auth: "Confirm email" must be on');
+
     const { data, error } = await client.from('schema_migrations').select('version')
       .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
     if (error) throw error;

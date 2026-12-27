@@ -30,7 +30,9 @@ function fakeClient(tables) {
   };
 }
 const versions = EXPECTED_MIGRATIONS.map((version) => ({ version }));
-const evaluate = (tables, settings = env) => evaluateReadiness({ env: settings, client: fakeClient(tables), now: NOW });
+const evaluate = (tables, settings = env, auth = { mailer_autoconfirm: false }) => evaluateReadiness({
+  env: settings, client: fakeClient(tables), now: NOW, readAuthSettings: async () => auth,
+});
 
 describe('readiness', () => {
   it('is ready with every setting, every migration and a recent backup of each org', async () => {
@@ -42,6 +44,11 @@ describe('readiness', () => {
     const result = await evaluate({}, settings);
     assert.equal(result.code, 'settings_incomplete');
     assert.equal(result.detail, 'missing: BACKUP_ENCRYPTION_KEY; wrong format: BACKUP_SERVICE_KEY');
+  });
+
+  it('needs the sign-in service to confirm e-mail addresses', async () => {
+    const result = await evaluate({ schema_migrations: versions, organizations: [] }, env, { mailer_autoconfirm: true });
+    assert.equal(result.code, 'settings_incomplete');
   });
 
   it('sees a database that does not answer, a missing migration and an old backup', async () => {

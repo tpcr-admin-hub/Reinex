@@ -79,6 +79,11 @@ function serializeError(error) {
   return { message: String(error) };
 }
 
+/** Postgres cannot store a NUL character, and the failure must be saved also when the input held one. */
+function withoutNul(row) {
+  return JSON.parse(JSON.stringify(row, (_key, value) => (typeof value === 'string' ? value.replaceAll('\u0000', '') : value)));
+}
+
 function severityForStatus(status) {
   if (status >= 500) return 'error';
   if (status === 401 || status === 403) return 'warning';
@@ -142,7 +147,7 @@ export async function trackErrorEvent(context, req, supabase, options = {}) {
 
   try {
     await cleanupExpiredErrorEvents(context, supabase, now);
-    const { error } = await supabase.from('error_events').insert({
+    const { error } = await supabase.from('error_events').insert(withoutNul({
       support_code: supportCode,
       status,
       public_message: publicMessage,
@@ -159,7 +164,7 @@ export async function trackErrorEvent(context, req, supabase, options = {}) {
       metadata: options.metadata && typeof options.metadata === 'object' ? options.metadata : {},
       created_at: now.toISOString(),
       expires_at: expiresAt,
-    });
+    }));
     if (error) throw error;
   } catch (trackingError) {
     logTrackingFailure(context, String(trackingError?.message || trackingError || 'insert_failed'), logged);

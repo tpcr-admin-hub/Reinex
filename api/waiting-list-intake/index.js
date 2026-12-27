@@ -32,6 +32,7 @@ import {
   upsertClientGuardianLink,
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
+import { readPublicAnswers } from '../_shared/public-answers.js';
 import { normalizePreferredTimesToGrid } from '../_shared/time-grid.js';
 import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import {
@@ -250,10 +251,6 @@ async function findPendingIntakeSubmission(client, orgId, { clientProfileId, for
 
   if (error) throw error;
   return data || null;
-}
-
-function normalizeCustomAnswers(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
 async function createOrReuseProspectStudent(client, orgId, payload) {
@@ -960,7 +957,6 @@ async function submitPublicInvite(context, req, { controlClient }) {
   }
 
   const intake = body?.intake && typeof body.intake === 'object' && !Array.isArray(body.intake) ? body.intake : {};
-  const customAnswers = normalizeCustomAnswers(body?.custom_answers ?? body?.customAnswers);
 
   const studentFirstName = normalizeString(intake?.student_first_name || intake?.studentFirstName);
   const studentLastName = normalizeString(intake?.student_last_name || intake?.studentLastName);
@@ -1014,9 +1010,33 @@ async function submitPublicInvite(context, req, { controlClient }) {
       ))
     : [];
 
+  // The names that visibility rules use for the built-in fields (src/pages/SubmitFormPage.jsx).
+  const read = readPublicAnswers({
+    formSchema: publicFormState.form_schema,
+    visibilityRules: publicFormState.visibility_rules,
+    answers: body?.custom_answers ?? body?.customAnswers,
+    extraAnswers: {
+      wl_student_first_name: studentFirstName,
+      wl_student_last_name: studentLastName,
+      wl_identity_number: intake?.identity_number || intake?.identityNumber || '',
+      wl_contact_relationship: contactRelationship,
+      wl_contact_name: effectiveContactName || '',
+      wl_contact_last_name: effectiveContactLastName || '',
+      wl_phone: intake?.phone || '',
+      wl_email: intake?.email || '',
+      wl_additional_service_ids: requestedAdditionalServices,
+      wl_preferred_days: preferredDays,
+      wl_payment_path_intent: paymentPathIntent || '',
+      wl_hmo_provider_name: effectiveHmoProviderName || '',
+      wl_hmo_approval_status: effectiveHmoApprovalStatus || '',
+      wl_notes: prospectNotes,
+    },
+  });
+  if (read.refusal) return respond(context, read.refusal.message === 'answers_too_large' ? 413 : 400, { message: read.refusal.message });
+
   const preparedCustomAnswers = prepareAnswersForStorage({
     formSchema: publicFormState.form_schema,
-    answers: customAnswers,
+    answers: read.answers,
     env,
   });
   const alertFlags = evaluateAlertFlags({

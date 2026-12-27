@@ -95,7 +95,8 @@ export default async function userContext(context, req) {
   }
 
   const userId = authResult.data.user.id;
-  const userEmail = typeof authResult.data.user.email === 'string'
+  // Invitations are listed only to the owner of the address: it must be confirmed.
+  const userEmail = authResult.data.user.email_confirmed_at && typeof authResult.data.user.email === 'string'
     ? authResult.data.user.email.toLowerCase()
     : null;
 

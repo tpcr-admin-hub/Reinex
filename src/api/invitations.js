@@ -235,7 +235,9 @@ export async function acceptInvitation(invitationId, { session, signal } = {}) {
     if (error?.status === 403) {
       error.message = 'כתובת האימייל של החשבון אינה תואמת להזמנה.';
     } else if (error?.status === 409) {
-      error.message = 'ההזמנה כבר עובדה. יש לרענן את הדף.';
+      error.message = error?.data?.message === 'employee_inactive'
+        ? 'ההזמנה אינה פעילה כרגע. יש לפנות לארגון.'
+        : 'ההזמנה כבר עובדה. יש לרענן את הדף.';
     } else if (error?.status === 410) {
       error.message = 'תוקף ההזמנה פג. בקש מאתנו קישור חדש.';
     } else if (!error?.message) {

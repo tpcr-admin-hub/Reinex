@@ -13,6 +13,7 @@ import { admin, call, cleanup, explain, insertRows, rowsOf, seedOrg } from './st
 
 let org;
 let form;
+let consentForm;
 let service;
 
 async function addStudent(owner, firstName) {
@@ -32,13 +33,31 @@ const send = (clientProfileId, studentId) => call(requiredForms, org, 'POST', {
 after(() => cleanupTestOrgs(cleanup));
 before(async () => {
   org = await seedOrg('required-form');
-  const schema = { sections: [{ id: 's1', title: 'פרטים', items: [{ id: 'q1', type: 'text', label: 'הערה' }] }] };
+  const question = (id, type = 'short_text', more = {}) => ({ id, type: 'local_question', question_type: type, label: id, ...more });
+  const schema = {
+    kind: 'sectioned_form',
+    sections: [{
+      id: 's1', title: 'פרטים',
+      items: [
+        question('q1'), question('rf_first_name'), question('rf_identity_number'), question('rf_phone', 'phone'),
+        question('rf_email', 'email'), question('rf_date_of_birth', 'date'), question('rf_guardian_first_name'),
+      ],
+    }],
+  };
+  const consent = { kind: 'sectioned_form', sections: [{ id: 's1', title: 'הסכמה', items: [question('text', 'long_text', { required: true }), question('sign', 'signature', { required: true })] }] };
+  [consentForm] = await insertRows('forms', [{
+    org_id: org.orgId, name: 'הסכמה', form_usage: 'required_form', form_schema: consent, is_active: true,
+    published_at: new Date().toISOString(), metadata: { published_form_schema: consent, published_version: 1 },
+  }]);
   [form] = await insertRows('forms', [{
     org_id: org.orgId, name: 'הצהרה', form_usage: 'required_form', form_schema: schema, is_active: true,
     published_at: new Date().toISOString(), metadata: { published_form_schema: schema, published_version: 1 },
   }]);
   [service] = await insertRows('Services', [{
     org_id: org.orgId, name: 'רכיבה', duration_minutes: 45, required_forms: [{ id: 'rf-1', form_id: form.id, label: 'הצהרה' }],
+  }]);
+  await insertRows('Services', [{
+    org_id: org.orgId, name: 'הסכמה', duration_minutes: 45, required_forms: [{ id: 'rf-2', form_id: consentForm.id, label: 'הסכמה' }],
   }]);
 });
 
@@ -157,4 +176,28 @@ for (const [link, fillIn] of Object.entries(LINKS)) test(`a form sent from ${lin
   assert.equal(saved.answers.rf_identity_number, identityNumber, 'the answer itself is kept');
   assert.equal((await rowsOf('client_guardians', org.orgId, { client_profile_id: client.clientProfileId })).length, 1);
   assert.equal(saved.metadata.identity_number_conflict_client_profile_id, other.clientProfileId);
+});
+
+test('a form is received only with its required answers, a drawn signature, and answers to its own questions', async () => {
+  const client = await addStudent(org, 'שביעי');
+  await admin.from('client_profiles').update({ identity_number: '10012', phone: '0500000016' }).eq('id', client.clientProfileId);
+  const sent = await call(formSubmissions, org, 'POST', {
+    body: { form_id: consentForm.id, client_profile_id: client.clientProfileId, student_id: client.studentId, delivery_method: 'whatsapp' },
+  });
+  assert.ok(sent.status < 300, explain(sent));
+  const { submission_id, otp } = sent.body;
+  await call(formSubmissions, org, 'POST', { params: { action: 'verify' }, body: { submission_id, otp } });
+  const env = { SECURITY_ENCRYPTION_SECRET: 'x'.repeat(40) };
+  const submit = (answers) => call(formSubmissions, org, 'PUT', { env, params: { action: 'submit' }, body: { submission_id, otp, answers } });
+  const sign = { strokes: [[{ x: 1, y: 1 }, { x: 5, y: 5 }]] };
+  for (const answers of [{}, { text: 'א' }, { text: 'א', sign: { encrypted_payload: 'v1:gcm:a:b:c' } }]) {
+    const refused = await submit(answers);
+    assert.deepEqual([refused.status, refused.body.message], [400, 'missing_required_answers'], explain(refused));
+  }
+  const saved = await submit({ text: 'א\u0000ב', sign, rf_first_name: 'שם אחר' });
+  assert.equal(saved.status, 200, explain(saved));
+  const [row] = await rowsOf('form_submissions', org.orgId, { id: submission_id });
+  assert.deepEqual([Object.keys(row.answers).sort(), row.answers.text], [['sign', 'text'], 'אב']);
+  assert.match(row.answers.sign.encrypted_payload, /^v1:gcm:/);
+  assert.equal((await rowsOf('client_profiles', org.orgId, { id: client.clientProfileId }))[0].first_name, 'שביעי');
 });

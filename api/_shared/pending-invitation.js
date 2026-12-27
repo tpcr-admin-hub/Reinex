@@ -27,7 +27,7 @@ export async function findEmployeeByPendingInvitation(supabase, orgId, invitatio
   ].filter(Boolean);
   for (const filter of filters) {
     const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
-      .select('id, org_id, user_id, email, metadata, first_name, last_name, phone')
+      .select('id, org_id, user_id, email, metadata, first_name, last_name, phone, is_active')
       .contains('metadata', filter)
       .limit(1)
       .maybeSingle();
