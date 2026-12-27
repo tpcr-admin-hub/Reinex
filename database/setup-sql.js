@@ -5490,8 +5490,10 @@ $function$;
 --     whose local date is in the range are removed when they are unmarked ('scheduled') and have no
 --     form submission and no line sent to a fund (insurance_submissions, also a cancelled one); a
 --     lesson left with no participants is deleted. An unmarked participant with one of these stays
---     and is returned in kept_documented_participant_ids. The templates are not changed: generation
---     skips a client who is not active on the date.
+--     and is returned in kept_documented_participant_ids. From today, a lesson that already started also
+--     stays, and is returned in kept_started_participant_ids: the client may be in it, and only a mark says
+--     whether it is paid. From an earlier date it goes like the others. The templates are not changed:
+--     generation skips a client who is not active on the date.
 --   'active' from p_effective_date: later versions are removed.
 -- A return: on every date this change turned from inactive to active (after 'active', or after a
 -- suspension whose return date moved earlier) the client goes back into the existing scheduled
@@ -5525,6 +5527,7 @@ DECLARE
   v_today date := (now() AT TIME ZONE 'Asia/Jerusalem')::date;
   v_removed uuid[] := ARRAY[]::uuid[];
   v_kept uuid[] := ARRAY[]::uuid[];
+  v_started uuid[] := ARRAY[]::uuid[];
   v_instances uuid[] := ARRAY[]::uuid[];
   v_deleted_lessons integer := 0;
   v_added integer := 0;
@@ -5615,7 +5618,8 @@ BEGIN
       SELECT lp.id, lp.lesson_instance_id, lp.participant_status,
         EXISTS (SELECT 1 FROM public.form_submissions fs WHERE fs.lesson_participant_id = lp.id)
           OR EXISTS (SELECT 1 FROM public.insurance_submissions AS sub WHERE sub.org_id = p_org_id AND sub.lesson_participant_id = lp.id)
-          AS documented
+          AS documented,
+        p_effective_date >= v_today AND li.datetime_start <= now() AS started
       FROM public.lesson_participants AS lp
       JOIN public.lesson_instances AS li
         ON li.id = lp.lesson_instance_id
@@ -5632,10 +5636,11 @@ BEGIN
         AND (li.datetime_start AT TIME ZONE 'Asia/Jerusalem')::date < v_until
     )
     SELECT
-      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[]),
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented AND NOT started), ARRAY[]::uuid[]),
       COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND documented), ARRAY[]::uuid[]),
-      COALESCE(array_agg(DISTINCT lesson_instance_id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented), ARRAY[]::uuid[])
-    INTO v_removed, v_kept, v_instances
+      COALESCE(array_agg(id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented AND started), ARRAY[]::uuid[]),
+      COALESCE(array_agg(DISTINCT lesson_instance_id) FILTER (WHERE participant_status = 'scheduled' AND NOT documented AND NOT started), ARRAY[]::uuid[])
+    INTO v_removed, v_kept, v_started, v_instances
     FROM in_range;
 
     DELETE FROM public.lesson_participants
@@ -5913,6 +5918,7 @@ BEGIN
     'removed_participant_count', COALESCE(cardinality(v_removed), 0),
     'deleted_lesson_count', v_deleted_lessons,
     'kept_documented_participant_ids', to_jsonb(v_kept),
+    'kept_started_participant_ids', to_jsonb(v_started),
     'added_participant_count', v_added,
     'conflicts', v_conflicts,
     'missing_template_dates', v_missing,

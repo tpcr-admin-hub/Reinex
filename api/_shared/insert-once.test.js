@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { insertOnce, insertOnceByKey } from './insert-once.js';
+import { insertOnce, insertOnceByKey, metadataOf } from './insert-once.js';
 
 const DUPLICATE = { code: '23505', message: 'duplicate key value violates unique constraint' };
 
@@ -63,6 +63,21 @@ describe('insertOnceByKey', () => {
     await insertOnceByKey(client, 'org', 'finance_corrections', { amount: 1, metadata: { reason: 'x' } }, { idempotencyKey: 'k' });
     assert.equal(inserted.length, 3);
     assert.deepEqual(inserted[2].metadata, { reason: 'x', idempotency_key: 'k' });
+  });
+});
+
+describe('the key is only the one the request sends as its key', () => {
+  it('a key inside the metadata is dropped, so it cannot take the place of a later entry', async () => {
+    const { client, inserted } = fakeClient();
+    await insertOnceByKey(client, 'org', 'finance_corrections', { amount: 1, metadata: { reason: 'x', idempotency_key: 'k' } });
+    assert.deepEqual(inserted[0].metadata, { reason: 'x' });
+    const real = await insertOnceByKey(client, 'org', 'finance_corrections', { amount: 500 }, { idempotencyKey: 'k' });
+    assert.deepEqual([real.duplicate, real.row.amount], [false, 500]);
+  });
+
+  it('metadataOf keeps a plain object without the key, and turns anything else into {}', () => {
+    assert.deepEqual(metadataOf({ a: 1, idempotency_key: 'k' }), { a: 1 });
+    for (const value of [null, undefined, 'x', 5, ['a']]) assert.deepEqual(metadataOf(value), {});
   });
 });
 

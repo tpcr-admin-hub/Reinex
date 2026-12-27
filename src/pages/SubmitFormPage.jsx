@@ -157,6 +157,10 @@ function mapInviteSubmitErrorMessage(code) {
     case 'form_not_published':
     case 'form_unavailable':
       return 'הטופס הזה אינו זמין כרגע למילוי. נא לבקש קישור חדש.';
+    case 'missing_required_answers':
+      return 'חסרות תשובות לשאלות חובה. אם הכול מולא, ייתכן שהטופס עודכן: יש לרענן את הדף ולבדוק שוב.';
+    case 'answers_too_large':
+      return 'התשובות ארוכות מדי. יש לקצר אותן ולשלוח שוב.';
     default:
       return 'שליחת הטופס נכשלה. אפשר לנסות שוב בעוד כמה דקות.';
   }
@@ -175,6 +179,10 @@ function mapPublicFormSubmitErrorMessage(code) {
     case 'form_not_published':
     case 'form_unavailable':
       return 'הטופס הזה אינו זמין כרגע למילוי. נא לבקש קישור חדש.';
+    case 'missing_required_answers':
+      return 'חסרות תשובות לשאלות חובה. אם הכול מולא, ייתכן שהטופס עודכן: יש לרענן את הדף ולבדוק שוב.';
+    case 'answers_too_large':
+      return 'התשובות ארוכות מדי. יש לקצר אותן ולשלוח שוב.';
     default:
       return 'שליחת הטופס נכשלה. אפשר לנסות שוב בעוד כמה דקות.';
   }

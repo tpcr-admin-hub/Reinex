@@ -9,11 +9,14 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import process from 'node:process';
 import { after, before, it } from 'node:test';
+import pg from 'pg';
 
 import linkUserHandler from '../../api/instructors-link-user/index.js';
 import invitationsHandler from '../../api/invitations/index.js';
 import membershipsHandler from '../../api/org-memberships/index.js';
+import userContextHandler from '../../api/user-context/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { admin, call, cleanup, explain, insertRows, rowsOf, RUN_ID, seedMember, seedOrg, seedUser } from './students-fixture.js';
 
@@ -27,13 +30,16 @@ const mailServer = http.createServer((req, res) => {
     res.end('{"messageId":"local"}');
   });
 });
+const db = new pg.Client({ connectionString: process.env.DB_URL || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' });
 let env;
 let org;
 after(async () => {
   mailServer.close();
+  await db.end();
   await cleanupTestOrgs(cleanup);
 });
 before(async () => {
+  await db.connect();
   await new Promise((resolve) => { mailServer.listen(0, '127.0.0.1', resolve); });
   env = {
     BREVO_API_KEY: 'local', BREVO_SENDER_EMAIL: 'farm@test.local', BREVO_BASE_URL: `http://127.0.0.1:${mailServer.address().port}`,
@@ -134,4 +140,80 @@ it('a member who was removed is invited back from the employee file', async () =
   const joined = await accept(member, invited.body.invitation_id);
   assert.equal(joined.status, 200, explain(joined));
   assert.equal((await file()).user_id, member.userId);
+});
+
+it('an invitation sent to a wrong address stops when the employee is invited to another, or when it is cancelled', async () => {
+  const wrong = await seedUser('invite-wrong');
+  const right = await seedUser('invite-right');
+  const address = (label) => `${label}-${RUN_ID}@test.local`;
+  const [employee] = await insertRows('Employees', [{ org_id: org.orgId, first_name: 'נגה', last_name: 'לוי', employee_id: 'inv-7', employee_type: 'instructor' }]);
+  const invite = async (label) => {
+    const answer = await call(linkUserHandler, org, 'POST', { env, body: { employee_id: employee.id, email: address(label) } });
+    assert.equal(answer.status, 200, explain(answer));
+    return answer.body.invitation_id;
+  };
+  const statusOf = async (id) => (await rowsOf('org_invitations', org.orgId, { id }))[0].status;
+  const pending = async () => (await rowsOf('Employees', org.orgId, { id: employee.id }))[0].metadata?.invitation_pending;
+
+  const first = await invite('invite-wrong');
+  const second = await invite('invite-right');
+  assert.deepEqual([await statusOf(first), await statusOf(second)], ['revoked', 'pending']);
+  assert.equal((await pending()).email, address('invite-right'));
+  assert.ok(new Date((await pending()).expires_at) > new Date());
+  const refused = await accept(wrong, first);
+  assert.deepEqual([refused.status, refused.body.message], [409, 'invitation_not_pending'], explain(refused));
+  assert.deepEqual(await roleOf(wrong.userId), []);
+
+  const cancel = (id, as = org) => call(invitationsHandler, { ...as, orgId: org.orgId }, 'DELETE', { env, params: { restOfPath: id } });
+  assert.equal((await cancel(second, right)).status, 403);
+  const cancelled = await cancel(second);
+  assert.equal(cancelled.status, 200, explain(cancelled));
+  assert.equal(await statusOf(second), 'revoked');
+  assert.equal(await pending(), undefined);
+  assert.equal((await accept(right, second)).status, 409);
+  assert.deepEqual(await roleOf(right.userId), []);
+
+  // Declined, and then linked to the account of a member instead of a waiting invitation.
+  const third = await invite('invite-right');
+  const declined = await call(invitationsHandler, { ...right, orgId: org.orgId }, 'POST', { env, params: { restOfPath: `${third}/decline` } });
+  assert.equal(declined.status, 200, explain(declined));
+  assert.equal(await pending(), undefined);
+  const fourth = await invite('invite-wrong');
+  const member = await seedMember(org, 'member', 'invite-linked');
+  const linked = await call(linkUserHandler, org, 'PUT', { env, body: { employee_id: employee.id, member_user_id: member.userId } });
+  assert.equal(linked.status, 200, explain(linked));
+  assert.deepEqual([await statusOf(fourth), await pending()], ['revoked', undefined]);
+  mails.length = 0;
+});
+
+it('an invitation opens nothing while the employee file is disabled, and works again when it is enabled', async () => {
+  const user = await seedUser('accept-disabled');
+  const email = `accept-disabled-${RUN_ID}@test.local`;
+  const [invitation] = await insertRows('org_invitations', [{ org_id: org.orgId, email, role: 'instructor', invited_by: org.userId, token: crypto.randomUUID(), expires_at: new Date(Date.now() + 3 * DAY).toISOString() }]);
+  const [employee] = await insertRows('Employees', [{
+    org_id: org.orgId, first_name: 'א', last_name: 'ב', employee_id: 'inv-6', employee_type: 'instructor', metadata: { invitation_pending: { invitation_id: invitation.id } },
+  }]);
+  const setActive = (value) => admin.rpc('set_employee_active', { p_org_id: org.orgId, p_employee_id: employee.id, p_is_active: value });
+  await setActive(false);
+  const refused = await accept(user, invitation.id);
+  assert.deepEqual([refused.status, refused.body.message], [409, 'employee_inactive'], explain(refused));
+  assert.deepEqual(await roleOf(user.userId), []);
+  await setActive(true);
+  const joined = await accept(user, invitation.id);
+  assert.equal(joined.status, 200, explain(joined));
+  assert.deepEqual(await roleOf(user.userId), [['member', true]]);
+});
+
+it('an invitation is listed and accepted only for a confirmed address', async () => {
+  const user = await seedUser('accept-unconfirmed');
+  const email = `accept-unconfirmed-${RUN_ID}@test.local`;
+  const [invitation] = await insertRows('org_invitations', [{ org_id: org.orgId, email, role: 'instructor', invited_by: org.userId, token: crypto.randomUUID(), expires_at: new Date(Date.now() + 3 * DAY).toISOString() }]);
+  const listed = async () => (await call(userContextHandler, { ...user, orgId: org.orgId }, 'GET', { env })).body.incomingInvites.length;
+  const confirmedAt = (value) => db.query('update auth.users set email_confirmed_at = $1 where id = $2', [value, user.userId]);
+  await confirmedAt(null);
+  assert.equal(await listed(), 0);
+  const refused = await accept(user, invitation.id);
+  assert.deepEqual([refused.status, refused.body.message], [403, 'email_mismatch'], explain(refused));
+  await confirmedAt(new Date());
+  assert.equal(await listed(), 1);
 });

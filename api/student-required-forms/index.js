@@ -28,6 +28,7 @@ import {
 } from '../_shared/forms-runtime.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { readPublicAnswers } from '../_shared/public-answers.js';
 import { applyRequiredFormAnswers, findIdentityConflict } from '../_shared/required-form-answers.js';
 import {
   getNowIso,
@@ -654,10 +655,16 @@ async function submitPublicInvite(context, req, { controlClient, env }) {
     return respondTrackedError(context, req, controlClient, { status: 500, message: 'failed_to_submit', error, orgId });
   }
 
-  const rawAnswers = body?.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
+  const read = readPublicAnswers({
+    formSchema: publicFormState.form_schema,
+    visibilityRules: publicFormState.visibility_rules,
+    answers: body?.answers,
+  });
+  if (read.refusal) return respond(context, read.refusal.message === 'answers_too_large' ? 413 : 400, { message: read.refusal.message });
+
   const preparedAnswers = prepareAnswersForStorage({
     formSchema: publicFormState.form_schema,
-    answers: rawAnswers,
+    answers: read.answers,
     env,
   });
   const alertFlags = evaluateAlertFlags({

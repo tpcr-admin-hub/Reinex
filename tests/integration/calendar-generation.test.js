@@ -151,6 +151,46 @@ describe('calendar generation', () => {
     assert.deepEqual(result.applied.createdInstances.length, 1);
   });
 
+  it('a disabled instructor or service, or a full leave day of the instructor, is reported and gets no lesson', async () => {
+    const org = await seedOrg('unavailable', { instructors: 5 });
+    const [works, disabled, away, halfDay, stopped] = org.employeeIds;
+    const students = await seedStudents(org, 5);
+    const templates = await seedTemplates(org, org.employeeIds.map((employeeId, index) => ({ day: 'monday', time: '10:00', employeeId, students: [students[index]] })));
+    const templateOf = (employeeId) => templates[org.employeeIds.indexOf(employeeId)].id;
+    const [service] = await insertRows('Services', [{ org_id: org.orgId, name: 'שירות שהופסק', duration_minutes: 45, is_active: false }]);
+    await change('lesson_templates', templateOf(stopped), { service_id: service.id });
+    await change('Employees', disabled, { is_active: false });
+    for (const [employeeId, dayPortion] of [[away, 'full_day'], [halfDay, 'first_half']]) {
+      const [entry] = await insertRows('employee_leave_entries', [{
+        org_id: org.orgId, employee_id: employeeId, leave_type: 'unpaid', start_date: '2027-06-07', end_date: '2027-06-07', status: 'approved',
+        duration_mode: dayPortion === 'full_day' ? 'full_day' : 'half_day',
+      }]);
+      await insertRows('employee_leave_days', [{ org_id: org.orgId, leave_entry_id: entry.id, employee_id: employeeId, leave_date: '2027-06-07', day_portion: dayPortion, leave_type: 'unpaid' }]);
+    }
+
+    await insertRows('instructor_break_templates', [works, disabled].map((employeeId) => ({
+      org_id: org.orgId, instructor_employee_id: employeeId, day_of_week: 'monday', time_of_day: '08:00', duration_minutes: 30, valid_from: '2026-01-01',
+    })));
+
+    const preview = await generate(org, WEEK, { dry_run: true });
+    const applied = await generate(org, WEEK);
+    for (const run of [preview, applied]) {
+      assert.deepEqual(
+        Object.fromEntries(run.actionable_issues.map((issue) => [issue.template_id, issue.issue_type])),
+        { [templateOf(disabled)]: 'instructor_inactive', [templateOf(away)]: 'instructor_on_leave', [templateOf(stopped)]: 'service_inactive' },
+      );
+      assert.ok(run.actionable_issues.every((issue) => issue.retry_item && issue.student_name));
+    }
+    const created = async () => (await readRows('lesson_instances', org.orgId)).map((row) => row.instructor_employee_id).sort();
+    assert.deepEqual(await created(), [works, halfDay].sort());
+
+    assert.deepEqual((await readRows('instructor_breaks', org.orgId)).map((row) => row.instructor_employee_id), [works]);
+
+    // Next week the leave is over; the other two still get nothing.
+    const next = await generate(org, { start_date: '2027-06-13', end_date: '2027-06-19' });
+    assert.deepEqual([next.summary.applied_instances, next.summary.conflicts], [3, 2]);
+  });
+
   it('a lesson whose participants cannot be saved is not created, is reported, and a retry completes it', async () => {
     const org = await seedOrg('atomic');
     const [first, second, third] = await seedStudents(org, 3);

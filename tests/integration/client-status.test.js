@@ -372,6 +372,42 @@ describe('dated client status', () => {
     assert.ok(active.has(groupStaying.studentId));
   });
 
+  it('a suspension from today keeps a lesson that already started, and one from an earlier date does not', async () => {
+    const MINUTE = 60 * 1000;
+    const seedLessons = async (student) => {
+      const ids = [];
+      for (const minutes of [-1, 60]) {
+        const [lesson] = await insertRows('lesson_instances', [{
+          org_id: org.orgId, service_id: org.serviceId, instructor_employee_id: org.employeeId, duration_minutes: 45, status: 'scheduled',
+          created_source: 'one_time', datetime_start: new Date(Date.now() + minutes * MINUTE).toISOString(),
+        }]);
+        const [participant] = await insertRows('lesson_participants', [{
+          org_id: org.orgId, lesson_instance_id: lesson.id, student_id: student.studentId, client_profile_id: student.clientProfileId, participant_status: 'scheduled',
+        }]);
+        ids.push(participant.id);
+      }
+      return ids;
+    };
+    const left = async (student) => (await admin.from('lesson_participants').select('id').eq('student_id', student.studentId)).data.map((row) => row.id);
+    // The lesson that started a minute ago is of today, except in the first minute of a day.
+    const today = localDateKey(new Date(Date.now() - MINUTE));
+
+    const fromToday = await seedStudent(org, 'מהיום');
+    const [started] = await seedLessons(fromToday);
+    const result = await patchStatus(org, fromToday, { is_active: false, effective_date: today });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(await left(fromToday), [started]);
+    assert.deepEqual(result.body.status_change.kept_started_participant_ids, [started]);
+    assert.equal(result.body.status_change.removed_participant_count, 1);
+
+    const fromBefore = await seedStudent(org, 'מלפני');
+    await seedLessons(fromBefore);
+    const earlier = await patchStatus(org, fromBefore, { is_active: false, effective_date: addDays(today, -7) });
+    assert.equal(earlier.status, 200, JSON.stringify(earlier.body));
+    assert.deepEqual(await left(fromBefore), []);
+    assert.deepEqual(earlier.body.status_change.kept_started_participant_ids, []);
+  });
+
   it('refuses a return date that is not after the suspension date', async () => {
     const result = await patchStatus(org, solo, { is_active: false, effective_date: '2027-04-05', return_date: '2027-04-05' });
     assert.equal(result.status, 400);

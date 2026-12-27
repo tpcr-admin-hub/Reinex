@@ -17,6 +17,7 @@ import {
   Link2,
   Loader2,
   MailPlus,
+  MailX,
   MessageCircle,
   Phone,
   RotateCcw,
@@ -33,6 +34,7 @@ import { useListDetail } from '@/hooks/useListDetail.js';
 import { NARROW_SCREEN_QUERY } from '@/hooks/use-media-query.js';
 import BackToListButton from '@/components/ui/BackToListButton.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
+import { revokeInvitation } from '@/api/invitations.js';
 import { isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useInstructors, useServices } from '@/hooks/useOrgData.js';
 import { cn } from '@/lib/utils';
@@ -102,10 +104,20 @@ function addMonths(date, delta) {
   return new Date(date.getFullYear(), date.getMonth() + delta, 1);
 }
 
+const invitationExpired = (pending) => Boolean(pending?.expires_at) && new Date(pending.expires_at) <= new Date();
+
+/** Where the waiting invitation was sent and until when it works, to notice a wrong address. */
+function invitationDetails(employee) {
+  const pending = employee?.user_id ? null : employee?.metadata?.invitation_pending;
+  if (!pending?.email || invitationExpired(pending)) return null;
+  return { email: pending.email, until: pending.expires_at ? formatDate(pending.expires_at, { day: 'numeric', month: 'numeric' }) : '' };
+}
+
 /** Someone who was invited and has not signed in yet; empty when no invitation waits. */
 function invitedLabel(employee) {
   const pending = employee?.metadata?.invitation_pending;
   if (!pending) return '';
+  if (invitationExpired(pending)) return 'תוקף ההזמנה פג';
   return pending.invited_at ? `הוזמן/ה ב-${formatDate(pending.invited_at, { day: 'numeric', month: 'numeric' })}, עוד לא נכנס/ה` : 'הוזמן/ה, עוד לא נכנס/ה';
 }
 
@@ -362,6 +374,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const [activeTab, setActiveTab] = useState(TAB_KEYS.overview);
   const [actionState, setActionState] = useState(REQUEST.idle);
   const [pendingDeactivate, setPendingDeactivate] = useState(null);
+  const [pendingInvitationCancel, setPendingInvitationCancel] = useState(null);
 
   const { instructors, unlinkedMembers, loadingInstructors, instructorsError, refetchInstructors } = useInstructors({
     includeInactive: true,
@@ -590,6 +603,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
   const currentEmployeeMissingCount = useMemo(() => currentEmployeeMissingItems.length, [currentEmployeeMissingItems]);
 
+  const invitation = invitationDetails(currentEmployee);
   const currentEmployeeSetupIncomplete = Boolean(currentEmployee?.setup_incomplete);
 
   const handleLinkUser = useCallback((employee) => {
@@ -639,6 +653,21 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       setActionState(REQUEST.idle);
     }
   }, [inviteUserEmail, inviteUserEmployee, orgId, refetchInstructors, session]);
+
+  const handleCancelInvitation = async (employee) => {
+    setActionState(REQUEST.loading);
+    try {
+      await revokeInvitation(employee.metadata.invitation_pending.invitation_id, { session });
+      toast.success('ההזמנה בוטלה. הקישור שנשלח כבר לא עובד.');
+    } catch (error) {
+      console.error('Failed to cancel invitation', error);
+      toast.apiError(error, { fallback: 'ביטול ההזמנה נכשל.' });
+    } finally {
+      // Also after a failure: the invitation may have been answered in the meantime.
+      await refetchInstructors();
+      setActionState(REQUEST.idle);
+    }
+  };
 
   const handleCreateEmployeeForMember = async (member) => {
     setActionState(REQUEST.loading);
@@ -921,6 +950,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         {currentEmployee.employee_id ? <span>עובד #{currentEmployee.employee_id}</span> : null}
                         {currentEmployee.phone ? <span>{currentEmployee.phone}</span> : null}
                         {currentEmployee.email ? <span>{currentEmployee.email}</span> : null}
+                        {invitation && invitation.email !== currentEmployee.email ? (
+                          <span>ההזמנה נשלחה אל <bdi dir="ltr">{invitation.email}</bdi></span>
+                        ) : null}
+                        {invitation?.until ? <span>ההזמנה בתוקף עד {invitation.until}</span> : null}
                         {currentEmployee.start_date ? <span>התחלה: {formatDate(currentEmployee.start_date)}</span> : null}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -962,6 +995,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       <Button size="sm" variant="outline" onClick={() => handleLinkUser(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailPlus className="me-2 h-4 w-4" />
                         {currentEmployee.metadata?.invitation_pending ? 'שליחת ההזמנה שוב' : 'הזמנת משתמש'}
+                      </Button>
+                    ) : null}
+                    {canManageAccounts && invitation ? (
+                      <Button size="sm" variant="outline" onClick={() => setPendingInvitationCancel(currentEmployee)} disabled={actionState === REQUEST.loading}>
+                        <MailX className="me-2 h-4 w-4" />
+                        ביטול ההזמנה
                       </Button>
                     ) : null}
                     {!canManageAccounts ? null : currentEmployee.is_active ? (
@@ -1401,6 +1440,19 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
           }
           await fetchOverviewInstances();
         }}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingInvitationCancel)}
+        onOpenChange={(open) => { if (!open) setPendingInvitationCancel(null); }}
+        onConfirm={() => {
+          const target = pendingInvitationCancel;
+          setPendingInvitationCancel(null);
+          if (target) void handleCancelInvitation(target);
+        }}
+        cancelLabel="חזרה"
+        confirmLabel="ביטול ההזמנה"
+        title="לבטל את ההזמנה?"
+        description={`הקישור שנשלח אל ${pendingInvitationCancel?.metadata?.invitation_pending?.email || ''} יפסיק לעבוד. אפשר לשלוח הזמנה חדשה בכל רגע.`}
       />
       <ConfirmDialog
         open={Boolean(pendingDeactivate)}

@@ -15,6 +15,7 @@ import {
   voidHmoSubmission,
 } from '../_shared/hmo-pipeline.js';
 import { currentMonthKey as orgCurrentMonthKey, isMonthKey } from '../_shared/local-time.js';
+import { metadataOf } from '../_shared/insert-once.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -230,7 +231,7 @@ export default async function (context, req) {
         sourceId: normalizeString(body?.source_id) || null,
         externalReference: normalizeString(body?.external_reference) || null,
         notes: normalizeString(body?.notes) || null,
-        metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        metadata: metadataOf(body?.metadata),
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
       await auditManualEntry('money.payment_recorded', result);
@@ -248,7 +249,7 @@ export default async function (context, req) {
         sourceId: normalizeString(body?.source_id) || null,
         externalReference: normalizeString(body?.external_reference) || null,
         notes: normalizeString(body?.notes) || null,
-        metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        metadata: metadataOf(body?.metadata),
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
       });
       await auditManualEntry('money.manual_charge_recorded', result);
@@ -393,7 +394,7 @@ export default async function (context, req) {
         effectiveAt: normalizeString(body?.effective_at) || null,
         notes: normalizeString(body?.notes) || null,
         sourceId: normalizeString(body?.source_id) || null,
-        metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+        metadata: metadataOf(body?.metadata),
       });
       if (!result.duplicate) {
         await audit('money.transaction_cancelled', result.clientProfileId ? 'client_profile' : 'hmo_provider', result.clientProfileId || result.hmoProviderId, {

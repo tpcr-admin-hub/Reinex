@@ -147,6 +147,28 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.equal(data.reduce((total, row) => total + row.amount, 0), 10000);
   });
 
+  it('a key written inside the metadata does not take the place of a later entry with that key', async () => {
+    const profile = await insertRow('client_profiles', { org_id: seed.orgId, first_name: 'לקוח', last_name: 'מפתח' });
+    const pay = (amount, extra) => call(billingHandler, 'POST', {
+      action: 'append_manual_credit', account_type: 'client_profile', account_ref_id: profile.id, amount, source_type: 'manual_payment',
+      effective_at: '2026-11-02', ...extra,
+    });
+    const bonus = (amount, extra) => call(adjustmentsHandler, 'POST', {
+      employee_id: seed.employeeId, correction_type: 'bonus', amount, effective_date: '2026-11-01', ...extra,
+    });
+    for (const save of [pay, bonus]) {
+      const first = await save(1, { metadata: { idempotency_key: 'later' } });
+      const real = await save(5000, { idempotency_key: 'later' });
+      assert.deepEqual([first.status, real.status], [201, 201], JSON.stringify([first, real]));
+    }
+    const paid = await admin.from('ledger_transactions').delete().eq('org_id', seed.orgId).eq('client_profile_id', profile.id).select('amount');
+    const bonuses = await admin.from('finance_corrections').delete().eq('org_id', seed.orgId).in('amount', [1, 5000]).select('amount');
+    for (const { data, error } of [paid, bonuses]) {
+      assert.ifError(error);
+      assert.deepEqual(data.map((row) => row.amount).sort((a, b) => a - b), [1, 5000]);
+    }
+  });
+
   it('a leave balance change sent twice with one key is one change', async () => {
     const change = {
       entity_type: 'balance_event', employee_id: seed.employeeId, event_type: 'adjustment', quantity_days: 2,

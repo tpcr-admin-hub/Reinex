@@ -75,6 +75,12 @@ function getIssueTypeLabel(type) {
   switch (type) {
     case 'instructor_overlap':
       return 'חפיפה למדריך/ה';
+    case 'instructor_inactive':
+      return 'כרטיס העובד/ת מושבת';
+    case 'service_inactive':
+      return 'השירות מושבת';
+    case 'instructor_on_leave':
+      return 'היעדרות של המדריך/ה';
     case 'student_overlap':
       return 'חפיפה לתלמיד/ה';
     case 'capacity_exceeded':

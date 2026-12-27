@@ -8,7 +8,7 @@ Do it when nobody works in the system: between step 6 and step 7 the deployed ve
    - Secret `MIGRATION_DATABASE_URL`: the Supabase connection string, direct or session pooler (port 5432). Port 6543 is refused.
    - Secret `MIGRATION_DATABASE_CA`: the text of the server certificate, downloaded from the database settings in Supabase.
 2. In the same place create `production`, with the owner as required reviewer. **Why:** a merge to `main` starts a deploy; with the reviewer it waits for an approval, so the database can be migrated first. Without the reviewer it deploys as soon as the tests pass.
-3. Protect `main`: a pull request, and the checks "Tests" and "Integrity Checks", are required.
+3. Protect `main` with a ruleset: a pull request, no force push, no deletion, and the required checks "Tests / Unit tests", "Tests / Integration tests (local Supabase)", "Tests / Migrations (upgrade an older database)", "Integrity Checks", "API And SQL Integrity", "Error tracking", "Doc links" and "Plan registry". `staging` requires the same tests. A renamed check is renamed in the ruleset too, or every pull request waits for it.
 4. Repository secrets of the nightly backup: `APP_API_BASE_URL` and `BACKUP_SERVICE_KEY`.
 5. Keep a copy of every encryption key outside Azure ([`lost-key.md`](lost-key.md) says what is lost without each).
 6. A FullCalendar Premium licence, and its key in the repository variable `FULLCALENDAR_LICENSE_KEY` (Settings, Secrets and variables, Actions, Variables). **Why:** the calendar's instructor columns are a Premium feature. Without a key it runs under the GPL option, which does not fit this project's [licence](../../LICENSE).
@@ -24,7 +24,7 @@ Do it when nobody works in the system: between step 6 and step 7 the deployed ve
 8. **Readiness.** Open `/api/health/ready` on the site. It must answer 200 and `ready`. `backup_overdue` is expected until step 9; any other code: [`outage.md`](outage.md).
 9. **Backup.** Actions, "Nightly Backup", Run workflow. It must be green. A minute later the readiness check answers `ready`.
 10. **Test restore.** Restore that backup into another project: [`restore.md`](restore.md) "Test restore".
-11. Point the external uptime monitor at `/api/health/ready`, every 5 minutes, with an alert on any answer that is not 200.
+11. The uptime monitor. The first time: set it up ([`../../tools/monitor/README.md`](../../tools/monitor/README.md)). After that: check that its last email says the system works.
 
 ## Without the workflow
 The same commands run from a computer, on a clean checkout of `main`, with the two `MIGRATION_*` variables set in the terminal:

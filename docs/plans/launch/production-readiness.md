@@ -1,8 +1,8 @@
 # Production readiness for the first farm
 
 ## Resume here
-- **Stage:** 2, going live. The code is on `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`), pushed on 2026-12-27; no pull request yet.
-- **Next:** the owner reviews the decisions in [`autonomous-work-log.md`](autonomous-work-log.md). For going live: the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migration 0030, settings), then a draft pull request into the stage 7 branch.
+- **Stage:** 2, going live. The code is on `feat/production-readiness` (from `feat/stage7-student-billing` at `68900d7`), merged on 2026-12-27 into the stage 7 branch and then into `staging` (PR #85).
+- **Next:** the owner reviews the decisions in [`autonomous-work-log.md`](autonomous-work-log.md). For going live: the owner follows [`../../runbooks/go-live.md`](../../runbooks/go-live.md) (full dump, migrations, settings). The preview of `staging` needs the migrations up to 0047 on the database it uses.
 - **Blocked on:** imported lessons (#61) wait for the owner on 2026-12-27/28.
 
 ## Goal

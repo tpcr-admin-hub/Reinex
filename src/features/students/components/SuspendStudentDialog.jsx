@@ -17,12 +17,13 @@ import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
 import { validateSuspensionDates } from '@/features/students/utils/student-status.js';
 import { changeStudentStatus, updateStudentFromForm } from '@/features/students/api/students.js';
+import { startedLessonsNote } from '@/features/clients/utils/leaving-summary.js';
 import { todayKey } from '@/lib/local-time.js';
 
 /**
  * Suspends a student from a date, with an optional return date. One call: the server writes the
  * dated status and removes the scheduled lessons of the suspension that were not documented
- * (a lesson with a report, a cancellation request or a lock stays). The student stays in their
+ * (a lesson with a report, a mark or a line sent to a fund stays, and so does one of today that already started). The student stays in their
  * templates; lesson generation skips them while they are suspended.
  *
  * `onSuccess(statusChange)` gets what the change did to the calendar, or null when only the edit
@@ -79,9 +80,10 @@ export default function SuspendStudentDialog({
       }, { orgId, session });
 
       const removed = Number(result?.status_change?.removed_participant_count || 0);
-      toast.success(removed > 0
-        ? `התלמיד הושהה ו-${removed} שיעורים הוסרו מהיומן`
-        : 'התלמיד הושהה');
+      const done = removed > 0
+        ? `ההשהיה נרשמה ו-${removed} שיעורים הוסרו מהיומן`
+        : 'ההשהיה נרשמה';
+      toast.success(`${done}${startedLessonsNote(result?.status_change)}`);
 
       reset();
       onOpenChange(false);
@@ -116,7 +118,7 @@ export default function SuspendStudentDialog({
           <AlertDialogTitle>השהיית תלמיד</AlertDialogTitle>
           <AlertDialogDescription>
             שיעורים מתוכננים של <strong>{formatStudentName(student)}</strong> בתקופת ההשהיה יוסרו מהיומן.
-            שיעור שתועד נשאר. התלמיד נשאר בשיעורים הקבועים.
+            שיעור שתועד או שכבר התחיל היום נשאר. התלמיד נשאר בשיעורים הקבועים.
           </AlertDialogDescription>
         </AlertDialogHeader>
 

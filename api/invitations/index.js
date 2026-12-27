@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { findEmployeeByPendingInvitation, findPendingInvitation } from '../_shared/pending-invitation.js';
+import { clearEmployeeInvitation, findEmployeeByPendingInvitation, findPendingInvitation, withoutPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { auditErrorCode } from '../_shared/audit-content.js';
@@ -174,31 +174,19 @@ function sanitizeInvitation(row) {
   };
 }
 
-function stripEmployeeInvitationPending(metadata, invitationId) {
-  const base = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
-    ? { ...metadata }
-    : {};
-  const pending = base.invitation_pending && typeof base.invitation_pending === 'object' && !Array.isArray(base.invitation_pending)
-    ? base.invitation_pending
-    : null;
-
-  if (!pending) {
-    return base;
-  }
-
-  const matchesInvitation = !invitationId || pending.invitation_id === invitationId;
-  if (!matchesInvitation) {
-    return base;
-  }
-
-  delete base.invitation_pending;
-  return base;
-}
-
 async function finalizeEmployeeInvitationLink(context, supabase, invitation, authUser) {
   const employee = await findEmployeeByPendingInvitation(supabase, invitation.org_id, invitation);
   if (!employee?.id) {
     return { linked: false, employeeId: null };
+  }
+
+  // An invitation follows the employee's file: it opens nothing while the file is disabled.
+  if (employee.is_active === false) {
+    const error = new Error('employee file is disabled');
+    error.statusCode = 409;
+    error.code = 'employee_inactive';
+    error.employeeId = employee.id;
+    throw error;
   }
 
   if (employee.user_id && employee.user_id !== authUser.id) {
@@ -228,7 +216,7 @@ async function finalizeEmployeeInvitationLink(context, supabase, invitation, aut
     throw error;
   }
 
-  const nextMetadata = stripEmployeeInvitationPending(employee.metadata, invitation.id);
+  const nextMetadata = withoutPendingInvitation(employee.metadata, invitation.id);
   const updateResult = await supabase
     .from('Employees')
     .update({
@@ -278,6 +266,7 @@ async function getAuthenticatedUser(context, req, supabase) {
   return {
     id: user.id,
     email: typeof user.email === 'string' ? user.email.toLowerCase() : null,
+    emailConfirmed: Boolean(user.email_confirmed_at),
   };
 }
 
@@ -1062,7 +1051,8 @@ async function acceptInvitation(context, req, supabase, invitationId) {
   }
 
   const userEmail = authUser.email;
-  if (!userEmail || userEmail !== invitation.email.toLowerCase()) {
+  // The invitation belongs to the owner of the address, so the address must be confirmed.
+  if (!userEmail || !authUser.emailConfirmed || userEmail !== invitation.email.toLowerCase()) {
     respond(context, 403, { message: 'email_mismatch' });
     return;
   }
@@ -1193,7 +1183,7 @@ async function declineInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  if (!authUser.email || authUser.email !== invitation.email.toLowerCase()) {
+  if (!authUser.email || !authUser.emailConfirmed || authUser.email !== invitation.email.toLowerCase()) {
     respond(context, 403, { message: 'email_mismatch' });
     return;
   }
@@ -1214,6 +1204,22 @@ async function declineInvitation(context, req, supabase, invitationId) {
       userId: authUser.id,
       invitationId,
       table: 'org_invitations',
+      operation: 'update',
+    });
+    return;
+  }
+
+  try {
+    await clearEmployeeInvitation(supabase, invitation);
+  } catch (clearError) {
+    // The invitation itself is closed; only the employee's card still shows it.
+    context.log?.error?.('invitations failed to clear the employee file', { invitationId, message: clearError?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', clearError, {
+      action: 'decline_invitation_clear_employee',
+      orgId: invitation.org_id,
+      userId: authUser.id,
+      invitationId,
+      table: 'Employees',
       operation: 'update',
     });
     return;
@@ -1269,6 +1275,22 @@ async function revokeInvitation(context, req, supabase, invitationId) {
       userId: authUser.id,
       invitationId,
       table: 'org_invitations',
+      operation: 'update',
+    });
+    return;
+  }
+
+  try {
+    await clearEmployeeInvitation(supabase, invitation);
+  } catch (clearError) {
+    // The invitation itself is closed; only the employee's card still shows it.
+    context.log?.error?.('invitations failed to clear the employee file', { invitationId, message: clearError?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', clearError, {
+      action: 'revoke_invitation_clear_employee',
+      orgId: invitation.org_id,
+      userId: authUser.id,
+      invitationId,
+      table: 'Employees',
       operation: 'update',
     });
     return;

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from './audit-log.js';
 import { withOrgScope } from './org-bff.js';
 
 /**
@@ -27,7 +28,7 @@ export async function findEmployeeByPendingInvitation(supabase, orgId, invitatio
   ].filter(Boolean);
   for (const filter of filters) {
     const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
-      .select('id, org_id, user_id, email, metadata, first_name, last_name, phone')
+      .select('id, org_id, user_id, email, metadata, first_name, last_name, phone, is_active')
       .contains('metadata', filter)
       .limit(1)
       .maybeSingle();
@@ -35,6 +36,50 @@ export async function findEmployeeByPendingInvitation(supabase, orgId, invitatio
     if (data) return data;
   }
   return null;
+}
+
+/** The employee's metadata without the invitation. With an id, only when it is that invitation. */
+export function withoutPendingInvitation(metadata, invitationId = '') {
+  const next = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? { ...metadata } : {};
+  if (!invitationId || next.invitation_pending?.invitation_id === invitationId) delete next.invitation_pending;
+  return next;
+}
+
+/** The file of the employee stops showing an invitation that was cancelled or declined. Throws. */
+export async function clearEmployeeInvitation(supabase, invitation) {
+  const employee = await findEmployeeByPendingInvitation(supabase, invitation.org_id, { id: invitation.id });
+  if (!employee) return;
+  const { error } = await withOrgScope(supabase, 'Employees', invitation.org_id)
+    .update({ metadata: withoutPendingInvitation(employee.metadata, invitation.id) })
+    .eq('id', employee.id);
+  if (error) throw error;
+}
+
+/**
+ * One employee has one open invitation: the one their file names is cancelled when another replaces it
+ * (`keepId`), or when they are linked to an account. Throws.
+ */
+export async function revokeReplacedInvitation(supabase, { orgId, employee, keepId = '', actor }) {
+  const invitationId = employee?.metadata?.invitation_pending?.invitation_id;
+  if (!invitationId || invitationId === keepId) return;
+  const { data, error } = await supabase
+    .from('org_invitations')
+    .update({ status: 'revoked' })
+    .eq('org_id', orgId)
+    .eq('id', invitationId)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw error;
+  if (!data?.length) return;
+  await logAuditEvent(supabase, {
+    orgId,
+    ...actor,
+    actionType: AUDIT_ACTIONS.INVITATION_REVOKED,
+    actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
+    resourceType: 'invitation',
+    resourceId: invitationId,
+    details: { employee_id: employee.id, reason: keepId ? 'replaced' : 'employee_linked' },
+  });
 }
 
 /**

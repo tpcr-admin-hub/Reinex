@@ -7,7 +7,7 @@
 - **Failing tests:** none. `npm run test:billing-scale` passes on a local stack since the S6 screens (2026-12-13); it needs a database, so it stays out of `test:finance-calendar`.
 - **Integration tests on a local stack:** `npm run test:billing-scale`, `npm run test:client-status-integration`, `npm run test:dated-billing-integration`, `npm run test:history-log-integration`, `npm run test:charge-waiver-integration`, `npm run test:hmo-track-prices-integration` and `npm run test:billing-facts-integration`.
 - **Blockers:** none.
-- **Branch:** `feat/stage7-student-billing` (PR #85 to `staging`). It came from `origin/staging` at `4b08590` and becomes one large PR to `staging`, with one commit per subtask.
+- **Branch:** `feat/stage7-student-billing` (PR #85), merged into `staging` on 2026-12-27.
 
 ## Why
 Finance and students must behave correctly and predictably at every edge before any new feature is added. The stage 7 research found these problems.
