@@ -15,7 +15,7 @@ A multi-tenant management system for therapeutic riding farms and clinics: sched
 - **5xx responses are tracked** through `respondTrackedError`, or `respondTracked` after `attachErrorTracking`, or a local wrapper that calls one of them. Full rule and today's gaps: [`30`](docs/project-rules/30-backend-shared-helpers.md) "5xx responses and the support code". **Why:** support finds a failure only by its saved `error_id`.
 - **Endpoint shape.** Return through `respond(context, ...)`; read auth with `resolveBearerAuthorization(req)`; a new function needs `function.json`. Details: [`00`](docs/project-rules/00-core-rules.md). **Why:** shared response headers, auth parsing and host loading depend on it.
 - **Routes are domain-based.** No `reinex` in route names, and none that start with `admin`. **Why:** routes name the domain, and Azure reserves `/admin/*`.
-- **Instructors are self-scoped** unless the membership role is `admin` or `owner`. **Why:** an instructor's access is limited to their own data.
+- **Instructors are self-scoped.** `admin`, `owner` and `office` (`isAdminOrOffice`) work on the whole org; anyone else is an instructor: their own students and lessons, no money, no scheduling. What each role may do: [`docs/product/roles-and-permissions.md`](docs/product/roles-and-permissions.md). **Why:** an instructor's access is limited to their own data.
 - **Disable, don't delete.** Services are enabled and disabled with `is_active`. **Why:** history and reports keep pointing to them.
 - **Dates and money.** Local days and months come from `api/_shared/local-time.js` in the org's zone; money is agorot integers through the currency helpers. ESLint enforces both. Details: [`00`](docs/project-rules/00-core-rules.md). **Why:** a UTC date cut moves a lesson to the wrong day or month, and float shekels drift.
 - **Do not reinvent.** Check the helper docs in `docs/project-rules/` before adding fetch, validation, date, currency, schema or formatting utilities, and keep page code thin: shared logic goes in `src/lib`, `src/hooks`, `src/api` and `api/_shared`. **Respect coupling:** never bypass a documented side effect (for example, a calendar change that triggers billing). **Why:** duplicates and bypasses break the invariants the domain files describe.
@@ -33,12 +33,15 @@ A multi-tenant management system for therapeutic riding farms and clinics: sched
 | Frontend helpers and API wrappers | [`20-frontend-shared-helpers.md`](docs/project-rules/20-frontend-shared-helpers.md) | `tests/round.test.js` |
 | Backend endpoint helpers, org isolation, 5xx | [`30-backend-shared-helpers.md`](docs/project-rules/30-backend-shared-helpers.md) | `api/_shared/error-events.test.js` |
 | Students, client profiles, guardians | [`40-students-and-clients.md`](docs/project-rules/40-students-and-clients.md) | `git grep` the module in `*.test.js` |
+| Who sees and does what, roles | [`docs/product/roles-and-permissions.md`](docs/product/roles-and-permissions.md) | `tests/integration/roles.test.js` |
 | Employees and instructors | [`50-employees-and-instructors.md`](docs/project-rules/50-employees-and-instructors.md) | `tests/instructor-capabilities.test.js`, `tests/employee-overview.test.js` |
 | Calendar, templates, attendance, sessions | [`60-calendar-and-sessions.md`](docs/project-rules/60-calendar-and-sessions.md), [`finance-calendar-change-checklist.md`](docs/project-rules/finance-calendar-change-checklist.md) | `tests/finance-calendar-workflows.test.js` |
 | Forms, shared blocks, waiting list | [`70-forms-and-waiting-list.md`](docs/project-rules/70-forms-and-waiting-list.md) | `api/_shared/waiting-list-matching.test.js` |
-| Billing, HMO, commitments, payroll, leave | [`80-finance-billing-payroll.md`](docs/project-rules/80-finance-billing-payroll.md); for pay and leave, the product rules and decisions in [`docs/product/payroll.md`](docs/product/payroll.md); before a change to finance behaviour, the [finance workflow contract](docs/product/finance-workflow-contract.md); before a finance rollout, the [release hardening protocol](docs/project-rules/finance-release-hardening.md) | `tests/payroll-rules.test.js`, `tests/pay-calculation.test.js` |
+| Billing, HMO, payroll, leave | [`80-finance-billing-payroll.md`](docs/project-rules/80-finance-billing-payroll.md); for pay and leave, the product rules and decisions in [`docs/product/payroll.md`](docs/product/payroll.md); before a change to finance behaviour, the [finance workflow contract](docs/product/finance-workflow-contract.md); before a finance rollout, the [release hardening protocol](docs/project-rules/finance-release-hardening.md) | `tests/payroll-rules.test.js`, `tests/pay-calculation.test.js` |
 | Settings, documents, storage, backup, audit | [`90-settings-documents-storage.md`](docs/project-rules/90-settings-documents-storage.md) | `api/_shared/backup-history.test.js` |
 | System-admin console, `admin_data`, `email_log`, banner | [`95-system-admin-console.md`](docs/project-rules/95-system-admin-console.md) | `api/_shared/email-log.test.js` |
+| Adding, moving or deleting a test or scenario | [`tests-catalog.md`](docs/project-rules/tests-catalog.md) | `tests/tests-catalog.test.js` |
+| Migrations, deploys, workflows, an outage | [`database/migrations/README.md`](database/migrations/README.md), [`docs/runbooks/`](docs/runbooks/README.md) | `scripts/migrate.test.js`, `tests/workflows.test.js` |
 | Committing work | [`commits.md`](docs/project-rules/commits.md) | — |
 | Continuing a plan | the plan's "Resume here" block; overall status in [`docs/plans/index.csv`](docs/plans/index.csv) | `npm run lint:plans` |
 
@@ -51,12 +54,15 @@ Run the matching npm scripts (defined in `package.json`) before the task is done
 |---|---|
 | `database/setup-sql.js` | `npm run lint:sql` |
 | `database/setup-sql.js` plus a migration | `npm run lint:sql && npm run lint:upsert-conflicts` |
+| `database/migrations/**` or `database/setup-sql.js` | `npm run test:migrations` (needs the local Supabase database) |
 | `api/**/*.js`, any `.upsert({ onConflict })` added or changed | `npm run lint:upsert-conflicts` (contract: [`00`](docs/project-rules/00-core-rules.md) "Upsert contract") |
+| `api/**/*.js` or `database/setup-sql.js`, a query or a column added, changed or removed | `npm run lint:query-columns` (every table and column a query names exists in the snapshot) |
 | `scripts/validate-upsert-conflicts.js` | `npm run lint:upsert-conflicts` |
 | `scripts/validate-setup-sql.js` | `npm run lint:sql` |
 | `api/**/*.js`, general | `npm run lint:api` and `npm run lint:error-tracking:strict` |
 | `src/**/*.js`, `src/**/*.jsx` | `npm run lint` |
 | Finance, billing or payroll logic | `npm run test:finance-calendar`, plus the tests of the changed module |
+| Any `api/`, `src/`, `scripts/` or `database/` change | `npm run test:unit`; with a local Supabase stack, `npm run test:integration` when database behaviour changed (the "Tests" workflow runs both on every pull request) |
 | A plan or `docs/plans/index.csv` | `npm run lint:plans` |
-| `AGENTS.md`, `docs/project-rules/**`, `docs/product/**` or `docs/research/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
+| `AGENTS.md`, `docs/project-rules/**`, `docs/product/**`, `docs/research/**` or `docs/runbooks/**` | `npm run lint:doc-links` (every relative link, resolved from its own file, must reach an existing file or folder) |
 | Before a deploy, or a full check | `npm run build` (its steps are the `build` script in `package.json`; it runs no tests and not `lint:upsert-conflicts`) |

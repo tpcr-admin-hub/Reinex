@@ -4,7 +4,7 @@
     "name": "Employee Pay Rates — dated rates screen",
     "description": "Payroll phase 1b: the rates panel in an employee's finance tab. Creates an instructor with a service capability through the API (the DB trigger seeds its first rate), then in the UI schedules a future rate, checks the warnings for a back-dated rate and for a date that already has a rate, adds a rate for another service through the add-rate dialog, and adds an hourly rate — which switches the employee's pay model so the rate is actually read. Rates are never edited in place (PAY-A1, PAY-A2). A missing rate blocks adding a lesson (422 instructor_rate_not_configured) but never blocks marking attendance. Leave pay is a method chosen in the attendance tab's leave row (\"חופשה\", for any employee type), with the fixed day value beside it, and the finance tab has no leave box; leave itself is recorded from the attendance tab's day editor, which is the only leave screen.",
     "version": "1.12.0",
-    "last_validated_at": "2026-11-15T12:00:00Z",
+    "last_validated_at": "2026-12-20T15:18:57Z",
     "author": "claude-ai",
     "dependencies": {
       "routes": [
@@ -44,10 +44,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -75,13 +75,19 @@
           "storeField": "0.name"
         },
         {
-          "id": "get-second-service-name",
-          "description": "Store a second service name, the one added through the rate picker",
+          "id": "create-second-service",
           "action": "apiCall",
-          "method": "GET",
-          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "description": "Create this run's second service, the one the instructor gets a rate for through the dialog",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "שירות תעריף {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate"
+          },
           "store": "OTHER_SERVICE_NAME",
-          "storeField": "1.name"
+          "storeField": "name"
         },
         {
           "id": "create-instructor",
@@ -107,6 +113,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -710,7 +717,7 @@
         {
           "id": "add-window",
           "action": "click",
-          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('הוסף שעות עבודה')",
+          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('הוספת שעות עבודה')",
           "first": true
         },
         {
@@ -1018,6 +1025,12 @@
           "id": "assert-method-saved",
           "action": "waitForSelector",
           "selector": "[data-leave-settings-line]:has-text('תשלום: ערך קבוע ליום')"
+        },
+        {
+          "id": "wait-value-loaded",
+          "description": "The dated value was loaded after the tab opened again",
+          "action": "waitForSelector",
+          "selector": "[data-leave-day-history-toggle]"
         },
         {
           "id": "open-change-again",
@@ -1619,6 +1632,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/RateHistory?employee_id=eq.{{UNRATED_INSTRUCTOR_ID}}&org_id=eq.{{TEST_ORG_ID}}",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -1655,6 +1669,184 @@
       ]
     },
     {
+      "id": "switching-employee-clears-typed-amounts",
+      "name": "An amount typed for one employee is not kept for the next",
+      "steps": [
+        {
+          "id": "navigate-employees",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/employees"
+        },
+        {
+          "id": "open-employee",
+          "description": "The first employee",
+          "action": "click",
+          "selector": "button:has-text('בדיקה {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-finance-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('פיננסים')"
+        },
+        {
+          "id": "open-rate-form",
+          "action": "click",
+          "selector": "article:has-text('{{SERVICE_NAME}}') button:has-text('עדכון תעריף')",
+          "first": true
+        },
+        {
+          "id": "type-rate",
+          "description": "A new rate, not saved",
+          "action": "fill",
+          "selector": "article:has-text('{{SERVICE_NAME}}') input[type='number']",
+          "value": "130"
+        },
+        {
+          "id": "type-correction",
+          "description": "A correction, not saved",
+          "action": "fill",
+          "selector": "#finance-amount",
+          "value": "500"
+        },
+        {
+          "id": "other-employee",
+          "description": "Another employee is chosen",
+          "action": "click",
+          "selector": "button:has-text('תעריף {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "other-card",
+          "description": "The rate of the other employee",
+          "action": "waitForSelector",
+          "selector": "article:has-text('{{SERVICE_NAME}}'):has-text('90')"
+        },
+        {
+          "id": "correction-empty",
+          "action": "assert",
+          "type": "value",
+          "selector": "#finance-amount",
+          "value": ""
+        },
+        {
+          "id": "rate-form-closed",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "article:has-text('{{SERVICE_NAME}}') input[type='number']"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "switched-employee"
+        }
+      ]
+    },
+    {
+      "id": "removing-a-balance-change-asks-first",
+      "name": "Removing a manual leave balance change asks first",
+      "steps": [
+        {
+          "id": "add-change",
+          "description": "The office adds three leave days",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/employee-leave",
+          "body": {
+            "entity_type": "balance_event",
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{UNRATED_INSTRUCTOR_ID}}",
+            "event_type": "adjustment",
+            "quantity_days": 3,
+            "effective_date": "{{TODAY}}",
+            "reason": "previous_system",
+            "idempotency_key": "balance-{{RUN_NUMERIC_ID}}"
+          }
+        },
+        {
+          "id": "navigate-home",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/"
+        },
+        {
+          "id": "navigate-employees",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/employees"
+        },
+        {
+          "id": "open-employee",
+          "action": "click",
+          "selector": "button:has-text('תעריף {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-attendance-tab",
+          "action": "click",
+          "selector": "[role='tab']:has-text('נוכחות')"
+        },
+        {
+          "id": "open-balance",
+          "action": "click",
+          "selector": "[data-leave-balance] button:has-text('שינוי יתרה')"
+        },
+        {
+          "id": "remove",
+          "action": "click",
+          "selector": "[data-balance-event] button:has-text('הסרה')",
+          "first": true
+        },
+        {
+          "id": "asks",
+          "description": "The question names the change",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']:has-text('להסיר את שינוי היתרה?'):has-text('+3')"
+        },
+        {
+          "id": "shot-question",
+          "action": "screenshot",
+          "name": "balance-removal-question"
+        },
+        {
+          "id": "cancel",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('ביטול')"
+        },
+        {
+          "id": "question-closed",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "shot-after-cancel",
+          "action": "screenshot",
+          "name": "balance-after-cancel"
+        },
+        {
+          "id": "still-there",
+          "description": "Cancelling keeps the three days",
+          "action": "click",
+          "selector": "[data-leave-balance] button:has-text('שינוי יתרה')"
+        },
+        {
+          "id": "remove-again",
+          "action": "click",
+          "selector": "[data-balance-event] button:has-text('הסרה')",
+          "first": true
+        },
+        {
+          "id": "confirm",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('הסרה')"
+        },
+        {
+          "id": "removed",
+          "action": "waitForSelector",
+          "selector": "[data-leave-balance-line]:has-text('נשארו 0')"
+        }
+      ]
+    },
+    {
       "id": "ui-missing-rate-in-lesson-form",
       "name": "UI – The lesson form offers to add a missing rate and keeps what was typed",
       "description": "In the calendar's add-lesson form, an instructor without a rate for the service on the date is refused by the server. The form stays open with the missing-rate notice; 'הוספת תעריף' opens the rate dialog prefilled with that service and date; after the rate is saved the form still holds everything typed, and saving again creates the lesson.",
@@ -1683,6 +1875,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -1817,7 +2010,7 @@
           "id": "save-lesson-refused",
           "description": "Save: the server refuses because the instructor has no rate",
           "action": "click",
-          "selector": "[role='dialog'] button[type='submit']:has-text('צור שיעור')"
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
         },
         {
           "id": "wait-notice",
@@ -1930,7 +2123,7 @@
           "id": "save-lesson-again",
           "description": "(4) Save again",
           "action": "click",
-          "selector": "[role='dialog'] button[type='submit']:has-text('צור שיעור')"
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
         },
         {
           "id": "wait-lesson-form-closed",
@@ -1946,7 +2139,8 @@
           "method": "GET",
           "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?instructor_employee_id=eq.{{FORM_INSTRUCTOR_ID}}&org_id=eq.{{TEST_ORG_ID}}&select=id",
           "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}"
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
           },
           "store": "FORM_LESSON_ID",
           "storeField": "0.id"

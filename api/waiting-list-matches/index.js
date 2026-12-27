@@ -119,6 +119,7 @@ export default async function waitingListMatches(context, req) {
 
   const { data: entries, error: entriesError } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
     .select(buildWaitingListEntrySelect())
+    .eq('seeks_regular_slot', true)
     .in('status', ['new', 'open']);
 
   if (entriesError) {
@@ -187,7 +188,7 @@ export default async function waitingListMatches(context, req) {
     ),
     selectInChunks(
       () => withOrgScope(supabase, 'lesson_templates', orgId)
-        .select('id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day, duration_minutes, valid_from, valid_until, is_active')
+        .select('id, student_id, instructor_employee_id, service_id, day_of_week, time_of_day, duration_minutes, valid_from, valid_until, is_active, participants:lesson_template_participants(student_id, valid_until)')
         .eq('is_active', true),
       'instructor_employee_id',
       instructorIds,

@@ -1,9 +1,10 @@
 # Backup tools
 
-Two standalone tools for the database and the organisation backups. Run them from this folder.
+Three standalone tools for the database and the organisation backups. Run them from this folder.
 
 - **`backup.py`** (or double-click `backup.bat`): an interactive `supabase db dump` of a Supabase database. Described below.
 - **`verify-backup.cjs`**: checks that one organisation's encrypted backup in managed storage (`backups/<orgId>/<date>.enc`, written by `api/backup`) can be decrypted and holds a valid manifest. From the repository root: `node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>`. It reads the storage and the backup encryption settings from the environment, like the API.
+- **`restore-backup.js`**: restores one organisation from its encrypted backup with the same code as the system admin screen, for an organisation too large for the 45-second limit of an API request. From the repository root: `node tools/backup/restore-backup.js <orgId> <YYYY-MM-DD> [--replace-existing]`. It asks to type the organisation id before it starts. It also needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The rules of a restore: [`90`](../../docs/project-rules/90-settings-documents-storage.md) "Backup and restore".
 
 ## Database dump (`backup.py`)
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, FileText, ShieldAlert } from 'lucide-react';
 import { legalPageMap, legalPages } from '@/legal/legalContent.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 
 function LegalTable({ table }) {
   return (
@@ -62,7 +63,7 @@ function LegalSection({ section }) {
 
 function LegalIndex() {
   return (
-    <LegalLayout title="מסמכי מדיניות ומשפט" summary="טיוטות MVP ציבוריות עבור Reinex. המסמכים אינם ייעוץ משפטי ודורשים בדיקה לפני השקה חיצונית.">
+    <LegalLayout title="מסמכי מדיניות ומשפט" summary="טיוטות MVP ציבוריות עבור Reinex. המסמכים אינם ייעוץ משפטי.">
       <div className="grid gap-4 md:grid-cols-2">
         {legalPages.map((page) => (
           <Link
@@ -75,8 +76,7 @@ function LegalIndex() {
                 <FileText className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{page.priority}</p>
-                <h2 className="mt-1 text-lg font-bold text-slate-950 group-hover:text-blue-700">{page.title}</h2>
+                <h2 className="text-lg font-bold text-slate-950 group-hover:text-blue-700">{page.title}</h2>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{page.summary}</p>
               </div>
             </div>
@@ -87,7 +87,7 @@ function LegalIndex() {
   );
 }
 
-function LegalLayout({ title, summary, children }) {
+function LegalLayout({ title, summary, updated, children }) {
   return (
     <div dir="rtl" className="min-h-screen bg-slate-50 text-slate-950">
       <header className="border-b border-slate-200 bg-white">
@@ -107,14 +107,14 @@ function LegalLayout({ title, summary, children }) {
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-1 h-5 w-5 flex-shrink-0" />
             <p className="leading-7">
-              מסמכים אלה הם טיוטות MVP לצורך שקיפות והכנה תפעולית. הם אינם ייעוץ משפטי, אינם מאושרים על ידי עורך דין,
+              מסמכים אלה הם טיוטות MVP לצורך שקיפות והכנה תפעולית. הם אינם ייעוץ משפטי
               ואינם טוענים לעמידה מלאה בדרישות חוק, תקן או רגולציה.
             </p>
           </div>
         </div>
         <div className="mb-8">
-          <p className="text-sm font-semibold text-blue-700">עודכן: 03/05/2026</p>
-          <h1 className="mt-2 text-4xl font-black tracking-tight text-slate-950">{title}</h1>
+          {updated ? <p className="text-sm font-semibold text-blue-700">עודכן: {formatDateKey(updated)}</p> : null}
+          <h1 className="mt-2 text-4xl font-bold tracking-tight text-slate-950">{title}</h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600">{summary}</p>
         </div>
         {children}
@@ -136,7 +136,7 @@ export default function LegalPage() {
   }
 
   return (
-    <LegalLayout title={page.title} summary={page.summary}>
+    <LegalLayout title={page.title} summary={page.summary} updated={page.updated}>
       <div className="space-y-5">
         {page.sections.map((section) => (
           <LegalSection key={section.title} section={section} />

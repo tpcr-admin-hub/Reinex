@@ -1,7 +1,8 @@
 .reinex-fullcalendar-shell {
   position: relative;
-  min-height: 32rem;
-  height: 32rem;
+  flex: 1;
+  height: 100%;
+  min-height: 20rem;
 }
 
 .reinex-fullcalendar {
@@ -11,18 +12,58 @@
   --fc-list-event-hover-bg-color: rgb(243 244 246);
   --fc-today-bg-color: rgb(239 246 255);
   --reinex-calendar-sticky-offset: 0;
+  height: 100%;
 }
 
 @media (min-width: 1024px) {
-  .reinex-fullcalendar {
-    height: 100%;
-  }
-
   .reinex-fullcalendar-shell {
-    flex: 1;
-    height: 100%;
     min-height: 0;
   }
+}
+
+/* A phone: the instructor's name and the WhatsApp icon in one row, and no frame around the grid. */
+@media (max-width: 1023px) {
+  .reinex-fullcalendar .fc .fc-col-header-cell-cushion:has(.reinex-resource-label) {
+    display: block;
+    padding: 0.125rem 0.375rem;
+  }
+
+  .reinex-fullcalendar .reinex-resource-label {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.75rem;
+  }
+
+  .reinex-fullcalendar .reinex-resource-label__name {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.8125rem;
+    text-align: start;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .reinex-fullcalendar .reinex-resource-label__button {
+    flex: none;
+    align-self: center;
+    width: 2.25rem;
+    padding: 0;
+  }
+}
+
+.reinex-fullcalendar .fc {
+  direction: rtl;
+  font-family: inherit;
+}
+
+/* Every column keeps a readable width (--reinex-calendar-min-width) and this box scrolls in both
+   directions, with the instructors' row and the hours held in place.
+   hooks/useDragEdgeScroll.js scrolls it while a lesson is dragged to its edge. */
+.reinex-fullcalendar {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .reinex-fullcalendar--collapsed {
@@ -35,22 +76,36 @@
 }
 
 .reinex-fullcalendar .fc {
-  direction: rtl;
-  font-family: inherit;
+  min-width: max(100%, var(--reinex-calendar-min-width));
 }
 
-.reinex-fullcalendar-week-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
+.reinex-fullcalendar .fc .fc-scroller-harness,
+.reinex-fullcalendar .fc .fc-scroller {
+  overflow: visible !important;
 }
 
-.reinex-fullcalendar-week-actions__button {
-  gap: 0.25rem;
-  height: 1.9rem;
-  padding-inline: 0.5rem;
-  font-size: 0.75rem;
+/* The hours are a layer below the lessons; as part of the grid's own layer they stay above them. */
+.reinex-fullcalendar .fc .fc-timegrid-slots {
+  position: static;
+}
+
+.reinex-fullcalendar .fc .fc-timegrid-cols {
+  z-index: 2;
+}
+
+.reinex-fullcalendar .fc .fc-scrollgrid-section-header .fc-timegrid-axis,
+.reinex-fullcalendar .fc .fc-timegrid-slot-label {
+  position: sticky;
+  right: 0;
+  z-index: 6;
+  background: rgb(255 255 255);
+}
+
+/* The day's name stays in view while its instructors' columns scroll. */
+.reinex-fullcalendar .fc .fc-col-header-cell:not(.fc-resource) .fc-col-header-cell-cushion {
+  position: sticky;
+  right: 4rem;
+  left: 0.5rem;
 }
 
 .reinex-fullcalendar .fc-theme-standard .fc-scrollgrid {
@@ -139,6 +194,52 @@
   border-color: rgb(187 247 208);
   color: rgb(22 101 52);
   background: rgb(240 253 244);
+}
+
+.reinex-resource-label__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.reinex-resource-label--compact .reinex-resource-label__actions {
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.reinex-resource-label__button--offers {
+  border-color: rgb(191 219 254);
+  color: rgb(30 64 175);
+  background: rgb(239 246 255);
+}
+
+/* The week on a wide screen: the column can be narrower than a name. */
+.reinex-fullcalendar .fc .fc-col-header-cell-cushion:has(.reinex-resource-label--compact) {
+  display: block;
+  max-width: 100%;
+  padding-inline: 1px;
+}
+
+.reinex-resource-label--compact {
+  align-items: center;
+  min-width: 0;
+}
+
+.reinex-resource-label--compact .reinex-resource-label__name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reinex-resource-label--compact .reinex-resource-label__button {
+  align-self: center;
+  width: 100%;
+  max-width: 2.25rem;
+  min-width: 0;
+  padding-inline: 0;
 }
 
 .reinex-resource-label__button:hover {
@@ -325,6 +426,9 @@
     rgba(148, 163, 184, 0.25) 4px,
     rgba(148, 163, 184, 0.25) 8px
   ) !important;
+}
+
+.reinex-fullcalendar .fc .fc-event-draggable.reinex-calendar-break {
   cursor: grab;
 }
 
@@ -401,18 +505,6 @@
   font-size: 0.8125rem;
   line-height: 1;
   opacity: 0.85;
-}
-
-.reinex-calendar-event__status--closed {
-  color: rgb(5 150 105);
-}
-
-.reinex-calendar-event__status--attention {
-  color: rgb(217 119 6);
-}
-
-.reinex-calendar-event__status--progress {
-  color: rgb(37 99 235);
 }
 
 .reinex-calendar-event__status--scheduled {
@@ -535,6 +627,34 @@
 }
 
 .reinex-calendar-event--xs .reinex-calendar-event__badge:not(.reinex-calendar-event__reminder-badge) {
+  display: none;
+}
+
+.reinex-calendar-event--stacked {
+  padding: 0.125rem 0.625rem 0.125rem 0.25rem;
+}
+
+.reinex-calendar-event--stacked .reinex-calendar-event__inline {
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 0.125rem 0.375rem;
+}
+
+.reinex-calendar-event--stacked .reinex-calendar-event__inline-main {
+  order: -1;
+  flex-basis: 100%;
+}
+
+.reinex-calendar-event--stacked .reinex-calendar-event__student {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* Half an hour has room for the name only. */
+.reinex-calendar-event--compact.reinex-calendar-event--stacked :is(.reinex-calendar-event__status, .reinex-calendar-event__badge) {
   display: none;
 }
 

@@ -11,7 +11,7 @@ export default function AuthLayout({ children, cardClassName = '', contentClassN
         aria-hidden="true"
       />
       <div className="relative z-10 flex min-h-screen flex-col">
-        <header className="flex justify-center px-4 py-8">
+        <header className="flex justify-center px-4 py-4 sm:py-8">
           <Link
             to="/"
             className="inline-flex items-center gap-3 rounded-2xl bg-white/70 px-5 py-2 shadow transition hover:bg-white"

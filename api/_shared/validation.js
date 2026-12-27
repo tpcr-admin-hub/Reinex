@@ -1,5 +1,6 @@
 /* eslint-env node */
 import { Buffer } from 'node:buffer';
+import { isRecordDateKey } from './local-time.js';
 import { UUID_PATTERN, normalizeNullableId, normalizeString } from './org-bff.js';
 
 // Utility: estimate bytes of a JS value by JSON stringification
@@ -18,8 +19,7 @@ export function isUUID(value) {
 }
 
 export function isYMDDate(value) {
-  const v = normalizeString(value);
-  return Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+  return isRecordDateKey(value);
 }
 
 export function isEmail(value) {
@@ -222,13 +222,14 @@ export function validateSessionWrite(body) {
 
 // ----- Instructors write validation (SOT) -----
 const PHONE_PATTERN = /^[0-9+\-()\s]{6,20}$/;
-const SIMPLE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// Someone may have worked at the farm since long before the system.
+const EARLIEST_EMPLOYMENT_DATE = '1950-01-01';
 function coerceOptionalDateString(value) {
   const normalized = normalizeString(value);
   if (!normalized) {
     return { valid: true, value: null };
   }
-  if (!SIMPLE_DATE_PATTERN.test(normalized)) {
+  if (!isRecordDateKey(normalized, { earliest: EARLIEST_EMPLOYMENT_DATE })) {
     return { valid: false, value: null };
   }
   return { valid: true, value: normalized };
@@ -419,6 +420,14 @@ export function validateInstructorUpdate(body, orgPermissions = {}) {
       return { error: 'invalid_start_date' };
     }
     updates.start_date = result.value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'end_date')) {
+    const result = coerceOptionalDateString(body.end_date);
+    if (!result.valid) {
+      return { error: 'invalid_end_date' };
+    }
+    updates.end_date = result.value;
   }
 
   if (Object.prototype.hasOwnProperty.call(body, 'annual_leave_days') || Object.prototype.hasOwnProperty.call(body, 'annualLeaveDays')) {

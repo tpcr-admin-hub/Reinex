@@ -14,12 +14,14 @@ import {
   withOrgScope,
   respond,
 } from '../_shared/org-bff.js';
-import { invalidVerifyBody, otpInvalidOrExpiredBody, verifyLockdownBody } from './verify-responses.js';
+import { invalidVerifyBody, verifyLockdownBody } from './verify-responses.js';
+import { escapeHtml } from '../_shared/html.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import { sendAndLogBrevoEmail } from '../_shared/email-log.js';
 import { resolveStudentSubmissionsSubject } from '../_shared/submission-subject.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import {
   buildSharedBlockMap,
   collectSharedBlockIds,
@@ -35,11 +37,10 @@ import {
 import { resolvePublicAppBaseUrl } from '../_shared/public-app-url.js';
 import { resolveClientProfileDeliveryDestination } from '../_shared/form-delivery-destination.js';
 import { formatInstant } from '../_shared/local-time.js';
+import { applyRequiredFormAnswers, findIdentityConflict } from '../_shared/required-form-answers.js';
 const OTP_DIGITS = 6;
 const OTP_TTL_MINUTES = 15;
 const ROUTING_CATEGORY = 'form_submission';
-const FAILED_VERIFY_WINDOW_MINUTES = 5;
-const MAX_VERIFY_FAILURES = 5;
 const WAITING_LIST_ROUTING_CATEGORY = 'waiting_list_intake';
 
 function respondFormSubmissionError(context, status, message, error, metadata = {}) {
@@ -128,20 +129,13 @@ function parseLimit(value, fallback = 50, max = 200) {
 }
 
 function resolveSubmitBaseUrl(req, env) {
-  return resolvePublicAppBaseUrl(req, env, { fallback: 'https://reinex.app' });
+  return resolvePublicAppBaseUrl(req, env);
 }
 
-function buildSubmissionLink(req, env, { identityNumber = '', otpCode = '' } = {}) {
-  const baseUrl = resolveSubmitBaseUrl(req, env);
-  const params = new URLSearchParams();
-  const normalizedIdentityNumber = normalizeIdentityNumber(identityNumber);
-  const normalizedOtp = normalizeOtp(otpCode);
-
-  if (normalizedIdentityNumber) params.set('identity_number', normalizedIdentityNumber);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${baseUrl}/#/submit${query ? `?${query}` : ''}`;
+/** The same link as buildFormSubmissionLink in src/lib/whatsapp-message-templates.js: nothing about the client. */
+function buildSubmissionLink(req, env, { submissionId, otpCode }) {
+  const params = new URLSearchParams({ submission: submissionId, otp: otpCode });
+  return `${resolveSubmitBaseUrl(req, env)}/#/submit?${params}`;
 }
 
 function resolveClientIp(req) {
@@ -252,108 +246,6 @@ function resolveFormVersionMetadata(formRecord, { suffix = '' } = {}) {
   };
 }
 
-function withOtpSubjectFilter(query, { clientProfileId, studentId }) {
-  if (UUID_PATTERN.test(String(clientProfileId || ''))) {
-    return query.eq('client_profile_id', clientProfileId);
-  }
-  if (UUID_PATTERN.test(String(studentId || ''))) {
-    return query.eq('student_id', studentId);
-  }
-  return query.eq('id', '__no_match__');
-}
-
-async function findTenantOtpChallenge(client, orgId, { clientProfileId, studentId, submissionId, otp }) {
-  const tokenHash = hashOtp(otp);
-  const nowIso = getNowIso();
-
-  const { data, error } = await withOtpSubjectFilter(
-    withOrgScope(client, 'otp_challenges', orgId)
-    .select('id, status, expires_at, metadata')
-    .eq('token_hash', tokenHash)
-    .in('status', ['pending', 'verified'])
-    .gt('expires_at', nowIso)
-    .order('expires_at', { ascending: false })
-    .limit(10),
-    { clientProfileId, studentId },
-  );
-
-  if (error) throw error;
-
-  const rows = Array.isArray(data) ? data : [];
-  return rows.find((row) => String(row?.metadata?.submission_id || '') === submissionId) || null;
-}
-
-async function findTenantPendingOtpChallenge(client, orgId, { clientProfileId, studentId, submissionId, otp }) {
-  const tokenHash = hashOtp(otp);
-  const nowIso = getNowIso();
-
-  const { data, error } = await withOtpSubjectFilter(
-    withOrgScope(client, 'otp_challenges', orgId)
-    .select('id, status, expires_at, metadata')
-    .eq('token_hash', tokenHash)
-    .eq('status', 'pending')
-    .gt('expires_at', nowIso)
-    .order('expires_at', { ascending: false })
-    .limit(10),
-    { clientProfileId, studentId },
-  );
-
-  if (error) throw error;
-
-  const rows = Array.isArray(data) ? data : [];
-  return rows.find((row) => String(row?.metadata?.submission_id || '') === submissionId) || null;
-}
-
-async function findActiveRoutingRowsBySubmission(controlClient, submissionId) {
-  const nowIso = getNowIso();
-  const { data, error } = await controlClient
-    .from('active_routing')
-    .select('id, org_id, routing_info, expires_at, created_by, metadata')
-    .eq('category', ROUTING_CATEGORY)
-    .contains('routing_info', { submission_id: submissionId })
-    .gt('expires_at', nowIso)
-    .order('created_at', { ascending: false })
-    .limit(10);
-
-  if (error) throw error;
-  return Array.isArray(data) ? data : [];
-}
-
-async function findReusableSubmissionAccess(client, controlClient, { orgId, clientProfileId, studentId, submissionId }) {
-  const routingRows = await findActiveRoutingRowsBySubmission(controlClient, submissionId);
-
-  for (const routingRow of routingRows) {
-    if (normalizeString(routingRow?.org_id) !== orgId) {
-      continue;
-    }
-
-    const otpCode = normalizeOtp(routingRow?.routing_info?.otp_code);
-    if (otpCode.length !== OTP_DIGITS) {
-      continue;
-    }
-
-    const otpChallenge = await findTenantPendingOtpChallenge(client, orgId, {
-      clientProfileId,
-      studentId,
-      submissionId,
-      otp: otpCode,
-    });
-
-    if (!otpChallenge) {
-      continue;
-    }
-
-    return {
-      otpCode,
-      expiresAt: normalizeString(otpChallenge.expires_at || routingRow.expires_at),
-      routingRow,
-      otpChallenge,
-    };
-  }
-
-  return null;
-}
-
 async function expirePendingOtps(client, orgId, controlClient, logger) {
   const nowIso = getNowIso();
   const { data: expiredRows, error: expireError } = await withOrgScope(client, 'otp_challenges', orgId)
@@ -375,9 +267,11 @@ async function expirePendingOtps(client, orgId, controlClient, logger) {
   );
 
   if (submissionIds.length) {
-    const { data: submissions, error: submissionsError } = await withOrgScope(client, 'form_submissions', orgId)
-      .select('id, otp_metadata, metadata')
-      .in('id', submissionIds);
+    const { data: submissions, error: submissionsError } = await selectInChunks(
+      () => withOrgScope(client, 'form_submissions', orgId).select('id, otp_metadata, metadata'),
+      'id',
+      submissionIds,
+    );
 
     if (submissionsError) {
       throw submissionsError;
@@ -386,6 +280,10 @@ async function expirePendingOtps(client, orgId, controlClient, logger) {
     await Promise.all((submissions || []).map(async (submission) => {
       const currentOtpMetadata = normalizeJsonObject(submission?.otp_metadata, {});
       if (String(currentOtpMetadata.otp_status || '').toLowerCase() === 'expired') {
+        return;
+      }
+      // An earlier code expired, but the form was sent again and the newest code is still valid.
+      if (Date.parse(currentOtpMetadata.expires_at) > Date.parse(nowIso)) {
         return;
       }
 
@@ -433,173 +331,28 @@ async function expirePendingOtps(client, orgId, controlClient, logger) {
   }
 }
 
-async function findActiveRoutingByIdentity(controlClient, identityNumber, otp) {
-  const nowIso = getNowIso();
+/**
+ * Checks the code of a form link and counts a wrong one, in one step in the database
+ * (claim_form_access): 5 wrong codes lock the link for 15 minutes, 20 until a new link is sent.
+ * `match` names the links: { access_identity_number } or { submission_id }.
+ *
+ * @returns {Promise<{ result: 'ok'|'invalid'|'locked', org_id?: string, submission_id?: string, challenge_id?: string, route_metadata?: object }>}
+ */
+async function claimFormAccess(controlClient, match, otpCode) {
+  const { data, error } = await controlClient.rpc('claim_form_access', { p_match: match, p_code_hash: hashOtp(otpCode) });
+  if (error) throw error;
+  return data;
+}
+
+/** Whether a form was already received; its code stops working then. A failed read leaves the general refusal. */
+async function wasSubmitted(controlClient, submissionId) {
   const { data, error } = await controlClient
-    .from('active_routing')
-    .select('id, org_id, routing_info, expires_at, metadata')
-    .eq('category', ROUTING_CATEGORY)
-    .contains('routing_info', {
-      access_identity_number: identityNumber,
-      otp_code: otp,
-    })
-    .gt('expires_at', nowIso)
-    .order('created_at', { ascending: false })
-    .limit(5);
-
-  if (error) throw error;
-  const rows = Array.isArray(data) ? data : [];
-  return rows[0] || null;
-}
-
-async function findActiveRoutingBySubmission(controlClient, submissionId, otp) {
-  const nowIso = getNowIso();
-  const { data, error } = await controlClient
-    .from('active_routing')
-    .select('id, org_id, routing_info, expires_at, created_by, metadata')
-    .eq('category', ROUTING_CATEGORY)
-    .contains('routing_info', {
-      submission_id: submissionId,
-      otp_code: otp,
-    })
-    .gt('expires_at', nowIso)
-    .order('created_at', { ascending: false })
-    .limit(5);
-
-  if (error) throw error;
-  const rows = Array.isArray(data) ? data : [];
-  return rows[0] || null;
-}
-
-
-
-function parseFailedAttemptMetadata(value) {
-  const metadata = normalizeJsonObject(value, {});
-  const failedAttempts = Array.isArray(metadata.failed_attempts)
-    ? metadata.failed_attempts
-      .map((item) => normalizeString(item))
-      .filter(Boolean)
-    : [];
-  return { metadata, failedAttempts };
-}
-
-function filterRecentFailedAttempts(attempts, nowMs = Date.now()) {
-  const windowStart = nowMs - (FAILED_VERIFY_WINDOW_MINUTES * 60 * 1000);
-  return attempts
-    .map((item) => normalizeString(item))
-    .filter(Boolean)
-    .filter((item) => {
-      const parsed = new Date(item).getTime();
-      return !Number.isNaN(parsed) && parsed >= windowStart && parsed <= nowMs;
-    })
-    .sort();
-}
-
-async function findActiveRoutingRowsByIdentity(controlClient, identityNumber) {
-  const nowIso = getNowIso();
-  const { data, error } = await controlClient
-    .from('active_routing')
-    .select('id, org_id, routing_info, expires_at, metadata')
-    .eq('category', ROUTING_CATEGORY)
-    .contains('routing_info', { access_identity_number: identityNumber })
-    .gt('expires_at', nowIso)
-    .order('created_at', { ascending: false });
-
-  if (error) throw error;
-  return Array.isArray(data) ? data : [];
-}
-
-async function appendFailedAttemptToActiveRoutes(controlClient, identityNumber, ipAddress) {
-  const nowIso = getNowIso();
-  const nowMs = Date.now();
-  const routingRows = await findActiveRoutingRowsByIdentity(controlClient, identityNumber);
-
-  if (!routingRows.length) {
-    return { routingRows: [], failedAttempts: [], shouldLockDown: false };
-  }
-
-  const combinedFailedAttempts = Array.from(
-    new Set(
-      routingRows.flatMap((row) => parseFailedAttemptMetadata(row?.metadata).failedAttempts),
-    ),
-  );
-  const failedAttempts = filterRecentFailedAttempts([...combinedFailedAttempts, nowIso], nowMs);
-
-  await Promise.all(routingRows.map(async (row) => {
-    const currentMetadata = normalizeJsonObject(row?.metadata, {});
-    const { error } = await controlClient
-      .from('active_routing')
-      .update({
-        metadata: {
-          ...currentMetadata,
-          failed_attempts: failedAttempts,
-          last_failed_at: nowIso,
-          last_failed_ip: ipAddress || null,
-        },
-      })
-      .eq('id', row.id);
-
-    if (error) throw error;
-  }));
-
-  return {
-    routingRows,
-    failedAttempts,
-    shouldLockDown: failedAttempts.length >= MAX_VERIFY_FAILURES,
-  };
-}
-
-async function deleteActiveRoutingRowsByIdentity(controlClient, identityNumber) {
-  const { error } = await controlClient
-    .from('active_routing')
-    .delete()
-    .eq('category', ROUTING_CATEGORY)
-    .contains('routing_info', { access_identity_number: identityNumber });
-
-  if (error) throw error;
-}
-
-async function cancelPendingOtpsForLockdown(context, controlClient, routingRows) {
-  const targetsByOrg = new Map();
-
-  for (const row of routingRows || []) {
-    const orgId = normalizeString(row?.org_id);
-    const clientProfileId = normalizeString(row?.metadata?.client_profile_id);
-    if (!UUID_PATTERN.test(orgId) || !UUID_PATTERN.test(clientProfileId)) {
-      continue;
-    }
-
-    const orgTargets = targetsByOrg.get(orgId) || new Set();
-    orgTargets.add(clientProfileId);
-    targetsByOrg.set(orgId, orgTargets);
-  }
-
-  for (const [orgId, clientProfileIds] of targetsByOrg.entries()) {
-    const { error } = await withOrgScope(controlClient, 'otp_challenges', orgId)
-      .update({ status: 'cancelled' })
-      .in('client_profile_id', Array.from(clientProfileIds))
-      .eq('status', 'pending');
-
-    if (error) {
-      context.log?.warn?.('form-submissions lockdown failed cancelling tenant otp challenges', {
-        orgId,
-        message: error?.message,
-      });
-    }
-  }
-}
-
-async function processFailedVerifyAttempt(context, { controlClient, identityNumber, ipAddress }) {
-  const result = await appendFailedAttemptToActiveRoutes(controlClient, identityNumber, ipAddress);
-
-  if (!result.shouldLockDown) {
-    return { shouldLockDown: false };
-  }
-
-  await deleteActiveRoutingRowsByIdentity(controlClient, identityNumber);
-  await cancelPendingOtpsForLockdown(context, controlClient, result.routingRows);
-
-  return { shouldLockDown: true };
+    .from('form_submissions')
+    .select('id')
+    .eq('id', submissionId)
+    .contains('metadata', { workflow_status: 'submitted' })
+    .maybeSingle();
+  return !error && Boolean(data);
 }
 
 async function resolveOrganizationSenderName(controlClient, orgId, context) {
@@ -629,24 +382,24 @@ function formatExpirationForDelivery(expiresAt) {
   }) || String(expiresAt);
 }
 
-function buildSubmissionAccessText(submitLink, otpCode, identityNumber, formName, expiresAt) {
+function buildSubmissionAccessText(submitLink, otpCode, clientFirstName, formName, expiresAt) {
   const expiresText = formatExpirationForDelivery(expiresAt);
   return [
     'שלום,',
     `שם הטופס למילוי: ${formName || 'טופס'}`,
+    ...(clientFirstName ? [`הטופס עבור: ${clientFirstName}`] : []),
     '',
     'מצורף קישור למילוי טופס:',
     submitLink,
     '',
-    `מזהה גישה: ${identityNumber}`,
-    `קוד אימות: ${otpCode}`,
+    `קוד אימות, רק אם הקישור מבקש אותו: ${otpCode}`,
     ...(expiresText ? [`תוקף הקישור עד: ${expiresText}`] : []),
   ].join('\n');
 }
 
-function buildSubmissionAccessHtml(submitLink, otpCode, identityNumber, formName, expiresAt) {
+function buildSubmissionAccessHtml(submitLink, otpCode, clientFirstName, formName, expiresAt) {
   const expiresText = formatExpirationForDelivery(expiresAt);
-  return `<p>שלום,</p><p>שם הטופס למילוי: <strong>${formName || 'טופס'}</strong></p><p>מצורף קישור למילוי טופס: <a href="${submitLink}">${submitLink}</a></p><p>מזהה גישה: <strong>${identityNumber}</strong></p><p>קוד אימות: <strong>${otpCode}</strong></p>${expiresText ? `<p>תוקף הקישור עד: <strong>${expiresText}</strong></p>` : ''}`;
+  return `<p>שלום,</p><p>שם הטופס למילוי: <strong>${escapeHtml(formName || 'טופס')}</strong></p>${clientFirstName ? `<p>הטופס עבור: <strong>${escapeHtml(clientFirstName)}</strong></p>` : ''}<p>מצורף קישור למילוי טופס: <a href="${escapeHtml(submitLink)}">${escapeHtml(submitLink)}</a></p><p>קוד אימות, רק אם הקישור מבקש אותו: <strong>${otpCode}</strong></p>${expiresText ? `<p>תוקף הקישור עד: <strong>${expiresText}</strong></p>` : ''}`;
 }
 
 function buildWaitingListInviteText(inviteUrl, formName, expiresAt) {
@@ -671,8 +424,8 @@ function buildWaitingListInviteHtml(inviteUrl, formName, expiresAt) {
     '<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.7;color:#0f172a">',
     '<p>שלום,</p>',
     '<p>שמחים שיצרתם איתנו קשר.</p>',
-    `<p>כדי שנוכל לקדם את ההצטרפות, נשמח שתמלאו את <strong>${formName || 'טופס רשימת המתנה'}</strong> בקישור הבא:</p>`,
-    `<p><a href="${inviteUrl}" style="color:#2563eb">${inviteUrl}</a></p>`,
+    `<p>כדי שנוכל לקדם את ההצטרפות, נשמח שתמלאו את <strong>${escapeHtml(formName || 'טופס רשימת המתנה')}</strong> בקישור הבא:</p>`,
+    `<p><a href="${escapeHtml(inviteUrl)}" style="color:#2563eb">${escapeHtml(inviteUrl)}</a></p>`,
     expiresText ? `<p>הקישור זמין עד <strong>${expiresText}</strong>.</p>` : '',
     '<p>אם יש שאלות, אפשר להשיב להודעה הזו ונשמח לעזור.</p>',
     '</div>',
@@ -687,7 +440,8 @@ async function sendSubmissionDelivery(context, {
   deliveryMethod,
   destination,
   otpCode,
-  identityNumber,
+  submissionId,
+  clientFirstName,
   formName,
   expiresAt,
 }) {
@@ -696,9 +450,9 @@ async function sendSubmissionDelivery(context, {
   }
 
   const organizationSenderName = await resolveOrganizationSenderName(controlClient, orgId, context);
-  const submitLink = buildSubmissionLink(req, env, { identityNumber, otpCode });
-  const text = buildSubmissionAccessText(submitLink, otpCode, identityNumber, formName, expiresAt);
-  const html = buildSubmissionAccessHtml(submitLink, otpCode, identityNumber, formName, expiresAt);
+  const submitLink = buildSubmissionLink(req, env, { submissionId, otpCode });
+  const text = buildSubmissionAccessText(submitLink, otpCode, clientFirstName, formName, expiresAt);
+  const html = buildSubmissionAccessHtml(submitLink, otpCode, clientFirstName, formName, expiresAt);
 
   await sendAndLogBrevoEmail(
     controlClient,
@@ -1017,7 +771,6 @@ async function createSubmissionAccessArtifacts({
       routing_info: {
         access_identity_number: identityNumber,
         client_profile_id: clientProfileId,
-        otp_code: otpCode,
         submission_id: submissionId,
       },
       expires_at: expiresAt,
@@ -1084,6 +837,7 @@ async function listStudentSubmissions(context, req, { controlClient, env, orgId,
 
   let submissionsQuery = withOrgScope(controlClient, 'form_submissions', orgId)
     .select('id, form_id, client_profile_id, student_id, answers, alert_flags, otp_metadata, source, submitted_at, metadata')
+    .is('voided_at', null)
     .order('submitted_at', { ascending: false })
     .limit(limit);
 
@@ -1292,6 +1046,13 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
       ttlMinutes,
     }));
   } catch (artifactError) {
+    // No link or code reached anyone: a form left as "sent" would wait for an answer that cannot come.
+    for (const [table, column] of [['otp_challenges', 'metadata->>submission_id'], ['form_submissions', 'id']]) {
+      const { error: removeError } = await withOrgScope(controlClient, table, orgId).delete().eq(column, submission.id);
+      if (removeError) {
+        context.log?.error?.('form-submissions failed to remove a form that was not sent', { table, message: removeError.message, submissionId: submission.id });
+      }
+    }
     const message = String(artifactError?.message || '');
     if (message.startsWith('failed_to_create_otp:')) {
       context.log?.error?.('form-submissions failed to create otp challenge', {
@@ -1347,7 +1108,8 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
         deliveryMethod,
         destination,
         otpCode,
-        identityNumber,
+        submissionId: submission.id,
+        clientFirstName: subject.profile?.first_name || '',
         formName: form.name,
         expiresAt,
       });
@@ -1365,7 +1127,6 @@ async function initiateSubmission(context, req, { controlClient, env, orgId, use
 
   const responseBody = {
     submission_id: submission.id,
-    access_identifier: identityNumber,
     expires_at: expiresAt,
     expires_at_display: formatExpirationForDelivery(expiresAt),
   };
@@ -1557,88 +1318,45 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
     deliveryMethod,
   );
 
+  // Every sending has its own code; the earlier ones stay valid until their own expiry.
   let otpCode;
   let expiresAt;
-  let reusedExistingOtp = false;
-
   try {
-    const reusableAccess = await findReusableSubmissionAccess(controlClient, controlClient, {
+    ({ otpCode, expiresAt } = await createSubmissionAccessArtifacts({
+      client: controlClient,
+      controlClient,
       orgId,
+      userId,
+      submissionId,
       clientProfileId: subject.clientProfileId,
       studentId: submission.student_id,
-      submissionId,
-    });
-
-    if (reusableAccess) {
-      otpCode = reusableAccess.otpCode;
-      expiresAt = reusableAccess.expiresAt;
-      reusedExistingOtp = true;
-    }
-  } catch (reuseLookupError) {
-    context.log?.error?.('form-submissions failed checking reusable otp during resend', {
-      message: reuseLookupError?.message,
-      orgId,
-      submissionId,
-    });
-    return respondFormSubmissionError(context, 500, 'failed_to_prepare_resend', reuseLookupError, {
-      action: 'lookup_reusable_otp_for_resend',
-      submission_id: submissionId,
-    });
-  }
-
-  if (!reusedExistingOtp) {
-    const { error: expireOtpError } = await withOrgScope(controlClient, 'otp_challenges', orgId)
-      .update({ status: 'expired' })
-      .eq('status', 'pending')
-      .contains('metadata', { submission_id: submissionId });
-
-    if (expireOtpError) {
-      context.log?.warn?.('form-submissions failed expiring old otp challenges during resend', {
-        message: expireOtpError?.message,
+      formId: submission.form_id,
+      identityNumber,
+      deliveryMethod,
+      destination,
+      ttlMinutes,
+    }));
+  } catch (artifactError) {
+    const message = String(artifactError?.message || '');
+    if (message.startsWith('failed_to_create_otp:')) {
+      context.log?.error?.('form-submissions failed to create otp challenge during resend', {
+        message: message.slice('failed_to_create_otp:'.length),
         submissionId,
       });
-    }
-  }
-
-  // Reuse the existing active OTP when possible; only rotate when no active pending OTP exists.
-  if (!reusedExistingOtp) {
-    try {
-      ({ otpCode, expiresAt } = await createSubmissionAccessArtifacts({
-        client: controlClient,
-        controlClient,
-        orgId,
-        userId,
-        submissionId,
-        clientProfileId: subject.clientProfileId,
-        studentId: submission.student_id,
-        formId: submission.form_id,
-        identityNumber,
-        deliveryMethod,
-        destination,
-        ttlMinutes,
-      }));
-    } catch (artifactError) {
-      const message = String(artifactError?.message || '');
-      if (message.startsWith('failed_to_create_otp:')) {
-        context.log?.error?.('form-submissions failed to create otp challenge during resend', {
-          message: message.slice('failed_to_create_otp:'.length),
-          submissionId,
-        });
-        return respondFormSubmissionError(context, 500, 'failed_to_create_otp', artifactError, {
-          action: 'create_otp_for_resend',
-          submission_id: submissionId,
-        });
-      }
-      context.log?.error?.('form-submissions failed to create active routing row during resend', {
-        message: message.startsWith('failed_to_create_active_routing:') ? message.slice('failed_to_create_active_routing:'.length) : message,
-        orgId,
-        submissionId,
-      });
-      return respondFormSubmissionError(context, 500, 'failed_to_create_active_routing', artifactError, {
-        action: 'create_active_routing_for_resend',
+      return respondFormSubmissionError(context, 500, 'failed_to_create_otp', artifactError, {
+        action: 'create_otp_for_resend',
         submission_id: submissionId,
       });
     }
+    context.log?.error?.('form-submissions failed to create active routing row during resend', {
+      message: message.startsWith('failed_to_create_active_routing:') ? message.slice('failed_to_create_active_routing:'.length) : message,
+      orgId,
+      submissionId,
+    });
+    return respondFormSubmissionError(context, 500, 'failed_to_create_active_routing', artifactError, {
+      action: 'create_active_routing_for_resend',
+      submission_id: submissionId,
+    });
   }
 
   const nowIso = getNowIso();
@@ -1654,8 +1372,8 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
         otp_status: 'pending',
         sent_via: existingSentVia,
         expires_at: expiresAt,
-        verified_at: reusedExistingOtp ? existingOtpMetadata.verified_at || null : null,
-        consumed_at: reusedExistingOtp ? existingOtpMetadata.consumed_at || null : null,
+        verified_at: null,
+        consumed_at: null,
         resent_at: nowIso,
         resend_count: nextResendCount,
       },
@@ -1680,7 +1398,6 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
     return respondFormSubmissionError(context, 500, 'failed_to_update_submission', updateSubmissionError, {
       action: 'update_submission_for_resend',
       submission_id: submissionId,
-      reused_existing_otp: reusedExistingOtp,
     });
   }
 
@@ -1694,7 +1411,8 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
         deliveryMethod,
         destination,
         otpCode,
-        identityNumber,
+        submissionId,
+        clientFirstName: subject.profile?.first_name || '',
         formName: form.name,
         expiresAt,
       });
@@ -1731,7 +1449,6 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
 
   const responseBody = {
     submission_id: submissionId,
-    access_identifier: identityNumber,
     expires_at: expiresAt,
     expires_at_display: formatExpirationForDelivery(expiresAt),
   };
@@ -1746,63 +1463,38 @@ async function resendSubmission(context, req, { controlClient, env, orgId, userI
 
 async function verifySubmissionAccess(context, req, { controlClient }) {
   const body = parseRequestBody(req);
+  // A link names the submission; a person who types the details gives the access number.
+  const linkedSubmissionId = normalizeString(body?.submission_id);
+  const byLink = UUID_PATTERN.test(linkedSubmissionId);
   const identityNumber = normalizeIdentityNumber(body?.identity_number || body?.identityNumber);
   const otpCode = normalizeOtp(body?.otp);
 
-  if (!identityNumber || otpCode.length !== OTP_DIGITS) {
+  if ((!byLink && !identityNumber) || otpCode.length !== OTP_DIGITS) {
     return respond(context, 401, invalidVerifyBody());
   }
 
   const ipAddress = resolveClientIp(req);
 
-  let routingRow;
+  let access;
   try {
-    routingRow = await findActiveRoutingByIdentity(controlClient, identityNumber, otpCode);
+    access = await claimFormAccess(controlClient, byLink ? { submission_id: linkedSubmissionId } : { access_identity_number: identityNumber }, otpCode);
   } catch (error) {
-    context.log?.error?.('form-submissions verify failed querying active_routing', { message: error?.message });
+    context.log?.error?.('form-submissions verify failed checking the access code', { message: error?.message });
     return respondFormSubmissionError(context, 500, 'failed_to_verify_otp', error, {
-      action: 'find_active_routing_by_identity',
+      action: 'claim_form_access',
     });
   }
 
-  if (!routingRow) {
-    try {
-      const result = await processFailedVerifyAttempt(context, {
-        controlClient,
-        identityNumber,
-        ipAddress,
-      });
-      if (result.shouldLockDown) {
-        return respond(context, 429, verifyLockdownBody());
-      }
-    } catch (rateError) {
-      context.log?.warn?.('form-submissions verify failed to process failed attempt', {
-        message: rateError?.message,
-      });
-    }
+  if (access.result === 'locked') {
+    return respond(context, 429, verifyLockdownBody());
+  }
+  if (access.result !== 'ok') {
+    if (byLink && await wasSubmitted(controlClient, linkedSubmissionId)) return respond(context, 409, { message: 'submission_already_finalized' });
     return respond(context, 401, invalidVerifyBody());
   }
 
-  const orgId = normalizeString(routingRow.org_id);
-  const submissionId = normalizeString(routingRow?.routing_info?.submission_id);
-
-  if (!UUID_PATTERN.test(orgId) || !UUID_PATTERN.test(submissionId)) {
-    try {
-      const result = await processFailedVerifyAttempt(context, {
-        controlClient,
-        identityNumber,
-        ipAddress,
-      });
-      if (result.shouldLockDown) {
-        return respond(context, 429, verifyLockdownBody());
-      }
-    } catch (rateError) {
-      context.log?.warn?.('form-submissions verify failed to process invalid routing attempt', {
-        message: rateError?.message,
-      });
-    }
-    return respond(context, 401, invalidVerifyBody());
-  }
+  const orgId = access.org_id;
+  const submissionId = access.submission_id;
 
   attachErrorTracking(context, req, controlClient, {
     orgId,
@@ -1828,21 +1520,13 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
     .eq('id', submissionId)
     .maybeSingle();
 
-  if (submissionError || !submission) {
-    try {
-      const result = await processFailedVerifyAttempt(context, {
-        controlClient,
-        identityNumber,
-        ipAddress,
-      });
-      if (result.shouldLockDown) {
-        return respond(context, 429, verifyLockdownBody());
-      }
-    } catch (rateError) {
-      context.log?.warn?.('form-submissions verify failed to process missing submission attempt', {
-        message: rateError?.message,
-      });
-    }
+  if (submissionError) {
+    return respondFormSubmissionError(context, 500, 'failed_to_verify_otp', submissionError, {
+      action: 'load_submission_for_verify',
+      submission_id: submissionId,
+    });
+  }
+  if (!submission) {
     return respond(context, 401, invalidVerifyBody());
   }
 
@@ -1865,56 +1549,8 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
     });
   }
 
-  if (!subject.profile || subject.identityNumber !== identityNumber) {
-    try {
-      const result = await processFailedVerifyAttempt(context, {
-        controlClient,
-        identityNumber,
-        ipAddress,
-      });
-      if (result.shouldLockDown) {
-        return respond(context, 429, verifyLockdownBody());
-      }
-    } catch (rateError) {
-      context.log?.warn?.('form-submissions verify failed to process student mismatch attempt', {
-        message: rateError?.message,
-      });
-    }
+  if (!subject.profile || (!byLink && subject.identityNumber !== identityNumber)) {
     return respond(context, 401, invalidVerifyBody());
-  }
-
-  let otpChallenge;
-  try {
-    otpChallenge = await findTenantPendingOtpChallenge(controlClient, orgId, {
-      clientProfileId: submission.client_profile_id,
-      studentId: submission.student_id,
-      submissionId,
-      otp: otpCode,
-    });
-  } catch (error) {
-    context.log?.error?.('form-submissions verify failed querying tenant otp', { message: error?.message });
-    return respondFormSubmissionError(context, 500, 'failed_to_verify_otp', error, {
-      action: 'find_tenant_pending_otp',
-      submission_id: submissionId,
-    });
-  }
-
-  if (!otpChallenge) {
-    try {
-      const result = await processFailedVerifyAttempt(context, {
-        controlClient,
-        identityNumber,
-        ipAddress,
-      });
-      if (result.shouldLockDown) {
-        return respond(context, 429, verifyLockdownBody());
-      }
-    } catch (rateError) {
-      context.log?.warn?.('form-submissions verify failed to process invalid otp attempt', {
-        message: rateError?.message,
-      });
-    }
-    return respond(context, 401, otpInvalidOrExpiredBody());
   }
 
   const verifyMetadata = normalizeJsonObject(submission.metadata, {});
@@ -1988,6 +1624,8 @@ async function verifySubmissionAccess(context, req, { controlClient }) {
   return respond(context, 200, {
     submission_id: submission.id,
     org_id: orgId,
+    organization_name: await resolveOrganizationSenderName(controlClient, orgId, context),
+    client_first_name: subject.profile.first_name || '',
     form_name: form.name || '',
     form_description: form.description || '',
     form_schema: publicFormState.form_schema,
@@ -2006,25 +1644,26 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     return respond(context, 401, invalidVerifyBody());
   }
 
-  let routingRow;
+  let access;
   try {
-    routingRow = await findActiveRoutingBySubmission(controlClient, submissionId, otpCode);
+    access = await claimFormAccess(controlClient, { submission_id: submissionId }, otpCode);
   } catch (error) {
-    context.log?.error?.('form-submissions submit failed querying active_routing', { message: error?.message });
+    context.log?.error?.('form-submissions submit failed checking the access code', { message: error?.message });
     return respondFormSubmissionError(context, 500, 'failed_to_submit_form', error, {
-      action: 'find_active_routing_by_submission',
+      action: 'claim_form_access',
       submission_id: submissionId,
     });
   }
 
-  if (!routingRow) {
+  if (access.result === 'locked') {
+    return respond(context, 429, verifyLockdownBody());
+  }
+  if (access.result !== 'ok') {
+    if (await wasSubmitted(controlClient, submissionId)) return respond(context, 409, { message: 'submission_already_finalized' });
     return respond(context, 401, invalidVerifyBody());
   }
 
-  const orgId = normalizeString(routingRow.org_id);
-  if (!UUID_PATTERN.test(orgId)) {
-    return respond(context, 401, invalidVerifyBody());
-  }
+  const orgId = access.org_id;
 
   attachErrorTracking(context, req, controlClient, {
     orgId,
@@ -2057,26 +1696,6 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     return respond(context, 409, { message: 'submission_already_finalized' });
   }
 
-  let otpChallenge;
-  try {
-    otpChallenge = await findTenantOtpChallenge(controlClient, orgId, {
-      clientProfileId: submission.client_profile_id,
-      studentId: submission.student_id,
-      submissionId,
-      otp: otpCode,
-    });
-  } catch (error) {
-    context.log?.error?.('form-submissions submit failed querying tenant otp', { message: error?.message });
-    return respondFormSubmissionError(context, 500, 'failed_to_submit_form', error, {
-      action: 'find_tenant_otp_for_submit',
-      submission_id: submissionId,
-    });
-  }
-
-  if (!otpChallenge) {
-    return respond(context, 401, invalidVerifyBody());
-  }
-
   const nowIso = getNowIso();
   const currentMetadata = normalizeJsonObject(submission.metadata, {});
 
@@ -2086,9 +1705,10 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     alert_rules: [],
   };
   let formVersionMetadataAtSubmission = {};
+  let isRequiredForm = false;
   if (submission.form_id && UUID_PATTERN.test(String(submission.form_id))) {
     const { data: formRecord, error: formError } = await withOrgScope(controlClient, 'forms', orgId)
-      .select('id, name, is_active, version, form_schema, alert_rules, visibility_rules, metadata, published_at')
+      .select('id, name, form_usage, is_active, version, form_schema, alert_rules, visibility_rules, metadata, published_at')
       .eq('id', submission.form_id)
       .maybeSingle();
     if (formError) {
@@ -2107,6 +1727,7 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
       if (!formRecord.is_active) {
         return respond(context, 404, { message: 'form_not_found' });
       }
+      isRequiredForm = formRecord.form_usage === 'required_form';
       formVersionMetadataAtSubmission = resolveFormVersionMetadata(formRecord, { suffix: 'at_submission' });
       try {
         publicFormState = await resolvePublicFormStateWithSharedBlocks(controlClient, orgId, formRecord, { allowDraftFallback: false });
@@ -2142,7 +1763,18 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     answers: preparedAnswers,
   });
 
-  const { error: updateSubmissionError } = await withOrgScope(controlClient, 'form_submissions', orgId)
+  let identityConflictProfileId = null;
+  try {
+    if (isRequiredForm) {
+      identityConflictProfileId = await findIdentityConflict(controlClient, { orgId, clientProfileId: submission.client_profile_id, answers: preparedAnswers });
+    }
+  } catch (error) {
+    return respondFormSubmissionError(context, 500, 'failed_to_submit_form', error, {
+      action: 'check_identity_number_for_submit', submission_id: submissionId,
+    });
+  }
+
+  const { data: finalized, error: updateSubmissionError } = await withOrgScope(controlClient, 'form_submissions', orgId)
     .update({
       answers: preparedAnswers,
       alert_flags: alertFlags,
@@ -2164,9 +1796,12 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
         alert_rules_snapshot: publicFormState.alert_rules,
         submit_ip: ipAddress || null,
         submit_ip_at: nowIso,
+        ...(identityConflictProfileId ? { identity_number_conflict_client_profile_id: identityConflictProfileId } : {}),
       },
     })
-    .eq('id', submissionId);
+    .eq('id', submissionId)
+    .or('metadata->>workflow_status.is.null,metadata->>workflow_status.neq.submitted')
+    .select('id');
 
   if (updateSubmissionError) {
     context.log?.error?.('form-submissions submit failed updating submission', {
@@ -2179,46 +1814,55 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
     });
   }
 
+  // Two submits at once: the first one is kept.
+  if (!finalized?.length) return respond(context, 409, { message: 'submission_already_finalized' });
+
+  if (isRequiredForm) {
+    await applyRequiredFormAnswers(context, req, controlClient, {
+      orgId, clientProfileId: submission.client_profile_id, submissionId, answers: preparedAnswers, identityConflictProfileId,
+      origin: 'api/form-submissions',
+    });
+  }
+
+  // The form is saved and does not open again: from here a failure is tracked, and the person who
+  // filled it in gets the confirmation.
+  const trackAfterSave = (message, error, metadata) => trackErrorEvent(context, req, controlClient, {
+    status: 500, message, error, orgId, metadata: { ...metadata, submission_id: submissionId },
+  });
+
   const { error: updateOtpError } = await withOrgScope(controlClient, 'otp_challenges', orgId)
     .update({
       status: 'verified',
       verified_at: nowIso,
-      metadata: {
-        ...normalizeJsonObject(otpChallenge.metadata, {}),
-        consumed_at: nowIso,
-        submit_ip: ipAddress || null,
-      },
     })
-    .eq('id', otpChallenge.id);
+    .eq('id', access.challenge_id);
 
   if (updateOtpError) {
     context.log?.error?.('form-submissions submit failed updating otp status', {
       message: updateOtpError?.message,
-      challengeId: otpChallenge.id,
+      challengeId: access.challenge_id,
     });
-    return respondFormSubmissionError(context, 500, 'failed_to_submit_form', updateOtpError, {
+    await trackAfterSave('failed_to_update_otp', updateOtpError, {
       action: 'update_otp_for_submit',
-      submission_id: submissionId,
-      challenge_id: otpChallenge.id,
+      challenge_id: access.challenge_id,
     });
   }
 
+  // Every link of the submission ends with it.
   const { error: cleanupError } = await controlClient
     .from('active_routing')
     .delete()
-    .eq('id', routingRow.id)
+    .eq('org_id', orgId)
     .eq('category', ROUTING_CATEGORY)
     .contains('routing_info', { submission_id: submissionId });
 
   if (cleanupError) {
     context.log?.error?.('form-submissions submit failed cleaning active_routing', {
       message: cleanupError?.message,
-      routingId: routingRow.id,
+      submissionId,
     });
-    return respondFormSubmissionError(context, 500, 'failed_to_cleanup_routing', cleanupError, {
+    await trackAfterSave('failed_to_cleanup_routing', cleanupError, {
       action: 'cleanup_active_routing_after_submit',
-      submission_id: submissionId,
-      routing_id: routingRow.id,
     });
   }
 
@@ -2230,19 +1874,15 @@ async function finalizeSubmission(context, req, { controlClient, env }) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form_submission',
       resourceId: submissionId,
-      beforeState: {
-        workflow_status: currentMetadata.workflow_status || null,
-      },
-      afterState: {
-        workflow_status: 'submitted',
-        submitted_at: nowIso,
-      },
       details: {
+        previous_status: currentMetadata.workflow_status || null,
+        next_status: 'submitted',
+        submitted_at: nowIso,
         origin: 'public_form_submission',
-        form_id: routingRow?.metadata?.form_id || null,
+        form_id: access.route_metadata?.form_id || null,
         client_profile_id: submission.client_profile_id,
         student_id: submission.student_id,
-        delivery_method: routingRow?.metadata?.delivery_method || null,
+        delivery_method: access.route_metadata?.delivery_method || null,
         has_red_flags: alertFlags.has_red_flags,
       },
     });

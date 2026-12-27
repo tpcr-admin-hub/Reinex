@@ -43,10 +43,10 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 ├── Google SSO (if configured)
 └── On success →
     ├── First-time user → /account-setup → org selection
-    └── Returning user → /dashboard
+    └── Returning user → /calendar (the home page)
 
 /accept-invite
-└── Accept org invitation → complete registration → /dashboard
+└── Accept org invitation → complete registration → /calendar
 
 /complete-registration
 └── Set name + password after invite
@@ -61,12 +61,12 @@ Intended as the skeleton for the user guide page post-shadow deployment.
 
 ```
 Top Bar
-├── Org switcher (dropdown — switches active org)
-├── Notification bell
-├── User avatar menu
-│   ├── [החשבון שלי] → /account
-│   └── [יציאה] → logout → /login
-└── [?] Help / guided tour trigger
+├── [לוגו הארגון] → /select-org
+├── Accessibility button
+├── [עזרה] → /guide, on the topics of the screen it was opened from (on a phone: "תפריט" → "עזרה")
+├── [הגדרות אישיות] → /account
+├── [עדכונים] → what is new
+└── [התנתקות] → signs out of this device → /login
 ```
 
 ---
@@ -75,34 +75,25 @@ Top Bar
 
 ```
 Sidebar
-├── לוח בקרה (Dashboard) → /dashboard
-├── לוח שנה (Calendar) → /calendar
+├── יומן (Calendar) → /calendar
 ├── תלמידים (Students) → /students-list
-├── רשימת המתנה (Waiting List) → /waiting-list
-├── לקוחות חד פעמיים (One-Time Customers) → /one-time-customers
-├── עובדים (Employees) → /employees
-├── שירותים (Services) → /services
-├── כספים (Financials) → /financials
-├── טפסים (Forms) → /forms
-├── הגדרות (Settings) → /Settings
-└── [admin/owner only] System Admin → /system-admin
+├── [office, admin] לקוחות חד-פעמיים (One-Time Customers) → /one-time-customers
+├── [office, admin] רשימת המתנה (Waiting List) → /waiting-list
+├── עובדים (Employees; an instructor sees their own card) → /employees
+├── [admin] שירותים (Services) → /services
+├── [office, admin] כספים (Financials) → /financials
+├── [office, admin] טפסים (Forms) → /forms
+├── [session reports on] דיווחים ממתינים (Pending reports) → /pending-reports
+└── הגדרות (Settings) → /Settings
 ```
+
+On a phone the same items are at the bottom: "יומן", "תלמידים", and "תפריט" for the rest. "admin" includes the owner. A link asks "לצאת בלי לשמור?" when a form on the page has unsaved typing. The system-admin console is opened by its address, `/system-admin`.
 
 ---
 
-## 1. Dashboard `/dashboard`
+## 1. Home: the calendar
 
-```
-Dashboard
-├── Welcome greeting (user name + time of day)
-├── Action Tasks panel [admin/office only]
-│   ├── Grouped by task type and priority
-│   └── Click task → navigates to relevant page/action
-├── Waiting List Matches panel [admin/office only]
-│   ├── Capacity matches (join existing group)
-│   └── Clear-space matches (new slot needed)
-└── Billing Overview panel [admin/office only]
-```
+There is no dashboard (owner decision 2026-12-20): after login, and after choosing an org or accepting an invitation, everyone lands on the calendar (section 2). The waiting-list matches are in the template manager ("הצג ממתינים (N)"); reminders will come as notifications later.
 
 ---
 
@@ -111,8 +102,11 @@ Dashboard
 ```
 Calendar
 ├── View switcher: Day | Week
-├── Instructor column headers
-│   └── [WhatsApp icon] → open WhatsApp conversation with instructor
+├── Instructor column headers (a deactivated instructor keeps a column while they have lessons in view; the template manager does the same for weekly templates)
+│   ├── [WhatsApp icon] → open WhatsApp conversation with instructor
+│   └── [office] [person + number] → "הצעות למפגש מזדמן": who from the waiting list fits a free time or an open seat that day
+│       ├── phone link, "לא ענה", "לא מתאים הפעם" (the last answer shows with who and when)
+│       └── "קביעת שיעור" → the new-lesson dialog, filled in; "הוספה לשיעור" → joins the existing lesson
 ├── Lesson slot (click) → Lesson Instance Dialog
 │   ├── Tab: סקירה (Overview)
 │   │   ├── Mark lesson as complete
@@ -120,10 +114,10 @@ Calendar
 │   │   └── Lesson summary info
 │   ├── Tab: משתתפים (Participants)
 │   │   ├── Per-student attendance toggle
+│   │   ├── ⋯ → הסרה מהשיעור (office; a participant who was not marked, when there is another one)
+│   │   ├── [session reports on] Report icon → write a report, or open the saved one (תיקון; office: נשמר בטעות → void with a reason)
 │   │   └── [WhatsApp icon] per student → message student/guardian
-│   ├── Tab: מצב שיעור (Lesson Status)
-│   │   └── Closure progress chain:
-│   │       attendance ✓ → billing ✓ → earnings ✓ → HMO claim ✓
+│   ├── Footer: what is still missing (unmarked participants, session reports); a lesson is never "closed" and stays editable
 │   └── Tab: ניהול (Management)
 │       ├── Source template info
 │       └── Audit trail
@@ -131,7 +125,9 @@ Calendar
 │   ├── Select instructor, service, time, students
 │   └── Save → lesson appears on calendar
 ├── [יצירה ידנית] → Manual Generation Dialog
-│   └── Bulk-generate lessons from template for a date range
+│   ├── Bulk-generate lessons from template for a date range
+│   ├── Warning when the range starts in the past
+│   └── Students inactive on a date are skipped (count shown in the result)
 └── Workspace dock (bottom)
     └── Queued / in-progress lesson actions
 
@@ -139,10 +135,13 @@ Template Manager `/calendar/templates`
 ├── Weekly grid (days × instructor)
 ├── Template slot (click) → Edit Template Dialog
 │   ├── Service, time, capacity, instructor
-│   ├── Participants list (multi-student)
+│   ├── Participants list (multi-student): a suspended student muted with the return date;
+│   │   inactive students hidden behind "הצג N תלמידים לא פעילים"
+│   ├── A change that touches lessons already generated (end, move, a student leaves or joins, also
+│   │   from the waiting list) asks: keep the lessons, or change them too
 │   └── Waiting list candidates toggle (capacity / clear-space)
-├── [+ הוסף תבנית] → Add Template Dialog
-├── [הסתר/הצג ממתינים] toggle (visible when candidates exist)
+├── [+ שיעור קבוע חדש] → Add Template Dialog
+├── [הסתרת/הצגת ממתינים] toggle (visible when candidates exist)
 ├── Display options panel (show/hide columns, density)
 └── Drag palette (drag service chip onto grid to create template)
 ```
@@ -160,21 +159,29 @@ Students List
 ├── [+ הוסף תלמיד] → Add Student Dialog
 │   └── Name, contact, guardians, service assignment
 ├── [תחזוקת נתונים] (Data Maintenance menu) [admin only]
-│   └── Bulk data operations (merge duplicates, fix data issues)
+│   └── Export students to CSV, import updates or new students from CSV
 └── Student row (click) → Student Detail Page `/students/:id`
 
 Student Detail `/students/:id/:tab?`
+├── Header status badge: פעיל / פעיל עד … / מושהה, חוזר ב-… / לא פעיל
+├── ⋮ → השהיה → Suspend Dialog: from date (today by default), optional return date; scheduled
+│   lessons in the range that were not documented are removed; the student stays in templates
+├── ⋮ → עזיבה → Leave Dialog: the first day without lessons (today by default). Planned lessons from it go,
+│   the regular place is free from it, and the waiting list entries close. Also on the card of a one-time client
+├── ⋮ → החזרה לפעילות (or "ביטול ההפסקה המתוכננת" before the date): active from today; before the date it takes
+│   a leaving back whole; a dialog then lists regular places that are gone, and lessons that overlap, are full
+│   or are missing, with links to the calendar
 ├── Tab: סקירה (Overview)
 │   ├── Personal info, contact, guardians
 │   └── Quick-edit fields
 ├── Tab: לוח שנה (Schedule)
 │   └── Student's lesson schedule (calendar view)
-├── Tab: היסטוריה (History)
-│   └── Past lesson attendance log
+├── Tab: היסטוריה (History) [admin, owner]
+│   └── Log of changes to the student's details
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
-├── Tab: כספים (Financial)
-│   └── Charges, payments, balance
+├── Tab: כספים (Financial) [admin, owner, office]
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "הוספת חיוב" (an extra amount the client owes, with what it is for), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or extra-charge line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```
@@ -195,8 +202,8 @@ Waiting List  (3-column workspace)
 ├── Right column — Queue
 │   └── All open waiting-list entries (sorted by wait time)
 ├── [+ רשומה חדשה] → New Entry Dialog
-│   └── Select student, service, preferences
-└── [שלח טופס] → Send intake form to prospective student
+│   └── Select student, service, preferences, and what is asked for: "מקום קבוע", "הצעות למפגש מזדמן", or both
+└── [שליחת טופס] → Send intake form to prospective student
 ```
 
 ---
@@ -205,6 +212,7 @@ Waiting List  (3-column workspace)
 
 ```
 One-Time Customers
+├── "הוספת לקוח/ה" → the new-client dialog (the same dialog opens from the calendar's add-lesson dialog and edits a customer): first name, last name, and a phone or an email (one of them is required, also by the API)
 ├── Card grid (one card per customer)
 └── Customer card (click) → Customer Detail `/one-time-customers/:id`
     ├── Tab: סקירה (Overview)
@@ -212,7 +220,7 @@ One-Time Customers
     ├── Tab: היסטוריה (History)
     │   └── Past sessions / interactions
     └── Tab: כספים (Financial)
-        └── Charges and payment history
+        └── The client wallet, the same component as the student page's כספים tab
 ```
 
 ---
@@ -223,13 +231,14 @@ One-Time Customers
 Employees  (master-detail layout)
 ├── Left panel: instructor list with search
 └── Right panel: selected instructor detail
+    ├── [עריכת עובד], [שינוי הרשאה] (admin or owner, an employee with a user), [WhatsApp], [הזמנת משתמש], [השבתה]
     ├── Tab: פרטים (Details) — personal info, contact
     ├── Tab: לוח שנה (Schedule) — weekly availability
     ├── Tab: שירותים (Services) — assigned services
     ├── Tab: היסטוריה (History) — lesson history
     ├── Tab: כספים (Financial) — payroll / earnings
     ├── Tab: מסמכים (Documents) — uploaded files
-    └── Tab: הגדרות (Settings) — permissions, role
+    └── Tab: הגדרות (Settings) — permissions
 ```
 
 ---
@@ -253,19 +262,31 @@ Services
 ## 8. Financials `/financials`
 
 ```
-Financials
+Financials (no page title: the tabs, and beside them the page's month [הקודם] month [הבא] and [הגדרות חיוב])
 ├── Tab: שכר (Salary)  ← first tab
 │   ├── Per-instructor payroll summary
 │   ├── Month selector
 │   └── Export payroll report
-├── Tab: חיובי תלמידים (Student Billing)
-│   ├── Per-student charges table
-│   ├── Manual charge / credit entry
-│   └── Payment status tracking
-└── Tab: תביעות גורם ממן (HMO Claims)
-    ├── HMO-eligible sessions awaiting claim
-    ├── Claim submission status
-    └── Approved / rejected breakdown
+├── Tab: חיובי לקוחות (Client charges)
+│   ├── Totals for the month: "יתרות לגבייה" (with "כולל ₪X מ-N שיעורים שלא סומנו", a button that filters to them), charged and paid in the month
+│   ├── Search, and the filters all / with a balance due / with unmarked lessons
+│   └── Client row (click) → the student's or one-time customer's כספים tab
+└── Tab: גורמים מממנים (the HMO pipeline; the page's month is the service month)
+    ├── Funds rail (side): each fund with lessons in the month, its lesson count, a four-step progress bar and its next action ("הבא: N מוכנות להגשה", "שולם חלקית · N נדחו, לא טופלו", "הוגש · ממתין לתשלום", "שולם במלואו ✓"); what needs the office first, then what waits for the fund, then done (greyed); "ללא שיעורים החודש: ..." below
+    │   └── "פתוחים מחודשים קודמים" (bottom of the rail; loads on its own, with "נבדקו N מתוך M חודשים" and a placeholder per fund until its months are in): per fund the money missing, its open months and the oldest's age (red from 60 days) → click → popover of the fund's open months, oldest first (status · age · missing) → choosing one opens the fund in that month
+    └── The chosen fund's month
+        ├── Four steps: הכנה › הגשה › תשלום › סגור, the current one highlighted, each with what is left
+        ├── "הצעד הבא": one sentence and one button (סימון N כהוגשו / הצגת השורות שנדחו / הצגת השיעורים; when the payment is next, the sentence only, and the header's [רישום תשלום] turns primary); [סגירת החודש עם הפרש] beside it when the month can close, [פתיחת החודש מחדש] when it is closed
+        ├── Filters: דורש טיפול (the default when anything needs it) / הוגש / הכול, with counts; [קיבוץ: ... ▾] orders the one list by תלמיד / תאריך / יום בשבוע
+        ├── [רישום תשלום] (header, always; primary when the payment is the next step) → payment dialog (amount, date, reference; preview of the month after it); [ייצוא לאקסל] → the ready and submitted lines, with the full identity number
+        ├── [סגירת החודש עם הפרש] → submitted, received, gap and a required reason (only when no rejected line is open; until then "סגירת החודש עם הפרש: אחרי טיפול ב-N השורות שנדחו" beside the button, disabled)
+        └── Line (one flat list, each row with its lesson date): date, student · service, identity number, instructor (wide screens only), authorization (#number · slot), amount, stage; a click on the identity number or the authorization number copies it (a check mark confirms), for typing the submission into the fund's website; under the lines, while filtered on דורש טיפול, where the submitted lines are
+            ├── לא סומן → link to the lesson in the calendar
+            ├── חריג → the reasons under the line · [פתיחת הכרטיס] → the student's page
+            ├── הוגש · השתנה → what changed after the submission, with the day and who changed it (from history_log)
+            ├── הוגש → ⋯ → נדחה ע"י הקופה… (optional reason; the client pays the copay or the full price) / ביטול סימון (סומן בטעות)
+            ├── נדחה → when and by whom, the reason and what the client pays (· שינוי); [הוגש מחדש] when it can be submitted now, else why not; [סגירה ללא הגשה…] (optional note)
+            └── נסגר ללא הגשה → the reason, when and by whom it was closed, and what the client pays (· שינוי)
 ```
 
 ---
@@ -275,7 +296,7 @@ Financials
 ```
 Forms
 ├── Forms table (name, status, submissions count)
-├── [+ צור טופס] → Create Form
+├── [+ יצירת טופס חדש] → Create Form
 │   └── Form builder → save → published URL
 ├── [בלוקים משותפים] → Shared Blocks `/forms/shared-blocks`
 │   └── Reusable question blocks shared across forms
@@ -291,20 +312,32 @@ Forms
 
 ```
 Settings  (card-based hub)
-├── [מידע Debug] — debug info panel
 ├── [סיור מודרך] — restart guided tour
-└── Setting modules (11 cards):
+└── Setting modules (12 cards):
     ├── פרופיל הארגון (Org Profile)
     ├── חברי צוות (Team Members) — invite / manage roles
     ├── שירותים (Services) — shortcut to /services
-    ├── תבניות לוח שנה (Calendar Templates) — shortcut to /calendar/templates
+    ├── שיעורים קבועים (Calendar Templates) — shortcut to /calendar/templates
     ├── טפסים (Forms) — shortcut to /forms
+    ├── [admin, desktop only] ייבוא נתונים (Import) → /import-workspaces
     ├── ספקי אחסון (Storage) — document storage config
     ├── הגדרות חיוב (Billing Settings) — billing rules
     ├── הגדרות שכר (Payroll Settings) — payroll rules
     ├── הגדרות HMO (HMO Settings)
     ├── הודעות (Notifications) — notification preferences
     └── מדיניות פרטיות ותנאים (Legal) — org-level legal docs
+```
+
+---
+
+## User Guide `/guide`
+
+```
+Guide
+├── Search in the person's own words ("תשלום כפול", "ילד חולה")
+├── Whose guide: a manager reads "ניהול", "משרד" and "הדרכה", office reads "משרד" and "הדרכה", an instructor only their own
+├── [topic] → /guide/:topicId: steps with the numbers of the screenshot, good-to-know, [למסך עצמו], next topic
+└── [הדפסת המדריך] / [הדפסת הנושא]
 ```
 
 ---
@@ -330,7 +363,6 @@ System Admin
 ├── Overview
 │   ├── Dashboard → /system-admin/dashboard
 │   ├── System Health → /system-admin/system-health
-│   └── Supabase Connection → /system-admin/supabase-connection
 ├── Platform
 │   ├── Global Settings → /system-admin/global-settings
 │   ├── Feature Flags → /system-admin/feature-flags
@@ -338,6 +370,7 @@ System Admin
 │   └── Encryption Keys → /system-admin/encryption-keys  [coming soon]
 ├── Customers
 │   ├── Organizations → /system-admin/organizations
+│   │   └── Org drawer — tabs: Overview (details, members, activity, import cleanup) | Features (turn the org's features on and off)
 │   ├── Users → /system-admin/users
 │   └── Impersonation Queue → /system-admin/impersonation-queue
 ├── Operations
@@ -356,7 +389,6 @@ System Admin
 │   ├── Integration Health → /system-admin/integration-health
 │   └── Data Quality → /system-admin/data-quality
 └── Settings
-    ├── Admin Tools → /system-admin/admin-tools
     ├── Compliance → /system-admin/compliance
     ├── Future Ideas → /system-admin/future-ideas
     └── Billing → /system-admin/billing  [coming soon]
@@ -378,8 +410,8 @@ Lesson Cycle (per session)
   Calendar → lesson slot
   → mark attendance (משתתפים tab)
   → mark complete (סקירה tab)
-  → billing triggered automatically
-  → HMO claim queued if eligible (Financials → תביעות)
+  → the client's charge follows live (no billing row is written)
+  → an HMO lesson appears in its fund's month (Financials → גורמים מממנים) to be marked submitted
 
 Monthly Payroll
   Financials → שכר tab

@@ -3,16 +3,16 @@
  * Storage Cleanup Job
  * 
  * Finds organizations with expired grace periods and deletes their files from R2.
- * Should be run periodically (e.g., daily via timer trigger).
- * 
- * POST /api/storage-cleanup-expired (manual trigger)
- * Timer: Daily at 2 AM UTC
+ *
+ * POST /api/storage-cleanup-expired, with the service key in x-backup-service-key. Nothing calls it on
+ * a schedule.
  */
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond } from '../_shared/org-bff.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-import { AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logSystemAuditEvent } from '../_shared/audit-log.js';
 import { respondTrackedError } from '../_shared/error-events.js';
+import { checkServiceKey } from '../_shared/service-key.js';
 
 export default async function (context, req) {
   context.log('storage-cleanup-expired: job started');
@@ -25,6 +25,16 @@ export default async function (context, req) {
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
+
+  const access = checkServiceKey(req, env);
+  if (access === 'not_configured') {
+    return respondTrackedError(context, req, supabase, {
+      status: 500, message: 'server_misconfigured', error: 'missing_backup_service_key',
+    });
+  }
+  if (access !== 'ok') {
+    return respond(context, 401, { message: 'unauthorized' });
+  }
 
   try {
     // Find all orgs with expired grace periods
@@ -56,32 +66,21 @@ export default async function (context, req) {
       const { id: orgId, storage_profile: storageProfile, storage_grace_ends_at: graceEndsAt } = org;
 
       try {
-        // Only process managed storage (user owns BYOS data)
-        if (storageProfile?.mode === 'managed') {
-          context.log(`Deleting files for org ${orgId}`);
-
-          // Get R2 driver
+        // Files are deleted only for managed storage that is still disconnected. An org's own storage
+        // belongs to the org, and connected storage is in use whatever the grace date says.
+        if (storageProfile?.mode === 'managed' && storageProfile.disconnected === true) {
           const driver = getStorageDriver('managed', {}, env);
-
-          // Delete all files for this org
           const prefix = `managed/${orgId}/`;
-          
-          if (typeof driver.deletePrefix === 'function') {
-            await driver.deletePrefix(prefix);
-            context.log(`Deleted files with prefix ${prefix}`);
-          } else {
-            context.log.warn(`Driver doesn't support deletePrefix, skipping file deletion for ${orgId}`);
-          }
-
           const currentPermissions = (org?.permissions && typeof org.permissions === 'object')
             ? org.permissions
             : {};
 
-          // Update org settings: clear storage config and grace period
-          const { error: updateError } = await supabase
+          // The org is taken before any file is deleted, and only if it is as it was read: reconnecting
+          // clears the grace date, so an org that reconnected meanwhile is not taken.
+          const { data: claimed, error: claimError } = await supabase
             .from('organizations')
             .update({
-              storage_profile: null,
+              storage_profile: {},
               storage_grace_ends_at: null,
               permissions: {
                 ...currentPermissions,
@@ -89,12 +88,35 @@ export default async function (context, req) {
               },
               updated_at: new Date().toISOString(),
             })
-            .eq('id', orgId);
+            .eq('id', orgId)
+            .eq('storage_grace_ends_at', graceEndsAt)
+            .eq('storage_profile->>disconnected', 'true')
+            .select('id')
+            .maybeSingle();
 
-          if (updateError) {
-            context.log.error(`Failed to update org ${orgId}`, { message: updateError.message });
-            results.push({ org_id: orgId, status: 'update_failed', error: updateError.message });
+          if (claimError) {
+            context.log.error(`Failed to update org ${orgId}`, { message: claimError.message });
+            results.push({ org_id: orgId, status: 'update_failed' });
             continue;
+          }
+          if (!claimed) {
+            results.push({ org_id: orgId, status: 'changed_skipped' });
+            continue;
+          }
+
+          try {
+            await driver.deletePrefix(prefix);
+          } catch (deleteError) {
+            // Give the org back as it was, so the next run deletes the rest.
+            const { error: restoreError } = await supabase
+              .from('organizations')
+              .update({ storage_profile: storageProfile, storage_grace_ends_at: graceEndsAt, permissions: currentPermissions })
+              .eq('id', orgId)
+              .eq('storage_profile', '{}');
+            if (restoreError) {
+              context.log.error(`Failed to restore org ${orgId} after a failed deletion`, { message: restoreError.message });
+            }
+            throw deleteError;
           }
 
           results.push({ 
@@ -103,18 +125,15 @@ export default async function (context, req) {
             grace_ended_at: graceEndsAt 
           });
 
-          // Log audit event for file deletion (system action)
+          // The deletion is a system action: the audit row has no user (logSystemAuditEvent).
           try {
-            await supabase.rpc('log_audit_event', {
-              p_org_id: orgId,
-              p_user_id: '00000000-0000-0000-0000-000000000000', // System user
-              p_user_email: 'system@tuttiud.com',
-              p_user_role: 'system_admin',
-              p_action_type: AUDIT_ACTIONS.STORAGE_FILES_DELETED,
-              p_action_category: AUDIT_CATEGORIES.STORAGE,
-              p_resource_type: 'files',
-              p_resource_id: orgId,
-              p_details: {
+            await logSystemAuditEvent(supabase, {
+              orgId,
+              actionType: AUDIT_ACTIONS.STORAGE_FILES_DELETED,
+              actionCategory: AUDIT_CATEGORIES.STORAGE,
+              resourceType: 'files',
+              resourceId: orgId,
+              details: {
                 grace_ended_at: graceEndsAt,
                 storage_mode: 'managed',
                 deleted_prefix: prefix,
@@ -126,14 +145,15 @@ export default async function (context, req) {
 
           context.log(`Successfully processed org ${orgId}`);
         } else {
-          // BYOS or no storage - just clear grace period
+          // Connected storage, the org's own storage or none: only clear the grace date.
           const { error: updateError } = await supabase
             .from('organizations')
             .update({
               storage_grace_ends_at: null,
               updated_at: new Date().toISOString(),
             })
-            .eq('id', orgId);
+            .eq('id', orgId)
+            .eq('storage_grace_ends_at', graceEndsAt);
 
           if (updateError) {
             context.log.error(`Failed to clear grace period for ${orgId}`, { message: updateError.message });
@@ -141,7 +161,7 @@ export default async function (context, req) {
 
           results.push({ 
             org_id: orgId, 
-            status: 'byos_skipped', 
+            status: storageProfile?.mode === 'managed' ? 'connected_skipped' : 'byos_skipped', 
             grace_ended_at: graceEndsAt 
           });
         }
@@ -152,8 +172,7 @@ export default async function (context, req) {
         });
         results.push({ 
           org_id: orgId, 
-          status: 'error', 
-          error: orgError?.message 
+          status: 'error'
         });
       }
     }
@@ -179,7 +198,7 @@ export default async function (context, req) {
       message: error?.message,
       stack: error?.stack,
     });
-    return respondTrackedError(context, null, supabase, {
+    return respondTrackedError(context, req, supabase, {
       status: 500,
       message: 'cleanup_job_failed',
       error,

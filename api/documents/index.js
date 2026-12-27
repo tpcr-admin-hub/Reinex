@@ -8,6 +8,7 @@
  * DELETE /api/documents/{id} - Delete document
  */
 
+import { isRecordDateKey } from '../_shared/local-time.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { ensureMembership, readEnv, respond, withOrgScope } from '../_shared/org-bff.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
@@ -17,19 +18,8 @@ import { respondTrackedError, respondWithTracking } from '../_shared/error-event
 import multipart from 'parse-multipart-data';
 import { createHash } from 'crypto';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-
-const ALLOWED_MIME_TYPES = [
-  'application/pdf',
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-];
+import { checkDocumentAccess } from '../_shared/document-access.js';
+import { detectDocumentType } from '../_shared/document-file-type.js';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
@@ -41,91 +31,25 @@ function trackedResult(status, body, error, metadata = {}) {
   };
 }
 
-/**
- * Validate entity type and permissions
- * @param {string} operation - 'GET' | 'POST' | 'PUT' | 'DELETE'
- */
-function validateEntityAccess(entityType, userRole, userId, entityId, isAdmin, operation = null) {
-  if (!['student', 'instructor', 'organization'].includes(entityType)) {
-    return { valid: false, error: 'invalid_entity_type' };
-  }
-
-  // Organization documents: admin/owner for upload/delete, members can view if visibility enabled
-  if (entityType === 'organization') {
-    // For POST/PUT/DELETE operations, require admin
-    if (operation && ['POST', 'PUT', 'DELETE'].includes(operation)) {
-      if (!isAdmin) {
-        return { valid: false, error: 'admin_required' };
-      }
-    }
-    // For GET, allow non-admins (visibility check happens in handler)
-  }
-
-  // Instructor documents: admin/owner can manage all, instructors only their own
-  if (entityType === 'instructor') {
-    if (!isAdmin && userId !== entityId) {
-      return { valid: false, error: 'permission_denied' };
-    }
-  }
-
-  // Student documents: all org members can view/upload (controlled via org membership check)
-
-  return { valid: true };
-}
-
-async function validateEntityAccessForRequest(client, orgId, entityType, userId, entityId, isAdmin, operation = null) {
-  const baseValidation = validateEntityAccess(entityType, null, userId, entityId, isAdmin, operation);
-  if (!baseValidation.valid) {
-    return baseValidation;
-  }
-
-  if (entityType !== 'instructor' || isAdmin) {
-    return { valid: true };
-  }
-
-  const { data: employee, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id, user_id')
-    .eq('id', entityId)
-    .maybeSingle();
-
-  if (error) {
-    return { valid: false, error: 'failed_to_verify_entity_access' };
-  }
-
-  if (!employee || employee.user_id !== userId) {
-    return { valid: false, error: 'permission_denied' };
-  }
-
-  return { valid: true };
+/** The refusal of checkDocumentAccess as a handler result. */
+function refusedResult(access) {
+  return { status: access.status, body: { error: access.code } };
 }
 
 /**
  * GET - List documents for an entity
  */
-async function handleGet(req, supabase, client, orgId, userId, userRole, isAdmin) {
+async function handleGet(req, client, orgId, userId, userRole) {
   const { entity_type, entity_id } = req.query;
 
   if (!entity_type || !entity_id) {
     return { status: 400, body: { error: 'entity_type_and_entity_id_required' } };
   }
 
-  const validation = await validateEntityAccessForRequest(client, orgId, entity_type, userId, entity_id, isAdmin, 'GET');
-  if (!validation.valid) {
-    return { status: 403, body: { error: validation.error } };
-  }
-
-  // For organization documents, check member visibility setting if user is not admin
-  if (entity_type === 'organization' && !isAdmin) {
-    const { data: visibilitySetting } = await withOrgScope(client, 'Settings', orgId)
-      .select('settings_value')
-      .eq('key', 'org_documents_member_visibility')
-      .single();
-
-    const memberVisibility = visibilitySetting?.settings_value === true;
-    if (!memberVisibility) {
-      return { status: 403, body: { error: 'members_cannot_view_org_documents' } };
-    }
-  }
+  const access = await checkDocumentAccess(client, {
+    orgId, userId, role: userRole, entityType: entity_type, entityId: entity_id, action: 'read',
+  });
+  if (!access.allowed) return refusedResult(access);
 
   // Fetch documents from Documents table
   const { data: documents, error } = await withOrgScope(client, 'Documents', orgId)
@@ -157,13 +81,23 @@ async function handleGet(req, supabase, client, orgId, userId, userRole, isAdmin
     });
   }
 
-  return { status: 200, body: { documents: documents || [] } };
+  // The storage address stays on the server: a file is opened only through documents-download.
+  return { status: 200, body: { documents: (documents || []).map((document) => ({ ...document, url: undefined })) } };
+}
+
+/** Certificates may be older than the records of the farm. */
+const isDocumentDate = (value) => isRecordDateKey(value, { earliest: '1950-01-01' });
+
+/** A Hebrew file name arrives as the bytes of its UTF-8 text. */
+function decodeFileName(fileName) {
+  // eslint-disable-next-line no-control-regex
+  return /[^\x00-\x7F]/.test(fileName) ? Buffer.from(fileName, 'latin1').toString('utf8') : fileName;
 }
 
 /**
  * POST - Upload document
  */
-async function handlePost(req, supabase, client, orgId, userId, userEmail, userRole, isAdmin, context, env, multipartParts = null) {
+async function handlePost(req, supabase, client, orgId, userId, userEmail, userRole, env, multipartParts = null) {
   const contentType = req.headers['content-type'] || '';
   const boundary = contentType.split('boundary=')[1];
 
@@ -198,94 +132,58 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
   const entityType = entityTypePart.data.toString('utf8');
   const entityId = entityIdPart.data.toString('utf8');
 
-  // Validate permissions once (applies to all files)
-  const validation = await validateEntityAccessForRequest(client, orgId, entityType, userId, entityId, isAdmin, 'POST');
-  if (!validation.valid) {
-    return { status: 403, body: { error: validation.error } };
-  }
+  // Checked once, for all the files; it also proves that the entity is in this org.
+  const access = await checkDocumentAccess(client, { orgId, userId, role: userRole, entityType, entityId, action: 'write' });
+  if (!access.allowed) return refusedResult(access);
+  const { entityName } = access;
 
   // Arrays to collect results
   const uploadedFiles = [];
   const errors = [];
 
   // Cache these lookups (fetch once, reuse for all files)
-  let entityName = null;
   let storageProfile = null;
   let driver = null;
 
   // Process each file
   for (let i = 0; i < fileParts.length; i++) {
     const filePart = fileParts[i];
-    const fileName = filePart.filename;
+    const fileName = decodeFileName(filePart.filename);
     
     try {
       // Validate file
       const fileBuffer = filePart.data;
-      const fileType = filePart.type;
 
       if (fileBuffer.length > MAX_FILE_SIZE) {
         errors.push({ fileName, error: 'file_too_large', max_size: MAX_FILE_SIZE });
         continue;
       }
 
-      if (!ALLOWED_MIME_TYPES.includes(fileType)) {
-        errors.push({ fileName, error: 'unsupported_file_type', allowed_types: ALLOWED_MIME_TYPES });
+      const detected = detectDocumentType(fileBuffer, fileName);
+      if (!detected) {
+        errors.push({ fileName, error: 'unsupported_file_type' });
         continue;
       }
-
-      // Decode Hebrew filename
-      let decodedFileName = fileName;
-      try {
-        // eslint-disable-next-line no-control-regex
-        if (fileName.match(/[^\x00-\x7F]/)) {
-          const latinBuffer = Buffer.from(fileName, 'latin1');
-          decodedFileName = latinBuffer.toString('utf8');
-        }
-      } catch (err) {
-        console.warn('Filename decoding failed, using original:', err);
-      }
+      const { type: fileType, extension: ext } = detected;
 
       // Extract per-file metadata (indexed to match file order)
       const customName = customNameParts[i] ? customNameParts[i].data.toString('utf8') : null;
       const relevantDate = relevantDateParts[i] ? relevantDateParts[i].data.toString('utf8') : null;
       const expirationDate = expirationDateParts[i] ? expirationDateParts[i].data.toString('utf8') : null;
-      const definitionId = definitionIdParts[i] ? definitionIdParts[i].data.toString('utf8') : null;
+      // One definition is the definition of every file of the request (both sides of one form).
+      const definitionPart = definitionIdParts.length === 1 ? definitionIdParts[0] : definitionIdParts[i];
+      const definitionId = definitionPart ? definitionPart.data.toString('utf8') : null;
+
+      if ([relevantDate, expirationDate].some((date) => date && !isDocumentDate(date))) {
+        errors.push({ fileName, error: 'invalid_document_date' });
+        continue;
+      }
 
       // Generate file hash
       const hash = createHash('md5').update(fileBuffer).digest('hex');
 
-      // Get entity name for file naming (cache after first lookup)
-      if (entityName === null) {
-        if (entityType === 'student') {
-          const { data: student, error: studentError } = await withOrgScope(client, 'students', orgId)
-            .select('id, client_profile:client_profiles(first_name, middle_name, last_name)')
-            .eq('id', entityId)
-            .single();
-          if (studentError) {
-            console.error('Failed to fetch student name:', { entityId, error: studentError.message });
-          }
-          entityName = [
-            student?.client_profile?.first_name,
-            student?.client_profile?.middle_name,
-            student?.client_profile?.last_name,
-          ].filter(Boolean).join(' ') || 'Unknown';
-        } else if (entityType === 'instructor') {
-          const { data: instructor, error: instructorError } = await withOrgScope(client, 'Employees', orgId)
-            .select('first_name, last_name')
-            .eq('id', entityId)
-            .maybeSingle();
-          if (instructorError) {
-            console.error('Failed to fetch instructor name:', { entityId, error: instructorError.message });
-          }
-          entityName = [instructor?.first_name, instructor?.last_name].filter(Boolean).join(' ') || 'Unknown';
-        } else {
-          entityName = '';
-        }
-      }
-
       // Build final file name
-      const ext = decodedFileName.split('.').pop();
-      const baseNameWithoutExt = decodedFileName.substring(0, decodedFileName.lastIndexOf('.'));
+      const baseNameWithoutExt = fileName.replace(/\.[^.]*$/, '');
       const baseName = customName || baseNameWithoutExt;
       const finalName = entityName ? `${baseName} - ${entityName}` : baseName;
 
@@ -309,11 +207,12 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
 
       // Load storage profile (cache after first lookup)
       if (storageProfile === null) {
-        const { data: orgSettings } = await supabase
+        const { data: orgSettings, error: orgSettingsError } = await supabase
           .from('organizations')
           .select('storage_profile')
           .eq('id', orgId)
           .single();
+        if (orgSettingsError) throw orgSettingsError;
 
         if (!orgSettings?.storage_profile) {
           errors.push({ fileName, error: 'storage_not_configured' });
@@ -352,7 +251,7 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
         entity_type: entityType,
         entity_id: entityId,
         name: finalName,
-        original_name: decodedFileName,
+        original_name: fileName,
         relevant_date: relevantDate || null,
         expiration_date: expirationDate || null,
         resolved: false,
@@ -437,7 +336,6 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
         details: {
           entity_type: entityType,
           entity_id: entityId,
-          file_name: finalName,
           file_size: fileBuffer.length,
           storage_mode: storageProfile.mode
         }
@@ -447,10 +345,9 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
       uploadedFiles.push({
         id: fileId,
         name: finalName,
-        original_name: decodedFileName,
+        original_name: fileName,
         relevant_date: relevantDate,
         expiration_date: expirationDate,
-        url: uploadResult.url,
         path: storagePath,
         storage_provider: storageProfile.mode,
         uploaded_at: tempDocRecord.uploaded_at,
@@ -486,7 +383,7 @@ async function handlePost(req, supabase, client, orgId, userId, userEmail, userR
 /**
  * PUT - Update document metadata
  */
-async function handlePut(req, supabase, client, orgId, userId, userEmail, userRole, isAdmin) {
+async function handlePut(req, supabase, client, orgId, userId, userEmail, userRole) {
   let documentId = req.params?.id;
   
   // Fallback: extract from URL if params not populated
@@ -506,31 +403,29 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
     return { status: 400, body: { error: 'document_id_required' } };
   }
 
-  const { name, relevant_date, expiration_date, resolved } = req.body;
+  const { name, relevant_date, expiration_date, resolved } = req.body || {};
+  if (name !== undefined && !String(name ?? '').trim()) return { status: 400, body: { error: 'document_name_required' } };
+  if ([relevant_date, expiration_date].some((date) => date && !isDocumentDate(date))) {
+    return { status: 400, body: { error: 'invalid_document_date' } };
+  }
 
   // Fetch existing document
   const { data: existingDoc, error: fetchError } = await withOrgScope(client, 'Documents', orgId)
     .select('*')
     .eq('id', documentId)
-    .single();
+    .maybeSingle();
 
-  if (fetchError || !existingDoc) {
+  if (fetchError) {
+    return trackedResult(500, { error: 'fetch_failed' }, fetchError, { action: 'load_document', orgId, userId, documentId });
+  }
+  if (!existingDoc) {
     return { status: 404, body: { error: 'document_not_found' } };
   }
 
-  // Validate permissions
-  const validation = await validateEntityAccessForRequest(
-    client,
-    orgId,
-    existingDoc.entity_type,
-    userId,
-    existingDoc.entity_id,
-    isAdmin,
-    'PUT',
-  );
-  if (!validation.valid) {
-    return { status: 403, body: { error: validation.error } };
-  }
+  const access = await checkDocumentAccess(client, {
+    orgId, userId, role: userRole, entityType: existingDoc.entity_type, entityId: existingDoc.entity_id, action: 'edit',
+  });
+  if (!access.allowed) return refusedResult(access);
 
   // Build update payload
   const updates = {};
@@ -558,7 +453,6 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
     return { status: 200, body: { message: 'no_changes' } };
   }
 
-  updates.updated_at = new Date().toISOString();
 
   // Update document
   const { error: updateError } = await withOrgScope(client, 'Documents', orgId)
@@ -592,7 +486,6 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
     details: {
       entity_type: existingDoc.entity_type,
       entity_id: existingDoc.entity_id,
-      file_name: existingDoc.name,
       updated_fields: updatedFields
     }
   });
@@ -603,7 +496,7 @@ async function handlePut(req, supabase, client, orgId, userId, userEmail, userRo
 /**
  * DELETE - Remove document
  */
-async function handleDelete(req, supabase, client, orgId, userId, userEmail, userRole, isAdmin, env) {
+async function handleDelete(req, supabase, client, orgId, userId, userEmail, userRole, env) {
   let documentId = req.params?.id;
   
   // Fallback: extract from URL if params not populated
@@ -627,36 +520,30 @@ async function handleDelete(req, supabase, client, orgId, userId, userEmail, use
   const { data: existingDoc, error: fetchError } = await withOrgScope(client, 'Documents', orgId)
     .select('*')
     .eq('id', documentId)
-    .single();
+    .maybeSingle();
 
-  if (fetchError || !existingDoc) {
+  if (fetchError) {
+    return trackedResult(500, { error: 'fetch_failed' }, fetchError, { action: 'load_document', orgId, userId, documentId });
+  }
+  if (!existingDoc) {
     return { status: 404, body: { error: 'document_not_found' } };
   }
 
-  // Validate permissions (instructors cannot delete their own files)
-  if (existingDoc.entity_type === 'instructor' && !isAdmin) {
-    return { status: 403, body: { error: 'admin_required' } };
-  }
-
-  const validation = await validateEntityAccessForRequest(
-    client,
-    orgId,
-    existingDoc.entity_type,
-    userId,
-    existingDoc.entity_id,
-    isAdmin,
-    'DELETE',
-  );
-  if (!validation.valid) {
-    return { status: 403, body: { error: validation.error } };
-  }
+  const access = await checkDocumentAccess(client, {
+    orgId, userId, role: userRole, entityType: existingDoc.entity_type, entityId: existingDoc.entity_id, action: 'delete',
+  });
+  if (!access.allowed) return refusedResult(access);
 
   // Load storage profile
-  const { data: orgSettings } = await supabase
+  const { data: orgSettings, error: orgSettingsError } = await supabase
     .from('organizations')
     .select('storage_profile')
     .eq('id', orgId)
     .single();
+
+  if (orgSettingsError) {
+    return trackedResult(500, { error: 'failed_to_load_storage_profile' }, orgSettingsError, { action: 'load_storage_profile', orgId, userId, documentId });
+  }
 
   if (!orgSettings?.storage_profile) {
     return { status: 424, body: { error: 'storage_not_configured' } };
@@ -740,7 +627,6 @@ async function handleDelete(req, supabase, client, orgId, userId, userEmail, use
     details: {
       entity_type: existingDoc.entity_type,
       entity_id: existingDoc.entity_id,
-      file_name: existingDoc.name,
       file_size: existingDoc.size,
       storage_mode: storageProfile.mode
     }
@@ -780,9 +666,7 @@ export default async function handler(context, req) {
     if (!adminConfig?.supabaseUrl || !adminConfig?.serviceRoleKey) {
       const errorDetails = {
         hasUrl: !!adminConfig?.supabaseUrl,
-        hasKey: !!adminConfig?.serviceRoleKey,
-        urlPrefix: adminConfig?.supabaseUrl?.substring(0, 30) || 'null',
-        keyPrefix: adminConfig?.serviceRoleKey?.slice(0, 10) || 'null'
+        hasKey: !!adminConfig?.serviceRoleKey
       };
       console.error('[ERROR] Missing Supabase admin credentials', errorDetails);
       context.log?.error?.('documents missing Supabase admin credentials', errorDetails);
@@ -819,12 +703,7 @@ export default async function handler(context, req) {
     // Validate email exists (required for audit logging)
     if (!userEmail) {
       console.error('[ERROR] User email missing from auth token', {
-        userId,
-        userHasEmail: 'email' in authResult.data.user,
-        emailValue: authResult.data.user.email,
-        emailType: typeof authResult.data.user.email,
-        userKeys: Object.keys(authResult.data.user),
-        fullUserObject: JSON.stringify(authResult.data.user, null, 2)
+        userId
       });
       return respond(context, 401, { 
         error: 'invalid_token'
@@ -891,18 +770,17 @@ export default async function handler(context, req) {
     }
 
     const userRole = role;
-    const isAdmin = ['admin', 'owner'].includes(userRole);
 
     // Route to handler
     let result;
     if (method === 'GET') {
-      result = await handleGet(req, supabase, supabase, orgId, userId, userRole, isAdmin);
+      result = await handleGet(req, supabase, orgId, userId, userRole);
     } else if (method === 'POST') {
-      result = await handlePost(req, supabase, supabase, orgId, userId, userEmail, userRole, isAdmin, context, env, multipartParts);
+      result = await handlePost(req, supabase, supabase, orgId, userId, userEmail, userRole, env, multipartParts);
     } else if (method === 'PUT') {
-      result = await handlePut(req, supabase, supabase, orgId, userId, userEmail, userRole, isAdmin);
+      result = await handlePut(req, supabase, supabase, orgId, userId, userEmail, userRole);
     } else if (method === 'DELETE') {
-      result = await handleDelete(req, supabase, supabase, orgId, userId, userEmail, userRole, isAdmin, env);
+      result = await handleDelete(req, supabase, supabase, orgId, userId, userEmail, userRole, env);
     } else {
       return respond(context, 405, { error: 'method_not_allowed' });
     }

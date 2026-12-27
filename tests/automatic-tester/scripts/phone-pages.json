@@ -1,0 +1,244 @@
+{
+  "meta": {
+    "id": "phone-pages",
+    "name": "Pages on a phone — a list and its details take turns",
+    "description": "At 375x812 the employees page shows the list; an employee opens instead of it, stays open after a reload, and the way back returns to the list. The new student form asks for a birth date or the explicit \"not known\". Before, the details were under the whole list.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-25T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/employees",
+        "/students-list"
+      ],
+      "api_endpoints": [
+        "POST /api/instructors"
+      ]
+    }
+  },
+  "config": {
+    "viewport": {
+      "width": 375,
+      "height": 812
+    },
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": false
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "api-setup",
+      "name": "API – An employee of this scenario",
+      "steps": [
+        {
+          "id": "create-instructor",
+          "action": "apiCall",
+          "description": "Create an instructor of this scenario",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "{{RUN_NUMERIC_ID}} נייד",
+            "employee_id": "TEST-PHP-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "INSTRUCTOR_ID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "ui-employees",
+      "name": "UI – The employees list and one employee",
+      "steps": [
+        {
+          "id": "open-list",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?run={{RUN_ID}}#/employees",
+          "description": "Open the employees page"
+        },
+        {
+          "id": "list-visible",
+          "action": "waitForSelector",
+          "selector": "aside button:has-text('{{RUN_NUMERIC_ID}} נייד')",
+          "description": "The list shows the employee"
+        },
+        {
+          "id": "no-details",
+          "action": "assert",
+          "type": "count",
+          "selector": "button:has-text('חזרה לעובדים')",
+          "description": "No details are open",
+          "value": "0"
+        },
+        {
+          "id": "open-employee",
+          "action": "click",
+          "selector": "aside button:has-text('{{RUN_NUMERIC_ID}} נייד')",
+          "description": "Choose the employee"
+        },
+        {
+          "id": "details-open",
+          "action": "waitForSelector",
+          "selector": "h2:has-text('{{RUN_NUMERIC_ID}} נייד')",
+          "description": "The details are open"
+        },
+        {
+          "id": "list-hidden",
+          "action": "assert",
+          "type": "count",
+          "selector": "aside button:has-text('{{RUN_NUMERIC_ID}} נייד')",
+          "description": "The list gave its place",
+          "value": "0"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "01-phone-employee",
+          "description": "Capture the employee"
+        },
+        {
+          "id": "back",
+          "action": "click",
+          "selector": "button:has-text('חזרה לעובדים')",
+          "description": "Return to the list"
+        },
+        {
+          "id": "list-again",
+          "action": "waitForSelector",
+          "selector": "aside button:has-text('{{RUN_NUMERIC_ID}} נייד')",
+          "description": "The list is back"
+        }
+      ]
+    },
+    {
+      "id": "ui-birth-date",
+      "name": "UI – A new student needs a birth date or \"not known\"",
+      "steps": [
+        {
+          "id": "open-students",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/students-list",
+          "description": "Open the students list"
+        },
+        {
+          "id": "open-form",
+          "action": "click",
+          "selector": "button:has-text('הוספת תלמיד')",
+          "description": "Open the form"
+        },
+        {
+          "id": "fill-first",
+          "action": "fill",
+          "selector": "[role='dialog'] input[name='firstName']",
+          "value": "ללא",
+          "description": "First name"
+        },
+        {
+          "id": "fill-last",
+          "action": "fill",
+          "selector": "[role='dialog'] input[name='lastName']",
+          "value": "תאריך {{RUN_NUMERIC_ID}}",
+          "description": "Last name"
+        },
+        {
+          "id": "fill-id",
+          "action": "fill",
+          "selector": "[role='dialog'] input[name='identityNumber']",
+          "value": "986{{RUN_NUMERIC_ID}}",
+          "description": "Identity number"
+        },
+        {
+          "id": "fill-phone",
+          "action": "fill",
+          "selector": "[role='dialog'] input[name='phone']",
+          "value": "0502{{RUN_NUMERIC_ID}}",
+          "description": "Phone"
+        },
+        {
+          "id": "save-without",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירת תלמיד חדש')",
+          "description": "Try to save without a birth date"
+        },
+        {
+          "id": "refused",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] :text('יש להזין תאריך לידה, או לסמן שאינו ידוע.')",
+          "description": "The form says what is missing"
+        },
+        {
+          "id": "not-known",
+          "action": "click",
+          "selector": "[role='dialog'] label:has-text('התאריך עדיין לא ידוע')",
+          "description": "Mark the date as not known"
+        },
+        {
+          "id": "shot-form",
+          "action": "screenshot",
+          "name": "02-phone-birth-date",
+          "description": "Capture the form"
+        },
+        {
+          "id": "save-with",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירת תלמיד חדש')",
+          "description": "Save"
+        },
+        {
+          "id": "form-closed",
+          "action": "waitForSelector",
+          "selector": "button:has-text('הוספת תלמיד'):visible",
+          "description": "The form closed"
+        },
+        {
+          "id": "search",
+          "action": "fill",
+          "selector": "input[placeholder^='חיפוש לפי שם']",
+          "value": "תאריך {{RUN_NUMERIC_ID}}",
+          "description": "Find the student"
+        },
+        {
+          "id": "saved",
+          "action": "waitForSelector",
+          "selector": "a:has-text('תאריך {{RUN_NUMERIC_ID}}')",
+          "description": "The student was saved"
+        },
+        {
+          "id": "open-student",
+          "action": "click",
+          "selector": "a:has-text('תאריך {{RUN_NUMERIC_ID}}')",
+          "description": "Open the profile"
+        },
+        {
+          "id": "marked-missing",
+          "action": "waitForSelector",
+          "selector": ":text('חסר תאריך לידה')",
+          "description": "The profile says that the birth date is missing"
+        }
+      ]
+    }
+  ]
+}

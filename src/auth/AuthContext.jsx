@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo } from 'react';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { requestPasswordReset } from '@/api/password-reset.js';
 import {
@@ -71,14 +71,8 @@ function resolveRedirectUrl() {
 }
 
 export function AuthProvider({ children }) {
-  const { authClient, session: supabaseSession, loading } = useSupabase();
-  const [session, setSession] = useState(null);
-  const [profile, setProfile] = useState(null);
-
-  useEffect(() => {
-    setSession(supabaseSession || null);
-    setProfile(extractProfile(supabaseSession));
-  }, [supabaseSession]);
+  const { authClient, session, loading, sessionHeld, signingOut, signOut } = useSupabase();
+  const profile = useMemo(() => extractProfile(session), [session]);
 
   const ensureAuthClient = useCallback(() => {
     if (loading) {
@@ -89,12 +83,6 @@ export function AuthProvider({ children }) {
     }
     return authClient;
   }, [authClient, loading]);
-
-  const signOut = useCallback(async () => {
-    const client = ensureAuthClient();
-    const { error } = await client.auth.signOut();
-    if (error) throw error;
-  }, [ensureAuthClient]);
 
   const signInWithEmail = useCallback(async (email, password) => {
     const client = ensureAuthClient();
@@ -136,12 +124,14 @@ export function AuthProvider({ children }) {
     status,
     session,
     user: profile,
+    sessionHeld,
+    signingOut,
     signOut,
     signInWithEmail,
     signInWithOAuth,
     resetPasswordForEmail,
     updatePassword,
-  }), [status, session, profile, signOut, signInWithEmail, signInWithOAuth, resetPasswordForEmail, updatePassword]);
+  }), [status, session, profile, sessionHeld, signingOut, signOut, signInWithEmail, signInWithOAuth, resetPasswordForEmail, updatePassword]);
 
   return (
     <AuthContext.Provider value={value}>

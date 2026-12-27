@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Skeleton } from '@/components/ui/skeleton.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { describeError, resolveUserErrorMessage } from '@/lib/error-support.js';
+import { isAdminOrOffice, normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { toast } from '@/lib/toast.jsx';
-import { updateStudentFromForm } from '@/features/students/api/students.js';
+import { fetchStudentById, updateStudentFromForm } from '@/features/students/api/students.js';
+import { studentSaveErrorMessage } from '@/features/students/utils/student-update.js';
+import ReturnFollowUpDialog from '@/features/students/components/ReturnFollowUpDialog.jsx';
 import EditStudentModal from '@/features/admin/components/EditStudentModal.jsx';
 import StudentHeader from '@/features/students/components/StudentHeader.jsx';
 import StudentOverviewTab from '@/features/students/components/StudentOverviewTab.jsx';
@@ -20,11 +26,14 @@ import StudentReportsTab from '@/features/students/components/StudentReportsTab.
 import DetailTabsShell from '@/components/ui/DetailTabsShell.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 
-const REQUEST_STATE = {
-  idle: 'idle',
-  loading: 'loading',
-  error: 'error',
-};
+function RefreshFailedLine({ message, onRetry }) {
+  return (
+    <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+      <span>{message}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => void onRetry()}>ניסיון חוזר</Button>
+    </div>
+  );
+}
 
 /**
  * StudentDetailPage: Lightweight Shell
@@ -41,27 +50,33 @@ export default function StudentDetailPage() {
   const { id: studentIdParam, tab: tabParam } = useParams();
   const navigate = useNavigate();
   const studentId = typeof studentIdParam === 'string' ? studentIdParam : '';
-  const activeTab = tabParam || 'overview';
 
   const { loading: supabaseLoading, session } = useSupabase();
   const { activeOrg } = useOrg();
-  // Student data state
-  const [studentState, setStudentState] = useState(REQUEST_STATE.idle);
-  const [student, setStudent] = useState(null);
-  const [studentError, setStudentError] = useState('');
+  // The last loaded student; the page shows it only while it is the student of the address.
+  const [loadedStudent, setLoadedStudent] = useState(null);
+  const [studentError, setStudentError] = useState(null);
+  const [isLoadingStudent, setIsLoadingStudent] = useState(false);
+  const student = loadedStudent?.id === studentId ? loadedStudent : null;
+  const latestStudent = useLatestRequest();
 
   // Required forms compliance
   const [requiredFormsCompliance, setRequiredFormsCompliance] = useState([]);
+  const [complianceFailed, setComplianceFailed] = useState(false);
+  const latestCompliance = useLatestRequest();
 
   // Edit modal
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isOpeningEdit, setIsOpeningEdit] = useState(false);
+  const [statusChange, setStatusChange] = useState(null); // What a status change did to the calendar
   const [isUpdatingStudent, setIsUpdatingStudent] = useState(false);
   const [updateError, setUpdateError] = useState('');
 
   const activeOrgId = activeOrg?.id || null;
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
-  const canEdit = isAdminRole(membershipRole);
-  const isFetchingStudent = studentState === REQUEST_STATE.loading;
+  const canEdit = isAdminOrOffice(membershipRole);
+  const canViewFinance = canEdit;
+  const canViewAuditLog = isAdminRole(membershipRole);
   const sessionReportsEnabled = useSessionReportsEnabled();
 
   const canFetch = Boolean(
@@ -72,74 +87,91 @@ export default function StudentDetailPage() {
   );
 
   const loadCompliance = useCallback(async (resolvedStudentId) => {
-    if (!resolvedStudentId || !canFetch) return;
+    if (!resolvedStudentId || !canFetch || !canEdit) return;
+    const isCurrent = latestCompliance.begin();
     try {
       const params = new URLSearchParams();
       params.set('org_id', activeOrgId);
       params.set('student_id', resolvedStudentId);
       const data = await authenticatedFetch(`student-required-forms/compliance?${params}`, { session });
+      if (!isCurrent()) return;
       setRequiredFormsCompliance(Array.isArray(data) ? data : []);
-    } catch {
-      // Non-critical — don't block UI on compliance fetch failure
-      setRequiredFormsCompliance([]);
-    }
-  }, [activeOrgId, canFetch, session]);
-
-  // Fetch core student data with guardian
-  const loadStudent = useCallback(async ({ shouldApply = () => true } = {}) => {
-    if (!canFetch) return;
-    if (!shouldApply()) return null;
-
-    setStudentState(REQUEST_STATE.loading);
-    setStudentError('');
-
-    try {
-      const params = new URLSearchParams();
-      if (activeOrgId) params.set('org_id', activeOrgId);
-      const endpoint = `students-list/${studentId}${params ? `?${params}` : ''}`;
-
-      const match = await authenticatedFetch(endpoint, { session });
-      if (!shouldApply()) return match ?? null;
-
-      if (!match || !match.id) {
-        setStudent(null);
-        setStudentState(REQUEST_STATE.error);
-        setStudentError('התלמיד לא נמצא.');
-        return null;
-      }
-
-      setStudent(match);
-      setStudentState(REQUEST_STATE.idle);
-      void loadCompliance(match.id);
-      return match;
+      setComplianceFailed(false);
     } catch (error) {
-      if (!shouldApply()) return null;
-
-      console.error('Failed to load student', error);
-      setStudent(null);
-      setStudentState(REQUEST_STATE.error);
-      setStudentError(error?.message || 'טעינת פרטי התלמיד נכשלה.');
-      return null;
+      if (!isCurrent()) return;
+      // The page stays usable, and says that the missing forms are unknown.
+      console.error('Failed to load required forms', error);
+      setRequiredFormsCompliance([]);
+      setComplianceFailed(true);
     }
-  }, [canFetch, studentId, activeOrgId, session, loadCompliance]);
+  }, [activeOrgId, canEdit, canFetch, latestCompliance, session]);
+
+  // Loads the student with the guardian. A refresh keeps the page and its open tab on screen, and a
+  // failed refresh keeps the last loaded student. Returns the fresh student, or null.
+  const loadStudent = useCallback(async () => {
+    if (!canFetch) return null;
+    const isCurrent = latestStudent.begin();
+    setIsLoadingStudent(true);
+    setStudentError(null);
+    try {
+      const fresh = await fetchStudentById(studentId, { orgId: activeOrgId, session });
+      if (!isCurrent()) return null;
+      setLoadedStudent(fresh);
+      void loadCompliance(fresh?.id);
+      return fresh;
+    } catch (error) {
+      if (!isCurrent()) return null;
+      console.error('Failed to load student', error);
+      setStudentError(error);
+      return null;
+    } finally {
+      if (isCurrent()) setIsLoadingStudent(false);
+    }
+  }, [activeOrgId, canFetch, latestStudent, loadCompliance, session, studentId]);
 
   useEffect(() => {
-    let isMounted = true;
-
-    if (canFetch) {
-      void loadStudent({ shouldApply: () => isMounted });
-    }
-
+    void loadStudent();
     return () => {
-      isMounted = false;
+      latestStudent.cancel();
+      latestCompliance.cancel();
     };
-  }, [canFetch, loadStudent]);
+  }, [latestCompliance, latestStudent, loadStudent]);
+
+  // The address moved to another student: nothing of the previous one stays open or on screen.
+  useEffect(() => {
+    setIsEditOpen(false);
+    setIsOpeningEdit(false);
+    setUpdateError('');
+    setStatusChange(null);
+    setRequiredFormsCompliance([]);
+    setComplianceFailed(false);
+  }, [studentId]);
 
   // Handle edit modal
-  const handleOpenEdit = () => {
-    if (student && canEdit) {
+  const handleStatusChanged = async (change) => {
+    setStatusChange(change);
+    await loadStudent();
+  };
+
+  // The form always opens on fresh data: the page may have been open for hours.
+  const handleOpenEdit = async () => {
+    if (!student || !canEdit || isOpeningEdit) return;
+    const isCurrent = latestStudent.begin();
+    setIsOpeningEdit(true);
+    try {
+      const fresh = await fetchStudentById(studentId, { orgId: activeOrgId, session });
+      if (!isCurrent()) return;
+      setLoadedStudent(fresh);
+      setStudentError(null);
       setUpdateError('');
       setIsEditOpen(true);
+    } catch (error) {
+      if (!isCurrent()) return;
+      console.error('Failed to load student for edit', error);
+      toast.apiError(error, { action: 'פתיחת עריכת תלמיד', fallback: 'טעינת פרטי התלמיד נכשלה. אפשר לנסות שוב.' });
+    } finally {
+      setIsOpeningEdit(false);
+      setIsLoadingStudent(false);
     }
   };
 
@@ -156,13 +188,17 @@ export default function StudentDetailPage() {
     setUpdateError('');
 
     try {
-      await updateStudentFromForm(payload, { orgId: activeOrgId, session });
+      const saved = await updateStudentFromForm(payload, { orgId: activeOrgId, session });
       setIsEditOpen(false);
-      toast.success('התלמיד עודכן בהצלחה');
+      if (!saved) return;
+      toast.success('פרטי התלמיד עודכנו');
+      setStatusChange(saved.status_change || null);
       await loadStudent();
     } catch (error) {
       console.error('Failed to update student', error);
-      setUpdateError(error?.message || 'עדכון התלמיד נכשל.');
+      const message = studentSaveErrorMessage(error) || resolveUserErrorMessage(error, 'עדכון פרטי התלמיד נכשל.');
+      setUpdateError(message);
+      toast.error(message);
     } finally {
       setIsUpdatingStudent(false);
     }
@@ -176,7 +212,10 @@ export default function StudentDetailPage() {
   const tabs = [
     { key: 'overview', label: 'סקירה', content: <StudentOverviewTab student={student} /> },
     { key: 'schedule', label: 'לוח שיעורים', content: <StudentScheduleTab studentId={studentId} /> },
-    { key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} student={student} /> },
+    // The audit log is open to admins and owners only (api/audit-log).
+    ...(canViewAuditLog
+      ? [{ key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} student={student} /> }]
+      : []),
     {
       key: 'documents',
       label: 'מסמכים',
@@ -189,12 +228,16 @@ export default function StudentDetailPage() {
         />
       ),
     },
-    { key: 'financial', label: 'כספים', content: <StudentFinancialTab studentId={studentId} student={student} /> },
+    ...(canViewFinance
+      ? [{ key: 'financial', label: 'כספים', content: <StudentFinancialTab studentId={studentId} student={student} /> }]
+      : []),
     { key: 'forms', label: 'טפסים', content: <StudentFormsTab studentId={studentId} student={student} canEdit={canEdit} requiredFormsCompliance={requiredFormsCompliance} onComplianceRefresh={() => loadCompliance(studentId)} /> },
     ...(sessionReportsEnabled
       ? [{ key: 'reports', label: 'דוחות מפגשים', content: <StudentReportsTab studentId={studentId} /> }]
       : []),
   ];
+  // An address of a tab this user does not have opens the overview.
+  const activeTab = tabs.some((tab) => tab.key === tabParam) ? tabParam : 'overview';
 
   // Loading states
   if (!studentId) {
@@ -218,16 +261,20 @@ export default function StudentDetailPage() {
     return <div className="text-sm text-amber-700">דרוש ארגון פעיל להצגת פרטי תלמיד.</div>;
   }
 
-  // Error state
-  if (studentState === REQUEST_STATE.error) {
+  if (!student && studentError) {
     return (
-      <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">
-        {studentError}
-      </div>
+      <LoadFailedNotice
+        message={studentError?.status === 404
+          ? 'התלמיד לא נמצא.'
+          : describeError(studentError, { fallback: 'טעינת פרטי התלמיד נכשלה.' }).message}
+        error={studentError}
+        onRetry={loadStudent}
+        retrying={isLoadingStudent}
+      />
     );
   }
 
-  if (!canFetch || isFetchingStudent) {
+  if (!student) {
     return (
       <div className="p-8 space-y-4">
         <Skeleton className="h-32 w-full" />
@@ -236,23 +283,27 @@ export default function StudentDetailPage() {
     );
   }
 
-  // No student
-  if (!student) {
-    return <div className="text-sm text-neutral-600">לא נמצא תלמיד.</div>;
-  }
-
   return (
     <>
       <DetailTabsShell
         header={(
+          <>
           <StudentHeader
             student={student}
             canEdit={canEdit}
-            isUpdating={isUpdatingStudent}
+            canViewBalance={canViewFinance}
+            isUpdating={isUpdatingStudent || isOpeningEdit}
             onEdit={handleOpenEdit}
-            onSuspend={loadStudent}
+            onStatusChanged={handleStatusChanged}
             requiredFormsCompliance={requiredFormsCompliance}
           />
+          {studentError ? (
+            <RefreshFailedLine message="רענון פרטי התלמיד נכשל, ולכן ייתכן שהפרטים אינם עדכניים." onRetry={loadStudent} />
+          ) : null}
+          {complianceFailed ? (
+            <RefreshFailedLine message="לא הצלחנו לבדוק אילו טפסי חובה חסרים." onRetry={() => loadCompliance(studentId)} />
+          ) : null}
+          </>
         )}
         activeTab={activeTab}
         onTabChange={handleTabChange}
@@ -269,8 +320,9 @@ export default function StudentDetailPage() {
         onSubmit={handleUpdateStudent}
         orgId={activeOrgId}
         session={session}
-        onSuspendSuccess={loadStudent}
+        onSuspendSuccess={handleStatusChanged}
       />
+      <ReturnFollowUpDialog statusChange={statusChange} onClose={() => setStatusChange(null)} />
     </>
   );
 }

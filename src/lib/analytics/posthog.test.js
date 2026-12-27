@@ -2,12 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildPostHogOptions,
   sanitizeAnalyticsUrl,
   sanitizePostHogEvent,
 } from './posthog.js';
 
 const STUDENT_ID = '11111111-1111-4111-8111-111111111111';
 const FORM_ID = '22222222-2222-4222-8222-222222222222';
+
+test('what is on the screen is never collected: no click capture, heatmaps or session recording', () => {
+  const options = buildPostHogOptions();
+  assert.equal(options.autocapture, false);
+  assert.equal(options.capture_heatmaps, false);
+  assert.equal(options.capture_dead_clicks, false);
+  assert.equal(options.disable_session_recording, true);
+  assert.equal(options.mask_all_text, true);
+  assert.equal(options.before_send, sanitizePostHogEvent);
+});
 
 test('sanitizePostHogEvent tolerates missing event properties', () => {
   assert.equal(sanitizePostHogEvent(null), null);

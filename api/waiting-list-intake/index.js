@@ -2,8 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   UUID_PATTERN,
   ensureMembership,
@@ -32,7 +33,7 @@ import {
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
 import { normalizePreferredTimesToGrid } from '../_shared/time-grid.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
 import {
   getNowIso,
   getFutureIso,
@@ -289,8 +290,7 @@ async function createOrReuseProspectStudent(client, orgId, payload) {
     clientProfileId: result.clientProfileId,
     studentId: studentRow?.id || '',
     action: result.action,
-    beforeState: result.beforeState,
-    afterState: result.afterState,
+    changedFields: changedFieldNames(result.beforeState, result.afterState),
   };
 }
 
@@ -441,6 +441,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
 
   if (studentResult?.action === 'created' || studentResult?.action === 'updated_existing') {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: userId,
       eventType: studentResult.action === 'created'
@@ -449,9 +450,8 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'client_profile',
       resourceId: clientProfileId,
-      beforeState: studentResult.beforeState,
-      afterState: studentResult.afterState,
       details: {
+        changed_fields: studentResult.changedFields,
         origin: 'api/waiting-list-intake',
         onboarding_status: 'pending_forms',
         student_id: studentId || null,
@@ -519,7 +519,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
           actionType: AUDIT_ACTIONS.WAITING_LIST_INTAKE_INVITE_SENT,
           actionCategory: AUDIT_CATEGORIES.FORMS,
           resourceType: 'waiting_list_intake_invite',
-          resourceId: existingRouting.id,
+          resourceId: existingSubmission.id,
           details: {
             submission_id: existingSubmission.id,
             student_id: studentId,
@@ -597,21 +597,17 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
   submissionId = submission.id;
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: userId,
     eventType: 'form_submission.waiting_list_intake.prepared',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    afterState: {
-      id: submissionId,
+    details: {
       client_profile_id: clientProfileId,
       student_id: studentId,
       form_id: formId,
-      workflow_status: 'pending',
-      workflow_kind: 'waiting_list_intake',
-    },
-    details: {
       origin: 'api/waiting-list-intake',
       desired_service_id: desiredServiceId,
       delivery_method: deliveryMethod,
@@ -715,7 +711,7 @@ async function sendInvite(context, req, { controlClient, env, orgId, userId, use
     actionType: AUDIT_ACTIONS.WAITING_LIST_INTAKE_INVITE_SENT,
     actionCategory: AUDIT_CATEGORIES.FORMS,
     resourceType: 'waiting_list_intake_invite',
-    resourceId: routingRow.id,
+    resourceId: submissionId,
     details: {
       submission_id: submissionId,
       student_id: studentId,
@@ -895,7 +891,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
   });
 
   const { data: submission, error: submissionError } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('id, client_profile_id, student_id, form_id, answers, metadata, submitted_at')
+    .select('id, client_profile_id, student_id, form_id, answers, alert_flags, metadata, otp_metadata, submitted_at')
     .eq('id', submissionId)
     .maybeSingle();
 
@@ -1033,7 +1029,9 @@ async function submitPublicInvite(context, req, { controlClient }) {
   const nowIso = getNowIso();
   const correlationId = randomUUID();
 
-  let identityConflictStudentId = '';
+  // A number that belongs to another client, student or not, stays with that client; the office sees it
+  // on the entry.
+  let identityConflictProfileId = null;
   if (identityNumber) {
     const { data: conflictProfile, error } = await findClientProfileByIdentityNumber(client, identityNumber, {
       orgId,
@@ -1050,13 +1048,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
         client_profile_id: submission.client_profile_id,
       });
     }
-    if (conflictProfile?.id) {
-      const { data: conflictStudent } = await withOrgScope(client, 'students', orgId)
-        .select('id')
-        .eq('client_profile_id', conflictProfile.id)
-        .maybeSingle();
-      if (conflictStudent?.id) identityConflictStudentId = conflictStudent.id;
-    }
+    identityConflictProfileId = conflictProfile?.id || null;
   }
 
   const clientProfileUpdates = {
@@ -1066,7 +1058,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
     email: email || null,
     updated_at: nowIso,
   };
-  if (identityNumber && !identityConflictStudentId) {
+  if (identityNumber && !identityConflictProfileId) {
     clientProfileUpdates.identity_number = identityNumber;
   }
 
@@ -1087,16 +1079,17 @@ async function submitPublicInvite(context, req, { controlClient }) {
   }
 
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: null,
     eventType: 'client_profile.waiting_list_intake_profile_updated',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'client_profile',
     resourceId: submission.client_profile_id,
-    afterState: clientProfileUpdates,
     details: {
+      changed_fields: Object.keys(clientProfileUpdates).filter((field) => field !== 'updated_at').sort(),
       origin: 'public_waiting_list_intake',
-      identity_number_conflict_student_id: identityConflictStudentId || null,
+      identity_number_conflict_client_profile_id: identityConflictProfileId,
       student_id: submission.student_id || null,
     },
   });
@@ -1137,6 +1130,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
 
   if (guardianResult?.action === 'created' || guardianResult?.action === 'updated_existing') {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: null,
       eventType: guardianResult.action === 'created'
@@ -1145,8 +1139,6 @@ async function submitPublicInvite(context, req, { controlClient }) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'guardian',
       resourceId: guardianId,
-      beforeState: guardianResult.beforeState,
-      afterState: guardianResult.afterState,
       details: {
         origin: 'public_waiting_list_intake',
         client_profile_id: submission.client_profile_id,
@@ -1157,26 +1149,23 @@ async function submitPublicInvite(context, req, { controlClient }) {
 
   if (guardianId) {
     await writeTenantAudit(context, client, {
+      orgId,
       correlationId,
       actorUserId: null,
       eventType: 'client_profile.guardian_linked_from_waiting_list_intake',
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'client_guardian',
       resourceId: `${submission.client_profile_id}:${guardianId}`,
-      afterState: {
+      details: {
         client_profile_id: submission.client_profile_id,
         student_id: submission.student_id || null,
         guardian_id: guardianId,
-        relationship: contactRelationship,
-        is_primary: true,
-      },
-      details: {
         origin: 'public_waiting_list_intake',
       },
     });
   }
 
-  const { error: updateSubmissionError } = await withOrgScope(client, 'form_submissions', orgId)
+  const { data: finalized, error: updateSubmissionError } = await withOrgScope(client, 'form_submissions', orgId)
     .update({
       answers: {
         intake: {
@@ -1208,7 +1197,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
         workflow_status: 'submitted',
         submitted_at: nowIso,
         workflow_kind: 'waiting_list_intake',
-        identity_number_conflict_student_id: identityConflictStudentId || null,
+        identity_number_conflict_client_profile_id: identityConflictProfileId,
         contact_name: effectiveContactName,
         contact_relationship: contactRelationship,
         guardian_id: guardianId || null,
@@ -1227,7 +1216,9 @@ async function submitPublicInvite(context, req, { controlClient }) {
         submitted_at: nowIso,
       },
     })
-    .eq('id', submissionId);
+    .eq('id', submissionId)
+    .or('metadata->>workflow_status.is.null,metadata->>workflow_status.neq.submitted')
+    .select('id');
 
   if (updateSubmissionError) {
     context.log?.error?.('waiting-list-intake failed to finalize submission', {
@@ -1240,26 +1231,41 @@ async function submitPublicInvite(context, req, { controlClient }) {
     });
   }
 
+  // Two submits at once: the first one is kept.
+  if (!finalized?.length) return respond(context, 409, { message: 'invite_already_completed' });
+
   await writeTenantAudit(context, client, {
+    orgId,
     correlationId,
     actorUserId: null,
     eventType: 'form_submission.waiting_list_intake.completed',
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'form_submission',
     resourceId: submissionId,
-    beforeState: {
-      workflow_status: currentSubmissionMetadata.workflow_status || 'pending',
-    },
-    afterState: {
-      workflow_status: 'submitted',
-      submitted_at: nowIso,
-    },
     details: {
       origin: 'public_waiting_list_intake',
       requested_service_ids: requestedServiceIds,
       has_red_flags: alertFlags.has_red_flags,
     },
   });
+
+  // The form is marked as submitted before the entries, so that of two submits at once only one writes
+  // them. When an entry fails the form opens again: otherwise the family could not send it a second time,
+  // and the request would be on no list. A second submit updates the entries that were already written.
+  const reopenAndFail = async (error, metadata) => {
+    const { error: reopenError } = await withOrgScope(client, 'form_submissions', orgId)
+      .update({
+        answers: submission.answers, alert_flags: submission.alert_flags, submitted_at: submission.submitted_at,
+        metadata: submission.metadata, otp_metadata: submission.otp_metadata,
+      })
+      .eq('id', submissionId);
+    if (reopenError) {
+      context.log?.error?.('waiting-list-intake failed to open the form again', { message: reopenError.message, submissionId });
+    }
+    return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', error, {
+      ...metadata, submission_id: submissionId, form_opened_again: !reopenError,
+    });
+  };
 
   for (const serviceId of requestedServiceIds) {
     const intakeMetadata = {
@@ -1272,7 +1278,7 @@ async function submitPublicInvite(context, req, { controlClient }) {
       contact_relationship: contactRelationship,
       guardian_id: guardianId || null,
       allow_additional_services: allowAdditionalServices,
-      identity_number_conflict_student_id: identityConflictStudentId || null,
+      identity_number_conflict_client_profile_id: identityConflictProfileId,
       submitted_at: nowIso,
     };
 
@@ -1291,9 +1297,8 @@ async function submitPublicInvite(context, req, { controlClient }) {
         clientProfileId: submission.client_profile_id,
         serviceId,
       });
-      return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', existingEntryError, {
+      return reopenAndFail(existingEntryError, {
         action: 'load_existing_waiting_list_entry',
-        submission_id: submissionId,
         client_profile_id: submission.client_profile_id,
         service_id: serviceId,
       });
@@ -1319,31 +1324,23 @@ async function submitPublicInvite(context, req, { controlClient }) {
           message: updateEntryError.message,
           entryId: existingEntry.id,
         });
-        return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', updateEntryError, {
+        return reopenAndFail(updateEntryError, {
           action: 'update_waiting_list_entry_from_intake',
-          submission_id: submissionId,
           entry_id: existingEntry.id,
           service_id: serviceId,
         });
       }
 
       await writeTenantAudit(context, client, {
+        orgId,
         correlationId,
         actorUserId: null,
         eventType: 'waiting_list.entry.updated_from_intake',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'waiting_list_entry',
         resourceId: existingEntry.id,
-        beforeState: existingEntry,
-        afterState: {
-          id: existingEntry.id,
-          preferred_days: preferredDays,
-          preferred_times: preferredTimes,
-          notes: prospectNotes || null,
-          status: 'new',
-          metadata: mergedMetadata,
-        },
         details: {
+          changed_fields: ['latest_submission_id', 'metadata', 'notes', 'preferred_days', 'preferred_times', 'status'],
           origin: 'public_waiting_list_intake',
           desired_service_id: serviceId,
         },
@@ -1370,23 +1367,24 @@ async function submitPublicInvite(context, req, { controlClient }) {
           clientProfileId: submission.client_profile_id,
           serviceId,
         });
-        return respondWaitingListIntakeError(context, 500, 'failed_to_create_waiting_list', insertEntryError || new Error('waiting-list insert returned no id'), {
+        return reopenAndFail(insertEntryError || new Error('waiting-list insert returned no id'), {
           action: 'insert_waiting_list_entry_from_intake',
-          submission_id: submissionId,
           client_profile_id: submission.client_profile_id,
           service_id: serviceId,
         });
       }
 
       await writeTenantAudit(context, client, {
+        orgId,
         correlationId,
         actorUserId: null,
         eventType: 'waiting_list.entry.created_from_intake',
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'waiting_list_entry',
         resourceId: insertedEntry.id,
-        afterState: insertedEntry,
         details: {
+          client_profile_id: submission.client_profile_id,
+          desired_service_id: serviceId,
           origin: 'public_waiting_list_intake',
         },
       });
@@ -1403,10 +1401,10 @@ async function submitPublicInvite(context, req, { controlClient }) {
       message: cleanupError.message,
       inviteToken,
     });
-    return respondWaitingListIntakeError(context, 500, 'failed_to_submit_intake', cleanupError, {
-      action: 'cleanup_invite_routing_after_submit',
-      submission_id: submissionId,
-      invite_token: inviteToken,
+    // Everything is saved and a submitted form does not open again, so the family gets its confirmation.
+    await trackErrorEvent(context, req, controlClient, {
+      status: 500, message: 'failed_to_cleanup_routing', error: cleanupError, orgId,
+      metadata: { action: 'cleanup_invite_routing_after_submit', submission_id: submissionId },
     });
   }
 
@@ -1416,7 +1414,6 @@ async function submitPublicInvite(context, req, { controlClient }) {
     client_profile_id: submission.client_profile_id,
     student_id: submission.student_id,
     requested_service_ids: requestedServiceIds,
-    identity_number_conflict_student_id: identityConflictStudentId || null,
   });
 }
 
@@ -1499,5 +1496,7 @@ export default async function waitingListIntake(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  return sendInvite(context, req, { controlClient, env, orgId, userId, userEmail, role });
+  // A new client starts as inactive, a dated status, so the write carries the user to history_log.
+  const actorClient = createActorClient(adminConfig, { userId, requestId: context.invocationId });
+  return sendInvite(context, req, { controlClient: actorClient, env, orgId, userId, userEmail, role });
 }

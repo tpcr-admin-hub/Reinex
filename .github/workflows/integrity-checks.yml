@@ -9,6 +9,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   integrity_checks:
     runs-on: ubuntu-latest
@@ -18,12 +21,12 @@ jobs:
     name: API And SQL Integrity
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -67,6 +70,14 @@ jobs:
           set -o pipefail
           npm run lint:upsert-conflicts 2>&1 | tee upsert-lint.log
 
+      - name: Validate query columns
+        id: lint_query_columns
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run lint:query-columns 2>&1 | tee query-columns-lint.log
+
       - name: Validate error tracking
         id: lint_error_tracking
         continue-on-error: true
@@ -86,19 +97,22 @@ jobs:
       - name: Build integrity report
         id: report
         shell: bash
+        # A branch name is written by whoever opens the pull request: it reaches the shell only as a variable.
+        env:
+          api_status: ${{ steps.lint_api.outcome }}
+          sql_status: ${{ steps.lint_sql.outcome }}
+          api_responses_status: ${{ steps.lint_api_responses.outcome }}
+          upsert_status: ${{ steps.lint_upsert.outcome }}
+          query_columns_status: ${{ steps.lint_query_columns.outcome }}
+          tracking_status: ${{ steps.lint_error_tracking.outcome }}
+          report_sha: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          report_branch: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}
         run: |
           # This step only builds the report and writes overall_status; the actual
           # check results are already captured via each step's outcome. A non-zero
           # grep/tail/SIGPIPE here must NOT abort it (GitHub's default shell is -e
           # -o pipefail), so errexit/pipefail are explicitly disabled.
           set +e +o pipefail
-          api_status="${{ steps.lint_api.outcome }}"
-          sql_status="${{ steps.lint_sql.outcome }}"
-          api_responses_status="${{ steps.lint_api_responses.outcome }}"
-          upsert_status="${{ steps.lint_upsert.outcome }}"
-          tracking_status="${{ steps.lint_error_tracking.outcome }}"
-          report_sha="${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
-          report_branch="${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.ref_name }}"
           short_sha="$(printf '%s' "$report_sha" | cut -c1-8)"
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           updated_at="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
@@ -106,10 +120,11 @@ jobs:
           types_count="$(grep -cE ': error TS[0-9]+:' types-lint.log 2>/dev/null || true)"
           types_count="${types_count:-0}"
           if [ "$types_count" = "0" ]; then types_label="0 — clean ✅"; else types_label="${types_count} — warn-only ⚠️"; fi
-          # Overall pass/fail covers API, SQL, response contracts, upserts and tracking.
+          # Overall pass/fail covers API, SQL, response contracts, upserts, query columns and tracking.
           # The frontend type check remains advisory.
           if [ "$api_status" = "success" ] && [ "$sql_status" = "success" ] \
-            && [ "$api_responses_status" = "success" ] && [ "$upsert_status" = "success" ] && [ "$tracking_status" = "success" ]; then
+            && [ "$api_responses_status" = "success" ] && [ "$upsert_status" = "success" ] \
+            && [ "$query_columns_status" = "success" ] && [ "$tracking_status" = "success" ]; then
             overall_status="success"
             status_icon="✅"
             status_line="All integrity checks passed."
@@ -168,6 +183,7 @@ jobs:
             echo "| API lint | ${api_status} |"
             echo "| API response contracts | ${api_responses_status} |"
             echo "| Upsert conflicts | ${upsert_status} |"
+            echo "| Query columns | ${query_columns_status} |"
             echo "| SQL lint | ${sql_status} |"
             echo "| Error tracking | ${tracking_status} |"
             echo "| Frontend type-check (warn-only) | ${types_label} |"
@@ -176,6 +192,7 @@ jobs:
             emit_log_details "SQL lint output" sql-lint.log
             emit_log_details "API response contracts output" api-responses-lint.log
             emit_log_details "Upsert conflicts output" upsert-lint.log
+            emit_log_details "Query columns output" query-columns-lint.log
             emit_log_details "Error tracking output" error-tracking-lint.log 25
             emit_log_details "Frontend type-check output (warn-only)" types-lint.log 25
             echo "<!-- pr-health-integrity:end -->"
@@ -185,7 +202,7 @@ jobs:
 
       - name: Upload integrity logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integrity-check-logs
           path: |
@@ -193,13 +210,14 @@ jobs:
             sql-lint.log
             api-responses-lint.log
             upsert-lint.log
+            query-columns-lint.log
             error-tracking-lint.log
             types-lint.log
             integrity-report.md
 
       - name: Comment report on pull request
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           REPORT_PATH: integrity-report.md
         with:

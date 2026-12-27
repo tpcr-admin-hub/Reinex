@@ -2,6 +2,7 @@
 import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import {
   ensureMembership,
   normalizeString,
@@ -20,12 +21,16 @@ import {
   isYmdDate,
   resolveEmployeeRecord,
 } from '../_shared/employee-finance.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
+import { withUserMessage } from '../_shared/user-message.js';
 import { firstDayOfMonth, lastDayOfMonth, todayKey } from '../_shared/local-time.js';
 import { loadCountedLessons, summarizeLessonsByDate } from '../_shared/pay-calculation.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const RECORD_COLUMNS = 'id, employee_id, attendance_date, status, other_minutes, notes, source_type, created_by, updated_by, created_at, updated_at, metadata';
 const SOURCE_TYPES = new Set(['manual', 'import']);
+
+const MINUTES_IN_A_DAY = 24 * 60;
 
 function normalizeWorkedMinutes(value) {
   if (value === undefined) {
@@ -35,7 +40,7 @@ function normalizeWorkedMinutes(value) {
     return { provided: true, valid: true, value: null };
   }
   const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MINUTES_IN_A_DAY) {
     return { provided: true, valid: false, value: null };
   }
   return { provided: true, valid: true, value: Math.round(parsed) };
@@ -61,11 +66,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('employee-attendance failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -76,6 +81,7 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'employee-attendance' });
@@ -164,6 +170,11 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
+  const audit = (eventType, record) => logMoneyAudit(supabase, {
+    orgId, userId, eventType, resourceType: 'instructor', resourceId: record.employee_id,
+    details: { attendance_date: record.attendance_date, other_minutes: record.other_minutes, status: record.status },
+  });
+
   if (method === 'POST' || method === 'PUT') {
     const employeeId = normalizeString(body?.employee_id);
     const attendanceDate = normalizeString(body?.attendance_date);
@@ -184,7 +195,9 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'invalid_status' });
     }
     if (!otherMinutesResult.valid) {
-      return respond(context, 400, { message: 'invalid_other_minutes' });
+      return respond(context, 400, withUserMessage({
+        message: 'דקות העבודה ביום אחד הן מ-0 עד 1,440.', code: 'invalid_other_minutes',
+      }));
     }
 
     // An employee of another organisation is not found here, before anything about them is read.
@@ -234,6 +247,7 @@ export default async function (context, req) {
         return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_attendance_record', error, orgId, userId });
       }
 
+      await audit('money.office_hours_saved', data);
       return respond(context, 201, data);
     }
 
@@ -259,6 +273,7 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'attendance_record_not_found' });
     }
 
+    await audit('money.office_hours_saved', data);
     return respond(context, 200, data);
   }
 
@@ -278,7 +293,7 @@ export default async function (context, req) {
       query = query.eq('employee_id', employeeId).eq('attendance_date', attendanceDate);
     }
 
-    const { data, error } = await query.select('id').maybeSingle();
+    const { data, error } = await query.select(RECORD_COLUMNS).maybeSingle();
     if (error) {
       context.log?.error?.('employee-attendance failed to delete record', { message: error.message });
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_delete_attendance_record', error, orgId, userId });
@@ -287,6 +302,7 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'attendance_record_not_found' });
     }
 
+    await audit('money.office_hours_removed', data);
     return respond(context, 200, { id: data.id, deleted: true });
   }
 

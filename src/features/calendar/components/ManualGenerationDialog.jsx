@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge.jsx';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 import { getNextWeekRangeDateStrings, getTodayLocalDateString } from '../utils/localDate.js';
 import {
   buildGenerationReview,
@@ -54,7 +55,7 @@ function formatIssueWhen(issue) {
 
 function getIssueSourceLabel(issue) {
   if (issue?.source === 'hmo_warning') return 'אזהרת גורם מממן';
-  return issue?.source === 'apply_error' ? 'נכשל בהחלה' : 'נחסם בתצוגה מקדימה';
+  return issue?.source === 'apply_error' ? 'היצירה נכשלה' : 'נחסם בתצוגה מקדימה';
 }
 
 function formatHebrewDate(value) {
@@ -79,7 +80,7 @@ function getIssueTypeLabel(type) {
     case 'capacity_exceeded':
       return 'חריגה מקיבולת';
     case 'invalid_template_data':
-      return 'נתוני תבנית לא תקינים';
+      return 'פרטי השיעור הקבוע אינם תקינים';
     case 'missing_client_profile_link':
       return 'חסר קישור לכרטיס לקוח';
     case 'invalid_datetime':
@@ -88,6 +89,10 @@ function getIssueTypeLabel(type) {
       return 'יצירת שיעור נכשלה';
     case 'participant_insert_failed':
       return 'הוספת משתתף נכשלה';
+    case 'plan_changed':
+      return 'השיעור הקבוע או היומן השתנו';
+    case 'break_insert_failed':
+      return 'יצירת הפסקות נכשלה';
     case 'hmo_authorization_gap':
       return 'פער בכיסוי גורם מממן';
     case 'generation_conflict':
@@ -110,7 +115,7 @@ function getRepairTargetLabel(target) {
       if (target?.label === 'student_finance') return 'לכרטיס פיננסי';
       return 'לכרטיס תלמיד';
     case 'template_edit':
-      return 'לעריכת תבנית';
+      return 'לעריכת השיעור הקבוע';
     default:
       return 'לטיפול';
   }
@@ -127,7 +132,7 @@ function buildIssueDisplayMessage(issue) {
   return raw
     .replaceAll('client_profile_id', 'קישור לכרטיס לקוח')
     .replaceAll('student_profile', 'כרטיס תלמיד')
-    .replaceAll('template_edit', 'עריכת תבנית');
+    .replaceAll('template_edit', 'עריכת שיעור קבוע');
 }
 
 export function ManualGenerationDialog({ open, onClose, onApplied, onReviewStateChange }) {
@@ -208,7 +213,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
       ? (savedReview?.scope?.startDate || startDate)
       : startDate)
     && (result?.dry_run === true)
-    && ((result?.summary?.to_insert_instances ?? 0) > 0),
+    && ((result?.summary?.to_insert_instances ?? 0) + (result?.summary?.to_insert_breaks ?? 0) > 0),
   );
 
   function switchMode(nextMode) {
@@ -230,10 +235,6 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
         return 'קיימות הרשאות חופפות';
       case 'authorization_exhausted':
         return 'מכסת ההרשאה נוצלה';
-      case 'missing_authorization_pricing':
-        return 'חסרים מחירי כיסוי באישור';
-      case 'missing_post_coverage_policy':
-        return 'חסרה מדיניות המשך לאחר מיצוי';
       default:
         return 'פער הרשאה לא מסווג';
     }
@@ -314,7 +315,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
         persistIssuesReview(payload, 'preview', requestMode);
       }
     } catch (err) {
-      setError(err?.message || 'הרצת תצוגה מקדימה נכשלה.');
+      setError(resolveUserErrorMessage(err, 'התצוגה המקדימה נכשלה.'));
       setResult(null);
       setLastPreviewRequestKey('');
     } finally {
@@ -349,7 +350,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
       }
       setLastPreviewRequestKey('');
     } catch (err) {
-      setError(err?.message || 'החלת היצירה נכשלה.');
+      setError(resolveUserErrorMessage(err, 'יצירת השיעורים נכשלה.'));
     } finally {
       setIsApplyLoading(false);
     }
@@ -372,12 +373,12 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
   }
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen && !isPreviewLoading && !isApplyLoading) onClose(); }}>
       <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>יצירה ידנית מתבניות</DialogTitle>
+          <DialogTitle>מילוי היומן מהשיעורים הקבועים</DialogTitle>
           <DialogDescription>
-            כל החלה מחייבת תצוגה מקדימה עדכנית. אפשר לעבוד בטווח מלא או לחזור רק לכשלים שנשמרו לטיפול.
+            לפני כל יצירה צריך תצוגה מקדימה עדכנית.
           </DialogDescription>
         </DialogHeader>
 
@@ -414,7 +415,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                     פריטים לטיפול בלבד
                   </Button>
                   <Button type="button" variant="ghost" size="sm" onClick={handleDismissSavedReview}>
-                    נקה רשימת טיפול
+                    ניקוי רשימת הטיפול
                   </Button>
                 </div>
               </AlertDescription>
@@ -444,6 +445,15 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             </div>
           </div>
 
+          {activeMode === 'full_range' && startDate && startDate < getTodayLocalDateString() && (
+            <Alert className="border-amber-200 bg-amber-50 text-amber-950">
+              <AlertTriangle className="h-4 w-4 text-amber-700" />
+              <AlertDescription>
+                הטווח מתחיל בתאריך שעבר: שיעורים ייווצרו גם בימים שכבר עברו.
+              </AlertDescription>
+            </Alert>
+          )}
+
           {activeMode === 'retry_failed' && (
             <Alert className="border-blue-200 bg-blue-50 text-blue-950">
               <AlertTriangle className="h-4 w-4 text-blue-700" />
@@ -457,7 +467,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             <Alert className="border-slate-200 bg-slate-50 text-slate-900">
               <AlertTriangle className="h-4 w-4 text-slate-600" />
               <AlertDescription>
-                מצב טווח מלא יריץ שוב את כל התבניות בטווח הנבחר. כדי להפעיל יצירה צריך קודם להריץ תצוגה מקדימה חדשה לטווח הזה.
+                מצב טווח מלא ימלא שוב את כל השיעורים הקבועים בטווח הנבחר. כדי להפעיל יצירה צריך קודם להריץ תצוגה מקדימה חדשה לטווח הזה.
               </AlertDescription>
             </Alert>
           )}
@@ -472,11 +482,22 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
           {result && (
             <div className="space-y-3 rounded-md border bg-gray-50/70 p-3">
               <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-5">
-                <div className="rounded border bg-white p-2">תבניות: <span className="font-medium">{result.summary?.templates_considered ?? 0}</span></div>
-                <div className="rounded border bg-white p-2">מועמדים: <span className="font-medium">{result.summary?.candidate_slots ?? 0}</span></div>
+                <div className="rounded border bg-white p-2">שיעורים קבועים: <span className="font-medium">{result.summary?.templates_considered ?? 0}</span></div>
+                <div className="rounded border bg-white p-2">מועדים: <span className="font-medium">{result.summary?.candidate_slots ?? 0}</span></div>
                 <div className="rounded border bg-white p-2">להוספה: <span className="font-medium">{result.summary?.to_insert_instances ?? 0}</span></div>
-                <div className="rounded border bg-white p-2">קונפליקטים: <span className="font-medium">{result.summary?.conflicts ?? 0}</span></div>
-                <div className="rounded border bg-white p-2">שגיאות החלה: <span className="font-medium">{result.summary?.apply_errors ?? 0}</span></div>
+                {(result.summary?.to_insert_breaks ?? 0) > 0 && (
+                  <div className="rounded border bg-white p-2">הפסקות להוספה: <span className="font-medium">{result.summary.to_insert_breaks}</span></div>
+                )}
+                <div className="rounded border bg-white p-2">התנגשויות: <span className="font-medium">{result.summary?.conflicts ?? 0}</span></div>
+                {(result.summary?.skipped_inactive_students ?? 0) > 0 && (
+                  <div
+                    className="rounded border bg-white p-2"
+                    title="תלמידים מושהים או לא פעילים בתאריך השיעור נשארים בשיעור הקבוע אבל לא נוצר להם שיעור."
+                  >
+                    דולגו (תלמיד לא פעיל): <span className="font-medium">{result.summary.skipped_inactive_students}</span>
+                  </div>
+                )}
+                <div className="rounded border bg-white p-2">שיעורים שנכשלו: <span className="font-medium">{result.summary?.apply_errors ?? 0}</span></div>
               </div>
 
               {(result.summary?.hmo_coverage_warnings ?? 0) > 0 && (
@@ -503,7 +524,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                 <Alert className="border-slate-300 bg-slate-50 text-slate-900">
                   <AlertTriangle className="h-4 w-4 text-slate-700" />
                   <AlertDescription>
-                    לא ניתן להציג אזהרות כיסוי גורם מממן כי טבלאות ההרשאות אינן זמינות בסביבה זו.
+                    אי אפשר להציג כרגע אזהרות כיסוי של גורם מממן.
                   </AlertDescription>
                 </Alert>
               )}
@@ -543,7 +564,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                             disabled={!warning.template_id}
                             onClick={() => handleJumpTo(warning.template_id ? `/calendar/templates?edit_template_id=${warning.template_id}` : '')}
                           >
-                            לתבנית
+                            לשיעור הקבוע
                           </Button>
                         </div>
                       </div>
@@ -559,7 +580,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-medium">רשימת פריטים לטיפול</p>
-                  <p className="text-xs text-slate-600">הרשימה נשמרת בסשן עד ניקוי מפורש או עד ניסיון חוזר שמצליח.</p>
+                  <p className="text-xs text-slate-600">הרשימה נשמרת עד לניקוי שלה או עד לניסיון חוזר שמצליח.</p>
                 </div>
                 <Badge variant="outline">{visibleIssues.length}</Badge>
               </div>
@@ -609,9 +630,14 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="mt-6 sm:items-center">
+          {isPreviewLoading || isApplyLoading ? (
+            <span role="status" className="text-sm text-slate-600 sm:me-auto">
+              {isApplyLoading ? 'יוצרים שיעורים.' : 'מכינים תצוגה מקדימה.'} זה יכול לקחת עד חצי דקה.
+            </span>
+          ) : null}
           <Button type="button" variant="outline" onClick={onClose} disabled={isPreviewLoading || isApplyLoading}>
-            סגור
+            סגירה
           </Button>
           <Button type="button" variant="outline" onClick={() => handlePreview(activeMode)} disabled={!canPreview || isPreviewLoading || isApplyLoading}>
             {isPreviewLoading && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
@@ -619,7 +645,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
           </Button>
           <Button type="button" onClick={() => handleApply(activeMode)} disabled={!canApply || isPreviewLoading || isApplyLoading}>
             {isApplyLoading && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
-            {activeMode === 'retry_failed' ? 'נסה שוב רק את הפריטים לטיפול' : 'בצע יצירה'}
+            {activeMode === 'retry_failed' ? 'ניסיון חוזר לפריטים לטיפול' : 'ביצוע היצירה'}
           </Button>
         </DialogFooter>
       </DialogContent>

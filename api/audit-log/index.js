@@ -10,6 +10,8 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
+import { loadActorNames } from '../_shared/actor-names.js';
+import { loadAuditSubjectNames } from '../_shared/audit-subjects.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
@@ -134,7 +136,7 @@ export default async function auditLog(context, req) {
 
   let query = supabase
     .from('audit_log')
-    .select('id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
+    .select('id, actor_user_id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
     .eq('org_id', orgId)
     .order('created_at', { ascending: false })
     .limit(limit + 1);
@@ -151,6 +153,11 @@ export default async function auditLog(context, req) {
     query = query.eq('resource_id', resourceId);
   }
 
+  // A record's history lists what changed; who opened the record (logRecordAccess) is left out.
+  if (normalizeString(req?.query?.changes_only) === 'true') {
+    query = query.not('event_type', 'like', 'access.%');
+  }
+
   const { data, error } = await query;
 
   if (error) {
@@ -164,14 +171,29 @@ export default async function auditLog(context, req) {
 
   const rows = Array.isArray(data) ? data : [];
   const hasMore = rows.length > limit;
-  const logs = (hasMore ? rows.slice(0, limit) : rows).map((entry) => ({
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const { names, error: namesError } = await loadActorNames(supabase, pageRows.map((entry) => entry.actor_user_id));
+  if (namesError) {
+    context.log?.error?.('audit-log failed to load actor names', { message: namesError.message, orgId });
+    return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: namesError });
+  }
+
+  const { names: subjects, error: subjectsError } = await loadAuditSubjectNames(supabase, orgId, pageRows);
+  if (subjectsError) {
+    context.log?.error?.('audit-log failed to load whom the entries are about', { message: subjectsError.message, orgId });
+    return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: subjectsError });
+  }
+
+  const logs = pageRows.map((entry) => ({
     id: entry.id,
+    user_name: names.get(entry.actor_user_id) || null,
     user_email: entry.actor_email || null,
     user_role: entry.actor_role || null,
     action_type: entry.event_type || null,
     action_category: entry.action_category || null,
     resource_type: entry.resource_type || null,
     resource_id: entry.resource_id || null,
+    subject_name: subjects.get(`${entry.resource_type}:${entry.resource_id}`) || null,
     details: sanitizeValue(entry.details),
     performed_at: entry.created_at || null,
   }));

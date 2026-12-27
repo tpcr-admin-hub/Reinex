@@ -31,7 +31,7 @@ export function useLessonSessionReports({ enabled, open, orgId, instanceId }) {
 
       const map = {};
       for (const report of Array.isArray(payload?.reports) ? payload.reports : []) {
-        if (report?.lesson_participant_id && !report?.is_legacy) {
+        if (report?.lesson_participant_id && !report?.is_legacy && !report?.voided_at) {
           map[report.lesson_participant_id] = report;
         }
       }
@@ -55,10 +55,11 @@ export function useLessonSessionReports({ enabled, open, orgId, instanceId }) {
 
   const recordReport = useCallback((report) => {
     if (!report?.lesson_participant_id) return;
-    setReportsByParticipant((current) => ({
-      ...current,
-      [report.lesson_participant_id]: report,
-    }));
+    setReportsByParticipant((current) => {
+      const next = { ...current, [report.lesson_participant_id]: report };
+      if (report.voided_at) delete next[report.lesson_participant_id];
+      return next;
+    });
   }, []);
 
   return {
@@ -71,20 +72,19 @@ export function useLessonSessionReports({ enabled, open, orgId, instanceId }) {
 }
 
 /**
- * Loads the org's billing consumption and instructor earnings policies; falls back to the defaults
- * when there is no org or the request fails. The earnings policy is a dated setting, so it is the
+ * Loads the org's billing consumption and instructor earnings policies. Both are null until they are
+ * loaded and when the load failed: the defaults are not the org's rules, and the window would state a
+ * charge that is not true. The earnings policy is a dated setting, so it is the
  * one in force on the lesson's date (`asOfDate`, 'YYYY-MM-DD'; today when omitted).
  */
 export function useLessonFinancePolicies(orgId, asOfDate = '') {
-  const [billingPolicy, setBillingPolicy] = useState(DEFAULT_BILLING_POLICY);
-  const [instructorEarningsPolicy, setInstructorEarningsPolicy] = useState(DEFAULT_INSTRUCTOR_EARNINGS_POLICY);
+  const [billingPolicy, setBillingPolicy] = useState(null);
+  const [instructorEarningsPolicy, setInstructorEarningsPolicy] = useState(null);
 
   useEffect(() => {
-    if (!orgId) {
-      setBillingPolicy(DEFAULT_BILLING_POLICY);
-      setInstructorEarningsPolicy(DEFAULT_INSTRUCTOR_EARNINGS_POLICY);
-      return undefined;
-    }
+    setBillingPolicy(null);
+    setInstructorEarningsPolicy(null);
+    if (!orgId) return undefined;
 
     let cancelled = false;
     const loadPolicies = async () => {
@@ -115,10 +115,6 @@ export function useLessonFinancePolicies(orgId, asOfDate = '') {
         }
       } catch (loadError) {
         console.error('Failed to load finance policies for attendance dialog:', loadError);
-        if (!cancelled) {
-          setBillingPolicy(DEFAULT_BILLING_POLICY);
-          setInstructorEarningsPolicy(DEFAULT_INSTRUCTOR_EARNINGS_POLICY);
-        }
       }
     };
 
@@ -136,14 +132,14 @@ export function useLessonFinancePolicies(orgId, asOfDate = '') {
  * for the absence status being chosen. Results are keyed by participant + status, so a stale answer
  * is never shown for a different selection and callers don't need to reset it by hand.
  */
-export function useAbsenceRequirements({ orgId, instanceId, participantId, status, onError }) {
+export function useAbsenceRequirements({ enabled = true, orgId, instanceId, participantId, status, onError }) {
   const [state, setState] = useState({ key: '', status: 'idle', data: null });
   const onErrorRef = useRef(onError);
   useEffect(() => {
     onErrorRef.current = onError;
   });
 
-  const key = orgId && instanceId && participantId && status ? `${instanceId}:${participantId}:${status}` : '';
+  const key = enabled && orgId && instanceId && participantId && status ? `${instanceId}:${participantId}:${status}` : '';
 
   useEffect(() => {
     if (!key) return undefined;

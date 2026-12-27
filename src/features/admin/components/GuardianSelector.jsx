@@ -1,3 +1,4 @@
+import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { PhoneField } from '@/components/ui/forms-ui';
@@ -21,24 +22,6 @@ export default function GuardianSelector({
   const [guardianPhone, setGuardianPhone] = useState('');
   const [showNotFound, setShowNotFound] = useState(false);
   const [hasManualPhoneInput, setHasManualPhoneInput] = useState(false);
-
-  const formatRelationship = (relationship) => {
-    const normalized = (relationship || '').toLowerCase();
-    switch (normalized) {
-      case 'father':
-        return 'אב';
-      case 'mother':
-        return 'אם';
-      case 'self':
-        return 'עצמי';
-      case 'caretaker':
-        return 'מטפל';
-      case 'other':
-        return 'אחר';
-      default:
-        return relationship || '';
-    }
-  };
 
   const selectedGuardian = guardians.find(g => g.id === value);
   const normalizedPhone = useMemo(() => String(guardianPhone || '').replace(/[\s-]/g, ''), [guardianPhone]);
@@ -113,7 +96,7 @@ export default function GuardianSelector({
             }}
             required={false}
             disabled={disabled || isLoading}
-            description={isLoading ? 'טוען אפוטרופוסים...' : 'הקלידו טלפון כדי לאתר אפוטרופוס קיים'}
+            description={isLoading ? 'טוענים אפוטרופוסים...' : (matchingGuardian ? 'לפי הטלפון נמצא אפוטרופוס קיים.' : 'אם ההורה כבר במערכת, הפרטים יופיעו לפי הטלפון.')}
           />
         </div>
 
@@ -123,7 +106,8 @@ export default function GuardianSelector({
           size="icon"
           onClick={() => setShowCreateDialog(true)}
           disabled={disabled}
-          title="צור אפוטרופוס חדש"
+          title="הוספת אפוטרופוס"
+          aria-label="הוספת אפוטרופוס"
           className="h-10 w-10"
         >
           <Plus className="h-4 w-4" />
@@ -132,7 +116,7 @@ export default function GuardianSelector({
 
       {showNotFound && !isLoading ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          אפוטרופוס לא נמצא. ניתן ליצור פרופיל חדש.
+          לא נמצא אפוטרופוס עם הטלפון הזה. אפשר להוסיף אפוטרופוס חדש.
         </div>
       ) : null}
 
@@ -156,7 +140,7 @@ export default function GuardianSelector({
                     {selectedGuardian.linked_students.slice(0, 2).map((link, index) => (
                       <li key={`${selectedGuardian.id}-${index}`}>
                         {link.student_name || 'ללא שם'}
-                        {link.relationship ? ` (${formatRelationship(link.relationship)})` : ''}
+                        {link.relationship ? ` (${guardianRelationshipLabel(link.relationship)})` : ''}
                       </li>
                     ))}
                     {selectedGuardian.linked_students.length > 2 && (

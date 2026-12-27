@@ -5,6 +5,7 @@
 //   ?query=...            → free-text search by student name (any order), phone,
 //                           national id, email, OR linked parent/guardian info
 // Returns up to 10 profiles, each with a short guardian summary for disambiguation.
+import { containsFilterValue } from '../_shared/filter-text.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSingleClient,
@@ -21,8 +22,10 @@ import {
   buildStudentSearchFilter,
   filterStudentsBySearchTerms,
 } from '../_shared/student-search.js';
-import { coerceIdentityNumber } from '../_shared/student-validation.js';
+import { coerceIdentityNumber, identitySpellings } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { withStatusToday } from '../_shared/client-status.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 
 const MAX_RESULTS = 10;
 const SCAN_LIMIT = 250;
@@ -31,7 +34,7 @@ function respondLinkSearchError(context, status, message, error, metadata = {}) 
   return respondTracked(context, status, { message }, undefined, { error, metadata });
 }
 
-const PROFILE_COLUMNS = 'id, first_name, middle_name, last_name, identity_number, phone, email, is_active';
+const PROFILE_COLUMNS = 'id, first_name, middle_name, last_name, identity_number, phone, email';
 
 function guardianSearchText(guardian) {
   return [guardian.first_name, guardian.middle_name, guardian.last_name, guardian.phone, guardian.email]
@@ -42,13 +45,10 @@ function guardianSearchText(guardian) {
 
 function buildGuardianFilter(searchSpec) {
   if (!searchSpec?.primaryTerm) return '';
-  return [
-    `first_name.ilike.%${searchSpec.primaryTerm}%`,
-    `middle_name.ilike.%${searchSpec.primaryTerm}%`,
-    `last_name.ilike.%${searchSpec.primaryTerm}%`,
-    `phone.ilike.%${searchSpec.primaryTerm}%`,
-    `email.ilike.%${searchSpec.primaryTerm}%`,
-  ].join(',');
+  const value = containsFilterValue(searchSpec.primaryTerm);
+  return ['first_name', 'middle_name', 'last_name', 'phone', 'email']
+    .map((column) => `${column}.ilike.${value}`)
+    .join(',');
 }
 
 function shapeProfile(profile, guardiansByProfileId) {
@@ -70,28 +70,27 @@ function shapeProfile(profile, guardiansByProfileId) {
   };
 }
 
-// Load guardian summaries for a set of client_profile ids.
-async function loadGuardiansFor(supabase, orgId, profileIds, context) {
+// Load guardian summaries for a set of client_profile ids. Throws when they cannot be read: a match
+// without its parents, or no match at all, would lead to a second record of the same client.
+async function loadGuardiansFor(supabase, orgId, profileIds) {
   const map = new Map();
   if (profileIds.length === 0) return map;
 
-  const { data: links, error: linksError } = await withOrgScope(supabase, 'client_guardians', orgId)
-    .select('client_profile_id, guardian_id, relationship')
-    .in('client_profile_id', profileIds);
-  if (linksError) {
-    context.log?.warn?.('import-link-search: guardian link lookup failed', { message: linksError.message });
-    return map;
-  }
+  const { data: links, error: linksError } = await selectInChunks(
+    () => withOrgScope(supabase, 'client_guardians', orgId).select('client_profile_id, guardian_id, relationship'),
+    'client_profile_id',
+    profileIds,
+  );
+  if (linksError) throw linksError;
   const guardianIds = [...new Set((links || []).map((l) => l.guardian_id).filter(Boolean))];
   if (guardianIds.length === 0) return map;
 
-  const { data: guardians, error: guardiansError } = await withOrgScope(supabase, 'guardians', orgId)
-    .select('id, first_name, middle_name, last_name, phone, email')
-    .in('id', guardianIds);
-  if (guardiansError) {
-    context.log?.warn?.('import-link-search: guardian lookup failed', { message: guardiansError.message });
-    return map;
-  }
+  const { data: guardians, error: guardiansError } = await selectInChunks(
+    () => withOrgScope(supabase, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
+    'id',
+    guardianIds,
+  );
+  if (guardiansError) throw guardiansError;
   const guardianById = new Map((guardians || []).map((g) => [g.id, g]));
 
   for (const link of links || []) {
@@ -197,14 +196,21 @@ export default async function importLinkSearch(context, req) {
     }
     const { data, error } = await withOrgScope(supabase, 'client_profiles', orgId)
       .select(PROFILE_COLUMNS)
-      .eq('identity_number', idResult.value)
+      .in('identity_number', identitySpellings(idResult.value))
       .limit(MAX_RESULTS);
     if (error) {
       context.log?.error?.('import-link-search: identity lookup failed', { message: error.message });
       return respondLinkSearchError(context, 500, 'failed_to_search_profiles', error, { action: 'identity_lookup' });
     }
-    const profiles = Array.isArray(data) ? data : [];
-    const guardians = await loadGuardiansFor(supabase, orgId, profiles.map((p) => p.id), context);
+    let profiles;
+    let guardians;
+    try {
+      // is_active is the status today (client_settings_history), not a column.
+      profiles = await withStatusToday(supabase, orgId, Array.isArray(data) ? data : []);
+      guardians = await loadGuardiansFor(supabase, orgId, profiles.map((p) => p.id));
+    } catch (statusError) {
+      return respondLinkSearchError(context, 500, 'failed_to_search_profiles', statusError, { action: 'identity_lookup_status' });
+    }
     return respond(context, 200, {
       results: profiles.map((p) => shapeProfile(p, guardians)),
       matched_by: 'identity_number',
@@ -248,35 +254,39 @@ export default async function importLinkSearch(context, req) {
   const profileById = new Map(profileMatches.map((p) => [p.id, p]));
 
   if (matchingGuardianIds.length > 0) {
-    const { data: links, error: linksError } = await withOrgScope(supabase, 'client_guardians', orgId)
-      .select('client_profile_id, guardian_id')
-      .in('guardian_id', matchingGuardianIds);
+    const { data: links, error: linksError } = await selectInChunks(
+      () => withOrgScope(supabase, 'client_guardians', orgId).select('client_profile_id, guardian_id'),
+      'guardian_id',
+      matchingGuardianIds,
+    );
     if (linksError) {
-      context.log?.warn?.('import-link-search: guardian→profile resolution failed', { message: linksError.message });
-    } else {
-      const extraIds = [...new Set((links || []).map((l) => l.client_profile_id).filter((id) => id && !profileById.has(id)))];
-      if (extraIds.length > 0) {
-        const { data: extraProfiles, error: extraError } = await withOrgScope(supabase, 'client_profiles', orgId)
-          .select(PROFILE_COLUMNS)
-          .in('id', extraIds);
-        if (extraError) {
-          context.log?.warn?.('import-link-search: extra profile load failed', { message: extraError.message });
-        } else {
-          for (const profile of extraProfiles || []) profileById.set(profile.id, profile);
-        }
-      }
+      return respondLinkSearchError(context, 500, 'failed_to_search_profiles', linksError, { action: 'guardian_links' });
     }
+    const extraIds = [...new Set((links || []).map((l) => l.client_profile_id).filter((id) => id && !profileById.has(id)))];
+    const { data: extraProfiles, error: extraError } = await selectInChunks(
+      () => withOrgScope(supabase, 'client_profiles', orgId).select(PROFILE_COLUMNS),
+      'id',
+      extraIds,
+    );
+    if (extraError) {
+      return respondLinkSearchError(context, 500, 'failed_to_search_profiles', extraError, { action: 'guardian_profiles' });
+    }
+    for (const profile of extraProfiles || []) profileById.set(profile.id, profile);
   }
 
-  const combined = [...profileById.values()].slice(0, MAX_RESULTS);
-  const guardians = await loadGuardiansFor(supabase, orgId, combined.map((p) => p.id), context);
-  const results = combined
-    .map((p) => shapeProfile(p, guardians))
-    .sort((a, b) => {
-      const an = [a.first_name, a.middle_name, a.last_name].filter(Boolean).join(' ');
-      const bn = [b.first_name, b.middle_name, b.last_name].filter(Boolean).join(' ');
-      return an.localeCompare(bn, 'he');
-    });
+  // Sorted before the cut, so the ten shown are the first by name and the same on every search.
+  const fullName = (p) => [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(' ');
+  const firstMatches = [...profileById.values()]
+    .sort((a, b) => fullName(a).localeCompare(fullName(b), 'he') || a.id.localeCompare(b.id))
+    .slice(0, MAX_RESULTS);
 
-  return respond(context, 200, { results, matched_by: 'query' });
+  let combined;
+  let guardians;
+  try {
+    combined = await withStatusToday(supabase, orgId, firstMatches);
+    guardians = await loadGuardiansFor(supabase, orgId, combined.map((p) => p.id));
+  } catch (statusError) {
+    return respondLinkSearchError(context, 500, 'failed_to_search_profiles', statusError, { action: 'profile_search_status' });
+  }
+  return respond(context, 200, { results: combined.map((p) => shapeProfile(p, guardians)), matched_by: 'query' });
 }

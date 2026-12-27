@@ -12,8 +12,8 @@ import AccessibilityButton from '@/features/accessibility/AccessibilityButton.js
 const features = [
   {
     icon: Calendar,
-    title: 'תזמון לפי תבנית שבועית',
-    description: 'הגדירו תבנית פעם אחת, והמערכת תייצר את כל המפגשים אוטומטית — שבוע אחרי שבוע.',
+    title: 'שיעורים שחוזרים בכל שבוע',
+    description: 'קובעים שיעור קבוע פעם אחת, והמערכת תייצר את כל המפגשים אוטומטית — שבוע אחרי שבוע.',
   },
   {
     icon: ListChecks,
@@ -56,7 +56,7 @@ const useCases = [
   {
     icon: Calendar,
     title: 'חוגים וסטודיוס',
-    description: 'תבניות שבועיות חוזרות, מעקב נוכחות לקבוצה, חיוב לפי חבילה ויצירת מפגשים אוטומטית.',
+    description: 'שיעורים שחוזרים בכל שבוע, מעקב נוכחות לקבוצה, חיוב לפי חבילה ויצירת מפגשים אוטומטית.',
   },
 ];
 

@@ -5,8 +5,17 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import HmoSetupWorkspace from '@/features/finance/components/HmoSetupWorkspace.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
-import { describeInstructorEarningsVersion } from '@/features/finance/hooks/useInstructorEarningsPolicy.js';
+import { toast } from '@/lib/toast.jsx';
+import {
+  BILLING_POLICY_KEY,
+  HMO_NON_ATTENDANCE_LABELS,
+  HMO_NON_ATTENDANCE_POLICY_KEY,
+  INSTRUCTOR_EARNINGS_POLICY_KEY,
+  describeOutcomePolicyVersion,
+  readPolicyValue,
+} from '@/features/finance/lib/billing-policies.js';
 
 const BILLING_POLICY_FIELDS = [
   {
@@ -21,7 +30,7 @@ const BILLING_POLICY_FIELDS = [
   },
   {
     key: 'cancelled_student',
-    label: 'בוטל על ידי תלמיד',
+    label: 'ביטול ע"י הלקוח',
     description: 'האם לחייב את התלמיד כשביטל את השיעור.',
   },
   {
@@ -33,28 +42,91 @@ const BILLING_POLICY_FIELDS = [
 
 const STATUS_LABELS = Object.fromEntries(BILLING_POLICY_FIELDS.map((field) => [field.key, field.label]));
 
-function describeInstructorVersion(version) {
-  return describeInstructorEarningsVersion(version, STATUS_LABELS);
-}
+const BILLING_PAST_DATE_WARNING = 'המדיניות תחול על שיעורים שכבר היו מהתאריך הזה: החיוב של התלמידים והשכר של המדריכים עליהם יחושבו לפיה.';
 
 /**
- * `instructorPolicyDates` ({ effectiveDate, setEffectiveDate, versions }) is the date part of the
- * instructor earnings policy, which is a dated setting: a change applies to lessons from that date.
+ * The lesson billing policies (student charge, instructor pay, an HMO student who did not attend) and
+ * the HMO setup. `policies` is useBillingPolicies(): three dated settings saved together from one
+ * date, so a change applies to lessons from that date and never re-prices earlier ones. Settings and
+ * Financials both render this workspace, so the policies have one save path. `onSaved` runs after a
+ * save (Financials reloads its overview).
  */
 export default function BillingSettingsWorkspace({
-  billingPolicy,
-  setBillingPolicy,
-  instructorPolicy,
-  setInstructorPolicy,
-  instructorPolicyDates = null,
-  hmoNonAttendanceBillingPolicy = 'student_private_rate',
-  setHmoNonAttendanceBillingPolicy,
+  policies,
   canMutateBillingPolicy,
-  savingPolicy = false,
-  loadingPolicy = false,
-  onSaveBillingPolicy = null,
+  onSaved = null,
   onChanged = null,
 }) {
+  const {
+    billingPolicy,
+    setBillingPolicy,
+    instructorPolicy,
+    setInstructorPolicy,
+    hmoNonAttendancePolicy,
+    setHmoNonAttendancePolicy,
+    versions,
+    effectiveDate,
+    setEffectiveDate,
+    changedKeys,
+    loading: loadingPolicy,
+    loadFailed: policyLoadFailed,
+    saving: savingPolicy,
+  } = policies;
+  if (policyLoadFailed) {
+    return (
+      <LoadFailedNotice
+        message="לא הצלחנו לטעון את מדיניות החיוב."
+        onRetry={policies.reload}
+        retrying={loadingPolicy}
+        error={policies.loadError}
+      />
+    );
+  }
+
+  const disabled = !canMutateBillingPolicy || savingPolicy || loadingPolicy;
+
+  const parts = [
+    {
+      key: BILLING_POLICY_KEY,
+      label: 'חיוב תלמיד',
+      versions: versions[BILLING_POLICY_KEY],
+      changed: changedKeys.includes(BILLING_POLICY_KEY),
+      pastDateWarning: BILLING_PAST_DATE_WARNING,
+      describeVersion: (version) => describeOutcomePolicyVersion(version, STATUS_LABELS, { yes: 'מחויב', none: 'לא מחויב באף מצב' }),
+    },
+    {
+      key: INSTRUCTOR_EARNINGS_POLICY_KEY,
+      label: 'שכר מדריך',
+      versions: versions[INSTRUCTOR_EARNINGS_POLICY_KEY],
+      changed: changedKeys.includes(INSTRUCTOR_EARNINGS_POLICY_KEY),
+      pastDateWarning: BILLING_PAST_DATE_WARNING,
+      describeVersion: (version) => describeOutcomePolicyVersion(version, STATUS_LABELS, { yes: 'משולם', none: 'לא משולם באף מצב' }),
+    },
+    {
+      key: HMO_NON_ATTENDANCE_POLICY_KEY,
+      label: 'גורם מממן כשאין נוכחות',
+      versions: versions[HMO_NON_ATTENDANCE_POLICY_KEY],
+      changed: changedKeys.includes(HMO_NON_ATTENDANCE_POLICY_KEY),
+      pastDateWarning: BILLING_PAST_DATE_WARNING,
+      describeVersion: (version) => HMO_NON_ATTENDANCE_LABELS[readPolicyValue(HMO_NON_ATTENDANCE_POLICY_KEY, version?.settings_value)],
+    },
+  ];
+
+  const handleSave = async () => {
+    try {
+      const saved = await policies.save();
+      if (saved === 0) {
+        toast('אין שינוי במדיניות לשמירה.');
+        return;
+      }
+      toast.success('מדיניות החיוב נשמרה.');
+      onSaved?.();
+    } catch (error) {
+      console.error('Failed to save the billing policies', error);
+      toast.apiError(error, { fallback: 'שמירת מדיניות החיוב נכשלה.' });
+    }
+  };
+
   const handleBillingPolicyToggle = (key, checked) => {
     setBillingPolicy?.((current) => ({ ...current, [key]: checked }));
     // Auto-fill instructor policy from billing by default; user can still override before save.
@@ -78,36 +150,38 @@ export default function BillingSettingsWorkspace({
               שינוי בחיוב התלמיד יעדכן אוטומטית גם את שכר המדריך כברירת מחדל, וניתן לשנות ידנית לפני השמירה.
             </p>
           </div>
-          {typeof onSaveBillingPolicy === 'function' && canMutateBillingPolicy ? (
-            <Button onClick={onSaveBillingPolicy} disabled={savingPolicy || loadingPolicy}>
+          {canMutateBillingPolicy ? (
+            <Button onClick={() => void handleSave()} disabled={savingPolicy || loadingPolicy || changedKeys.length === 0}>
               {savingPolicy ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-              שמור מדיניות
+              שמירת המדיניות
             </Button>
           ) : null}
         </div>
 
         <div className="mt-4 space-y-3">
           {BILLING_POLICY_FIELDS.map((field) => (
-            <div key={field.key} className="flex items-start justify-between gap-4 rounded-xl border border-border bg-slate-50 p-4">
+            <div key={field.key} className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border bg-slate-50 p-4">
               <div>
                 <div className="text-sm font-semibold text-zinc-900">{field.label}</div>
                 <div className="mt-1 text-sm text-muted-foreground">{field.description}</div>
               </div>
-              <div className="flex items-center gap-6">
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                 <div className="flex items-center gap-3">
-                  <Label className="text-xs text-slate-600">חיוב תלמיד: {billingPolicy?.[field.key] ? 'מחויב' : 'לא מחויב'}</Label>
+                  <Label htmlFor={`billing-policy-${field.key}`} className="text-xs text-slate-600">חיוב תלמיד: {billingPolicy?.[field.key] ? 'מחויב' : 'לא מחויב'}</Label>
                   <Switch
+                    id={`billing-policy-${field.key}`}
                     checked={Boolean(billingPolicy?.[field.key])}
                     onCheckedChange={(checked) => handleBillingPolicyToggle(field.key, checked)}
-                    disabled={!canMutateBillingPolicy || savingPolicy || loadingPolicy}
+                    disabled={disabled}
                   />
                 </div>
                 <div className="flex items-center gap-3">
-                  <Label className="text-xs text-slate-600">שכר מדריך: {instructorPolicy?.[field.key] ? 'משולם' : 'לא משולם'}</Label>
+                  <Label htmlFor={`instructor-policy-${field.key}`} className="text-xs text-slate-600">שכר מדריך: {instructorPolicy?.[field.key] ? 'משולם' : 'לא משולם'}</Label>
                   <Switch
+                    id={`instructor-policy-${field.key}`}
                     checked={Boolean(instructorPolicy?.[field.key])}
                     onCheckedChange={(checked) => handleInstructorPolicyToggle(field.key, checked)}
-                    disabled={!canMutateBillingPolicy || savingPolicy || loadingPolicy}
+                    disabled={disabled}
                   />
                 </div>
               </div>
@@ -115,21 +189,15 @@ export default function BillingSettingsWorkspace({
           ))}
         </div>
 
-        {instructorPolicyDates ? (
-          <div className="mt-4 rounded-xl border border-border bg-slate-50 p-4">
-            <div className="mb-2 text-sm font-semibold text-zinc-900">שכר מדריך</div>
-            <DatedSettingFields
-              pastDateWarning="ההגדרה תחול על ימים שכבר עברו. השכר של המדריכים על מפגשים שכבר היו מהתאריך הזה יחושב מחדש לפיה."
-              idPrefix="instructor-earnings-policy"
-              effectiveDate={instructorPolicyDates.effectiveDate}
-              onEffectiveDateChange={instructorPolicyDates.setEffectiveDate}
-              versions={instructorPolicyDates.versions}
-              describeVersion={describeInstructorVersion}
-              changed={instructorPolicyDates.changed}
-              disabled={!canMutateBillingPolicy || savingPolicy || loadingPolicy}
-            />
-          </div>
-        ) : null}
+        <div className="mt-4 rounded-xl border border-border bg-slate-50 p-4">
+          <DatedSettingFields
+            idPrefix="billing-policies"
+            effectiveDate={effectiveDate}
+            onEffectiveDateChange={setEffectiveDate}
+            parts={parts}
+            disabled={disabled}
+          />
+        </div>
       </section>
 
       <section className="rounded-xl border border-border bg-white p-5 shadow-sm">
@@ -141,22 +209,22 @@ export default function BillingSettingsWorkspace({
             </p>
           </div>
           <div className="w-full max-w-sm">
-            <Label className="mb-2 block text-xs text-slate-600">לוגיקת חיוב</Label>
+            <Label htmlFor="hmo-non-attendance-policy" className="mb-2 block text-xs text-slate-600">לוגיקת חיוב</Label>
             <Select
-              value={hmoNonAttendanceBillingPolicy || 'student_private_rate'}
-              onValueChange={(value) => setHmoNonAttendanceBillingPolicy?.(value)}
-              disabled={!canMutateBillingPolicy || savingPolicy || loadingPolicy}
+              value={hmoNonAttendancePolicy}
+              onValueChange={(value) => setHmoNonAttendancePolicy(value)}
+              disabled={disabled}
             >
-              <SelectTrigger>
+              <SelectTrigger id="hmo-non-attendance-policy">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="student_private_rate">חיוב פרטי לתלמיד</SelectItem>
-                <SelectItem value="hmo_coverage">לפי פיצול גורם מממן</SelectItem>
+                <SelectItem value="student_private_rate">{HMO_NON_ATTENDANCE_LABELS.student_private_rate}</SelectItem>
+                <SelectItem value="copay_only">{HMO_NON_ATTENDANCE_LABELS.copay_only}</SelectItem>
               </SelectContent>
             </Select>
             <p className="mt-2 text-xs text-muted-foreground">
-              חיוב פרטי משתמש במחיר השירות הרגיל, ובמצב אחרי מיצוי זכויות משתמש במדיניות ההמשך של המסלול.
+              חיוב פרטי: המחיר האישי של התלמיד, או מחיר השירות. השתתפות עצמית בלבד: התלמיד משלם רק את ההשתתפות העצמית. בשני המקרים לא נשלחת תביעה לקופה, והשיעור לא נספר במכסה.
             </p>
           </div>
         </div>

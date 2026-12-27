@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import {
   ensureMembership,
   normalizeString,
@@ -19,16 +20,15 @@ import {
   buildLeaveDayRows,
   canManageEmployeeOps,
   computeLeaveSummary,
-  deleteLeaveArtifacts,
   fetchApprovedLeaveDays,
   isYmdDate,
   LEAVE_PAY_METHOD_KEY,
   employeeLeavePayMethodOnDate,
   loadFinancePolicies,
   resolveEmployeeRecord,
-  upsertLeaveBalanceUsage,
 } from '../_shared/employee-finance.js';
 import { todayKey } from '../_shared/local-time.js';
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import { cancelEmployeeSettingVersion, listEmployeeSettingVersions, saveEmployeeSettingVersion } from '../_shared/dated-settings.js';
 import { hasPositiveLeaveDayRate, loadRateHistoryRows, PAY_BASIS } from '../_shared/rate-history.js';
 import { leavePayMethodVersionView, validateLeavePayMethodVersion } from '../_shared/leave-pay-method-version.js';
@@ -42,6 +42,7 @@ import {
 import { loadWorkedDates } from '../_shared/pay-calculation.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
+import { insertOnceByKey } from '../_shared/insert-once.js';
 import { OFFERED_BALANCE_EVENT_TYPES, readBalanceReason } from '../_shared/leave-balance-reason.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -248,11 +249,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('employee-leave failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -263,6 +264,7 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET'
     ? {}
     : parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'employee-leave' });
@@ -321,7 +323,7 @@ export default async function (context, req) {
 
     if (method === 'DELETE') {
       if (isLeavePayMethodVersionRequest(body)) {
-        return await handleLeavePayMethodVersionCancel(context, req, supabase, orgId, body);
+        return await handleLeavePayMethodVersionCancel(context, req, supabase, orgId, body, userId);
       }
       if (isBalanceEventRequest(body)) {
         return await handleBalanceEventDelete(context, supabase, orgId, body, userId);
@@ -433,10 +435,12 @@ async function handleGet(context, req, client, orgId, userId, canManageAll) {
     policy: {
       annual_leave_days: employee.annual_leave_days ?? null,
       // The method in force today; null = the organisation's. The versions are the history.
-      leave_pay_method: employeeLeavePayMethodOnDate(employee, today) || null,
+      leave_pay_method: (canManageAll && employeeLeavePayMethodOnDate(employee, today)) || null,
     },
-    leave_pay_method_versions: listEmployeeSettingVersions(employee.leave_pay_method_versions, LEAVE_PAY_METHOD_KEY, employee.id)
-      .map(leavePayMethodVersionView),
+    // How a leave day is paid is money: only the office gets it.
+    leave_pay_method_versions: canManageAll
+      ? listEmployeeSettingVersions(employee.leave_pay_method_versions, LEAVE_PAY_METHOD_KEY, employee.id).map(leavePayMethodVersionView)
+      : [],
     today,
     entitlement,
     ledger_status: balanceEvents.length > 0 ? 'employee_leave_balance_events' : 'unavailable',
@@ -448,7 +452,7 @@ async function handleGet(context, req, client, orgId, userId, canManageAll) {
     leave_days: leaveDays,
     summary,
     leave_policy: policies.leavePolicy,
-    leave_pay_policy: policies.leavePayPolicy,
+    leave_pay_policy: canManageAll ? policies.leavePayPolicy : null,
   });
 }
 
@@ -497,20 +501,20 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     }
   }
 
-  const overlappingLeaveDays = await fetchApprovedLeaveDays(client, orgId, {
+  const loadOverlappingDays = () => fetchApprovedLeaveDays(client, orgId, {
     employeeId,
     startDate,
     endDate,
     excludeEntryId: existingEntry?.id || '',
   });
+  const refuseOverlap = (leaveDays) => respond(context, 409, {
+    code: 'leave_conflict',
+    message: 'leave_conflicts_with_existing_leave',
+    leave_days: leaveDays,
+  });
 
-  if (overlappingLeaveDays.length > 0) {
-    return respond(context, 409, {
-      code: 'leave_conflict',
-      message: 'leave_conflicts_with_existing_leave',
-      leave_days: overlappingLeaveDays,
-    });
-  }
+  const overlappingLeaveDays = await loadOverlappingDays();
+  if (overlappingLeaveDays.length > 0) return refuseOverlap(overlappingLeaveDays);
 
   const operationalConflict = await assertNoOperationalConflictsForLeave(client, orgId, {
     employeeId,
@@ -524,7 +528,7 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     return respond(context, 409, operationalConflict);
   }
 
-  const payload = {
+  const entry = {
     employee_id: employeeId,
     leave_type: leaveType,
     status,
@@ -535,90 +539,53 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
     reason,
     notes,
     source_type: normalizeString(body?.source_type).toLowerCase() || 'admin_manual',
-    approved_by: userId,
-    updated_by: userId,
-    updated_at: new Date().toISOString(),
     metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
   };
+  // The days and their balance usage exist only for an approved leave; the RPC writes the entry,
+  // its days and its usage in one transaction (and rebuilds them on an edit).
+  const days = status === 'approved'
+    ? buildLeaveDayRows({ employeeId, leaveEntryId: null, leaveType, startDate, endDate, durationMode, halfDayPart })
+      .map(({ leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata }) => ({
+        leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata,
+      }))
+    : [];
 
-  let leaveEntryId = existingEntry?.id || '';
-  try {
-    if (!existingEntry) {
-      payload.created_by = userId;
-      payload.created_at = new Date().toISOString();
-      const { data, error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-        .insert(payload)
-        .select('id')
-        .single();
-
-      if (error) {
-        throw error;
-      }
-      leaveEntryId = data.id;
-    } else {
-      const { error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-        .update(payload)
-        .eq('id', leaveEntryId);
-
-      if (error) {
-        throw error;
-      }
-
-      await deleteLeaveArtifacts(client, orgId, leaveEntryId);
+  const { data: leaveEntryId, error: saveError } = await client.rpc('save_employee_leave_entry', {
+    p_org_id: orgId,
+    p_entry_id: existingEntry?.id || null,
+    p_entry: entry,
+    p_days: days,
+    p_actor_user_id: userId,
+  });
+  if (saveError) {
+    context.log?.error?.('employee-leave failed to persist leave entry', { message: saveError.message, code: saveError.code });
+    if (saveError.code === 'P0002') {
+      return respond(context, 404, { message: 'leave_entry_not_found' });
     }
-
-    if (status === 'approved') {
-      const leaveDaysPayload = buildLeaveDayRows({
-        employeeId,
-        leaveEntryId,
-        leaveType,
-        startDate,
-        endDate,
-        durationMode,
-        halfDayPart,
-      });
-
-      const { data: leaveDays, error: leaveDaysError } = await withOrgScope(client, 'employee_leave_days', orgId)
-        .insert(leaveDaysPayload)
-        .select('id, leave_entry_id, employee_id, leave_date, day_portion, leave_type, balance_days_delta, pay_fraction, metadata');
-
-      if (leaveDaysError) {
-        throw leaveDaysError;
-      }
-
-      await upsertLeaveBalanceUsage(client, leaveDays || [], {
-        orgId,
-        leaveEntryId,
-        employeeId,
-        leaveType,
-        notes,
-        createdBy: userId,
-      });
-    }
-  } catch (error) {
-    context.log?.error?.('employee-leave failed to persist leave entry', {
-      message: error.message,
-      code: error.code,
-    });
-
-    if (!existingEntry && leaveEntryId) {
-      await withOrgScope(client, 'employee_leave_entries', orgId).delete().eq('id', leaveEntryId);
-    }
-    return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_entry', error, {
+    // Another request saved leave on one of these days after the check above.
+    if (saveError.code === '23505') return refuseOverlap(await loadOverlappingDays());
+    return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_entry', saveError, {
       action: existingEntry ? 'update_leave_entry' : 'create_leave_entry',
       orgId,
       userId,
       employeeId,
-      leaveEntryId: leaveEntryId || null,
+      leaveEntryId: existingEntry?.id || null,
       table: 'employee_leave_entries',
       operation: existingEntry ? 'update' : 'insert',
-      cleanupAttempted: Boolean(!existingEntry && leaveEntryId),
     });
   }
 
   const savedEntry = await fetchLeaveEntry(client, orgId, leaveEntryId);
+  await audit(client, orgId, userId, existingEntry ? 'updated' : 'added', employeeId, {
+    leave_type: leaveType, status, start_date: startDate, end_date: endDate,
+  });
   return respond(context, existingEntry ? 200 : 201, savedEntry);
 }
+
+/** Who changed an employee's leave (90, "The audit log"), under the employee; never the reason or the note. */
+const audit = (client, orgId, userId, action, employeeId, details) => logTenantAuditEvent(client, {
+  orgId, actorUserId: userId, eventType: `leave.${action}`, actionCategory: 'instructors', resourceType: 'instructor', resourceId: employeeId, details,
+});
 
 async function handleDelete(context, client, orgId, body, userId) {
   const leaveEntryId = normalizeString(body?.id);
@@ -632,21 +599,17 @@ async function handleDelete(context, client, orgId, body, userId) {
   }
 
   try {
-    await deleteLeaveArtifacts(client, orgId, leaveEntryId);
-    const { data, error } = await withOrgScope(client, 'employee_leave_entries', orgId)
-      .update({
-        status: 'cancelled',
-        updated_by: userId,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', leaveEntryId)
-      .select('id, employee_id, leave_type, status, duration_mode, half_day_part, start_date, end_date, reason, notes, source_type, approved_by, created_by, updated_by, created_at, updated_at, metadata')
-      .single();
-
-    if (error) {
-      throw error;
+    // The entry is cancelled and its days and balance usage removed in one transaction.
+    const { error: cancelError } = await client.rpc('cancel_employee_leave_entry', {
+      p_org_id: orgId,
+      p_entry_id: leaveEntryId,
+      p_actor_user_id: userId,
+    });
+    if (cancelError) {
+      throw cancelError;
     }
-
+    await audit(client, orgId, userId, 'cancelled', existingEntry.employee_id, { start_date: existingEntry.start_date, end_date: existingEntry.end_date });
+    const data = await fetchLeaveEntry(client, orgId, leaveEntryId);
     return respond(context, 200, data);
   } catch (error) {
     context.log?.error?.('employee-leave failed to cancel leave entry', { message: error.message });
@@ -690,11 +653,12 @@ async function handleLeavePayMethodVersionSave(context, client, orgId, body, use
   if (error) {
     return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_pay_method', error, { action: 'save_leave_pay_method_version', orgId, userId, employeeId });
   }
+  await audit(client, orgId, userId, 'pay_method_saved', employeeId, { effective_date: checked.value.effectiveDate });
   return respond(context, 200, { employee_id: employeeId, method: checked.value.method, effective_date: checked.value.effectiveDate });
 }
 
 /** DELETE { entity_type: 'leave_pay_method_version', org_id, employee_id, effective_date }: a future version only. */
-async function handleLeavePayMethodVersionCancel(context, req, client, orgId, body) {
+async function handleLeavePayMethodVersionCancel(context, req, client, orgId, body, userId) {
   const employeeId = normalizeString(body?.employee_id);
   if (!employeeId) return respond(context, 400, { message: 'missing_employee_id' });
   const result = await cancelEmployeeSettingVersion(client, orgId, {
@@ -704,6 +668,7 @@ async function handleLeavePayMethodVersionCancel(context, req, client, orgId, bo
     today: todayKey(),
   });
   if (result.error) return respondWithTracking(context, req, client, result.status || 400, { message: result.error }, { error: result.error, orgId });
+  await audit(client, orgId, userId, 'pay_method_cancelled', employeeId, null);
   return respond(context, 200, result);
 }
 
@@ -775,16 +740,13 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
     if (!existingEvent) {
       payload.created_by = userId;
       payload.created_at = new Date().toISOString();
-      const { data, error } = await withOrgScope(client, 'employee_leave_balance_events', orgId)
-        .insert(payload)
-        .select('id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata')
-        .single();
-
-      if (error) {
-        throw error;
-      }
-
-      return respond(context, 201, data);
+      // One balance change per key the form sends: a retry gets the row already saved.
+      const { row, duplicate } = await insertOnceByKey(client, orgId, 'employee_leave_balance_events', payload, {
+        idempotencyKey: normalizeString(body?.idempotency_key) || null,
+        columns: 'id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata',
+      });
+      if (!duplicate) await audit(client, orgId, userId, 'balance_added', employeeId, { quantity_days: quantityDays, effective_date: effectiveDate });
+      return respond(context, duplicate ? 200 : 201, row);
     }
 
     const { data, error } = await withOrgScope(client, 'employee_leave_balance_events', orgId)
@@ -800,6 +762,7 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
       return respond(context, 404, { message: 'balance_event_not_found' });
     }
 
+    await audit(client, orgId, userId, 'balance_changed', employeeId, { quantity_days: quantityDays, effective_date: effectiveDate });
     return respond(context, 200, data);
   } catch (error) {
     context.log?.error?.('employee-leave failed to persist balance event', {
@@ -846,6 +809,7 @@ async function handleBalanceEventDelete(context, client, orgId, body, userId) {
       return respond(context, 404, { message: 'balance_event_not_found' });
     }
 
+    await audit(client, orgId, userId, 'balance_removed', existingEvent.employee_id, { quantity_days: Number(existingEvent.quantity_days), effective_date: existingEvent.effective_date });
     return respond(context, 200, { id: balanceEventId, deleted: true });
   } catch (error) {
     context.log?.error?.('employee-leave failed to delete balance event', {

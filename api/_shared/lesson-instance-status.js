@@ -37,20 +37,6 @@ function normalizeParticipantAuditRows(value) {
     .filter(Boolean);
 }
 
-function normalizeBlockingParticipants(value) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value
-    .map((participant) => ({
-      id: normalizeString(participant?.id),
-      name: normalizeString(participant?.name) || 'לקוח/ה',
-      participant_status: normalizeString(participant?.participant_status).toLowerCase() || 'scheduled',
-    }))
-    .filter((participant) => participant.id);
-}
-
 export async function completeLessonInstanceWithParticipants(tenantClient, {
   orgId,
   instanceId,
@@ -81,12 +67,6 @@ export async function completeLessonInstanceWithParticipants(tenantClient, {
       ? row.promoted_participant_ids.filter(Boolean)
       : [],
     promotedParticipantAuditRows: normalizeParticipantAuditRows(row?.promoted_participant_audit_rows),
-    instanceBeforeState: row?.instance_before_state && typeof row.instance_before_state === 'object'
-      ? row.instance_before_state
-      : null,
-    instanceAfterState: row?.instance_after_state && typeof row.instance_after_state === 'object'
-      ? row.instance_after_state
-      : null,
   };
 }
 
@@ -121,51 +101,6 @@ export async function cancelLessonInstanceWithParticipants(tenantClient, {
       : [],
     attendedParticipants: normalizeAttendedParticipants(row?.attended_participants),
     cancelledParticipantAuditRows: normalizeParticipantAuditRows(row?.cancelled_participant_audit_rows),
-    instanceBeforeState: row?.instance_before_state && typeof row.instance_before_state === 'object'
-      ? row.instance_before_state
-      : null,
-    instanceAfterState: row?.instance_after_state && typeof row.instance_after_state === 'object'
-      ? row.instance_after_state
-      : null,
-  };
-}
-
-export async function cancelSelectedScheduledParticipantsAndReconcileInstance(tenantClient, {
-  orgId,
-  instanceId,
-  participantIds,
-  userId,
-}) {
-  const { data, error } = await tenantClient.rpc('cancel_selected_scheduled_participants_and_reconcile_instance', {
-    p_org_id: orgId,
-    p_instance_id: instanceId,
-    p_participant_ids: Array.isArray(participantIds) ? participantIds.filter(Boolean) : [],
-    p_actor_user_id: userId,
-  });
-
-  if (error) {
-    throw error;
-  }
-
-  const row = Array.isArray(data) ? data[0] : data;
-  return {
-    outcome: normalizeString(row?.outcome),
-    instanceVersion: Number.isInteger(Number(row?.instance_version)) ? Number(row.instance_version) : null,
-    instanceStatus: normalizeLessonInstanceStatus(row?.instance_status),
-    instanceMetadata: row?.instance_metadata && typeof row.instance_metadata === 'object'
-      ? row.instance_metadata
-      : {},
-    cancelledParticipantIds: Array.isArray(row?.cancelled_participant_ids)
-      ? row.cancelled_participant_ids.filter(Boolean)
-      : [],
-    cancelledParticipantAuditRows: normalizeParticipantAuditRows(row?.cancelled_participant_audit_rows),
-    blockingParticipants: normalizeBlockingParticipants(row?.blocking_participants),
-    instanceBeforeState: row?.instance_before_state && typeof row.instance_before_state === 'object'
-      ? row.instance_before_state
-      : null,
-    instanceAfterState: row?.instance_after_state && typeof row.instance_after_state === 'object'
-      ? row.instance_after_state
-      : null,
   };
 }
 

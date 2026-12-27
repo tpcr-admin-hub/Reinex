@@ -1,10 +1,9 @@
 // Who may execute each SECURITY DEFINER function in the public schema.
 //
-// Why this exists: on Supabase, the default privileges of schema public grant EXECUTE on every new
-// function directly to anon, authenticated and service_role. `REVOKE ... FROM PUBLIC` does not remove
-// those direct grants, and the anon key is public (it ships in the browser bundle), so a SECURITY
-// DEFINER function (it runs as its owner and bypasses RLS) is callable by anyone through
-// /rest/v1/rpc/<name> unless it is revoked from each role by name.
+// Why this exists: a SECURITY DEFINER function runs as its owner and bypasses RLS, and a browser can
+// call any function its role may execute through /rest/v1/rpc/<name>. So each one is granted by name,
+// and every other function of schema public is closed to the browser roles by the snapshot's "Browser
+// role access" section. An entry with `authenticated` is a function the browser calls directly.
 //
 // The rule (docs/project-rules/00-core-rules.md, "Function privileges"): every SECURITY DEFINER
 // function in database/setup-sql.js has an entry here, by full signature (a SECURITY INVOKER
@@ -15,9 +14,7 @@
 // 0006_function_execute_privileges checks the live result before it records itself.
 //
 // Roles: only the ones listed in `grants` may execute. Never grant one of these functions to anon,
-// PUBLIC or app_user: the snapshot runs `GRANT app_user TO postgres, authenticated, anon`, so a grant
-// to app_user is a grant to anon. (The app_user key the snapshot prints is not used by the app today;
-// the Setup Assistant checks with the signed-in user's session.)
+// PUBLIC or app_user.
 
 export const PRIVILEGES_SECTION_MARKER = '-- Function execute privileges (SECURITY DEFINER)';
 
@@ -27,6 +24,31 @@ export const MANAGED_ROLES = Object.freeze(['PUBLIC', 'anon', 'authenticated', '
 export const FORBIDDEN_GRANTEES = Object.freeze(['PUBLIC', 'anon', 'app_user']);
 
 export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
+  {
+    signature: 'public.purge_expired_audit_log()',
+    grants: ['service_role'],
+    reason: 'api/backup-run (the nightly job) deletes the audit_log rows past their expiry.',
+  },
+  {
+    signature: 'public.delete_expired_client(uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/backup (the nightly job) deletes a client whose retention period ended; it deletes from history_log.',
+  },
+  {
+    signature: 'public.bind_impersonation_session(uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/system-admin-impersonation-start after ensureSystemAdmin; it writes auth.sessions.',
+  },
+  {
+    signature: 'public.end_impersonation_session(uuid, text, text, uuid)',
+    grants: ['service_role'],
+    reason: 'api/system-admin-impersonation-exit and -start after ensureSystemAdmin; it deletes from auth.sessions.',
+  },
+  {
+    signature: 'public.expire_impersonation_sessions()',
+    grants: ['service_role'],
+    reason: 'api/system-admin-impersonation-list and -start after ensureSystemAdmin; it deletes from auth.sessions.',
+  },
   // Called from the browser with the user's session; each raises 'unauthenticated' without a user.
   {
     signature: 'public.ensure_my_profile_exists(text, text, text, text)',
@@ -40,12 +62,6 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
   },
   // RLS helper.
   {
-    signature: 'public.get_active_org_id()',
-    grants: ['authenticated'],
-    reason: 'Every tenant RLS policy (TO authenticated, app_user) calls it; it checks the caller\'s membership in x-org-id. Without EXECUTE, an anon request that reaches a policy through app_user fails with "permission denied" instead of "forbidden".',
-  },
-  // Server only (the API's service-role client).
-  {
     signature: 'public.get_public_base_tables()',
     grants: ['service_role'],
     reason: 'api/_shared/backup-utils.js (backup coverage check).',
@@ -56,65 +72,212 @@ export const FUNCTION_EXECUTE_GRANTS = Object.freeze([
     reason: 'api/session-reports after ensureMembership; it takes p_org_id and has no access check of its own.',
   },
   {
-    signature: 'public.setup_assistant_diagnostics()',
-    grants: ['authenticated', 'service_role'],
-    reason: 'src/components/settings/SetupAssistant.jsx (signed-in admin console) and api/settings; it reports only which schema objects exist.',
-  },
-  {
     signature: 'public.schema_introspection_v1()',
     grants: ['service_role'],
     reason: 'api/org-purge/drift-check.js.',
   },
   // SECURITY INVOKER, managed here so only the API can call it.
   {
-    signature: 'public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer)',
+    signature: 'public.purge_org_rows(text, text, uuid, integer)',
+    grants: ['service_role'],
+    reason: 'api/org-purge/execute-phases.js; it deletes an org\'s rows from the table it is given.',
+  },
+  {
+    signature: 'public.list_students_roster(uuid, text, uuid, text, text[], uuid, text, text, integer, integer, uuid[])',
     grants: ['service_role'],
     reason: 'api/students-list (the list GET) after ensureMembership and the instructor scope; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
-  // Finance RPCs: no caller today. They trust p_org_id and p_actor_user_id, so never the browser.
   {
-    signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',
+    signature: 'public.set_client_profile_status(uuid, uuid, text, date, date, text, uuid)',
     grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
+    reason: 'api/students-list (PATCH) after ensureMembership and the admin/office check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
   {
-    signature: 'public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid)',
+    signature: 'public.leave_client_from_date(uuid, uuid, date, text, uuid)',
     grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
+    reason: 'api/students-list and api/client-profiles (PATCH) after ensureMembership and the admin/office check; it takes p_org_id. SECURITY INVOKER.',
   },
   {
-    signature: 'public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid)',
+    signature: 'public.client_status_in_versions(jsonb, date)',
     grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
+    reason: 'set_client_profile_status calls it as the caller.',
   },
   {
-    signature: 'public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb)',
+    signature: 'public.ensure_student_for_client_profile(uuid, uuid)',
     grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
+    reason: 'api/_shared/client-profiles.js (ensureStudentForClientProfile) after ensureMembership and the role check; it takes p_org_id.',
   },
   {
-    signature: 'public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb)',
+    signature: 'public.set_client_primary_guardian(uuid, uuid, uuid, text)',
     grants: ['service_role'],
-    reason: 'Server-side finance RPC; no internal access check.',
+    reason: 'create_student and update_student call it as the caller.',
+  },
+  {
+    signature: 'public.create_student(uuid, jsonb, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/students-list (POST) after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.create_students(uuid, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/students-bulk-create after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.update_student(uuid, uuid, jsonb, timestamptz, uuid)',
+    grants: ['service_role'],
+    reason: 'api/students-list (PUT) after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.list_client_profiles(uuid, text, boolean, text[], integer, integer)',
+    grants: ['service_role'],
+    reason: 'api/client-profiles (the list GET) after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.list_documented_unconfirmed_reports(uuid, uuid, integer)',
+    grants: ['service_role'],
+    reason: 'api/session-reports (the pending list) after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.change_student_tags(uuid, text, text, text)',
+    grants: ['service_role'],
+    reason: 'api/settings-student-tags after ensureMembership and the role check; it takes p_org_id.',
+  },
+  {
+    signature: 'public.billing_charge_facts(uuid, uuid, date, date, text)',
+    grants: ['service_role'],
+    reason: 'api/_shared/billing-facts.js (the live charges, stage 7) after ensureMembership and the role check of its caller; it takes p_org_id. Read only. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.mark_insurance_submissions(uuid, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/_shared/hmo-pipeline.js (marking HMO lines submitted, stage 7 S7) after ensureMembership, the admin/office check and the readiness check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.hmo_moved_submissions(uuid, date, date, text)',
+    grants: ['service_role'],
+    reason: 'api/_shared/hmo-pipeline.js (the lesson date of a submitted HMO line at its submission, stage 7 S7f) after ensureMembership and the role check of its caller; it takes p_org_id. Read only. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.resubmit_insurance_submission(uuid, uuid, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/_shared/hmo-pipeline.js (submitting a rejected HMO line again, stage 7 S7) after ensureMembership, the admin/office check and the month check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.void_insurance_submission(uuid, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'Taking back a submission to a fund, which opens again the rejection behind it: billing API only.',
+  },
+  {
+    signature: 'public.create_lesson_with_participants(uuid, jsonb, jsonb, text, uuid[], uuid)',
+    grants: ['service_role'],
+    reason: 'api/_shared/lesson-create.js (a lesson with its participants in one transaction) after ensureMembership, the instructor scope and the org check of every id; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.create_generated_lessons(uuid, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/calendar-generate (the planned lessons, each whole or not at all) after ensureMembership and the admin/office check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER.',
+  },
+  {
+    signature: 'public.save_lesson_template(uuid, uuid, jsonb, uuid[], uuid[], jsonb, text, uuid)',
+    grants: ['service_role'],
+    reason: 'api/lesson-templates (create, change and end a template with its generated lessons) after ensureMembership, the admin/office check and the org check of every id; it takes p_org_id and p_actor_user_id. SECURITY INVOKER.',
+  },
+  {
+    signature: 'public.mark_lesson_attendance(uuid, uuid, uuid, text, integer, text, text, jsonb, text, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/calendar-attendance (one participant\'s mark with the lesson\'s status in one transaction) after ensureMembership and the instructor scope; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.save_employee_leave_entry(uuid, uuid, jsonb, jsonb, uuid)',
+    grants: ['service_role'],
+    reason: 'api/employee-leave (saving a leave entry with its days and balance usage in one transaction) after ensureMembership, the manager check and the conflict checks; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.cancel_employee_leave_entry(uuid, uuid, uuid)',
+    grants: ['service_role'],
+    reason: 'api/employee-leave (cancelling a leave entry and removing its days and balance usage in one transaction) after ensureMembership and the manager check; it takes p_org_id and p_actor_user_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.seal_client_pii(uuid, uuid, uuid, jsonb)',
+    grants: ['service_role'],
+    reason: 'api/system-admin-pseudonymize (sealing one client\'s details in one transaction) after ensureSystemAdmin and the eligibility checks; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.claim_form_access(jsonb, text)',
+    grants: ['service_role'],
+    reason: 'api/form-submissions (the public form): checks the code of a sent form and counts a wrong one. There is no signed-in user; the link names the org. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.add_lesson_participant(uuid, uuid, uuid, uuid, uuid[])',
+    grants: ['service_role'],
+    reason: 'api/lesson-instances (adding a client to a lesson) after ensureMembership and the office check; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.remove_lesson_participant(uuid, uuid, uuid, integer, uuid)',
+    grants: ['service_role'],
+    reason: 'api/lesson-instances (taking out a participant who was added by mistake) after ensureMembership and the office check; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
+  },
+  {
+    signature: 'public.set_employee_active(uuid, uuid, boolean)',
+    grants: ['service_role'],
+    reason: 'api/instructors (enabling or disabling an employee with the linked account\'s access) after ensureMembership and the admin check; it takes p_org_id. SECURITY INVOKER, so RLS applies to any other role.',
   },
 ]);
 
 /**
- * SECURITY DEFINER functions that were removed. The snapshot must not define them again, and
- * migration 0006 drops them (without CASCADE) and checks that they are gone.
+ * SECURITY DEFINER functions that were removed. The snapshot must not define them again; `migration`
+ * names the file that drops them (without CASCADE) and checks that they are gone.
  */
 export const REMOVED_FUNCTIONS = Object.freeze([
   {
+    signature: 'public.setup_assistant_diagnostics()',
+    migration: '0040',
+    reason: 'The setup screen for a database per customer is gone; a failure of the settings is tracked like any other.',
+  },
+  {
+    signature: 'public.get_active_org_id()',
+    migration: '0030',
+    reason: 'Only the tenant RLS policies called it. The browser has no access to tenant tables, so those policies are gone.',
+  },
+  {
     signature: 'public.schema_run_selects_v1(text[])',
+    migration: '0006',
     reason: 'Patch engine for the old per-customer databases (commit f6f1f354). No caller, policy, view, trigger or dependent function.',
   },
   {
     signature: 'public.schema_execute_statements_v1(text[], boolean, text)',
+    migration: '0006',
     reason: 'Same patch engine; ran arbitrary SQL as the owner. No caller or catalog dependency.',
   },
   {
     signature: 'public.get_my_org_ids()',
+    migration: '0006',
     reason: 'No caller, and no RLS policy or function uses it.',
+  },
+  {
+    signature: 'public.create_commitment_transfer_atomic(uuid, uuid, integer, uuid, uuid, uuid, text, integer, timestamptz, text, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.ensure_hmo_authorization_and_link_commitment(uuid, jsonb, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.create_commitment_and_ledger_entry(uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb, uuid, uuid, uuid)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.update_commitment_and_record_delta(uuid, uuid, uuid, uuid, text, integer, integer, uuid, text, boolean, timestamptz, jsonb)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
+  },
+  {
+    signature: 'public.batch_sync_lesson_ledger_entries(uuid, uuid, uuid, jsonb)',
+    migration: '0020',
+    reason: 'The commitments and lesson-charge rows they wrote were removed in stage 7 (S8); no caller.',
   },
 ]);
 

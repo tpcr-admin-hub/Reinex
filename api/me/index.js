@@ -10,6 +10,7 @@ import {
   ensureAccountProfileRow,
   isAccountSetupComplete,
 } from '../_shared/account-profile.js';
+import { loadSetupSuggestions } from '../_shared/pending-invitation.js';
 
 const PROFILE_SELECT = 'id, first_name, last_name, identity_number, phone, locale, setup_completed_at, account_status, deactivated_at, is_system_admin, can_create_organizations, max_owned_organizations, metadata, created_at, updated_at';
 const DEACTIVATION_REASON_CODES = new Set([
@@ -64,6 +65,7 @@ async function resolveActorRole(supabase, req, authUser, profile) {
     .select('role')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   return data?.role || 'member';
@@ -135,7 +137,7 @@ async function ensureUniqueIdentityNumber(supabase, userId, identityNumber) {
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, first_name, last_name')
+    .select('id')
     .eq('identity_number', identityNumber)
     .neq('id', userId)
     .maybeSingle();
@@ -148,9 +150,17 @@ async function ensureUniqueIdentityNumber(supabase, userId, identityNumber) {
 
 async function handleGet(context, req, supabase, authUser) {
   const profile = await loadAccountProfile(supabase, authUser);
-  return respond(context, 200, {
-    account: mapAccountResponse(profile, authUser),
-  });
+  const account = mapAccountResponse(profile, authUser);
+  let suggestions = null;
+  if (account.needs_setup) {
+    try {
+      suggestions = await loadSetupSuggestions(supabase, authUser);
+    } catch (error) {
+      // Without them the form is only empty, so the account still loads.
+      context.log?.warn?.('me failed to load setup suggestions', { message: error?.message });
+    }
+  }
+  return respond(context, 200, { account, ...(suggestions ? { setup_suggestions: suggestions } : {}) });
 }
 
 async function handlePatch(context, req, supabase, authUser) {
@@ -182,13 +192,7 @@ async function handlePatch(context, req, supabase, authUser) {
   const existingProfile = await loadAccountProfile(supabase, authUser);
   const conflictingProfile = await ensureUniqueIdentityNumber(supabase, authUser.id, identityResult.value);
   if (conflictingProfile) {
-    return respond(context, 409, {
-      message: 'duplicate_identity_number',
-      conflict: {
-        id: conflictingProfile.id,
-        full_name: [conflictingProfile.first_name, conflictingProfile.last_name].filter(Boolean).join(' ').trim() || null,
-      },
-    });
+    return respond(context, 409, { message: 'duplicate_identity_number' });
   }
 
   const timestamp = new Date().toISOString();

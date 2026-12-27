@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, AlertCircle, FileText, Eye } from 'lucide-react';
+import { FileText, Eye } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
-import { withErrorContext } from '@/lib/error-support.js';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
-import ReportView from '@/features/sessions/components/ReportView.jsx';
+import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 
 function formatReportDate(isoString) {
   if (!isoString) return '';
@@ -28,7 +26,7 @@ function formatReportDate(isoString) {
  *
  * Lists this student's reports via GET /api/session-reports?student_id=,
  * newest first (the API already orders by submitted_at desc). Each row opens
- * a read-only ReportView.jsx dialog, which renders from the report's own
+ * SavedReportDialog.jsx (read, correct, void), which renders from the report's own
  * captured metadata.form_schema_snapshot so it always displays correctly even
  * if the service's report form has since changed (see
  * docs/plans/session-reports/session-reports.md, Phase 3
@@ -39,7 +37,7 @@ export default function StudentReportsTab({ studentId }) {
   const { activeOrgId } = useOrg();
 
   const [state, setState] = useState('idle');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [reports, setReports] = useState([]);
   const [services, setServices] = useState([]);
   const [selectedReport, setSelectedReport] = useState(null);
@@ -49,7 +47,7 @@ export default function StudentReportsTab({ studentId }) {
   const loadReports = useCallback(async (options = {}) => {
     if (!canFetch) return;
     setState('loading');
-    setError('');
+    setError(null);
     try {
       const [reportsPayload, servicesPayload] = await Promise.all([
         authenticatedFetch('session-reports', {
@@ -68,7 +66,7 @@ export default function StudentReportsTab({ studentId }) {
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.error('Failed to load student reports', err);
-      setError(withErrorContext(err, { action: 'טעינת דוחות התלמיד', fallback: 'טעינת הדוחות נכשלה.' }));
+      setError(err);
       setState('error');
     }
   }, [canFetch, session, activeOrgId, studentId]);
@@ -76,7 +74,7 @@ export default function StudentReportsTab({ studentId }) {
   useEffect(() => {
     if (!canFetch) {
       setState('idle');
-      setError('');
+      setError(null);
       setReports([]);
       return;
     }
@@ -105,7 +103,7 @@ export default function StudentReportsTab({ studentId }) {
             <FileText className="h-5 w-5" />
           </div>
           <h3 className="font-semibold text-zinc-800">דוחות מפגשים</h3>
-          <span className="me-auto text-sm text-muted-foreground">היסטוריית הדיווחים שהוגשו עבור התלמיד/ה</span>
+          <span className="me-auto text-sm text-muted-foreground">הדיווחים שנשמרו לתלמיד</span>
         </div>
 
         {isLoading ? (
@@ -115,24 +113,23 @@ export default function StudentReportsTab({ studentId }) {
             ))}
           </div>
         ) : hasError ? (
-          <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-            <div className="min-w-0"><ErrorMessageText as="span" error={error} fallback="טעינת הדוחות נכשלה." showDetails supportClassName="text-destructive" /></div>
-          </div>
+          <LoadFailedNotice message="טעינת הדיווחים נכשלה." error={error} onRetry={() => loadReports()} />
         ) : reports.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-neutral-500">
             <FileText className="h-10 w-10 mb-2 text-neutral-300" />
-            <p className="text-sm">עדיין לא הוגשו דוחות מפגש עבור התלמיד/ה</p>
+            <p className="text-sm">אין עדיין דיווחי מפגש</p>
           </div>
         ) : (
           <div className="space-y-2">
             {reports.map((report) => {
-              const lessonDateTime = report?.lesson_participants?.lesson_instances?.datetime_start;
+              const lessonDateTime = report?.lesson_participants?.lesson_instances?.datetime_start
+                || report?.metadata?.removed_lesson?.datetime_start;
               const displayDate = formatReportDate(lessonDateTime) || formatReportDate(report.submitted_at);
               const serviceName = serviceNameById.get(report.service_id) || null;
               return (
                 <div
                   key={report.id}
+                  data-session-report={report.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/10 px-3 py-2"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
@@ -142,6 +139,9 @@ export default function StudentReportsTab({ studentId }) {
                         <Badge variant="outline" className="text-xs bg-neutral-50 text-neutral-600 border-neutral-300">
                           דיווח ישן
                         </Badge>
+                      )}
+                      {report.voided_at && (
+                        <Badge variant="outline" className="border-red-200 bg-red-50 text-xs text-red-700">בוטל</Badge>
                       )}
                       {report.reviewed_at && (
                         <Badge variant="outline" className="text-xs bg-emerald-50 text-emerald-700 border-emerald-300">
@@ -167,14 +167,11 @@ export default function StudentReportsTab({ studentId }) {
         )}
       </div>
 
-      <Dialog open={Boolean(selectedReport)} onOpenChange={(next) => { if (!next) setSelectedReport(null); }}>
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>דוח מפגש</DialogTitle>
-          </DialogHeader>
-          {selectedReport ? <ReportView report={selectedReport} /> : null}
-        </DialogContent>
-      </Dialog>
+      <SavedReportDialog
+        report={selectedReport}
+        onClose={() => setSelectedReport(null)}
+        onChanged={() => void loadReports()}
+      />
     </div>
   );
 }

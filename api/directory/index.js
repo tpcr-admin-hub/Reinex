@@ -1,6 +1,6 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
-import { readEnv, respond as _respond } from '../_shared/org-bff.js';
+import { ensureMembership, isAdminOrOffice, readEnv, respond as _respond } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
@@ -72,20 +72,12 @@ async function getAuthenticatedUser(context, req, supabase) {
 }
 
 async function requireOrgMembership(context, supabase, orgId, userId) {
-  const membershipResult = await supabase
-    .from('org_memberships')
-    .select('id, role')
-    .eq('org_id', orgId)
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (membershipResult.error) {
-    context.log?.error?.('directory failed to verify membership', {
-      orgId,
-      userId,
-      message: membershipResult.error.message,
-    });
-    await respondTrackedDirectoryError(context, 500, 'failed_to_verify_membership', membershipResult.error, {
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (error) {
+    context.log?.error?.('directory failed to verify membership', { orgId, userId, message: error?.message });
+    await respondTrackedDirectoryError(context, 500, 'failed_to_verify_membership', error, {
       action: 'verify_membership',
       orgId,
       userId,
@@ -95,12 +87,12 @@ async function requireOrgMembership(context, supabase, orgId, userId) {
     return null;
   }
 
-  if (!membershipResult.data) {
+  if (!role) {
     respond(context, 403, { message: 'forbidden' });
     return null;
   }
 
-  return membershipResult.data;
+  return { role };
 }
 
 function logSupabaseQueryFailure(context, req, userId, stage, error) {
@@ -136,6 +128,7 @@ async function fetchOrgMembers(context, req, supabase, orgId, userId) {
       .from('org_memberships')
       .select('id, org_id, user_id, role, created_at')
       .eq('org_id', orgId)
+      .eq('is_active', true)
       .order('created_at', { ascending: true });
 
     if (membershipsResult.error) {
@@ -299,6 +292,11 @@ export default async function directory(context, req) {
   const members = await fetchOrgMembers(context, req, supabase, orgId, authUser.id);
   if (!members) {
     return;
+  }
+
+  // An instructor gets only their own row: emails, phones and invitations of the team are the office's (ROLE-9).
+  if (!isAdminOrOffice(membership.role)) {
+    return respond(context, 200, { members: members.filter((member) => member.user_id === authUser.id), invitations: [] });
   }
 
   const invitations = await fetchPendingInvitations(context, req, supabase, orgId, authUser.id);

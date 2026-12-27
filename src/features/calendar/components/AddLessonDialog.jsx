@@ -4,7 +4,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useOrg } from '@/org/OrgContext';
 import { useStudents, useClientProfiles } from '@/hooks/useOrgData';
 import { useCalendarInstructors } from '../hooks/useCalendar';
@@ -25,10 +25,30 @@ import {
   buildSchedulingOverrideReasonDetails,
   hasValidSchedulingOverrideReason,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
+  suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
 import { parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import { toAgorot } from '@/lib/currency.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
+import { toast } from '@/lib/toast.jsx';
 import { readMissingLessonRate } from '../utils/lessonDialogModel.js';
+import {
+  CONFLICT_CHECK_FAILED,
+  acknowledgedLessonIds,
+  buildParticipantToken,
+  createRequestKeeper,
+  hasLessonDraft,
+  isMissingLessonPrice,
+  listParticipantTokens,
+  parseParticipantToken,
+  readLessonOverlapRefusal,
+  removeParticipant,
+  replaceMainParticipant,
+  resolveCreateLessonError,
+} from '../utils/addLessonModel.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 import { useMissingRateForSelection } from '../hooks/useMissingRateForSelection.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
 import { ClockChangeNotice } from './ClockChangeNotice.jsx';
@@ -83,17 +103,6 @@ function buildPersonFullName(person, fallback = 'ללא שם') {
   return fullName || fallback;
 }
 
-function buildParticipantToken(kind, id) {
-  return `${kind}:${id}`;
-}
-
-function parseParticipantToken(token) {
-  const [kind, id] = String(token || '').split(':');
-  if (!id) return null;
-  if (kind !== 'student' && kind !== 'client') return null;
-  return { kind, id };
-}
-
 function extractCreatedClientProfile(payload) {
   if (!payload || typeof payload !== 'object') {
     return null;
@@ -113,20 +122,26 @@ function extractCreatedClientProfile(payload) {
   return null;
 }
 
-function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '') {
+/** 09:00, and today from the next full hour: a lesson is rarely set for an hour that passed. */
+function firstOfferedTime(date, now = new Date()) {
+  if (date !== toLocalDateString(now) || now.getHours() < 9 || now.getHours() >= 22) return '09:00';
+  return `${String(now.getHours() + 1).padStart(2, '0')}:00`;
+}
+
+function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '', defaultParticipant = null) {
   const baseDate = defaultSelection?.start instanceof Date
     ? toLocalDateString(defaultSelection.start)
     : (defaultDate || toLocalDateString(new Date()));
   const baseTime = defaultSelection?.start instanceof Date
     ? toLocalTimeString(defaultSelection.start)
-    : '09:00';
+    : firstOfferedTime(baseDate);
   const durationMinutes = defaultSelection?.start instanceof Date && defaultSelection?.end instanceof Date
     ? Math.max(15, Math.round((defaultSelection.end.getTime() - defaultSelection.start.getTime()) / 60000))
     : 60;
 
   return {
-    student_ids: [],
-    client_profile_ids: [],
+    student_ids: defaultParticipant?.student_id ? [defaultParticipant.student_id] : [],
+    client_profile_ids: defaultParticipant?.client_profile_id ? [defaultParticipant.client_profile_id] : [],
     instructor_employee_id: defaultSelection?.resourceId ? String(defaultSelection.resourceId) : '',
     service_id: defaultServiceId ? String(defaultServiceId) : '',
     date: baseDate,
@@ -139,7 +154,7 @@ function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = 
  * AddLessonDialog - Create new lesson instance
  * Flow: Select student → Auto-fetch their service/instructor → Add more students if group session → Set date/time
  */
-export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, defaultSelection = null, defaultServiceId = '' }) {
+export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, defaultSelection = null, defaultServiceId = '', defaultParticipant = null }) {
   const { activeOrgId } = useOrg();
   const { session } = useAuth();
   const { instructors, isLoading: instructorsLoading, error: instructorsError } = useCalendarInstructors();
@@ -160,10 +175,14 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   });
   const [isGroupSession, setIsGroupSession] = useState(false);
   
-  const [formData, setFormData] = useState(() => buildInitialFormData(defaultDate, defaultSelection, defaultServiceId));
+  const [formData, setFormData] = useState(() => buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant));
 
   const [conflicts, setConflicts] = useState([]);
   const [isCheckingConflicts, setIsCheckingConflicts] = useState(false);
+  const [conflictCheckFailed, setConflictCheckFailed] = useState(false);
+  const latestConflictCheck = useLatestRequest();
+  const requestKeyRef = useRef(null);
+  if (!requestKeyRef.current) requestKeyRef.current = createRequestKeeper(() => crypto.randomUUID());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   // Cleared by itself when the instructor, service or date changes (the refusal was for the old ones).
@@ -173,6 +192,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     date: formData.date,
   });
   const [studentDetails, setStudentDetails] = useState(null); // Cache first student details
+  // True: the time is typed freely and every instructor of the service is listed, also outside their hours.
   const [useSchedulingOverride, setUseSchedulingOverride] = useState(false);
   const [selectedOverrideReasonCode, setSelectedOverrideReasonCode] = useState('');
   const [customOverrideReason, setCustomOverrideReason] = useState('');
@@ -180,20 +200,25 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   const [createdClientProfiles, setCreatedClientProfiles] = useState([]);
   const [directClientChargeAmount, setDirectClientChargeAmount] = useState('');
 
-  const participantTokens = useMemo(() => ([
-    ...(formData.student_ids || []).map((id) => `student:${id}`),
-    ...(formData.client_profile_ids || []).map((id) => `client:${id}`),
-  ]), [formData.client_profile_ids, formData.student_ids]);
+  // The service, date and clients the server said have no price; the price field shows for them.
+  const [priceAskedFor, setPriceAskedFor] = useState('');
+
+  const participantTokens = useMemo(() => listParticipantTokens({
+    student_ids: formData.student_ids,
+    client_profile_ids: formData.client_profile_ids,
+  }), [formData.client_profile_ids, formData.student_ids]);
 
   useEffect(() => {
     if (!open) {
       return;
     }
 
-    setFormData(buildInitialFormData(defaultDate, defaultSelection, defaultServiceId));
+    setFormData(buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant));
     setConflicts([]);
+    setConflictCheckFailed(false);
     setError(null);
     clearMissingRate();
+    setPriceAskedFor('');
     setStudentDetails(null);
     setIsGroupSession(false);
     setUseSchedulingOverride(false);
@@ -201,7 +226,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     setCustomOverrideReason('');
     setCreatedClientProfiles([]);
     setDirectClientChargeAmount('');
-  }, [open, defaultDate, defaultSelection, defaultServiceId, clearMissingRate]);
+  }, [open, defaultDate, defaultSelection, defaultServiceId, defaultParticipant, clearMissingRate]);
 
   useEffect(() => {
     if (!open || !activeOrgId || !session) return;
@@ -220,7 +245,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
       } catch (err) {
         if (!isMounted) return;
         setServices([]);
-        setServicesError(err?.message || 'טעינת השירותים נכשלה.');
+        setServicesError(resolveUserErrorMessage(err, 'טעינת השירותים נכשלה.'));
       } finally {
         if (isMounted) setServicesLoading(false);
       }
@@ -332,14 +357,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   );
 
   const selectedTimeOutsideAvailability = useMemo(() => {
-    if (
-      useSchedulingOverride
-      || !selectedCapability
-      || !selectedDayToken
-      || !formData.time
-      || missingCapability
-      || missingAvailability
-    ) {
+    if (!selectedCapability || !selectedDayToken || !formData.time || (missingAvailability && !useSchedulingOverride)) {
       return false;
     }
 
@@ -353,24 +371,27 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     formData.duration_minutes,
     formData.time,
     missingAvailability,
-    missingCapability,
     selectedCapability,
     selectedDayToken,
     useSchedulingOverride,
   ]);
-  const showSchedulingOverrideCta = Boolean(
-    formData.instructor_employee_id
-    && formData.service_id
-    && formData.time
-    && !useSchedulingOverride
-    && selectedTimeOutsideAvailability,
-  );
+  const overrideReasonCode = selectedOverrideReasonCode || suggestSchedulingOverrideReason({
+    availabilityWindows: selectedCapability?.availability_windows,
+    day: selectedDayToken,
+    startTime: formData.time,
+    durationMinutes: formData.duration_minutes,
+  });
   const hasDirectClientParticipants = formData.client_profile_ids.length > 0;
+  const priceSelection = [formData.service_id, formData.date, ...formData.client_profile_ids].join('|');
   const requiresDirectClientChargeAmount = Boolean(
     hasDirectClientParticipants
     && selectedService
-    && (selectedService.default_customer_charge_amount == null || selectedService.default_customer_charge_amount === '')
+    && (selectedService.default_customer_charge_amount == null
+      || selectedService.default_customer_charge_amount === ''
+      || priceAskedFor === priceSelection)
   );
+  // A service with a price: the field is optional, for a price agreed for this lesson.
+  const hasAgreedPrice = hasDirectClientParticipants && directClientChargeAmount !== '';
   const hasValidDirectClientChargeAmount = directClientChargeAmount !== ''
     && Number.isFinite(Number(directClientChargeAmount))
     && Number(directClientChargeAmount) >= 0;
@@ -501,10 +522,10 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
 
   // When first student is selected, auto-populate service and only fill instructor if the form does not already have one.
   useEffect(() => {
-    if (!requiresDirectClientChargeAmount) {
+    if (!hasDirectClientParticipants) {
       setDirectClientChargeAmount('');
     }
-  }, [requiresDirectClientChargeAmount]);
+  }, [hasDirectClientParticipants]);
 
   useEffect(() => {
     if (participantTokens.length === 0) {
@@ -544,22 +565,17 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   // Check conflicts when form data changes
   const checkConflicts = useCallback(async () => {
     if (!activeOrgId) return;
+    const datetime_start = toUtcIsoString(formData.date, formData.time);
+    const serviceIsActive = !formData.service_id
+      || (services || []).some((svc) => svc?.is_active === true && String(svc.id) === String(formData.service_id));
+    if (!datetime_start || !serviceIsActive) {
+      setConflicts([]);
+      return;
+    }
+    const isCurrent = latestConflictCheck.begin();
     setIsCheckingConflicts(true);
+    setConflictCheckFailed(false);
     try {
-      const datetime_start = toUtcIsoString(formData.date, formData.time);
-      if (!datetime_start) {
-        setConflicts([]);
-        return;
-      }
-      const serviceIds = new Set(
-        (services || [])
-          .filter((svc) => svc?.is_active === true)
-          .map((svc) => String(svc?.id || ''))
-      );
-      if (formData.service_id && !serviceIds.has(String(formData.service_id))) {
-        setConflicts([]);
-        return;
-      }
       const data = await authenticatedFetch('calendar/conflicts/check', {
         method: 'POST',
         session,
@@ -574,16 +590,24 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         },
       });
 
+      if (!isCurrent()) return;
       setConflicts(data?.conflicts || []);
     } catch (err) {
+      if (!isCurrent()) return;
       console.error('Error checking conflicts:', err);
+      setConflicts([]);
+      setConflictCheckFailed(true);
     } finally {
-      setIsCheckingConflicts(false);
+      if (isCurrent()) setIsCheckingConflicts(false);
     }
-  }, [formData, activeOrgId, session, services]);
+  }, [formData, activeOrgId, session, services, latestConflictCheck]);
 
   useEffect(() => {
-    if (!formData.instructor_employee_id || !formData.date || !formData.time || participantTokens.length === 0) {
+    // An answer about the previous selection is not shown for this one.
+    latestConflictCheck.cancel();
+    setIsCheckingConflicts(false);
+    setConflictCheckFailed(false);
+    if (!open || !formData.instructor_employee_id || !formData.date || !formData.time || participantTokens.length === 0) {
       setConflicts([]);
       return;
     }
@@ -593,14 +617,40 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     }, 500); // Debounce
 
     return () => clearTimeout(timeoutId);
-  }, [formData, activeOrgId, checkConflicts, participantTokens.length]);
+  }, [open, formData, activeOrgId, checkConflicts, participantTokens.length, latestConflictCheck]);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && hasLessonDraft({
+      form: formData,
+      initial: buildInitialFormData(defaultDate, defaultSelection, defaultServiceId, defaultParticipant),
+      price: directClientChargeAmount,
+      override: useSchedulingOverride,
+    }),
+    busy: isSubmitting,
+    onClose,
+  });
+
+  const freeTimeToggle = (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="h-auto p-0 text-xs"
+      onClick={() => {
+        setUseSchedulingOverride((prev) => !prev);
+        setError(null);
+      }}
+    >
+      {useSchedulingOverride ? 'חזרה לשעות העבודה' : 'שעה מחוץ לשעות העבודה'}
+    </Button>
+  );
 
   async function handleSubmit(e) {
+    e.preventDefault();
     if (!activeOrgId) {
-      setError('Organization not found');
+      setError('הארגון לא נמצא. יש לרענן את הדף ולנסות שוב.');
       return;
     }
-    e.preventDefault();
     setIsSubmitting(true);
     setError(null);
     clearMissingRate();
@@ -623,7 +673,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות בהגדרות לפני יצירת שיעור.');
         return;
       }
-      if (!useSchedulingOverride && missingCapability) {
+      if (missingCapability) {
         setError('למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.');
         return;
       }
@@ -631,16 +681,16 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('לשירות הזה אין זמינות מוגדרת אצל המדריך/ה שנבחר/ה.');
         return;
       }
-      if (!useSchedulingOverride && !hasAvailableSlots) {
+      if (!selectedTimeOutsideAvailability && !useSchedulingOverride && !hasAvailableSlots) {
         setError('לא נמצאה שעה זמינה ביום שנבחר עבור השירות והמדריך/ה.');
         return;
       }
-      if (useSchedulingOverride && !hasValidSchedulingOverrideReason(selectedOverrideReasonCode, customOverrideReason)) {
+      if (selectedTimeOutsideAvailability && !hasValidSchedulingOverrideReason(overrideReasonCode, customOverrideReason)) {
         setError('יש למלא סיבת חריגה לפני יצירת שיעור חד-פעמי מחוץ לזמינות.');
         return;
       }
-      if (requiresDirectClientChargeAmount && !hasValidDirectClientChargeAmount) {
-        setError('יש להזין מחיר לשיעור הזה לפני יצירת לקוח/ה חד-פעמי/ת ללא מחיר שירות ברירת מחדל.');
+      if ((requiresDirectClientChargeAmount || hasAgreedPrice) && !hasValidDirectClientChargeAmount) {
+        setError(hasAgreedPrice ? 'המחיר לשיעור אינו תקין.' : 'לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.');
         return;
       }
       if (clockChangeNotice?.blocking) {
@@ -652,37 +702,42 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('תאריך או שעה אינם תקינים.');
         return;
       }
-      const overrideReasonDetails = buildSchedulingOverrideReasonDetails(selectedOverrideReasonCode, customOverrideReason);
+      const overrideReasonDetails = buildSchedulingOverrideReasonDetails(overrideReasonCode, customOverrideReason);
 
+      const lesson = {
+        org_id: activeOrgId,
+        datetime_start,
+        ...lessonLocalStartFields(formData.date, formData.time),
+        instructor_employee_id: formData.instructor_employee_id,
+        service_id: formData.service_id,
+        student_ids: formData.student_ids,
+        client_profile_ids: formData.client_profile_ids,
+        ...(hasAgreedPrice
+          ? { direct_client_charge_amount: toAgorot(directClientChargeAmount) }
+          : {}),
+        created_source: 'one_time',
+        metadata: selectedTimeOutsideAvailability
+          ? {
+              scheduling_override: {
+                type: 'one_time_exception',
+                reason: overrideReasonDetails.reason,
+                reason_code: overrideReasonDetails.reasonCode,
+                created_by_ui: true,
+              },
+            }
+          : {},
+      };
       await authenticatedFetch('calendar/instances', {
         method: 'POST',
         session,
         body: {
-          org_id: activeOrgId,
-          datetime_start,
-          ...lessonLocalStartFields(formData.date, formData.time),
-          duration_minutes: formData.duration_minutes,
-          instructor_employee_id: formData.instructor_employee_id,
-          service_id: formData.service_id,
-          student_ids: formData.student_ids,
-          client_profile_ids: formData.client_profile_ids,
-          ...(requiresDirectClientChargeAmount
-            ? { direct_client_charge_amount: toAgorot(directClientChargeAmount) }
-            : {}),
-          created_source: 'one_time',
-          metadata: useSchedulingOverride
-            ? {
-                scheduling_override: {
-                  type: 'one_time_exception',
-                  reason: overrideReasonDetails.reason,
-                  reason_code: overrideReasonDetails.reasonCode,
-                  created_by_ui: true,
-                },
-              }
-            : {},
+          ...lesson,
+          idempotency_key: requestKeyRef.current(lesson),
+          acknowledged_conflict_instance_ids: acknowledgedLessonIds(conflicts),
         },
       });
 
+      toast.success(`השיעור נקבע: ${formatDateKey(formData.date)} בשעה ${formData.time}.`);
       onSuccess?.();
       onClose();
     } catch (err) {
@@ -692,26 +747,16 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setMissingRate(missing);
         return;
       }
-      const apiError = err?.message || '';
-      setError(
-        apiError === 'missing_instructor_service_capability'
-            ? 'למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.'
-          : apiError === 'missing_instructor_service_availability'
-            ? 'לשירות הזה אין זמינות מוגדרת אצל המדריך/ה שנבחר/ה.'
-            : apiError === 'outside_instructor_service_availability'
-              ? 'השעה שנבחרה נמצאת מחוץ לחלונות הזמינות שהוגדרו. כדי לשבץ חריג יש להפעיל שיבוץ חד-פעמי חריג ולציין סיבה.'
-              : apiError === 'missing_direct_client_charge_amount'
-                ? 'לשירות הזה אין מחיר ברירת מחדל ללקוח/ה חד-פעמי/ת, ולכן צריך להזין מחיר עבור השיעור הזה.'
-                : apiError === 'invalid_direct_client_charge_amount'
-                  ? 'המחיר שנבחר לשיעור אינו תקין.'
-                  : apiError === 'invalid_service_duration'
-                    ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת שיעור.'
-                    : apiError === 'failed_to_load_service'
-                      ? 'לא ניתן היה לטעון את פרטי השירות כרגע. נסו שוב.'
-              : apiError === 'failed_to_validate_instructor_availability'
-                ? 'לא הצלחנו לבדוק את זמינות המדריך/ה כרגע. אפשר לנסות שוב.'
-                : err?.message || 'יצירת השיעור נכשלה.',
-      );
+      const overlaps = readLessonOverlapRefusal(err);
+      if (overlaps) {
+        // Shown like the check before saving; saving again goes past these lessons.
+        latestConflictCheck.cancel();
+        setIsCheckingConflicts(false);
+        setConflictCheckFailed(false);
+        setConflicts(overlaps);
+      }
+      if (isMissingLessonPrice(err)) setPriceAskedFor(priceSelection);
+      setError(resolveCreateLessonError(err));
     } finally {
       setIsSubmitting(false);
     }
@@ -719,7 +764,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>שיעור חדש</DialogTitle>
@@ -757,7 +802,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
               </div>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="students">לקוח/ה *</Label>
+              <Label htmlFor="primary-student">לקוח/ה *</Label>
               {studentsLoading || loadingClientProfiles ? (
                 <div className="text-sm text-gray-500 mb-2 flex items-center gap-2">
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -781,43 +826,12 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                 name="primary-student"
                 options={participantOptions}
                 value={participantOptionByToken.get(participantTokens[0])?.label || ''}
-                onChange={(value) => {
-                  const participant = participantOptions.find((option) => option.label.trim() === value.trim());
-                  const nextState = { student_ids: [], client_profile_ids: [] };
-                  if (participant?.kind === 'student') {
-                    nextState.student_ids = [participant.id];
-                  } else if (participant?.kind === 'client') {
-                    nextState.client_profile_ids = [participant.id];
-                  }
-                  if (isGroupSession) {
-                    setFormData({
-                      ...formData,
-                      student_ids: [...nextState.student_ids, ...formData.student_ids.slice(1)],
-                      client_profile_ids: [...nextState.client_profile_ids, ...formData.client_profile_ids.slice(1)],
-                    });
-                  } else {
-                    setFormData({ ...formData, ...nextState });
-                  }
-                }}
-                onOptionSelect={(participant) => {
-                  const resolvedParticipant = participant?.raw || participant;
-                  const nextState = { student_ids: [], client_profile_ids: [] };
-                  if (resolvedParticipant?.kind === 'student') {
-                    nextState.student_ids = [resolvedParticipant.id];
-                  } else if (resolvedParticipant?.kind === 'client') {
-                    nextState.client_profile_ids = [resolvedParticipant.id];
-                  }
-                  if (isGroupSession) {
-                    setFormData((prev) => ({
-                      ...prev,
-                      student_ids: [...nextState.student_ids, ...prev.student_ids.slice(1)],
-                      client_profile_ids: [...nextState.client_profile_ids, ...prev.client_profile_ids.slice(1)],
-                    }));
-                  } else {
-                    setFormData((prev) => ({ ...prev, ...nextState }));
-                  }
-                }}
-                placeholder={studentsLoading || loadingClientProfiles ? "טוען..." : "בחר לקוח/ה"}
+                onOptionSelect={(option) => setFormData((prev) => (
+                  isGroupSession
+                    ? replaceMainParticipant(prev, option?.value || '')
+                    : replaceMainParticipant({ ...prev, student_ids: [], client_profile_ids: [] }, option?.value || '')
+                ))}
+                placeholder={studentsLoading || loadingClientProfiles ? 'טוען...' : 'בחירת לקוח/ה'}
                 disabled={studentsLoading || loadingClientProfiles || participantOptions.length === 0}
                 emptyMessage="לא נמצאו לקוחות"
               />
@@ -833,7 +847,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                     size="sm"
                     onClick={() => setIsGroupSession(false)}
                   >
-                    סגור
+                    סגירה
                   </Button>
                 </div>
                 <Select
@@ -850,8 +864,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                     }));
                   }}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="הוסף משתתף/ת" />
+                  <SelectTrigger aria-label="הוספת משתתף/ת">
+                    <SelectValue placeholder="הוספת משתתף/ת" />
                   </SelectTrigger>
                   <SelectContent>
                     {participantOptions
@@ -868,7 +882,6 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   <div className="mt-3 space-y-2">
                     {participantTokens.slice(1).map((token) => {
                       const option = participantOptionByToken.get(token);
-                      const parsed = parseParticipantToken(token);
                       return (
                         <div key={token} className="flex items-center justify-between rounded border bg-white p-2">
                           <span>{option?.label}</span>
@@ -876,14 +889,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                             type="button"
                             variant="ghost"
                             size="sm"
-                            onClick={() => {
-                              if (!parsed) return;
-                              setFormData((prev) => ({
-                                ...prev,
-                                student_ids: parsed.kind === 'student' ? prev.student_ids.filter((id) => id !== parsed.id) : prev.student_ids,
-                                client_profile_ids: parsed.kind === 'client' ? prev.client_profile_ids.filter((id) => id !== parsed.id) : prev.client_profile_ids,
-                              }));
-                            }}
+                            aria-label={`הסרת המשתתף ${option?.label || ''}`.trim()}
+                            onClick={() => setFormData((prev) => removeParticipant(prev, token))}
                           >
                             <X className="h-4 w-4" />
                           </Button>
@@ -918,7 +925,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                         instructor_employee_id: String(studentRegularInstructor.id),
                       }))}
                     >
-                      החלף למדריך/ה הרגיל/ה
+                      החלפה למדריך/ה הרגיל/ה
                     </Button>
                     <div className="flex items-center text-xs text-blue-800">
                       אפשר גם להמשיך עם המדריך/ה שנבחר/ה מהלוח.
@@ -953,7 +960,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   disabled={servicesLoading || participantTokens.length === 0}
                 >
                   <SelectTrigger id="service">
-                    <SelectValue placeholder={participantTokens.length ? "בחר שירות" : "בחר לקוח/ה תחילה"} />
+                    <SelectValue placeholder={participantTokens.length ? 'בחירת שירות' : 'קודם בוחרים לקוח/ה'} />
                   </SelectTrigger>
                   <SelectContent>
                     {activeServices.map((service) => (
@@ -977,13 +984,13 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="instructor">מדריך *</Label>
+                <Label htmlFor="instructor">מדריך/ה *</Label>
                 {instructorsError ? (
                   <div className="text-sm text-red-600">{instructorsError}</div>
                 ) : null}
                 {!useSchedulingOverride && formData.service_id && selectedDayToken && instructorOptions.length === 0 ? (
                   <div className="text-sm text-amber-700">
-                    אין כרגע מדריכים זמינים עבור השירות והתאריך שנבחרו.
+                    אין מדריכים שעובדים ביום הזה בשירות שנבחר. {freeTimeToggle}
                   </div>
                 ) : null}
                 <Select
@@ -992,7 +999,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   disabled={instructorsLoading || instructorOptions.length === 0}
                 >
                   <SelectTrigger id="instructor">
-                    <SelectValue placeholder={useSchedulingOverride ? 'בחר מדריך/ה בעל/ת יכולת שירות' : 'בחר מדריך/ה זמין/ה'} />
+                    <SelectValue placeholder={useSchedulingOverride ? 'בחירה מבין בעלי יכולת שירות' : 'בחירת מדריך/ה'} />
                   </SelectTrigger>
                   <SelectContent>
                     {instructorOptions.map((instructor) => (
@@ -1021,15 +1028,16 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   </div>
                 ) : !useSchedulingOverride && !hasAvailableSlots ? (
                   <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                    אין שעות פנויות התואמות את חלונות הזמינות עבור היום הזה.
+                    המדריך/ה לא עובד/ת ביום הזה בשירות הזה. {freeTimeToggle}
                   </div>
                 ) : !useSchedulingOverride ? (
+                  <>
                   <Select
                     value={formData.time || ''}
                     onValueChange={(value) => setFormData((prev) => ({ ...prev, time: value }))}
                   >
                     <SelectTrigger id="time">
-                      <SelectValue placeholder="בחר שעה" />
+                      <SelectValue placeholder="בחירת שעה" />
                     </SelectTrigger>
                     <SelectContent>
                       {displayedTimeOptions.map((option) => (
@@ -1039,7 +1047,10 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                       ))}
                     </SelectContent>
                   </Select>
+                  {freeTimeToggle}
+                  </>
                 ) : (
+                  <>
                   <Input
                     id="time"
                     type="time"
@@ -1047,6 +1058,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                     onChange={(e) => setFormData({ ...formData, time: e.target.value })}
                     required
                   />
+                  {freeTimeToggle}
+                  </>
                 )}
               </div>
             </div>
@@ -1054,7 +1067,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
 
           <ClockChangeNotice notice={clockChangeNotice} />
 
-          {formData.instructor_employee_id && formData.service_id && !useSchedulingOverride && missingCapability ? (
+          {formData.instructor_employee_id && formData.service_id && missingCapability ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.</AlertDescription>
@@ -1068,15 +1081,6 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             </Alert>
           ) : null}
 
-          {formData.instructor_employee_id && formData.service_id && !useSchedulingOverride && selectedTimeOutsideAvailability ? (
-            <Alert className="border-amber-300 bg-amber-50 text-amber-950">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>
-                השעה שנבחרה נמצאת מחוץ לזמינות המוגדרת של המדריך/ה עבור השירות הזה. אפשר לעבור ל״שיבוץ חד-פעמי חריג״ כדי להמשיך עם סיבת חריגה.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
           {selectedService && !selectedServiceHasValidDuration ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
@@ -1084,12 +1088,27 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             </Alert>
           ) : null}
 
+          {hasDirectClientParticipants && selectedService && !requiresDirectClientChargeAmount ? (
+            <div className="max-w-xs space-y-2">
+              <Label htmlFor="direct-client-charge-amount">מחיר שסוכם לשיעור זה (לא חובה)</Label>
+              <Input
+                id="direct-client-charge-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={directClientChargeAmount}
+                onChange={(event) => setDirectClientChargeAmount(event.target.value)}
+                placeholder="ריק: לפי המחירון"
+              />
+            </div>
+          ) : null}
+
           {requiresDirectClientChargeAmount ? (
             <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4">
               <div className="space-y-2">
                 <p className="text-sm font-semibold text-blue-950">מחיר לשיעור זה</p>
                 <p className="text-xs text-blue-800">
-                  לשירות הזה אין מחיר ברירת מחדל ללקוח/ה חד-פעמי/ת. כדי לאפשר תמחור גמיש, יש להזין כאן את המחיר עבור השיעור הספציפי.
+                  לשירות אין מחיר בתאריך הזה. המחיר שיוקלד כאן יחויב על השיעור.
                 </p>
               </div>
               <div className="mt-3 max-w-xs space-y-2">
@@ -1107,64 +1126,35 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             </div>
           ) : null}
 
-          {(showSchedulingOverrideCta || useSchedulingOverride) ? (
-            <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-amber-950">שיבוץ חד-פעמי חריג</p>
-                  <p className="text-xs text-amber-800">
-                    הפעילו את האפשרות הזו רק אם רוצים לקבוע שיעור מחוץ לחלונות הזמינות של המדריך/ה.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant={useSchedulingOverride ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    setUseSchedulingOverride((prev) => !prev);
-                    setSelectedOverrideReasonCode('');
-                    setCustomOverrideReason('');
-                    setError(null);
-                  }}
-                >
-                  {useSchedulingOverride ? 'בטל שיבוץ חריג' : 'הפעל שיבוץ חד-פעמי חריג'}
-                </Button>
+          {selectedTimeOutsideAvailability ? (
+            <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/70 p-4" data-outside-hours>
+              <p className="text-sm font-semibold text-amber-950">
+                {`מחוץ לשעות של ${selectedInstructor?.full_name || 'המדריך/ה'}. השיעור יישמר כחריגה לפעם הזאת, והשעות הקבועות לא ישתנו.`}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="override-reason-code">סיבה</Label>
+                <Select value={overrideReasonCode} onValueChange={setSelectedOverrideReasonCode}>
+                  <SelectTrigger id="override-reason-code" className="w-60 bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SCHEDULING_OVERRIDE_REASON_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              {useSchedulingOverride ? (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="override-reason-code">סיבת החריגה *</Label>
-                    <Select value={selectedOverrideReasonCode || ''} onValueChange={setSelectedOverrideReasonCode}>
-                      <SelectTrigger id="override-reason-code">
-                        <SelectValue placeholder="בחרו סיבה" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SCHEDULING_OVERRIDE_REASON_OPTIONS.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {selectedOverrideReasonCode === 'custom' ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="override-custom-reason">פירוט נוסף *</Label>
-                      <Textarea
-                        id="override-custom-reason"
-                        rows={3}
-                        value={customOverrideReason}
-                        onChange={(event) => setCustomOverrideReason(event.target.value)}
-                        placeholder="כתבו סיבה מותאמת אישית רק אם היא לא קיימת ברשימה."
-                      />
-                    </div>
-                  ) : null}
-                  <div>
-                    <p className="text-xs text-amber-800">
-                      בחרו את הסיבה הקרובה ביותר. השתמשו ב״אחר״ רק כשאין התאמה ברשימה.
-                    </p>
-                  </div>
-                </>
+              {overrideReasonCode === 'custom' ? (
+                <Textarea
+                  id="override-custom-reason"
+                  aria-label="פירוט הסיבה"
+                  rows={2}
+                  value={customOverrideReason}
+                  onChange={(event) => setCustomOverrideReason(event.target.value)}
+                  placeholder="מה הסיבה?"
+                />
               ) : null}
             </div>
           ) : null}
@@ -1192,6 +1182,16 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             </Alert>
           )}
 
+          {conflictCheckFailed ? (
+            <Alert className="border-amber-300 bg-amber-50 text-amber-950" role="alert">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription className="flex flex-wrap items-center gap-3">
+                <span>{CONFLICT_CHECK_FAILED}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => { void checkConflicts(); }}>ניסיון חוזר</Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
           <MissingRateNotice missingRate={missingRate} onRateAdded={() => clearMissingRate()} />
 
           {/* Error Message */}
@@ -1203,7 +1203,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSubmitting}>
               ביטול
             </Button>
             <Button
@@ -1218,9 +1218,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                 || (selectedService && !selectedServiceHasValidDuration)
                 || participantTokens.length === 0
                 || (requiresDirectClientChargeAmount && !hasValidDirectClientChargeAmount)
-                || (!useSchedulingOverride && selectedTimeOutsideAvailability)
-                || (useSchedulingOverride
-                  ? !hasValidSchedulingOverrideReason(selectedOverrideReasonCode, customOverrideReason)
+                || (selectedTimeOutsideAvailability
+                  ? !hasValidSchedulingOverrideReason(overrideReasonCode, customOverrideReason)
                   : (!hasAvailableSlots && !formData.time))
               }
             >
@@ -1230,20 +1229,21 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   שומר...
                 </>
               ) : (
-                'צור שיעור'
+                'יצירת שיעור'
               )}
             </Button>
           </DialogFooter>
         </form>
         </DialogContent>
       </Dialog>
+      {discardDialog}
       <CreateClientProfileDialog
         open={createClientOpen}
         onOpenChange={setCreateClientOpen}
         session={session}
         orgId={activeOrgId}
         createdFrom="calendar_add_lesson"
-        title="יצירת לקוח/ה חד-פעמי/ת לשיעור"
+        title="הוספת לקוח/ה חד-פעמי/ת לשיעור"
         description="יוצרים כרטיס לקוח/ה חד-פעמי/ת ואז ממשיכים ישירות לשיבוץ השיעור שבחרתם."
         onSuccess={(payload) => {
           const profile = extractCreatedClientProfile(payload);

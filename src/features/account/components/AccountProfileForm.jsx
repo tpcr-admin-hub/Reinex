@@ -1,11 +1,11 @@
+import { publicErrorCode, resolveUserErrorMessage } from '@/lib/error-support.js';
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 function normalizeErrorMessage(error) {
-  const message = error?.message || '';
-  switch (message) {
+  switch (publicErrorCode(error)) {
     case 'missing_first_name':
       return 'יש להזין שם פרטי.';
     case 'missing_last_name':
@@ -21,7 +21,7 @@ function normalizeErrorMessage(error) {
     case 'invalid_phone':
       return 'מספר הטלפון אינו תקין.';
     default:
-      return message || 'שמירת הפרטים נכשלה.';
+      return resolveUserErrorMessage(error, 'שמירת הפרטים נכשלה.');
   }
 }
 

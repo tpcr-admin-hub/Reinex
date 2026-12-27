@@ -4,7 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   UUID_PATTERN,
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -12,7 +12,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { logAuditEvent, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { normalizeSharedBlockContent } from '../_shared/forms-runtime.js';
 
@@ -217,7 +217,7 @@ export default async function formBlocks(context, req) {
     });
   }
 
-  if (!role || !isAdminRole(role)) {
+  if (!role || !isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
@@ -360,7 +360,7 @@ export default async function formBlocks(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'shared_form_block',
       resourceId: data.id,
-      details: { name: data.name, block_type: data.block_type },
+      details: { block_type: data.block_type },
     });
     await writeTenantBlockAudit(supabase, context, {
       orgId,
@@ -369,11 +369,7 @@ export default async function formBlocks(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'shared_form_block',
       resourceId: data.id,
-      afterState: {
-        name: data.name,
-        block_type: data.block_type,
-        is_active: data.is_active,
-      },
+      details: { block_type: data.block_type, is_active: data.is_active },
     });
 
     return respond(context, 201, { ...data, usage: [], usage_count: 0 });
@@ -482,12 +478,10 @@ export default async function formBlocks(context, req) {
       resourceType: 'shared_form_block',
       resourceId: data.id,
       details: {
-        name: data.name,
         block_type: data.block_type,
+        updated_fields: changedFieldNames(existing, data),
         affected_forms_count: usage.length,
         affected_form_ids: usage.map((entry) => entry.form_id),
-        before_content_schema: existing.content_schema,
-        after_content_schema: data.content_schema,
       },
     });
     await writeTenantBlockAudit(supabase, context, {
@@ -497,19 +491,9 @@ export default async function formBlocks(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'shared_form_block',
       resourceId: data.id,
-      beforeState: {
-        name: existing.name,
-        block_type: existing.block_type,
-        is_active: existing.is_active,
-        content_schema: existing.content_schema,
-      },
-      afterState: {
-        name: data.name,
-        block_type: data.block_type,
-        is_active: data.is_active,
-        content_schema: data.content_schema,
-      },
       details: {
+        updated_fields: changedFieldNames(existing, data),
+        is_active: data.is_active,
         affected_forms_count: usage.length,
         affected_form_ids: usage.map((entry) => entry.form_id),
       },
@@ -568,7 +552,7 @@ export default async function formBlocks(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'shared_form_block',
       resourceId: data.id,
-      details: { name: data.name, usage_count: usage.length },
+      details: { usage_count: usage.length },
     });
     await writeTenantBlockAudit(supabase, context, {
       orgId,
@@ -577,8 +561,7 @@ export default async function formBlocks(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'shared_form_block',
       resourceId: data.id,
-      afterState: { is_active: data.is_active, name: data.name },
-      details: { usage_count: usage.length },
+      details: { is_active: data.is_active, usage_count: usage.length },
     });
 
     return respond(context, 200, { ...data, usage, usage_count: usage.length });

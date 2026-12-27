@@ -13,7 +13,7 @@ export async function createOrganization(orgName) {
   } catch (error) {
     const normalizedError = asError(error);
     console.error('[Organizations API] Auth client unavailable while creating organization.', normalizedError);
-    throw new Error('לקוח Supabase טרם אותחל. רענן את הדף ונסה שוב ליצור ארגון.');
+    throw new Error('יצירת הארגון נכשלה. אפשר לנסות שוב.');
   }
   const { data, error } = await client.rpc('create_organization', { p_name: trimmedName });
   if (error) {
@@ -28,5 +28,5 @@ export async function createOrganization(orgName) {
     return data.id;
   }
 
-  throw new Error('שרת Supabase לא החזיר מזהה ארגון לאחר היצירה.');
+  throw new Error('יצירת הארגון נכשלה. אפשר לנסות שוב.');
 }

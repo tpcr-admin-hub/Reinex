@@ -7,7 +7,7 @@
 
 ## 1. Goals & Compliance Context
 
-Israeli Privacy Protection Law (תשמ"א–1981) and its 2023 reform require data controllers to erase or anonymize personal data on a verified subject access / erasure request, subject to retention obligations.
+The rules in force are in [`95-system-admin-console.md`](../../project-rules/95-system-admin-console.md) "Sealing, recovery and legal hold"; this document explains the model. Israeli law in force has no general right to erasure: a person may ask to correct or delete data that is incorrect, incomplete, unclear or out of date, and the controller checks yearly that it holds no excess data ([research](../../research/israel-privacy-and-retention.md)). Sealing is a restricted archive, not a deletion and not anonymisation.
 
 We cannot delete historical financial and attendance records (legal retention requirement). The solution is **Searchable Encrypted-Bucket Pseudonymization**: collect all sensitive fields into a single JSON object, AES-256-GCM-encrypt the serialized string, and store the ciphertext in a single `pii_encrypted_data text` column. The original sensitive columns are NULLed. `first_name` and `last_name` remain plaintext on all tables, so students stay visible and searchable in rosters, lesson reports, and financial logs. The encrypted bucket preserves re-identification capability for court orders or regulatory access.
 
@@ -72,35 +72,21 @@ Migrations applied in `src/lib/setup-sql.js` (patches 2026-05-04 and 2026-05-04b
 
 ### 3.2 Stored format
 
-The entire sensitive-field JSON object for a row is encrypted as a **single ciphertext** and stored in `pii_encrypted_data`. Original sensitive columns are NULLed. Stored as a colon-delimited Base64 string:
+The sensitive fields of a row are one JSON object, encrypted as a **single ciphertext** in `pii_encrypted_data`, and the source columns are NULLed:
 
 ```
-<base64-iv>:<base64-ciphertext>:<base64-authtag>
+k1:<key id>:<base64-iv>:<base64-ciphertext>:<base64-authtag>
 ```
 
-Example bucket payload before encryption:
-```json
-{ "identity_number": "123456789", "phone": "0501234567", "email": "a@b.com", "date_of_birth": "1990-01-15", "metadata": "{\"key\":\"value\"}" }
-```
+The key id is the first 16 hex characters of the SHA-256 of the key. A value of three parts, without the first two, is also read: each configured key is tried on it. The code is `api/_shared/pii-sealing.js`.
 
 Fields whose value was already `NULL` at time of anonymization are omitted from the bucket object (no point encrypting nulls). `date_of_birth` is serialized as its ISO string (`date.toISOString().split('T')[0]`) before JSON.stringify. `metadata` (jsonb) arrives from Supabase as a parsed object — JSON.stringify before inclusion.
 
 The read layer checks `privacy_status` to decide masking. The ciphertext in `pii_encrypted_data` is **never returned** to API callers.
 
-### 3.3 Decryption (authorized use only)
+### 3.3 Decryption
 
-```js
-// Pseudocode — not production code
-const [ivB64, ctB64, tagB64] = storedValue.split(':');
-const iv = Buffer.from(ivB64, 'base64');
-const ciphertext = Buffer.from(ctB64, 'base64');
-const authTag = Buffer.from(tagB64, 'base64');
-const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuffer, iv);
-decipher.setAuthTag(authTag);
-const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-```
-
-Decryption is only invoked by an explicitly authorized system-admin data-subject-access-request endpoint (out of scope MVP).
+Only `system-admin-client-privacy`, action `recover`: a system admin, a written legal basis, and an audit row written before the details are returned. It changes no row.
 
 ### 3.4 Key management
 
@@ -109,7 +95,7 @@ Decryption is only invoked by an explicitly authorized system-admin data-subject
 | MVP | `STUDENT_PII_ENCRYPTION_KEY` env var in `local.settings.json` / Azure Function App Settings |
 | Post-MVP | Migrate key to Azure Key Vault. Key is never stored in source control or DB. |
 
-**Key rotation:** Changing `STUDENT_PII_ENCRYPTION_KEY` requires a re-encryption job over all `privacy_status = 'anonymized'` rows. This job is out of scope MVP but must be documented as a prerequisite for key rotation.
+**Key rotation:** the replaced key moves to `STUDENT_PII_ENCRYPTION_KEY_OLD`, which only opens. No re-encryption is needed. Steps: [`lost-key.md`](../../runbooks/lost-key.md).
 
 **Key loss = permanent data loss.** Azure Key Vault backup is mandatory before any rotation or key deletion.
 
@@ -122,7 +108,8 @@ Before executing pseudonymization, the system must verify:
 | Check | Pass condition | Error code |
 |---|---|---|
 | Student exists in org | Row found in `students` with `org_id = orgId` | `student_not_found` |
-| Not already anonymized | `students.privacy_status = 'active'` | `already_anonymized` |
+| Readable details are left | At least one row of the client is not fully sealed | `already_anonymized` |
+| No legal hold | `client_profiles.legal_hold_at` is null | `legal_hold_active` |
 | Zero outstanding balance | `snapshot.summary.balance === 0` (agorot — exact zero) | `outstanding_balance` |
 | Student is not active | Either policy allows anonymizing active students, OR `is_active = false` on `client_profiles`. See note below. |  `student_is_active` |
 
@@ -193,38 +180,22 @@ if (otherActiveLinks.length === 0) {
   "student_id": "<uuid>",
   "org_id": "<uuid>",
   "reason": "Subject erasure request #2025-04-001",
-  "actor_confirmation": "I confirm this action is irreversible"
+  "actor_confirmation": "I confirm sealing this client"
 }
 ```
 
-### 6.3 Step-by-step execution
+### 6.3 Execution
 
-1. **Auth** — `ensureSystemAdmin(...)` → `{ userId, email }`
-2. **Input validation** — `student_id` and `org_id` are valid UUIDs; `reason` is non-empty string; `actor_confirmation` equals the required phrase exactly.
-3. **Load student + profile** — SELECT from `students` JOIN `client_profiles` WHERE `students.id = student_id AND students.org_id = org_id`. 404 if not found.
-4. **Eligibility checks** — (see section 4). Return structured 409 errors per check.
-5. **Load encryption key** — `Buffer.from(env.STUDENT_PII_ENCRYPTION_KEY, 'hex')`. Return `500 server_misconfigured` if missing or not 64 hex chars.
-6. **Build students bucket** — Collect non-null values of `notes_internal`, `medical_provider`, `metadata` into a plain object. `metadata` (jsonb) → JSON.stringify before inclusion. Encrypt the JSON.stringify of the bucket object → ciphertext.
-   - UPDATE `students`: `pii_encrypted_data = ciphertext`, NULL out bucketed source columns, `privacy_status = 'anonymized'`.
-7. **Build client_profiles bucket** — Collect non-null values of `identity_number`, `phone`, `email`, `date_of_birth`, `metadata`. `date_of_birth` (date object) → `.toISOString().split('T')[0]` string. `metadata` (jsonb) → JSON.stringify. Encrypt the JSON.stringify of the bucket object → ciphertext.
-   - UPDATE `client_profiles`: `pii_encrypted_data = ciphertext`, NULL out bucketed source columns, `privacy_status = 'anonymized'`.
-   - `first_name` / `last_name` / `middle_name` are **never touched**.
-8. **Handle guardians** — For each guardian linked to this `client_profile_id`:
-   - Run the sole-link check (section 5).
-   - If sole link: collect non-null `phone`, `email`, `metadata` into bucket object. Encrypt → ciphertext.
-     UPDATE `guardians`: `pii_encrypted_data = ciphertext`, NULL out source columns.
-   - If shared: skip, record `{ guardian_id, reason: 'guardian_has_other_active_links' }` in skipped list.
-9. **Audit log** — `logAuditEvent(...)` with `original_name`, `reason`, `guardians_anonymized`, `guardians_skipped`, `partial_failure`.
-10. **Respond** — `respond(context, 200, { student_id, status: 'anonymized', partial_failure, guardians_anonymized, guardians_skipped })`
+1. Authorise the system admin, validate the ids, the reason (no identity number, phone or email) and the confirmation phrase.
+2. Read the key. Without a valid key nothing is sealed.
+3. Load the student, the client profile and the guardians, and run the checks of section 4.
+4. Encrypt every row that still has readable details. A guardian with another client that is not sealed is left as is.
+5. Write all of them with `seal_client_pii`.
+6. Audit `student.pseudonymized` with ids, the reason and the key id.
 
 ### 6.4 Atomicity
 
-Steps 6–10 are NOT wrapped in a Postgres transaction (Supabase JS client does not expose transactional multi-table UPDATEs without RPCs). To mitigate partial failure:
-- Execute in order: `students` → `client_profiles` → each guardian.
-- If any step fails after `students` is already updated, the audit log still fires with `partial_failure: true`.
-- A compensating "re-attempt" endpoint may re-encrypt already-encrypted fields safely (idempotent: encrypting an already-encrypted value produces a double-encrypted blob — so the endpoint MUST check `privacy_status` before encrypting to prevent this).
-
-**Post-MVP:** Wrap in a Postgres stored procedure or use a Supabase RPC for true atomicity.
+`seal_client_pii` runs in one transaction. It locks each row, compares it with what the endpoint read, and raises `seal_conflict`, `legal_hold_active` or `client_not_found`: then no row changes. A client whose rows are only partly sealed is completed by the same request.
 
 ---
 
@@ -288,16 +259,7 @@ Generate a key: `node -e "console.log(require('crypto').randomBytes(32).toString
 
 ## 9. UI Plan (to be implemented separately)
 
-A new system-admin module `PrivacyRequestsView.jsx` at route `/system-admin/privacy-requests`.
-
-**Flow:**
-1. Admin enters `student_id` (UUID) or searches by name.
-2. System performs live eligibility check and shows pass/fail for each gate (balance, active status, already anonymized).
-3. If all gates pass: display a confirmation dialog requiring:
-   - Admin types the student's full name exactly.
-   - Admin enters a reason / ticket reference (e.g., `GDPR-2025-001`).
-   - Admin clicks a red "Execute Pseudonymization" button.
-4. On success: show success card with summary of what was anonymized. On failure: show structured error.
+System admin console → Organizations → the organization → **Privacy**: find a client by name, place or release a legal hold, seal, and recover. Each action asks for a reason; sealing also asks to type the confirmation phrase.
 
 ---
 
@@ -306,12 +268,12 @@ A new system-admin module `PrivacyRequestsView.jsx` at route `/system-admin/priv
 | Risk | Mitigation |
 |---|---|
 | Key loss = permanent unrecoverable data | Mandatory Azure Key Vault backup before any key rotation or deletion. Document in runbook. |
-| Double-encryption on re-attempt | Endpoint MUST gate on `privacy_status = 'active'` before encrypting. |
-| Partial failure (students updated, client_profiles fails) | Audit log records `partial_failure: true`. A recovery endpoint re-checks and re-applies remaining steps. |
+| Sealing a row twice | The older ciphertext is kept inside the new one, and recovery returns both. |
+| Partial failure | One transaction: all rows or none. |
 | Read-layer misses (new endpoints added later) | `maskIfAnonymized` shared helper + CI lint rule checking that any `client_profiles` select includes `privacy_status`. |
 | Guardian still searchable after student anonymized | Sole-link check ensures guardian row is encrypted in the same call. |
 | Financial records expose name via JOIN | `ledger_transactions` does not store names — only FK IDs. Read-layer masking covers the join at response-build time. |
-| Audit log itself contains PII in `before_state` | Only store `original_name` in audit log as a one-time record for the erasure event. This is compliant: retention of the erasure request itself is legally required. |
+| Personal data in the audit log | The entry holds ids and field names; the name stays readable in `client_profiles`. |
 
 ---
 
@@ -322,10 +284,7 @@ The following are explicitly excluded from the initial implementation and tracke
 - **`form_submissions`** — May contain free-text PII in JSON bodies. Requires field-level schema analysis before masking can be applied safely.
 - **`documents`** (Supabase Storage) — Binary files (PDFs, images). Full file deletion or re-upload with redacted content is required. Complex; deferred.
 - **Standalone guardian erasure requests** — No direct subject access right for a guardian without an associated student request in current data model. Deferred.
-- **Key rotation tooling** — Re-encryption job over all `anonymized` rows when `STUDENT_PII_ENCRYPTION_KEY` changes. Deferred post-MVP.
-- **Data Subject Access Request (DSAR) / decryption endpoint** — System-admin endpoint to decrypt and return plaintext for a specific student on court order. Deferred.
 - **Bulk / batch anonymization** — Process multiple students in one API call. Deferred.
-- **RPC / transactional atomicity** — Single Postgres transaction wrapping all UPDATEs. Deferred; current approach uses ordered sequential UPDATEs with partial-failure logging.
 
 ---
 
@@ -337,5 +296,5 @@ The following are explicitly excluded from the initial implementation and tracke
 | 2 | `notes` vs `notes_internal` on `students` | **Schema confirmed:** only `notes_internal` exists. `notes` is a legacy dead column reference in the API. Only `notes_internal` is encrypted. |
 | 3 | `client_profiles.metadata` encryption | **Approved (revised 2026-05-04c).** `metadata` is included in the encrypted bucket as a JSON-serialized string. The `metadata` column type stays `jsonb` — it is NULLed after bucket encryption. No type migration. |
 | 6 | Pseudonymization model | **Encrypted Bucket model adopted (2026-05-04c).** All sensitive fields per table are collected into a single JSON object, encrypted as one AES-256-GCM ciphertext, stored in `pii_encrypted_data text`. `first_name`/`last_name`/`middle_name` stay plaintext on all tables. No existing column types are changed. `address_line1` does not exist in schema and is excluded. |
-| 4 | Audit log storing `original_name` | **Approved.** Retention of the erasure event record (including the pre-anonymization name) is a standard compliance requirement. |
+| 4 | The name in the audit log | Ids only: the name stays readable in `client_profiles` (replaces the 2026-05-04 decision to store `original_name`). |
 | 5 | Endpoint naming | **`system-admin-pseudonymize`** — consistent with the existing system-admin prefix convention. |

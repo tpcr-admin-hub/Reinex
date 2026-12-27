@@ -10,6 +10,7 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { collectLocalExport } from '../_shared/local-export-import.js';
 
@@ -114,7 +115,7 @@ export default async function handler(context, req) {
       actionCategory: AUDIT_CATEGORIES.LOCAL_DATA_PORTABILITY,
       resourceType: 'local_export',
       resourceId: orgId,
-      details: { status: 'failed', message: error?.message || 'unknown_error' },
+      details: { status: 'failed', reason: auditErrorCode(error) },
     });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'local_export_failed', error, orgId });
   }

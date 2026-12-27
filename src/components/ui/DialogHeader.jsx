@@ -37,9 +37,10 @@ export function EnhancedDialogHeader({
       {/* Close button on the left for RTL - comes last in markup */}
       {onClose && (
         <button
+          type="button"
           onClick={onClose}
-          className="group rounded-lg p-2 text-slate-400 transition-all hover:bg-slate-100 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 flex-shrink-0"
-          aria-label="סגור"
+          className="group grid h-10 w-10 place-items-center rounded-lg text-slate-500 transition-all hover:bg-slate-100 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 flex-shrink-0"
+          aria-label="סגירה"
         >
           <X className="h-5 w-5 transition-transform group-hover:rotate-90" />
         </button>

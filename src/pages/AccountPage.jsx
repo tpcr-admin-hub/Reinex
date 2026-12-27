@@ -1,3 +1,4 @@
+import { publicErrorCode, resolveUserErrorMessage } from '@/lib/error-support.js';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from '@/lib/toast.jsx';
@@ -123,11 +124,11 @@ export default function AccountPage() {
       });
     } catch (error) {
       console.error('Failed to deactivate account', error);
-      const message = error?.message === 'last_owner_cannot_self_deactivate'
+      const message = publicErrorCode(error) === 'last_owner_cannot_self_deactivate'
         ? 'לא ניתן להשבית את החשבון כל עוד זהו הבעלים האחרון של אחד הארגונים.'
-        : error?.message === 'system_admin_cannot_self_deactivate'
+        : publicErrorCode(error) === 'system_admin_cannot_self_deactivate'
           ? 'חשבון מערכת אינו יכול להשבית את עצמו.'
-          : error?.message || 'השבתת החשבון נכשלה.';
+          : resolveUserErrorMessage(error, 'השבתת החשבון נכשלה.');
       setDeactivationError(message);
     } finally {
       setIsDeactivating(false);
@@ -135,31 +136,31 @@ export default function AccountPage() {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6">
-      <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm">
-        <div className="bg-[linear-gradient(135deg,#f8fbff_0%,#eef4ff_55%,#f9fafb_100%)] px-6 py-6 md:px-8">
-          <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 sm:gap-6 sm:px-4 sm:py-6">
+      <section className="overflow-hidden rounded-2xl border sm:rounded-[28px] border-slate-200 bg-white shadow-sm">
+        <div className="bg-[linear-gradient(135deg,#f8fbff_0%,#eef4ff_55%,#f9fafb_100%)] px-4 py-3 sm:py-6 sm:px-6 md:px-8">
+          <div className="flex flex-col gap-3 sm:gap-5 md:flex-row md:items-end md:justify-between">
             <div className="space-y-3">
-              <div className="inline-flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/80 px-3 py-1 text-xs font-medium text-slate-600">
+              <div className="hidden items-center gap-2 rounded-full border sm:inline-flex border-slate-200/80 bg-white/80 px-3 py-1 text-xs font-medium text-slate-600">
                 הגדרות חשבון
               </div>
               <div className="space-y-2">
-                <h1 className="text-2xl font-semibold tracking-tight text-slate-950 md:text-3xl">
+                <h1 className="text-lg font-semibold sm:text-2xl tracking-tight text-slate-950 md:text-3xl">
                   ניהול הפרטים האישיים והגישה שלך
                 </h1>
-                <p className="max-w-2xl text-sm leading-6 text-slate-600 md:text-base">
+                <p className="hidden max-w-2xl text-sm sm:block leading-6 text-slate-600 md:text-base">
                   כאן מנהלים את המידע האישי, אבטחת הכניסה ופעולות הגישה של החשבון שלך במקום אחד מסודר.
                 </p>
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 md:min-w-[320px]">
-              <div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-3">
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 md:min-w-[320px]">
+              <div className="rounded-2xl border border-slate-200 bg-white/90 px-3 py-2 sm:px-4 sm:py-3">
                 <div className="text-xs font-medium text-slate-500">שם בחשבון</div>
                 <div className="mt-1 text-sm font-semibold text-slate-900">
                   {account?.displayName || 'טרם הושלם'}
                 </div>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white/90 px-4 py-3">
+              <div className="rounded-2xl border border-slate-200 bg-white/90 px-3 py-2 sm:px-4 sm:py-3">
                 <div className="text-xs font-medium text-slate-500">מצב גישה</div>
                 <div className="mt-1 text-sm font-semibold text-slate-900">
                   {account?.accountStatus === 'disabled' ? 'מושבת' : 'פעיל'}
@@ -170,55 +171,55 @@ export default function AccountPage() {
         </div>
       </section>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="grid gap-6 lg:grid-cols-[240px,minmax(0,1fr)]">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="grid gap-3 sm:gap-6 lg:grid-cols-[240px,minmax(0,1fr)]">
         <aside className="lg:sticky lg:top-6 lg:self-start">
-          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-4 px-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm sm:rounded-3xl sm:p-4">
+            <div className="mb-4 hidden px-2 sm:block">
               <h2 className="text-sm font-semibold text-slate-900">קטגוריות</h2>
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                בחר/י תחום אחד כדי להתמקד בו בלי עומס מיותר.
+                אפשר לבחור תחום אחד ולהתמקד בו.
               </p>
             </div>
-            <TabsList className="grid h-auto w-full gap-2 bg-transparent p-0">
+            <TabsList className="grid h-auto w-full grid-cols-3 gap-1 bg-transparent p-0 sm:grid-cols-1 sm:gap-2">
               <TabsTrigger
                 value="profile"
-                className="h-auto justify-start rounded-2xl border border-transparent px-4 py-3 text-right data-[state=active]:border-blue-200 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-900"
+                className="h-auto min-h-11 justify-center rounded-xl border border-transparent px-2 py-1.5 text-right sm:justify-start sm:rounded-2xl sm:px-4 sm:py-3 data-[state=active]:border-blue-200 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-900"
               >
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 rounded-xl bg-slate-100 p-2 text-slate-600 data-[state=active]:bg-blue-100">
+                  <span className="mt-0.5 hidden rounded-xl sm:inline bg-slate-100 p-2 text-slate-600 data-[state=active]:bg-blue-100">
                     <UserRound className="h-4 w-4" />
                   </span>
                   <div className="space-y-1">
                     <div className="text-sm font-semibold">פרטים אישיים</div>
-                    <div className="text-xs font-normal text-slate-500">שם, זהות וטלפון לחשבון</div>
+                    <div className="hidden text-xs font-normal text-slate-500 sm:block">שם, זהות וטלפון לחשבון</div>
                   </div>
                 </div>
               </TabsTrigger>
               <TabsTrigger
                 value="security"
-                className="h-auto justify-start rounded-2xl border border-transparent px-4 py-3 text-right data-[state=active]:border-blue-200 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-900"
+                className="h-auto min-h-11 justify-center rounded-xl border border-transparent px-2 py-1.5 text-right sm:justify-start sm:rounded-2xl sm:px-4 sm:py-3 data-[state=active]:border-blue-200 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-900"
               >
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 rounded-xl bg-slate-100 p-2 text-slate-600">
+                  <span className="mt-0.5 hidden rounded-xl sm:inline bg-slate-100 p-2 text-slate-600">
                     <KeyRound className="h-4 w-4" />
                   </span>
                   <div className="space-y-1">
                     <div className="text-sm font-semibold">אבטחה</div>
-                    <div className="text-xs font-normal text-slate-500">שינוי סיסמה ואימות זהות</div>
+                    <div className="hidden text-xs font-normal text-slate-500 sm:block">שינוי סיסמה ואימות זהות</div>
                   </div>
                 </div>
               </TabsTrigger>
               <TabsTrigger
                 value="access"
-                className="h-auto justify-start rounded-2xl border border-transparent px-4 py-3 text-right data-[state=active]:border-red-200 data-[state=active]:bg-red-50 data-[state=active]:text-red-900"
+                className="h-auto min-h-11 justify-center rounded-xl border border-transparent px-2 py-1.5 text-right sm:justify-start sm:rounded-2xl sm:px-4 sm:py-3 data-[state=active]:border-red-200 data-[state=active]:bg-red-50 data-[state=active]:text-red-900"
               >
                 <div className="flex items-start gap-3">
-                  <span className="mt-0.5 rounded-xl bg-red-50 p-2 text-red-600">
+                  <span className="mt-0.5 hidden rounded-xl sm:inline bg-red-50 p-2 text-red-600">
                     <ShieldAlert className="h-4 w-4" />
                   </span>
                   <div className="space-y-1">
                     <div className="text-sm font-semibold">גישה וחשבון</div>
-                    <div className="text-xs font-normal text-slate-500">השבתה ושליטה בגישה למערכת</div>
+                    <div className="hidden text-xs font-normal text-slate-500 sm:block">השבתה ושליטה בגישה למערכת</div>
                   </div>
                 </div>
               </TabsTrigger>
@@ -228,7 +229,7 @@ export default function AccountPage() {
 
         <div className="min-w-0">
           <TabsContent value="profile" forceMount className={activeTab === 'profile' ? 'mt-0' : 'hidden'}>
-            <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
               <div className="mb-5 space-y-1">
                 <h2 className="text-xl font-semibold text-slate-950">פרטים אישיים</h2>
                 <p className="text-sm text-slate-600">
@@ -245,7 +246,7 @@ export default function AccountPage() {
           </TabsContent>
 
           <TabsContent value="security" forceMount className={activeTab === 'security' ? 'mt-0' : 'hidden'}>
-            <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
               <form onSubmit={handlePasswordSubmit} className="space-y-5">
                 <div className="space-y-1">
                   <h2 className="text-xl font-semibold text-slate-950">אבטחת החשבון</h2>
@@ -327,7 +328,7 @@ export default function AccountPage() {
               <div className="space-y-1">
                 <h2 className="text-xl font-semibold text-red-700">גישה וחשבון</h2>
                 <p className="text-sm text-slate-600">
-                  השבתת החשבון חוסמת את הכניסה למערכת עד שתבחר/י להפעיל אותו מחדש. הסיבה נרשמת ביומן הביקורת בלבד.
+                  השבתת החשבון חוסמת את הכניסה למערכת עד להפעלה מחדש. הסיבה נרשמת ביומן הביקורת בלבד.
                 </p>
               </div>
               <div className="mt-5 grid gap-4 md:grid-cols-[240px,1fr]">

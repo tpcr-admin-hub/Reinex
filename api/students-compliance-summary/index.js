@@ -4,6 +4,8 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
+  UUID_PATTERN,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -12,6 +14,26 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+
+const PAGE_SIZE = 1000;
+
+/** The expired documents of the given students, or of every student: read page by page. */
+async function loadExpiredDocuments(supabase, orgId, today, studentIds) {
+  const buildQuery = () => withOrgScope(supabase, 'Documents', orgId)
+    .select('entity_id, expiration_date, resolved')
+    .eq('entity_type', 'student')
+    .lt('expiration_date', today)
+    .order('id');
+  if (studentIds) return selectInChunks(buildQuery, 'entity_id', studentIds, { pageSize: PAGE_SIZE });
+  const rows = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await buildQuery().range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
 
 /**
  * GET /api/students/compliance-summary
@@ -86,40 +108,19 @@ export default async function (context, req) {
     });
   }
 
-  if (!role) {
+  // The counts cover every student of the org.
+  if (!isAdminOrOffice(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
   // Parse optional student_ids filter
   const studentIdsParam = normalizeString(req?.query?.student_ids || '');
   const studentIdsFilter = studentIdsParam
-    ? studentIdsParam.split(',').map(id => id.trim()).filter(Boolean)
+    ? studentIdsParam.split(',').map(id => id.trim()).filter((id) => UUID_PATTERN.test(id))
     : null;
 
   try {
-    // Query Documents table for all expired documents
-    // This is a single optimized query instead of N queries
-    const todayString = todayKey(); // YYYY-MM-DD, today in the org's zone
-    
-    context.log?.('students-compliance-summary query details', {
-      orgId,
-      todayString,
-      studentIdsFilter: studentIdsFilter || 'all students',
-      filterCount: studentIdsFilter?.length || 0,
-    });
-    
-    let query = withOrgScope(supabase, 'Documents', orgId)
-      .select('entity_id, expiration_date, resolved')
-      .eq('entity_type', 'student')
-      .not('expiration_date', 'is', null)
-      .lt('expiration_date', todayString);
-
-    // Apply student_ids filter if provided
-    if (studentIdsFilter && studentIdsFilter.length > 0) {
-      query = query.in('entity_id', studentIdsFilter);
-    }
-
-    const { data: documents, error: documentsError} = await query;
+    const { data: documents, error: documentsError } = await loadExpiredDocuments(supabase, orgId, todayKey(), studentIdsFilter);
 
     if (documentsError) {
       context.log?.error?.('students-compliance-summary failed to fetch documents', {

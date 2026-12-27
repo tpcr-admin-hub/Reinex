@@ -1,4 +1,7 @@
 /* eslint-env node */
+import { isNameTaken } from '../_shared/name-taken.js';
+import { rowsExistInOrg } from '../_shared/org-row.js';
+import { isServiceDuration } from '../_shared/service-duration.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
@@ -6,6 +9,7 @@ import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import {
   UUID_PATTERN,
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeString,
   parseRequestBody,
@@ -14,6 +18,35 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { withoutServiceMoney } from '../_shared/member-view.js';
+import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
+import { todayKey } from '../_shared/local-time.js';
+import { changedFieldNames, logTenantAuditEvent } from '../_shared/tenant-audit.js';
+import {
+  SINCE_THE_BEGINNING,
+  listServicePriceVersions,
+  loadServicePriceRows,
+  saveServicePriceVersion,
+  servicePriceFields,
+  servicePriceOnDate,
+  validateServicePriceVersion,
+} from '../_shared/service-prices.js';
+
+const SERVICE_COLUMNS = 'id, name, duration_minutes, payment_model, color, is_active, metadata, required_forms, report_form_id';
+
+/**
+ * A service as the API returns it: the price today (`default_customer_charge_amount`), the next
+ * scheduled change (`price_next`, `price_next_on`) and every price version, newest first
+ * (`price_versions`). The price lives in service_price_history (service-prices.js).
+ */
+function withPrice(service, priceRows) {
+  if (!service) return service;
+  return {
+    ...service,
+    ...servicePriceFields(priceRows, service.id, todayKey()),
+    price_versions: listServicePriceVersions(priceRows, service.id),
+  };
+}
 
 function normalizeServiceName(value) {
   const name = normalizeString(value);
@@ -245,18 +278,28 @@ export default async function services(context, req) {
   });
 
   const isAdmin = isAdminRole(role);
+  const seesMoney = isAdminOrOffice(role);
 
   if (method === 'GET') {
     const { data, error } = await withOrgScope(supabase, 'Services', orgId)
-      .select('id, name, duration_minutes, payment_model, default_customer_charge_amount, color, is_active, metadata, required_forms, report_form_id')
+      .select(SERVICE_COLUMNS)
       .order('name', { ascending: true });
 
     if (error) {
       context.log?.error?.('services failed to load catalog', { message: error.message });
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_services', error, orgId });
     }
+    if (!seesMoney) return respond(context, 200, (data || []).map(withoutServiceMoney));
 
-    return respond(context, 200, Array.isArray(data) ? data : []);
+    let priceRows;
+    try {
+      priceRows = await loadServicePriceRows(supabase, orgId);
+    } catch (priceError) {
+      context.log?.error?.('services failed to load prices', { message: priceError?.message });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_services', error: priceError, orgId });
+    }
+
+    return respond(context, 200, (Array.isArray(data) ? data : []).map((service) => withPrice(service, priceRows)));
   }
 
   if (!isAdmin) {
@@ -276,6 +319,11 @@ export default async function services(context, req) {
     }
   }
 
+  // Who changed a service or its price (90, "The audit log").
+  const audit = (eventType, serviceId, details) => logTenantAuditEvent(supabase, {
+    orgId, actorUserId: authResult.data.user.id, eventType, actionCategory: 'settings', resourceType: 'service', resourceId: serviceId, details,
+  });
+
   if (method === 'POST') {
     const name = normalizeServiceName(body?.name);
     if (!name) {
@@ -283,7 +331,7 @@ export default async function services(context, req) {
     }
 
     const durationResult = normalizeOptionalNumber(body?.duration_minutes ?? body?.durationMinutes);
-    if (!durationResult.valid) {
+    if (!durationResult.valid || (durationResult.value !== null && !isServiceDuration(durationResult.value))) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
@@ -303,6 +351,16 @@ export default async function services(context, req) {
     if (!defaultCustomerChargeAmountResult.valid) {
       return respond(context, 400, { message: 'invalid_default_customer_charge_amount' });
     }
+    // A new service has had no lessons yet, so its first price is in force since the beginning.
+    const createPrice = defaultCustomerChargeAmountResult.value === null
+      ? null
+      : validateServicePriceVersion({
+        amount: defaultCustomerChargeAmountResult.value,
+        effectiveDate: normalizeString(body?.price_effective_date) || SINCE_THE_BEGINNING,
+      });
+    if (createPrice?.error) {
+      return respond(context, 400, { message: createPrice.error });
+    }
 
     const isActiveResult = normalizeOptionalBoolean(body?.is_active ?? body?.isActive);
     if (!isActiveResult.valid) {
@@ -317,6 +375,14 @@ export default async function services(context, req) {
     const requiredFormsResult = normalizeRequiredForms(body?.required_forms ?? body?.requiredForms ?? []);
     if (!requiredFormsResult.valid) {
       return respond(context, 400, { message: 'invalid_required_forms' });
+    }
+
+    try {
+      if (!await rowsExistInOrg(supabase, 'forms', orgId, (requiredFormsResult.value ?? []).map((entry) => entry.form_id))) {
+        return respond(context, 400, { message: 'invalid_required_forms' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: referenceError, orgId });
     }
 
     const reportFormIdResult = normalizeOptionalUuid(body?.report_form_id ?? body?.reportFormId);
@@ -341,19 +407,26 @@ export default async function services(context, req) {
       }
     }
 
+    try {
+      if (isActiveResult.value !== false && await isNameTaken(supabase, orgId, 'Services', name, { activeOnly: true })) {
+        return respond(context, 409, { message: 'service_name_taken' });
+      }
+    } catch (nameError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: nameError, orgId });
+    }
+
     const { data, error } = await withOrgScope(supabase, 'Services', orgId)
       .insert({
         name,
         duration_minutes: durationResult.value,
         payment_model: paymentModelResult.value,
-        default_customer_charge_amount: defaultCustomerChargeAmountResult.value,
         color: colorResult.value,
         is_active: isActiveResult.value === null ? true : isActiveResult.value,
         metadata: capReportPreanswers(metadataResult.value, preanswersCap),
         required_forms: requiredFormsResult.value ?? [],
         report_form_id: reportFormIdResult.value,
       })
-      .select('id, name, duration_minutes, payment_model, default_customer_charge_amount, color, is_active, metadata, required_forms, report_form_id')
+      .select(SERVICE_COLUMNS)
       .single();
 
     if (error) {
@@ -361,7 +434,32 @@ export default async function services(context, req) {
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error, orgId });
     }
 
-    return respond(context, 201, data);
+    if (createPrice) {
+      const { error: priceError } = await saveServicePriceVersion(supabase, orgId, {
+        serviceId: data.id,
+        amount: createPrice.value.amount,
+        effectiveDate: createPrice.value.effectiveDate,
+        actorUserId: authResult.data.user.id,
+      });
+      if (priceError) {
+        context.log?.error?.('services failed to save the price of a new service', { message: priceError.message, serviceId: data.id });
+        // A service without its price would bill nothing, and a second attempt would add it twice.
+        const { error: removeError } = await withOrgScope(supabase, 'Services', orgId).delete().eq('id', data.id);
+        if (removeError) {
+          context.log?.error?.('services failed to remove a service that was saved without its price', { message: removeError.message, serviceId: data.id });
+        }
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_service', error: priceError, orgId });
+      }
+    }
+
+    await audit('service.created', data.id, {
+      is_active: data.is_active,
+      ...(createPrice ? { amount: createPrice.value.amount, effective_date: createPrice.value.effectiveDate } : {}),
+    });
+    // A new service has only the price that was just saved.
+    return respond(context, 201, withPrice(data, createPrice ? [{
+      service_id: data.id, effective_date: createPrice.value.effectiveDate, amount: createPrice.value.amount, notes: null, created_at: data.created_at ?? new Date().toISOString(),
+    }] : []));
   }
 
   if (method === 'PUT') {
@@ -371,6 +469,8 @@ export default async function services(context, req) {
     }
 
     const updates = {};
+    // A price is a version from a date (service-prices.js), not a column of the service.
+    let priceChange = null;
 
     if (Object.prototype.hasOwnProperty.call(body, 'name')) {
       const name = normalizeServiceName(body?.name);
@@ -382,7 +482,7 @@ export default async function services(context, req) {
 
     if (Object.prototype.hasOwnProperty.call(body, 'duration_minutes') || Object.prototype.hasOwnProperty.call(body, 'durationMinutes')) {
       const durationResult = normalizeOptionalNumber(body?.duration_minutes ?? body?.durationMinutes);
-      if (!durationResult.valid) {
+      if (!durationResult.valid || (durationResult.value !== null && !isServiceDuration(durationResult.value))) {
         return respond(context, 400, { message: 'invalid_duration_minutes' });
       }
       updates.duration_minutes = durationResult.value;
@@ -408,7 +508,7 @@ export default async function services(context, req) {
       if (!defaultCustomerChargeAmountResult.valid) {
         return respond(context, 400, { message: 'invalid_default_customer_charge_amount' });
       }
-      updates.default_customer_charge_amount = defaultCustomerChargeAmountResult.value;
+      priceChange = { amount: defaultCustomerChargeAmountResult.value };
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'color')) {
@@ -440,6 +540,13 @@ export default async function services(context, req) {
       if (!requiredFormsResult.valid) {
         return respond(context, 400, { message: 'invalid_required_forms' });
       }
+      try {
+        if (!await rowsExistInOrg(supabase, 'forms', orgId, (requiredFormsResult.value ?? []).map((entry) => entry.form_id))) {
+          return respond(context, 400, { message: 'invalid_required_forms' });
+        }
+      } catch (referenceError) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: referenceError, orgId });
+      }
       updates.required_forms = requiredFormsResult.value ?? [];
     }
 
@@ -467,26 +574,114 @@ export default async function services(context, req) {
       updates.report_form_id = reportFormIdResult.value;
     }
 
-    if (Object.keys(updates).length === 0) {
+    if (Object.keys(updates).length === 0 && !priceChange) {
       return respond(context, 400, { message: 'missing_updates' });
     }
 
-    const { data, error } = await withOrgScope(supabase, 'Services', orgId)
-      .update(updates)
-      .eq('id', serviceId)
-      .select('id, name, duration_minutes, payment_model, default_customer_charge_amount, color, is_active, metadata, required_forms, report_form_id')
-      .maybeSingle();
-
-    if (error) {
-      context.log?.error?.('services failed to update service', { message: error.message, serviceId });
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error, orgId });
+    if ((updates.name || updates.is_active) && updates.is_active !== false) {
+      try {
+        if (await isNameTaken(supabase, orgId, 'Services', updates.name, { exceptId: serviceId, activeOnly: true })) {
+          return respond(context, 409, { message: 'service_name_taken' });
+        }
+      } catch (nameError) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: nameError, orgId });
+      }
     }
 
-    if (!data) {
+    let priceRows;
+    try {
+      priceRows = await loadServicePriceRows(supabase, orgId);
+    } catch (priceError) {
+      context.log?.error?.('services failed to load prices', { message: priceError?.message, serviceId });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: priceError, orgId });
+    }
+
+    // The price from a date (today when the screen sends none). Nothing is written when it equals
+    // the price already in force on that date. A price cannot be removed, only changed.
+    let priceVersion = null;
+    if (priceChange) {
+      const effectiveDate = normalizeString(body?.price_effective_date) || todayKey();
+      const priceOnDate = servicePriceOnDate(priceRows, serviceId, effectiveDate);
+      if (priceChange.amount === null) {
+        if (priceOnDate !== null) {
+          return respond(context, 400, { message: 'service_price_cannot_be_removed' });
+        }
+      } else if (priceOnDate !== priceChange.amount) {
+        const checked = validateServicePriceVersion({ amount: priceChange.amount, effectiveDate });
+        if (checked.error) {
+          return respond(context, 400, { message: checked.error });
+        }
+        priceVersion = checked.value;
+      }
+    }
+
+    const { data: current, error: currentError } = await withOrgScope(supabase, 'Services', orgId)
+      .select(SERVICE_COLUMNS)
+      .eq('id', serviceId)
+      .maybeSingle();
+    if (currentError) {
+      context.log?.error?.('services failed to load service', { message: currentError.message, serviceId });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: currentError, orgId });
+    }
+    if (!current) {
       return respond(context, 404, { message: 'service_not_found' });
     }
 
-    return respond(context, 200, data);
+    // The values the screen loaded for the fields it changes (expected-values.js); the price is the
+    // one in force today, as GET returns it.
+    const currentWithPrice = withPrice(current, priceRows);
+    const stale = staleFields(currentWithPrice, body?.expected);
+    if (stale.length > 0) {
+      return respond(context, 409, { message: 'record_changed', fields: stale, current: currentWithPrice });
+    }
+
+    let data = current;
+    if (Object.keys(updates).length > 0) {
+      const { data: updated, error } = await whereUnchanged(
+        withOrgScope(supabase, 'Services', orgId).update(updates).eq('id', serviceId),
+        current,
+        Object.keys(updates),
+      )
+        .select(SERVICE_COLUMNS)
+        .maybeSingle();
+      if (error) {
+        context.log?.error?.('services failed to update service', { message: error.message, serviceId });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error, orgId });
+      }
+      if (!updated) {
+        return respond(context, 409, { message: 'record_changed' });
+      }
+      data = updated;
+    }
+
+    if (priceVersion) {
+      const { error: priceError } = await saveServicePriceVersion(supabase, orgId, {
+        serviceId,
+        amount: priceVersion.amount,
+        effectiveDate: priceVersion.effectiveDate,
+        actorUserId: authResult.data.user.id,
+      });
+      if (priceError) {
+        context.log?.error?.('services failed to save a price version', { message: priceError.message, serviceId });
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: priceError, orgId });
+      }
+      try {
+        priceRows = await loadServicePriceRows(supabase, orgId);
+      } catch (priceError) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: priceError, orgId });
+      }
+    }
+
+    const updatedFields = changedFieldNames(current, data);
+    if (updatedFields.length > 0 || priceVersion) {
+      await audit('service.updated', serviceId, {
+        updated_fields: updatedFields,
+        is_active: data.is_active,
+        ...(priceVersion ? { amount: priceVersion.amount, effective_date: priceVersion.effectiveDate } : {}),
+      });
+    }
+
+    return respond(context, 200, withPrice(data, priceRows));
   }
 
   return respond(context, 405, { message: 'method_not_allowed' });

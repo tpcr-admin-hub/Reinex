@@ -17,7 +17,6 @@ import {
   legalLeaveHistoryStart,
   resolveCompensationEligibleParticipants,
   resolveLeaveDayDetail,
-  resolveLeaveDayValue,
   resolveLessonInstructorPayout,
 } from '../api/_shared/employee-finance.js';
 import {
@@ -26,6 +25,9 @@ import {
 } from '../api/_shared/calendar-workflow-decisions.js';
 import { buildSummaryRows } from '../src/features/finance/lib/pay-summary.js';
 import { PAY_BASIS, hasRateKind, resolveLessonRateOnDate, resolveRateOnDate } from '../api/_shared/rate-history.js';
+
+// The value of one full leave day on a date, in agorot.
+const leaveDayValue = (params) => resolveLeaveDayDetail(params).value;
 
 function rateRow(id, employeeId, serviceId, payBasis, rate, effectiveDate) {
   return { id, employee_id: employeeId, service_id: serviceId, pay_basis: payBasis, rate, effective_date: effectiveDate };
@@ -170,10 +172,16 @@ describe('PAY-B instructor pay per participant outcome', () => {
     assert.equal(paysInstructor(participant('p1', 'cancelled_clinic')), false);
   });
 
-  it('PAY-B6 excused absence: not paid, even when the status alone would pay', () => {
-    const participants = [participant('excused', 'no_show'), participant('present', 'attended')];
-    const eligible = resolveCompensationEligibleParticipants(participants, POLICIES, new Set(['excused']));
-    assert.deepEqual(eligible.map((entry) => entry.id), ['present']);
+  it('PAY-B6 excused absence: paid only when the answer is that the instructor was there', () => {
+    const participants = [
+      participant('no-answer', 'no_show'),
+      participant('was-not-there', 'no_show', 'not_compensated'),
+      participant('was-there', 'cancelled_student', 'compensated'),
+      participant('present', 'attended'),
+    ];
+    const waived = new Set(['no-answer', 'was-not-there', 'was-there']);
+    const eligible = resolveCompensationEligibleParticipants(participants, POLICIES, waived);
+    assert.deepEqual(eligible.map((entry) => entry.id), ['was-there', 'present']);
   });
 
   it('PAY-B7 the decision set on the participant in the lesson wins over every default', () => {
@@ -302,15 +310,15 @@ describe('PAY-E hours', () => {
     const employee = { id: 'dana', leave_pay_method_versions: [methodVersion('dana', 'legal')] };
     const rateRows = [rateRow('dana-office', 'dana', null, PAY_BASIS.ATTENDANCE_HOURLY, 6000, '2026-01-01')];
     const lessonHistory = [{ lesson_date: '2026-09-10', payout_amount: 30000, duration_minutes: 120 }];
-    const officeOnly = resolveLeaveDayValue({
+    const officeOnly = leaveDayValue({
       employee, targetDate: '2026-10-20', lessonHistory: [], rateRows,
       attendanceRecords: [{ attendance_date: '2026-09-10', source_type: 'manual', other_minutes: 90 }],
     });
-    const mixedDay = resolveLeaveDayValue({
+    const mixedDay = leaveDayValue({
       employee, targetDate: '2026-10-20', lessonHistory, rateRows,
       attendanceRecords: [{ attendance_date: '2026-09-10', source_type: 'manual', other_minutes: 90 }],
     });
-    const lessonsOnly = resolveLeaveDayValue({
+    const lessonsOnly = leaveDayValue({
       employee, targetDate: '2026-10-20', lessonHistory, attendanceRecords: [], rateRows,
     });
     // Leave on 20.10 looks at 07–09.2026. Office: 90 min × 60 ₪ = ₪90 → 9000 ÷ 90 × 7 / 5 = 140;
@@ -331,10 +339,10 @@ describe('PAY-E hours', () => {
       other_minutes: 0,
     }];
 
-    const withAttendance = resolveLeaveDayValue({
+    const withAttendance = leaveDayValue({
       employee, targetDate: '2026-10-20', lessonHistory, attendanceRecords, rateRows,
     });
-    const lessonsOnly = resolveLeaveDayValue({
+    const lessonsOnly = leaveDayValue({
       employee, targetDate: '2026-10-20', lessonHistory, attendanceRecords: [], rateRows,
     });
 
@@ -350,8 +358,6 @@ describe('PAY-F monthly salary', () => {
     assert.equal(unpaid.pay_fraction, 0);
     assert.equal(paid.pay_fraction, 1);
   });
-
-  it.todo('PAY-F1 joining or leaving mid-month pays the share of working days employed');
 });
 
 describe('PAY-G annual leave', () => {
@@ -367,8 +373,8 @@ describe('PAY-G annual leave', () => {
       rateRow('leave-250', 'dana', null, PAY_BASIS.LEAVE_DAY, 25000, '2026-01-01'),
       rateRow('leave-280', 'dana', null, PAY_BASIS.LEAVE_DAY, 28000, '2026-10-01'),
     ];
-    assert.equal(resolveLeaveDayValue({ employee, targetDate: '2026-09-10', rateRows }), 25000);
-    assert.equal(resolveLeaveDayValue({ employee, targetDate: '2026-10-10', rateRows }), 28000);
+    assert.equal(leaveDayValue({ employee, targetDate: '2026-09-10', rateRows }), 25000);
+    assert.equal(leaveDayValue({ employee, targetDate: '2026-10-10', rateRows }), 28000);
   });
 
   // "ממוצע מומלץ" (method 'legal'), Annual Leave Law section 10. One NET leave day =
@@ -541,8 +547,6 @@ describe('PAY-G annual leave', () => {
 // so there is no month to close. PAY-H1 PAY-H2 PAY-H3 PAY-H4 PAY-H5 PAY-H6 PAY-I1 PAY-I2 PAY-J4.
 
 describe('PAY-J outputs and access', () => {
-  it.todo('PAY-J1 a monthly summary per employee and in total, with its lines');
-  it.todo('PAY-J2 an Excel / CSV export of a month with farm-chosen columns and the legal disclaimer');
   it.todo('PAY-J3 an employee sees their own month read-only');
 });
 

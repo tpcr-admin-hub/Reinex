@@ -2,7 +2,7 @@
   "meta": {
     "id": "lesson-dialog-regressions",
     "name": "Lesson Dialog — Regression Checks",
-    "description": "Regression checks for LessonInstanceDialog: (A3) edit mode has no status field, (A1) reopening the dialog or opening another lesson always starts in view mode on the first tab, (A2) marking two group participants attended back-to-back (✓ + one-line confirm strip) does not raise a false version-conflict panel, (P3) the history tab loads typed events from GET lesson-instances/{id}?view=history. Fixtures (service price, two dedicated instructors, three students, one single + one group lesson on the first of the current month) are created through the API first, following the hmo-claiming conventions.",
+    "description": "Regression checks for LessonInstanceDialog: (A3) edit mode has no status field, (A1) reopening the dialog or opening another lesson always starts in view mode on the first tab, (A2) marking two group participants attended back-to-back (✓ + one-line confirm strip) does not raise a false version-conflict panel, (P4) a participant added by mistake is taken out, (P3) the history tab loads typed events from GET lesson-instances/{id}?view=history. Fixtures (service price, two dedicated instructors, three students, one single + one group lesson on the first of the current month) are created through the API first, following the hmo-claiming conventions.",
     "version": "1.2.0",
     "last_validated_at": "2026-11-16T10:53:00Z",
     "author": "claude-ai",
@@ -17,7 +17,8 @@
         "POST /api/lesson-instances",
         "GET /api/lesson-instances",
         "GET /api/calendar",
-        "POST /api/calendar-attendance"
+        "POST /api/calendar-attendance",
+        "PATCH /api/lesson-instances"
       ]
     }
   },
@@ -44,11 +45,11 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
-          "description": "Confirm landing on dashboard",
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -68,17 +69,15 @@
           "storeField": "0.id"
         },
         {
-          "id": "ensure-service-price-direct",
+          "id": "ensure-service-price",
           "action": "apiCall",
-          "description": "Direct Supabase PATCH to ensure the selected service has a default customer charge (billing blocks ledger creation without it).",
-          "method": "PATCH",
-          "endpoint": "{{SUPABASE_URL}}/rest/v1/Services?id=eq.{{SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
-          "headers": {
-            "apikey": "{{SERVICE_ROLE_KEY}}",
-            "Prefer": "return=minimal"
-          },
+          "description": "Give the selected service a price in force since the beginning through PUT /api/services (a price is a version from a date). Billing blocks lesson ledger creation when the service has no price on the lesson date, even for fully HMO-covered lessons.",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
           "body": {
+            "org_id": "{{TEST_ORG_ID}}",
             "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
             "payment_model": "fixed_rate"
           }
         }
@@ -114,13 +113,14 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "employee_id": "{{SINGLE_INSTRUCTOR_ID}}",
             "service_id": "{{SERVICE_ID}}",
-            "max_students": 1,
+            "max_students": 2,
             "availability_windows": [],
             "metadata": {}
           },
@@ -166,6 +166,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -386,7 +387,7 @@
           "id": "open-date-picker",
           "description": "Open the DateNavigator date picker (day-view trigger)",
           "action": "click",
-          "selector": "button:has-text('בחירת יום מדויקת מהלוח')"
+          "selector": "button[title='בחירת תאריך']"
         },
         {
           "id": "pick-first-of-month",
@@ -491,7 +492,7 @@
           "description": "The replacement note explaining where status is changed is visible",
           "action": "assert",
           "type": "visible",
-          "selector": "[role='dialog'] p:has-text('סטטוס השיעור לא נערך כאן')"
+          "selector": "[role='dialog'] p:has-text('סימון שהשיעור הושלם או בוטל הוא בחלון השיעור')"
         },
         {
           "id": "screenshot-edit-mode",
@@ -725,7 +726,7 @@
         },
         {
           "id": "mark-a-attended",
-          "description": "Click the ✓ ('סימון כנוכח/ת') button in participant A's row",
+          "description": "Click the ✓ ('סימון נוכחות') button in participant A's row",
           "action": "click",
           "selector": "[role='dialog'] [data-participant-row]:has-text('אלף קבוצה {{RUN_NUMERIC_ID}}') button[data-mark-attended]"
         },
@@ -813,7 +814,7 @@
     {
       "id": "p3-history-tab",
       "name": "P3 – History tab loads typed events",
-      "description": "Opens the single lesson, switches to 'היסטוריה' and expects the creation entry ('השיעור נוצר') served by GET lesson-instances/{id}?view=history, with no load error.",
+      "description": "Opens the single lesson, switches to 'היסטוריה' and expects the creation entry ('השיעור נוצר') served by GET lesson-instances/{id}?view=history, with no load error; then the group lesson shows A2's two attendance marks from history_log with who made them, and no separate entry for the participants it was created with.",
       "steps": [
         {
           "id": "reset-dialogs",
@@ -866,6 +867,57 @@
         },
         {
           "id": "wait-dialog-closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "open-group-lesson-history",
+          "description": "Open the group lesson whose two participants A2 marked attended",
+          "action": "click",
+          "selector": ".reinex-calendar-event:has-text('קבוצה {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-group-history-tab",
+          "description": "Switch to the history tab",
+          "action": "click",
+          "selector": "[role='dialog'] [role='tab']:has-text('היסטוריה')"
+        },
+        {
+          "id": "wait-attendance-events",
+          "description": "The attendance marks come from history_log, with who made them",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] li:has-text('סומן/ה כנוכח/ת'):has-text('Admin Test')"
+        },
+        {
+          "id": "assert-two-attendance-events",
+          "description": "One entry per participant marked attended",
+          "action": "assert",
+          "type": "count",
+          "selector": "[role='dialog'] li:has-text('סומן/ה כנוכח/ת')",
+          "value": "2"
+        },
+        {
+          "id": "assert-creation-participants-folded",
+          "description": "The participants the lesson was created with are part of its creation, not separate entries",
+          "action": "assert",
+          "type": "exists",
+          "selector": "[role='dialog'] li:has-text('נוסף/ה לשיעור')",
+          "not": true
+        },
+        {
+          "id": "screenshot-group-history",
+          "action": "screenshot",
+          "name": "07-p3-group-history"
+        },
+        {
+          "id": "close-group-dialog",
+          "action": "pressKey",
+          "key": "Escape"
+        },
+        {
+          "id": "wait-group-dialog-closed",
           "action": "waitForSelector",
           "selector": "[role='dialog']",
           "state": "hidden"
@@ -941,6 +993,35 @@
     },
 
     {
+      "id": "p4-remove-participant",
+      "name": "P4 – A participant added by mistake is taken out",
+      "description": "Adds the wrong student to the single lesson and takes the student out from the row's menu, after a question. The only participant left has no such action.",
+      "steps": [
+        { "id": "reset-dialogs", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-no-dialog", "action": "waitForSelector", "selector": "[role='dialog']", "state": "hidden" },
+        { "id": "open-single-lesson", "action": "click", "selector": ".reinex-calendar-event:has-text('יחיד {{RUN_NUMERIC_ID}}')", "first":true },
+        { "id": "open-add", "action": "click", "selector": "[role='dialog'] button:has-text('הוספת משתתף/ת')" },
+        { "id": "search-student", "action": "fill", "selector": "[aria-label='חיפוש לקוח/ה להוספה']", "value": "קבוצה {{RUN_NUMERIC_ID}}" },
+        { "id": "add-student", "description": "Add the wrong student", "action": "click", "selector": "[role='dialog'] button:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
+        { "id": "add-anyway", "description": "The student has another lesson at that time: the app asks", "action": "click", "selector": "[role='alertdialog']:has-text('יש שיעור נוסף בזמן הזה') button:has-text('הוספה בכל זאת')" },
+        { "id": "wait-added", "action": "waitForSelector", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')" },
+        { "id": "open-menu", "action": "click", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}') button[aria-label='פעולות נוספות']" },
+        { "id": "choose-remove", "action": "click", "selector": "[role='menuitem']:has-text('הסרה מהשיעור')" },
+        { "id": "wait-question", "action": "waitForSelector", "selector": "[role='alertdialog']:has-text('כאילו לא היה שיבוץ')" },
+        { "id": "screenshot-remove", "action": "screenshot", "name": "08-remove-participant" },
+        { "id": "confirm-remove", "action": "click", "selector": "[role='alertdialog'] button:has-text('הסרה מהשיעור')" },
+        { "id": "wait-removed", "action": "waitForSelector", "selector": "[role='dialog'] [data-participant-row]:has-text('בית קבוצה {{RUN_NUMERIC_ID}}')", "state": "hidden" },
+        { "id": "open-last-menu", "description": "The one who is left cannot be removed", "action": "click", "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='פעולות נוספות']" },
+        { "id": "wait-menu", "action": "waitForSelector", "selector": "[role='menuitem']:has-text('פתיחת כרטיס לקוח')" },
+        { "id": "assert-no-remove", "action": "assert", "type": "exists", "selector": "[role='menuitem']:has-text('הסרה מהשיעור')", "not":true },
+        { "id": "close-menu", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-menu-closed", "action": "waitForSelector", "selector": "[role='menu']", "state": "hidden" },
+        { "id": "close-dialog", "action": "pressKey", "key": "Escape" },
+        { "id": "wait-dialog-closed", "action": "waitForSelector", "selector": "[role='dialog']", "state": "hidden" }
+      ]
+    },
+
+    {
       "id": "a4-unchanged-mark-not-saveable",
       "name": "A4 – An unchanged attendance mark cannot be saved",
       "description": "Marks the single lesson's participant 'ביטול ע\"י המכון' through the absence form, then reopens it with 'שינוי סיבת ההיעדרות': with nothing changed 'המשך' is disabled with the reason 'אין שינוי לשמור'; typing a note enables it. The form is then closed without saving.",
@@ -955,9 +1036,9 @@
         },
         {
           "id": "open-absence",
-          "description": "Click 'לא הגיע/ה או ביטול' in the participant's row",
+          "description": "Click 'היעדרות או ביטול' in the participant's row",
           "action": "click",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='לא הגיע/ה או ביטול']"
+          "selector": "[role='dialog'] [data-participant-row]:has-text('יחיד {{RUN_NUMERIC_ID}}') button[aria-label='היעדרות או ביטול']"
         },
         {
           "id": "choose-cancelled-clinic",

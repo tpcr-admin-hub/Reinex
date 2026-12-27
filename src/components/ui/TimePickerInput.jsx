@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useListKeyboard } from '@/components/ui/helpers/useListKeyboard.js';
 
 function generateTimeOptions() {
   const times = [];
@@ -95,19 +96,21 @@ function normalizeTimeInputToLabel(input) {
   return `${String(hh).padStart(2, '0')}:${String(snapped).padStart(2, '0')}`;
 }
 
-export default function TimePickerInput({ id, name, value, onChange, disabled, required, placeholder = 'בחר שעה', className, dir = 'rtl' }) {
+export default function TimePickerInput({ id, name, value, onChange, disabled, required, placeholder = 'בחירת שעה', className, dir = 'rtl' }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState(toLabelFromValue(value));
-  const lastCommittedRef = React.useRef(toLabelFromValue(value));
+  const [lastCommitted, setLastCommitted] = React.useState(() => toLabelFromValue(value));
+  const [syncedValue, setSyncedValue] = React.useState(value);
   const selectedRef = React.useRef(null);
   const hintRef = React.useRef(null);
 
-  // Sync displayed text when value changes from outside
-  React.useEffect(() => {
-    const lbl = toLabelFromValue(value);
-    setQuery(lbl);
-    lastCommittedRef.current = lbl;
-  }, [value]);
+  // A value from outside is taken during the render, text and committed value together. In an effect,
+  // the check below would compare the old text with the new value and put the old time back.
+  if (value !== syncedValue) {
+    setSyncedValue(value);
+    setQuery(toLabelFromValue(value));
+    setLastCommitted(toLabelFromValue(value));
+  }
 
   const displayValue = toLabelFromValue(value);
 
@@ -120,30 +123,33 @@ export default function TimePickerInput({ id, name, value, onChange, disabled, r
     if (!lbl) return; // do nothing on invalid
     const newValue = toValueFromLabel(lbl);
     onChange?.(newValue);
-    lastCommittedRef.current = lbl;
+    setLastCommitted(lbl);
     setQuery(lbl);
     setOpen(false);
   };
 
-  const onKeyDown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commit(query);
-    }
-  };
+  const { activeIndex, clearActive, inputProps, listId, optionId } = useListKeyboard({
+    id: id || name,
+    open,
+    setOpen,
+    count: options.length,
+    startIndex: options.findIndex((time) => time.label === (highlightLabel || displayValue || '08:00')),
+    onPick: (index) => commit(options[index].label),
+    onEnter: () => commit(query),
+  });
 
   // Commit when popover closes and query differs from last committed
   React.useEffect(() => {
-    if (!open && query !== lastCommittedRef.current) {
+    if (!open && query !== lastCommitted) {
       const lbl = normalizeTimeInputToLabel(query);
       if (lbl) {
         const newValue = toValueFromLabel(lbl);
         onChange?.(newValue);
-        lastCommittedRef.current = lbl;
+        setLastCommitted(lbl);
         setQuery(lbl);
       }
     }
-  }, [open, query, onChange]);
+  }, [open, query, lastCommitted, onChange]);
 
   // When the popover opens, scroll the current selection into view
   React.useEffect(() => {
@@ -170,22 +176,20 @@ export default function TimePickerInput({ id, name, value, onChange, disabled, r
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            clearActive();
             if (!open) setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
           disabled={disabled}
           required={required}
-          className={cn(dir === 'rtl' ? 'text-end' : 'text-start', 'placeholder:text-end', className)}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={open ? `${id || name}-time-list` : undefined}
+          className={cn(dir === 'rtl' ? 'pe-9' : 'ps-9', 'text-start', className)}
+          {...inputProps}
         />
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label="פתח רשימת שעות"
-            className="absolute inset-y-0 start-2 flex items-center text-muted-foreground hover:text-foreground pointer-events-auto"
+            aria-label="פתיחת רשימת השעות"
+            className="absolute inset-y-0 end-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground pointer-events-auto"
             tabIndex={-1}
             disabled={disabled}
           >
@@ -199,19 +203,21 @@ export default function TimePickerInput({ id, name, value, onChange, disabled, r
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <ul id={`${id || name}-time-list`} role="listbox" className="py-1" dir={dir}>
-          {options.map((time) => {
+        <ul id={listId} role="listbox" className="py-1" dir={dir}>
+          {options.map((time, index) => {
             const isSelected = displayValue === time.label;
             const isHint = !isSelected && highlightLabel === time.label;
             return (
               <li
                 key={time.value}
+                id={optionId(index)}
                 role="option"
                 aria-selected={isSelected}
                 className={cn(
                   "cursor-pointer select-none px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground",
                   isSelected && "bg-accent text-accent-foreground",
-                  isHint && "bg-accent/10"
+                  isHint && "bg-accent/10",
+                  index === activeIndex && "bg-accent text-accent-foreground ring-2 ring-inset ring-ring"
                 )}
                 ref={isSelected ? selectedRef : isHint ? hintRef : null}
                 onMouseDown={(e) => {

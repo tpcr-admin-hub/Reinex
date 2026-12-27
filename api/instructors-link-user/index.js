@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -10,8 +11,11 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
+import { coerceEmail } from '../_shared/student-validation.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { findAuthUserByEmail, getAuthUserById } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
@@ -30,9 +34,14 @@ async function respondTrackedLinkError(context, status, message, error, metadata
   });
 }
 
+/** An office employee joins with the office role; everyone else as a member, who works as an instructor. */
+function roleForEmployeeType(employeeType) {
+  return normalizeString(employeeType).toLowerCase() === 'office' ? 'office' : 'member';
+}
+
 async function loadEmployee(client, orgId, employeeId) {
   const { data, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id, user_id, first_name, last_name, email, metadata')
+    .select('id, user_id, first_name, last_name, email, employee_type, metadata')
     .eq('id', employeeId)
     .maybeSingle();
 
@@ -70,6 +79,7 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     .select('user_id')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipResult.error) {
@@ -113,18 +123,6 @@ function shouldSendAuthInviteEmail(authUser) {
   return !authUser.email_confirmed_at;
 }
 
-async function findPendingInvitation(supabase, orgId, email) {
-  const { data, error } = await supabase
-    .from('org_invitations')
-    .select('id, status, expires_at')
-    .eq('org_id', orgId)
-    .eq('email', email)
-    .eq('status', 'pending')
-    .maybeSingle();
-
-  return { invitation: data, error };
-}
-
 async function markInvitationExpired(supabase, invitationId) {
   if (!invitationId) {
     return;
@@ -151,7 +149,6 @@ async function logInvitationExpired(supabase, { invitation, actor, reason = 'exp
     resourceType: 'invitation',
     resourceId: invitation.id,
     details: {
-      invited_email: invitation.email ?? null,
       expires_at: invitation.expires_at ?? null,
       reason,
       employee_id: invitation.employee_id ?? null,
@@ -159,7 +156,7 @@ async function logInvitationExpired(supabase, { invitation, actor, reason = 'exp
   });
 }
 
-async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = null, email, employeeId = null, reason, stage }) {
+async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = null, employeeId = null, reason, stage }) {
   await logAuditEvent(supabase, {
     orgId,
     userId: actor.userId,
@@ -170,7 +167,6 @@ async function logInvitationSendFailed(supabase, { orgId, actor, invitationId = 
     resourceType: 'invitation',
     resourceId: invitationId,
     details: {
-      invited_email: email,
       employee_id: employeeId,
       stage,
       reason,
@@ -273,14 +269,15 @@ async function sendInvitationFlow({
   const employeeName = `${employee.first_name || ''} ${employee.last_name || ''}`.trim();
   const inviterName = `${authResult.data.user.user_metadata?.full_name || ''}`.trim() || authResult.data.user.email || '';
   const organizationName = await fetchOrganizationName(supabase, orgId);
-  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite', { fallback: 'https://reinex.thepcrunners.com' });
+  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
+  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
+  const invitedRole = roleForEmployeeType(employee.employee_type);
   const invitationPayload = {
     id: invitationId,
     org_id: orgId,
     email,
     invited_by: userId,
-    role: 'member',
+    role: invitedRole,
     status: 'pending',
     token: invitationToken,
     expires_at: expiresAt,
@@ -320,10 +317,9 @@ async function sendInvitationFlow({
           orgId,
           actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
           invitationId,
-          email,
           employeeId,
           stage: 'update_auth_metadata',
-          reason: metadataError.message,
+          reason: auditErrorCode(metadataError),
         });
         throw metadataError;
       }
@@ -350,10 +346,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'send_auth_email',
-        reason: authError.message,
+        reason: auditErrorCode(authError),
       });
       throw new Error(authError.message);
     }
@@ -379,19 +374,19 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'send_existing_user_email',
-        reason: deliveryError.message,
+        reason: auditErrorCode(deliveryError),
       });
       throw new Error(deliveryError.message);
     }
   }
 
-  if (resendPending && pendingInvitation?.id) {
+  if (pendingInvitation) {
     try {
       await rotatePendingInvitation(supabase, pendingInvitation.id, {
         invited_by: userId,
+        role: invitedRole,
         token: invitationToken,
         expires_at: expiresAt,
       });
@@ -400,10 +395,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'rotate_pending_invitation',
-        reason: rotationError.message,
+        reason: auditErrorCode(rotationError),
       });
       throw rotationError;
     }
@@ -417,10 +411,9 @@ async function sendInvitationFlow({
         orgId,
         actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
         invitationId,
-        email,
         employeeId,
         stage: 'persist_invitation',
-        reason: createInvitationError.message,
+        reason: auditErrorCode(createInvitationError),
       });
       throw new Error(createInvitationError.message);
     }
@@ -446,10 +439,9 @@ async function sendInvitationFlow({
       orgId,
       actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
       invitationId,
-      email,
       employeeId,
       stage: 'update_employee_invitation_metadata',
-      reason: updateEmployeeError.message,
+      reason: auditErrorCode(updateEmployeeError),
     });
     throw new Error(`failed_to_update_employee_invitation:${updateEmployeeError.message}`);
   }
@@ -465,8 +457,6 @@ async function sendInvitationFlow({
     resourceId: invitationId,
     details: {
       employee_id: employeeId,
-      employee_name: employeeName,
-      invited_email: email,
       invitation_id: invitationId,
       invitation_token_rotated: Boolean(resendPending),
       link_to_employee_id: employeeId,
@@ -480,7 +470,8 @@ async function sendInvitationFlow({
     message: resendPending ? 'invitation_resent' : 'invitation_sent',
     email,
     employee_id: employeeId,
-    user_exists: Boolean(authUserExists),
+    // An account the invitation itself opened has no password yet: the mail is their way in, not the login.
+    user_exists: Boolean(authUserExists) && !sendAuthInviteEmail,
     invitation_id: invitationId,
     resent: Boolean(resendPending),
     email_sent: true,
@@ -505,6 +496,7 @@ async function directLinkFlow({
     .select('user_id, role')
     .eq('org_id', orgId)
     .eq('user_id', memberUserId)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipLookupError) {
@@ -611,14 +603,7 @@ async function directLinkFlow({
     resourceId: employeeId,
     details: {
       employee_id: employeeId,
-      employee_name: `${employee.first_name || ''} ${employee.last_name || ''}`.trim(),
       member_user_id: memberUserId,
-      member_email: memberAuthUser?.email || null,
-      member_name: buildAccountDisplayName({
-        profile: memberProfile,
-        authUser: memberAuthUser,
-        email: memberAuthUser?.email,
-      }) || null,
     },
   });
 
@@ -716,6 +701,9 @@ export default async function (context, req) {
 
   const employeeId = normalizeString(body?.employee_id || body?.instructor_id);
   const email = normalizeString(body?.email).toLowerCase();
+  if (email && !coerceEmail(email).valid) {
+    return respond(context, 400, withUserMessage({ message: 'כתובת הדוא"ל אינה תקינה.', code: 'invalid_email' }));
+  }
   const memberUserId = normalizeString(body?.member_user_id || body?.memberUserId);
   const resendPending = normalizeBoolean(body?.resend_pending ?? body?.resendPending ?? body?.resend);
 

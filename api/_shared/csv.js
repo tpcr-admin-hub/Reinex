@@ -1,66 +1,36 @@
 /* eslint-env node */
+import Papa from 'papaparse';
 import { normalizeString } from './org-bff.js';
 
-function splitCsvLine(line) {
-  const result = [];
-  let current = '';
-  let inQuotes = false;
+// A cell that starts with one of these is run as a formula when the file is opened in a spreadsheet.
+const FORMULA_START = /^[=+\-@\t\r]/;
+const GUARDED_TEXT = /^'(?=[=+\-@\t\r])/;
 
-  for (let i = 0; i < line.length; i += 1) {
-    const char = line[i];
-    const nextChar = i + 1 < line.length ? line[i + 1] : '';
-
-    if (char === '"') {
-      if (inQuotes && nextChar === '"') {
-        current += '"';
-        i += 1;
-        continue;
-      }
-
-      inQuotes = !inQuotes;
-      continue;
-    }
-
-    if (char === ',' && !inQuotes) {
-      result.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += char;
-  }
-
-  result.push(current.trim());
-
-  return result.map((part) => part.replace(/^"|"$/g, ''));
+/**
+ * Free text (a name, a note) as a cell of an exported CSV: text that a spreadsheet would run as a
+ * formula gets a leading apostrophe. `parseCsv` takes it off, so a file that comes back is unchanged.
+ */
+function csvText(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return FORMULA_START.test(text) ? `'${text}` : text;
 }
 
+/**
+ * Reads an uploaded CSV as { columns, rows, malformed }. A quoted cell may hold commas, quotes and
+ * line breaks. `malformed` is true when a quote is never closed: the rest of the file would be read
+ * as one cell, so nothing of it may be imported.
+ */
 function parseCsv(text) {
-  const normalized = typeof text === 'string' ? text : '';
-  const lines = normalized
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line);
-
-  if (!lines.length) {
-    return { columns: [], rows: [] };
-  }
-
-  const columns = splitCsvLine(lines[0]).filter((column) => column);
-  const rows = lines.slice(1).map((line) => splitCsvLine(line));
-
-  const mappedRows = rows
-    .map((values) => {
-      const entry = {};
-      columns.forEach((column, index) => {
-        entry[column] = values[index] ?? '';
-      });
-      const hasContent = Object.values(entry).some((value) => normalizeString(value));
-      return hasContent ? entry : null;
-    })
-    .filter((entry) => entry !== null);
-
-  return { columns, rows: mappedRows };
+  const source = (typeof text === 'string' ? text : '').replace(/^\uFEFF/, '');
+  const { data, errors } = Papa.parse(source, { delimiter: ',', skipEmptyLines: 'greedy' });
+  const lines = data.map((line) => line.map((cell) => cell.trim().replace(GUARDED_TEXT, '')));
+  const header = lines[0] || [];
+  const rows = lines.slice(1)
+    .map((values) => Object.fromEntries(
+      header.map((column, index) => [column, values[index] ?? '']).filter(([column]) => column),
+    ))
+    .filter((entry) => Object.values(entry).some((value) => normalizeString(value)));
+  return { columns: header.filter(Boolean), rows, malformed: errors.some((error) => error.type === 'Quotes') };
 }
 
-export { splitCsvLine, parseCsv };
+export { csvText, parseCsv };

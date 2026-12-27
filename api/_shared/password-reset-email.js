@@ -2,15 +2,7 @@
 import { findAuthUserByEmail } from './auth-users.js';
 import { readBrevoConfig } from './brevo.js';
 import { sendAndLogBrevoEmail } from './email-log.js';
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { escapeHtml } from './html.js';
 
 function buildRecoveryRedirect(redirectTo, tokenHash) {
   const url = new URL(String(redirectTo || '').trim());

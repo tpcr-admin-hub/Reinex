@@ -1,9 +1,9 @@
 /**
  * Unified Documents Download API - Generate download URLs for documents
  * Replaces: /api/student-files-download, /api/instructor-files-download, /api/org-documents-download
- * 
+ *
  * GET /api/documents-download?document_id={uuid}&org_id={uuid}&preview={true|false}
- * 
+ *
  * Query Parameters:
  * - document_id: Document ID (required)
  * - org_id: Organization ID (required)
@@ -13,24 +13,17 @@
  */
 
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
-import { ensureMembership, withOrgScope, readEnv, respond } from '../_shared/org-bff.js';
+import { UUID_PATTERN, ensureMembership, withOrgScope, readEnv, respond } from '../_shared/org-bff.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { decryptStorageProfile } from '../_shared/storage-encryption.js';
 import { respondTrackedError, respondWithTracking } from '../_shared/error-events.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
+import { checkDocumentAccess } from '../_shared/document-access.js';
+import { canShowInline } from '../_shared/document-file-type.js';
 
-async function canAccessInstructorDocument(supabase, orgId, employeeId, userId) {
-  const { data: employee, error } = await withOrgScope(supabase, 'Employees', orgId)
-    .select('id, user_id')
-    .eq('id', employeeId)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message || 'failed_to_verify_entity_access');
-  }
-
-  return Boolean(employee && employee.user_id === userId);
-}
+// The browser opens the URL right after it gets it.
+const DOWNLOAD_URL_TTL_SECONDS = 300;
 
 export default async function handler(context, req) {
   context.log?.info?.('[DOCUMENTS-DOWNLOAD] Request started', {
@@ -66,6 +59,9 @@ export default async function handler(context, req) {
 
     if (!document_id || !org_id) {
       return respond(context, 400, { error: 'document_id_and_org_id_required' });
+    }
+    if (!UUID_PATTERN.test(document_id)) {
+      return respond(context, 404, { error: 'document_not_found' });
     }
 
     // Read environment and create Supabase admin client
@@ -105,12 +101,15 @@ export default async function handler(context, req) {
       return respondWithTracking(context, req, supabase, 500, { error: 'failed_to_verify_membership' }, { error: membershipError, userId });
     }
 
+    const logRefusedAccess = (refusedReason) => logRecordAccess(supabase, {
+      orgId: org_id, userId, resourceType: 'document', resourceId: document_id, action: isPreview ? 'viewed' : 'downloaded', refusedReason,
+    });
     if (!role) {
+      await logRefusedAccess('not_member');
       return respond(context, 403, { error: 'not_member' });
     }
 
     const userRole = role;
-    const isAdmin = ['admin', 'owner'].includes(userRole);
 
     // Get storage profile
     const { data: orgSettings, error: orgSettingsError } = await supabase
@@ -137,7 +136,7 @@ export default async function handler(context, req) {
     const { data: document, error: fetchError } = await withOrgScope(supabase, 'Documents', org_id)
       .select('*')
       .eq('id', document_id)
-      .single();
+      .maybeSingle();
 
     context.log?.info?.('[DOCUMENTS-DOWNLOAD] Document fetch result', {
       found: !!document,
@@ -148,52 +147,23 @@ export default async function handler(context, req) {
         id: document.id,
         entity_type: document.entity_type,
         entity_id: document.entity_id,
-        name: document.name,
-        path: document.path,
         storage_provider: document.storage_provider
       } : null
     });
 
-    if (fetchError || !document) {
-      context.log?.error?.('[DOCUMENTS-DOWNLOAD] Document not found', {
-        document_id,
-        fetchError: fetchError?.message
-      });
+    if (fetchError) {
+      return respondWithTracking(context, req, supabase, 500, { error: 'failed_to_load_document' }, { error: fetchError, orgId: org_id, userId });
+    }
+    if (!document) {
       return respond(context, 404, { error: 'document_not_found' });
     }
 
-    // Permission validation
-    if (document.entity_type === 'organization' && !isAdmin) {
-      // Check org_documents_member_visibility setting (stored as bare boolean)
-      const { data: visibilitySetting } = await withOrgScope(supabase, 'Settings', org_id)
-        .select('settings_value')
-        .eq('key', 'org_documents_member_visibility')
-        .single();
-
-      const memberVisibility = visibilitySetting?.settings_value === true;
-      if (!memberVisibility) {
-        return respond(context, 403, { error: 'members_cannot_view_org_documents' });
-      }
-    }
-
-    if (document.entity_type === 'instructor' && !isAdmin) {
-      let canAccess = false;
-      try {
-        canAccess = await canAccessInstructorDocument(supabase, org_id, document.entity_id, userId);
-      } catch (error) {
-        context.log?.error?.('documents-download failed to verify instructor document access', {
-          message: error.message,
-          org_id,
-          document_id,
-          entity_id: document.entity_id,
-          userId,
-        });
-        return respondWithTracking(context, req, supabase, 500, { error: 'failed_to_verify_entity_access' }, { error, userId });
-      }
-
-      if (!canAccess) {
-        return respond(context, 403, { error: 'permission_denied' });
-      }
+    const access = await checkDocumentAccess(supabase, {
+      orgId: org_id, userId, role: userRole, entityType: document.entity_type, entityId: document.entity_id, action: 'open',
+    });
+    if (!access.allowed) {
+      if (access.status === 403) await logRefusedAccess(access.code);
+      return respondWithTracking(context, req, supabase, access.status, { error: access.code });
     }
 
     // Load storage profile
@@ -220,7 +190,7 @@ export default async function handler(context, req) {
     // Prepare display filename
     const downloadFilename = document.name;
     const hasExtension = /\.[^.]+$/.test(downloadFilename);
-    
+
     let finalFilename = downloadFilename;
     if (!hasExtension && document.original_name) {
       // Extract extension from original filename
@@ -237,21 +207,16 @@ export default async function handler(context, req) {
     }
 
     context.log?.info?.('[DOCUMENTS-DOWNLOAD] Filename prepared', {
-      originalName: document.name,
-      finalFilename,
       hasExtension,
-      path: document.path
     });
 
-    // Determine Content-Disposition: inline for preview, attachment for download
-    const dispositionType = isPreview ? 'inline' : 'attachment';
+    // A preview opens in the browser only for a picture or a PDF; every other type is downloaded.
+    const dispositionType = isPreview && canShowInline(document.type) ? 'inline' : 'attachment';
 
     context.log?.info?.('[DOCUMENTS-DOWNLOAD] About to generate URL', {
       mode: decryptedProfile.mode,
-      path: document.path,
-      filename: finalFilename,
       dispositionType,
-      expiresIn: 3600
+      expiresIn: DOWNLOAD_URL_TTL_SECONDS
     });
 
     // Get storage driver and generate download URL
@@ -269,16 +234,15 @@ export default async function handler(context, req) {
         return respond(context, 400, { error: 'invalid_storage_mode' });
       }
 
-      // Driver handles URL generation (public URL if configured, presigned otherwise)
-      downloadUrl = await driver.getDownloadUrl(document.path, 3600, finalFilename, dispositionType);
-      
-      context.log?.info?.('Generated download URL via driver', { 
+      downloadUrl = await driver.getDownloadUrl(document.path, DOWNLOAD_URL_TTL_SECONDS, finalFilename, dispositionType);
+
+      context.log?.info?.('Generated download URL via driver', {
         mode: decryptedProfile.mode,
         dispositionType,
-        expiresIn: 3600 
+        expiresIn: DOWNLOAD_URL_TTL_SECONDS
       });
     } catch (driverError) {
-      context.log?.error?.('Failed to generate download URL', { 
+      context.log?.error?.('Failed to generate download URL', {
         message: driverError?.message,
         stack: driverError?.stack,
         mode: decryptedProfile.mode
@@ -297,13 +261,14 @@ export default async function handler(context, req) {
       documentId: document_id,
       orgId: org_id,
       entityType: document.entity_type,
-      filename: finalFilename,
       mode: decryptedProfile.mode,
       dispositionType,
       isPreview,
     });
 
-    return respond(context, 200, { 
+    await logRecordAccess(supabase, { orgId: org_id, userId, resourceType: 'document', resourceId: document_id, action: isPreview ? 'viewed' : 'downloaded' });
+
+    return respond(context, 200, {
       url: downloadUrl,
       contentType: document.type || 'application/octet-stream'
     });

@@ -4,7 +4,7 @@
 בעל השליטה / מפעיל: `TODO owner: להשלים שם ופרטי קשר אמיתיים`  
 יצירת קשר לפרטיות: `TODO owner: להשלים כתובת אמיתית`  
 
-חשוב: טיוטה לבדיקה משפטית. אין לפרסם כמסמך מאושר עורך דין. אין לראות במסמך זה ייעוץ משפטי או הצהרת עמידה מלאה בדין.
+חשוב: טיוטה. אין לראות במסמך זה ייעוץ משפטי או הצהרת עמידה מלאה בדין.
 
 ## 1. כללי ומעמד MVP
 
@@ -51,7 +51,7 @@ Reinex משתמשת ב-cookies וגם ב-localStorage/sessionStorage. בין ה�
 - `sidebar_state` - cookie פונקציונלי ל-7 ימים.
 - `a11y:*` - העדפות נגישות.
 - `reinex_impersonation_v1` - sessionStorage עבור התחזות אדמין, כולל tokens.
-- `reinex_calendar_generation_review_v1:*`, `reinex_sheet_draft_v1:*`, `tuttiud:student-filters:*` - sessionStorage שעשוי להכיל מידע אישי או רגיש.
+- `reinex_calendar_generation_review_v1:*`, `reinex_sheet_draft_v1:*`, `reinex_student_filters:*` - sessionStorage שעשוי להכיל מידע אישי או רגיש.
 - `ph_*` / PostHog - analytics storage/cookies כאשר PostHog מופעל.
 
 פירוט מלא מופיע בהודעת Cookies ואחסון בדפדפן.

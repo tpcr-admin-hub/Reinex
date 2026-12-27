@@ -10,7 +10,16 @@ import {
   splitHash,
 } from '@/auth/bootstrapSupabaseCallback.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
+import { rememberReturnPath, resolveReturnPath, returnPathOf } from '@/auth/login-return.js';
 import AuthLayout from '@/components/layouts/AuthLayout.jsx';
+
+function describeSignInError(error) {
+  if (error?.name === 'AuthRetryableFetchError' || error?.status >= 500) {
+    return 'אין חיבור לשרת. יש לבדוק את החיבור לאינטרנט ולנסות שוב.';
+  }
+  if (error?.status === 429) return 'היו יותר מדי ניסיונות. יש להמתין כמה דקות ולנסות שוב.';
+  return 'הדוא"ל או הסיסמה אינם נכונים.';
+}
 
 export default function Login() {
   const { status, session, signInWithEmail, signInWithOAuth } = useAuth();
@@ -21,9 +30,15 @@ export default function Login() {
   const [loginError, setLoginError] = useState(null);
   const location = useLocation();
 
-  // If already authenticated, send users to the dashboard instead of the landing page
-  const redirectPath = location.state?.from?.pathname || '/dashboard';
+  // If already authenticated, send users to the calendar (the home page) instead of the landing page
+  const redirectPath = resolveReturnPath(location.state?.from);
   const redirectMessage = location.state?.message || null;
+
+  const isSignedIn = status === 'ready' && Boolean(session);
+  useEffect(() => {
+    // The way back is used once.
+    if (isSignedIn) return () => rememberReturnPath('');
+  }, [isSignedIn]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -89,16 +104,14 @@ export default function Login() {
     }
 
     const friendlyMessages = {
-      signup_disabled: 'ארגון זה מאפשר כניסה רק למשתמשים שהוזמנו מראש. ודאו שקיבלתם הזמנה תקפה או פנו למנהל הארגון.',
-      access_denied: 'הבקשה נדחתה על ידי ספק ההזדהות. נסו שוב עם משתמש אחר או פנו לתמיכה.',
+      signup_disabled: 'ארגון זה מאפשר כניסה רק למשתמשים שהוזמנו מראש. יש לבקש הזמנה ממנהלי הארגון.',
+      access_denied: 'הכניסה בוטלה או נדחתה. אפשר לנסות שוב עם חשבון אחר.',
     };
 
     const errorCode = supabasePayload.error_code || supabasePayload.error || '';
-    const errorDescription = supabasePayload.error_description;
     const normalizedCode = errorCode.toLowerCase();
     const friendlyMessage = friendlyMessages[normalizedCode];
-    const fallbackMessage = errorDescription
-      || 'התחברות באמצעות ספק זהות חיצוני נכשלה. נסו שוב או פנו למנהל המערכת.';
+    const fallbackMessage = 'הכניסה דרך Google או Microsoft נכשלה. אפשר לנסות שוב או לפנות למנהלי המערכת.';
 
     setLoginError(friendlyMessage || fallbackMessage);
     setOauthInFlight(null);
@@ -112,7 +125,7 @@ export default function Login() {
     clearStoredSupabaseOAuthError();
   }, []);
 
-  if (status === 'ready' && session) {
+  if (isSignedIn) {
     return <Navigate to={redirectPath} replace />;
   }
 
@@ -122,13 +135,9 @@ export default function Login() {
     setIsSubmitting(true);
     try {
       await signInWithEmail(email.trim(), password);
-      toast.success('ברוך הבא! מתחבר למערכת...');
     } catch (error) {
-      const fallbackMessage = 'פרטי ההתחברות אינם תקינים. בדקו את הדוא"ל והסיסמה ונסו שוב.';
-      const message = error?.message?.trim();
-      console.error('Email sign-in failed', message || error);
-      setLoginError(fallbackMessage);
-      toast.error('התחברות בדוא"ל נכשלה. בדקו את הפרטים ונסו שוב.');
+      console.error('Email sign-in failed', error?.message || error);
+      setLoginError(describeSignInError(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -138,16 +147,17 @@ export default function Login() {
     setLoginError(null);
     setOauthInFlight(provider);
     try {
+      rememberReturnPath(returnPathOf(location.state?.from));
       await signInWithOAuth(provider);
     } catch (error) {
       console.error('OAuth sign-in failed', error);
-      toast.error('התחברות נכשלה. נסה שוב או פנה לתמיכה.');
+      toast.error('הכניסה נכשלה. אפשר לנסות שוב או לפנות לתמיכה.');
       setOauthInFlight(null);
     }
   };
   return (
     <AuthLayout cardClassName="max-w-xl ">
-      <div className="bg-gradient-to-l from-blue-500 to-indigo-500 p-6 text-white">
+      <div className="bg-gradient-to-l from-blue-500 to-indigo-500 p-4 text-white sm:p-6">
         <div className="flex items-center justify-center gap-3">
           <ShieldCheck className="w-10 h-10" />
           <div className="text-center">
@@ -157,7 +167,7 @@ export default function Login() {
         </div>
       </div>
 
-      <div className="p-8 space-y-6">
+      <div className="space-y-4 p-5 sm:space-y-6 sm:p-8">
           {redirectMessage ? (
             <div
               className="bg-blue-50 border border-blue-100 text-blue-900 rounded-2xl px-4 py-3 shadow-sm"
@@ -168,7 +178,7 @@ export default function Login() {
           ) : null}
 
           <p className="text-sm text-slate-600 leading-relaxed">
-            התחבר כדי להמשיך למערכת. ניתן להשתמש בחשבון גוגל, מיקרוסופט או בדוא"ל וסיסמה שסופקו לך על ידי הארגון.
+            אפשר להיכנס עם חשבון Google או Microsoft, או עם דוא"ל וסיסמה.
           </p>
 
           <div className="space-y-3">
@@ -178,8 +188,8 @@ export default function Login() {
               className="w-full flex items-center justify-center gap-3 bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition-all rounded-xl py-3 font-medium text-slate-700"
               disabled={oauthInFlight !== null}
             >
-              <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-5 h-5" />
-              <span>{oauthInFlight === 'google' ? 'מפנה לגוגל...' : 'התחברות עם Google'}</span>
+              <img src="/login-google.svg" alt="" className="w-5 h-5" />
+              <span>{oauthInFlight === 'google' ? 'מעבר ל-Google...' : 'התחברות עם Google'}</span>
             </button>
 
             <button
@@ -188,8 +198,8 @@ export default function Login() {
               className="w-full flex items-center justify-center gap-3 bg-white border border-slate-200 hover:border-blue-400 hover:shadow-sm transition-all rounded-xl py-3 font-medium text-slate-700"
               disabled={oauthInFlight !== null}
             >
-              <img src="https://upload.wikimedia.org/wikipedia/commons/4/44/Microsoft_logo.svg" alt="Microsoft" className="w-5 h-5" />
-              <span>{oauthInFlight === 'azure' ? 'מפנה למיקרוסופט...' : 'התחברות עם Microsoft'}</span>
+              <img src="/login-microsoft.svg" alt="" className="w-5 h-5" />
+              <span>{oauthInFlight === 'azure' ? 'מעבר ל-Microsoft...' : 'התחברות עם Microsoft'}</span>
             </button>
           </div>
 
@@ -213,7 +223,7 @@ export default function Login() {
                   autoComplete="email"
                   dir="ltr"
                 />
-                <Mail className="w-4 h-4 absolute start-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Mail aria-hidden="true" className="w-4 h-4 absolute start-4 top-1/2 -translate-y-1/2 text-slate-400" />
               </div>
             </label>
 
@@ -258,7 +268,7 @@ export default function Login() {
               disabled={isSubmitting || oauthInFlight !== null}
             >
               <LogIn className="w-5 h-5" />
-              <span>{isSubmitting ? 'מתחבר...' : 'כניסה'}</span>
+              <span>{isSubmitting ? 'מתחברים...' : 'כניסה'}</span>
             </button>
           </form>
       </div>

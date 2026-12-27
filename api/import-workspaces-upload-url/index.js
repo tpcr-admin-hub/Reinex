@@ -13,6 +13,7 @@ import {
   resolveOrgId,
   respond,
 } from '../_shared/org-bff.js';
+import { buildImportObjectKey } from '../_shared/import-object-keys.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 
@@ -120,7 +121,7 @@ export default async function importWorkspacesUploadUrl(context, req) {
   // The timestamp prevents collisions on re-uploads of the same file.
   const safeFilename = sanitizeFilename(rawFilename);
   const timestamp = Date.now();
-  const objectKey = `imports/${orgId}/${workspaceId}/${timestamp}_${safeFilename}`;
+  const objectKey = buildImportObjectKey(orgId, workspaceId, `${timestamp}_${safeFilename}`);
 
   // ── Generate pre-signed PUT URL via managed R2 ────────────────────────────
   let uploadUrl;

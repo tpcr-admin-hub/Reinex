@@ -1,3 +1,4 @@
+import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { roundTo2 } from '@/lib/round.js';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -6,6 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { toast } from '@/lib/toast.jsx';
 import { reportDuplicateCheckFailure } from '@/features/students/api/duplicate-check-result.js';
 import { 
@@ -120,10 +123,6 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
   }, [file]);
 
   const handleConfirm = () => {
-    console.log('[ORG-DOCS-UI] PreUpload dialog confirm clicked', { 
-      fileName: file?.name,
-      name: name.trim() 
-    });
     onConfirm({
       file: file,
       name: name.trim() || file.name,
@@ -140,7 +139,7 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">הגדרות מסמך</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמך לפני ההעלאה
+            פרטי המסמך לפני ההעלאה
           </DialogDescription>
         </DialogHeader>
 
@@ -202,7 +201,7 @@ function PreUploadDialog({ file, onConfirm, onCancel }) {
         <div className="flex gap-2 flex-row-reverse">
           <Button onClick={handleConfirm} disabled={!name.trim()}>
             <Upload className="h-4 w-4 ms-2" />
-            העלה
+            העלאה
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -244,7 +243,7 @@ function EditMetadataDialog({ document, onSave, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">עריכת מסמך</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמך
+            פרטי המסמך
           </DialogDescription>
         </DialogHeader>
 
@@ -298,12 +297,12 @@ function EditMetadataDialog({ document, onSave, onCancel }) {
             {saving ? (
               <>
                 <Loader2 className="h-4 w-4 ms-2 animate-spin" />
-                שומר...
+                שומרים...
               </>
             ) : (
               <>
                 <Check className="h-4 w-4 ms-2" />
-                שמור
+                שמירה
               </>
             )}
           </Button>
@@ -364,7 +363,7 @@ function BulkPreUploadDialog({ files, onConfirm, onCancel }) {
         <DialogHeader>
           <DialogTitle className="text-end">הגדרות מסמכים ({files.length})</DialogTitle>
           <DialogDescription className="text-end">
-            ערוך את פרטי המסמכים לפני ההעלאה
+            פרטי המסמכים לפני ההעלאה
           </DialogDescription>
         </DialogHeader>
 
@@ -431,7 +430,7 @@ function BulkPreUploadDialog({ files, onConfirm, onCancel }) {
         <div className="flex gap-2 flex-row-reverse border-t pt-4">
           <Button onClick={handleConfirm} disabled={!allValid}>
             <Upload className="h-4 w-4 ms-2" />
-            העלה {files.length} קבצים
+            העלאת {files.length} קבצים
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -465,7 +464,10 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const [sortBy, setSortBy] = useState('uploaded_at'); // 'uploaded_at' | 'name' | 'expiration_date'
   const [sortOrder, setSortOrder] = useState('desc'); // 'asc' | 'desc'
   const [visibilityRestricted, setVisibilityRestricted] = useState(false);
-  const [memberVisibility, setMemberVisibility] = useState(false);
+  // null until the setting is loaded: a switch that shows "off" before that could be wrong.
+  const [memberVisibility, setMemberVisibility] = useState(null);
+  const [visibilityError, setVisibilityError] = useState(null);
+  const latestVisibility = useLatestRequest();
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [duplicateDialogState, setDuplicateDialogState] = useState({ open: false, message: '', onConfirm: null, onCancel: null });
   const [deleteDialogDocument, setDeleteDialogDocument] = useState(null);
@@ -474,7 +476,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   
   // Handle document loading errors (visibility restriction)
   useEffect(() => {
-    if (documentsError?.message === 'members_cannot_view_org_documents') {
+    if (publicErrorCode(documentsError) === 'members_cannot_view_org_documents') {
       setVisibilityRestricted(true);
     }
   }, [documentsError]);
@@ -525,18 +527,22 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const loadVisibilitySetting = useCallback(async () => {
     if (!session || !orgId || !canManage) return;
 
+    const isCurrent = latestVisibility.begin();
+    setMemberVisibility(null);
+    setVisibilityError(null);
     try {
       const response = await fetchSettingsValue({ 
         session, 
         orgId, 
         key: 'org_documents_member_visibility' 
       });
-      setMemberVisibility(response?.value === true || response?.value === 'true');
+      if (isCurrent()) setMemberVisibility(response?.value === true || response?.value === 'true');
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load visibility setting:', error);
-      setMemberVisibility(false);
+      setVisibilityError(error);
     }
-  }, [session, orgId, canManage]);
+  }, [session, orgId, canManage, latestVisibility]);
 
   // Save member visibility setting
   const handleVisibilityToggle = useCallback(async (enabled) => {
@@ -555,7 +561,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       toast.success(enabled ? 'גישת חברים הופעלה' : 'גישת חברים הוסרה');
     } catch (error) {
       console.error('Failed to save visibility setting:', error);
-      toast.error('שמירת ההגדרה נכשלה');
+      toast.apiError(error, { fallback: 'שמירת ההגדרה נכשלה.' });
       // Revert on error
       setMemberVisibility(!enabled);
     } finally {
@@ -570,7 +576,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   // Handle file selection (bulk upload with duplicate detection)
   const handleFileSelect = useCallback(async (event) => {
     const selectedFiles = Array.from(event.target.files || []);
-    console.log('[ORG-DOCS-UI] Files selected', { count: selectedFiles.length });
     if (selectedFiles.length === 0) return;
 
     // Validate all files
@@ -596,7 +601,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       return;
     }
 
-    console.log('[ORG-DOCS-UI] Valid files:', validFiles.length);
 
     // Check for duplicates
     const duplicateResults = await Promise.all(
@@ -627,7 +631,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       }
     }
 
-    console.log('[ORG-DOCS-UI] Files validated, showing bulk pre-upload dialog');
     setPendingFiles(validFiles);
 
     // Reset input
@@ -636,11 +639,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
 
   // Handle upload with metadata (bulk upload support)
   const handleUploadConfirm = useCallback(async (filesData) => {
-    console.log('[ORG-DOCS-UI] Upload confirm called', { 
-      fileCount: filesData.length,
-      hasSession: !!session,
-      orgId 
-    });
     
     if (!session || !orgId) {
       console.error('[ORG-DOCS-UI] Missing session or orgId', { hasSession: !!session, orgId });
@@ -657,7 +655,6 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       const toastId = toast.loading(`מעלה: ${fileData.name}...`);
 
       try {
-        console.log('[ORG-DOCS-UI] Starting polymorphic upload via useDocuments hook', { fileName: fileData.name });
         
         // Use the uploadDocument function from useDocuments hook
         await uploadDocument(fileData.file, {
@@ -666,12 +663,11 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           expiration_date: fileData.expirationDate || null,
         });
 
-        console.log('[ORG-DOCS-UI] Upload successful', { fileName: fileData.name });
         toast.success(`${fileData.name} הועלה בהצלחה`, { id: toastId });
         successCount++;
       } catch (error) {
         console.error('[ORG-DOCS-UI] Upload failed', { fileName: fileData.name, error });
-        toast.error(`${fileData.name}: ${error.message}`, { id: toastId });
+        toast.apiError(error, { fallback: `העלאת ${fileData.name} נכשלה.`, id: toastId });
         failCount++;
       }
     }
@@ -766,10 +762,10 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       const url = await getDownloadUrl(doc.id, false);
       window.location.href = url; // Navigate to presigned URL to trigger download
       
-      toast.success('מסמך הורד בהצלחה', { id: toastId });
+      toast.success('ההורדה הושלמה', { id: toastId });
     } catch (error) {
       console.error('Download failed:', error);
-      toast.error(`הורדת המסמך נכשלה: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'הורדת המסמך נכשלה.', id: toastId });
     }
   }, [session, orgId, getDownloadUrl]);
 
@@ -786,7 +782,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       window.open(url, '_blank');
     } catch (error) {
       console.error('Preview failed:', error);
-      toast.error(`תצוגה מקדימה נכשלה: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'תצוגה מקדימה נכשלה.', id: toastId });
     }
   }, [session, orgId, getDownloadUrl]);
 
@@ -921,7 +917,15 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
               </div>
 
           {/* Member Visibility Toggle (Admin Only) */}
-          {canManage && (
+          {canManage && visibilityError && (
+            <LoadFailedNotice
+              message='טעינת ההגדרה "אפשר צפייה לכלל חברי הצוות" נכשלה.'
+              error={visibilityError}
+              onRetry={loadVisibilitySetting}
+              className="rounded-lg border border-slate-200 bg-slate-50 py-4"
+            />
+          )}
+          {canManage && !visibilityError && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 sm:p-4">
               <div className="flex items-start sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex-1 min-w-0">
@@ -931,9 +935,9 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
                   </p>
                 </div>
                 <Switch
-                  checked={memberVisibility}
+                  checked={memberVisibility === true}
                   onCheckedChange={handleVisibilityToggle}
-                  disabled={savingVisibility}
+                  disabled={savingVisibility || memberVisibility === null}
                   aria-label="החלפת אפשרות צפייה לכלל חברי הצוות"
                   className="shrink-0"
                 />
@@ -977,7 +981,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           {documentsLoading ? (
             <div className="text-center py-8">
               <Loader2 className="h-8 w-8 animate-spin mx-auto mb-2 text-slate-400" />
-              <p className="text-sm text-slate-600">טוען מסמכים...</p>
+              <p className="text-sm text-slate-600">טוענים מסמכים...</p>
             </div>
           ) : documents.length === 0 ? (
             <p className="text-center text-sm text-slate-500 py-8">
@@ -1100,7 +1104,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
             <AlertDialogCancel disabled={deleteState === REQUEST_STATE.loading}>ביטול</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} disabled={deleteState === REQUEST_STATE.loading}>
               {deleteState === REQUEST_STATE.loading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-              מחק
+              מחיקה
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1127,7 +1131,7 @@ function DocumentCard({ document: doc, expired, canManage, deleteState, onEdit, 
             <button
               onClick={onPreview}
               className="font-medium text-slate-900 text-sm sm:text-base leading-tight hover:text-primary underline-offset-2 hover:underline text-end"
-              title="לחץ לתצוגה מקדימה"
+              title="תצוגה מקדימה"
             >
               {doc.name}
             </button>
@@ -1144,7 +1148,7 @@ function DocumentCard({ document: doc, expired, canManage, deleteState, onEdit, 
                 <button
                   onClick={() => setShowFullOriginalName(!showFullOriginalName)}
                   className="text-xs text-slate-500 hover:text-slate-700 underline-offset-2 hover:underline text-end w-full"
-                  title={showFullOriginalName ? 'לחץ להסתרה' : 'לחץ לצפייה בשם המלא'}
+                  title={showFullOriginalName ? 'הסתרת השם המלא' : 'הצגת השם המלא'}
                 >
                   <span className={showFullOriginalName ? 'break-words' : 'truncate block'}>
                     קובץ: {doc.original_name}

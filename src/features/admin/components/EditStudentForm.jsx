@@ -1,3 +1,5 @@
+import { formatStudentName } from '@/features/students/utils/name-utils.js';
+import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -11,11 +13,18 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import StudentTagsField from './StudentTagsField.jsx';
+import SafetyNoteField from '@/features/clients/components/SafetyNoteField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 import GuardianSelector from './GuardianSelector.jsx';
+import BirthDateField from './BirthDateField.jsx';
+import { birthDateError } from '@/features/students/utils/birth-date-error.js';
+import { focusFirstInvalidField } from '@/features/forms/lib/focus-invalid.js';
 import { useGuardians } from '@/hooks/useGuardians.js';
-import { normalizeTagIdsForWrite } from '@/features/students/utils/tags.js';
 import { createStudentFormState } from '@/features/students/utils/form-state.js';
+import { studentFormChanges } from '@/features/students/utils/student-update.js';
+import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
+import { formatCurrency } from '@/lib/currency.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import { useIdentityNumberGuard } from '@/features/admin/hooks/useStudentDeduplication.js';
 import { validateIsraeliPhone } from '@/components/ui/helpers/phone.js';
 
@@ -30,9 +39,17 @@ export default function EditStudentForm({
   renderFooterOutside = false,
   onSelectOpenChange, // Mobile fix: callback for Select open/close tracking
   onSubmitDisabledChange = () => {},
+  onDirtyChange = () => {},
 }) {
   const [values, setValues] = useState(() => createStudentFormState(student));
   const [touched, setTouched] = useState({});
+  // The student as it was when the form opened. What changed is measured against it, not against a
+  // later background refresh, so a save never writes back a field nobody edited here.
+  const [loadedStudent, setLoadedStudent] = useState(student);
+  const changes = useMemo(() => studentFormChanges(values, loadedStudent), [values, loadedStudent]);
+  const isDirty = Object.keys(changes).length > 0;
+  // The personal price is dated: when it changes, the form asks from which date.
+  const specialRateChanged = Boolean(loadedStudent?.id) && 'specialRate' in changes;
   
   // Track the ID of the student currently being edited
   const currentStudentIdRef = useRef(student?.id);
@@ -75,12 +92,18 @@ export default function EditStudentForm({
   }, [preventSubmitReason, isSubmitting, onSubmitDisabledChange]);
 
   useEffect(() => {
+    onDirtyChange(isDirty);
+    return () => onDirtyChange(false);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
     const incomingStudentId = student?.id;
     
     // Only reset the form if we're switching to a different student
     // If it's the same student (background refresh), preserve user's unsaved changes
     if (incomingStudentId !== currentStudentIdRef.current) {
       currentStudentIdRef.current = incomingStudentId;
+      setLoadedStudent(student);
       setValues(createStudentFormState(student));
       setTouched({});
     }
@@ -121,6 +144,7 @@ export default function EditStudentForm({
       firstName: true,
       lastName: true,
       identityNumber: true,
+      dateOfBirth: true,
       phone: true,
       email: true,
       notificationMethod: true,
@@ -144,6 +168,12 @@ export default function EditStudentForm({
       return;
     }
 
+    if (birthDateError(values.dateOfBirth)) {
+      const form = event.currentTarget;
+      window.requestAnimationFrame(() => focusFirstInvalidField(form));
+      return;
+    }
+
     // Phone is required when no guardian is linked
     if (isPhoneRequired && !phoneProvidedAndValid) {
       return;
@@ -154,24 +184,7 @@ export default function EditStudentForm({
       return;
     }
 
-    onSubmit({
-      id: student?.id,
-      firstName: trimmedFirstName,
-      middleName: values.middleName.trim() || null,
-      lastName: trimmedLastName,
-      identityNumber: trimmedIdentityNumberInner,
-      dateOfBirth: values.dateOfBirth || null,
-      phone: values.phone.trim() || null,
-      email: values.email.trim() || null,
-      medicalProvider: values.medicalProvider?.trim() || null,
-      notificationMethod: values.notificationMethod || 'whatsapp',
-      specialRate: values.specialRate !== '' ? values.specialRate : null,
-      notesInternal: values.notesInternal.trim() || null,
-      tags: normalizeTagIdsForWrite(values.tags),
-      isActive: values.isActive !== false,
-      guardianId: values.guardianId || null,
-      guardianRelationship: values.guardianRelationship || null,
-    });
+    onSubmit({ id: loadedStudent?.id, changes, loadedStudent });
   };
 
   const showFirstNameError = touched.firstName && !values.firstName.trim();
@@ -203,7 +216,7 @@ export default function EditStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד את השם הפרטי"
+            placeholder="שם פרטי"
             disabled={isSubmitting}
             error={showFirstNameError ? 'יש להזין שם פרטי.' : ''}
           />
@@ -215,7 +228,7 @@ export default function EditStudentForm({
             value={values.middleName}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד את השם האמצעי (אופציונלי)"
+            placeholder="לא חובה"
             disabled={isSubmitting}
           />
 
@@ -227,7 +240,7 @@ export default function EditStudentForm({
             onChange={handleChange}
             onBlur={handleBlur}
             required
-            placeholder="הקלד את שם המשפחה"
+            placeholder="שם משפחה"
             disabled={isSubmitting}
             error={showLastNameError ? 'יש להזין שם משפחה.' : ''}
           />
@@ -239,7 +252,7 @@ export default function EditStudentForm({
             value={values.identityNumber}
             onChange={handleChange}
             onBlur={handleBlur}
-            placeholder="הקלד מספר זהות למניעת כפילויות"
+            placeholder="5–12 ספרות"
             disabled={isSubmitting}
             required
             error={identityNumberErrorMessage}
@@ -250,7 +263,7 @@ export default function EditStudentForm({
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800 space-y-2" role="alert">
               <p className="font-semibold">מספר זהות זה כבר קיים.</p>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <span>כדי למנוע כפילויות, עברו לפרופיל של {duplicate.name}.</span>
+                <span>כדי למנוע כפילויות, עברו לפרופיל של {formatStudentName(duplicate)}.</span>
                 <Link
                   to={`/students/${duplicate.id}`}
                   className="inline-flex items-center justify-center rounded-md bg-red-600 px-3 py-1.5 text-white shadow hover:bg-red-700"
@@ -261,17 +274,12 @@ export default function EditStudentForm({
             </div>
           )}
 
-          <TextField
-            id="date-of-birth"
-            name="dateOfBirth"
-            label="תאריך לידה"
-            type="date"
+          <BirthDateField
             value={values.dateOfBirth}
             onChange={handleChange}
             onBlur={handleBlur}
-            required={false}
             disabled={isSubmitting}
-            description="אופציונלי – לצורך תכנון שירותים"
+            error={touched.dateOfBirth ? birthDateError(values.dateOfBirth) : ''}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -284,7 +292,7 @@ export default function EditStudentForm({
               onBlur={handleBlur}
               required={isPhoneRequired}
               disabled={isSubmitting}
-              description={isPhoneRequired ? 'חובה כאשר לא מחובר אפוטרופוס' : 'אופציונלי'}
+              description={isPhoneRequired ? 'חובה כאשר לא מחובר אפוטרופוס' : 'לא חובה'}
               error={showPhoneRequiredError ? 'יש להזין טלפון כאשר אין אפוטרופוס מקושר.' : ''}
             />
 
@@ -298,7 +306,7 @@ export default function EditStudentForm({
               onBlur={handleBlur}
               required={false}
               disabled={isSubmitting}
-              description="אופציונלי"
+              description="לא חובה"
             />
           </div>
 
@@ -326,14 +334,8 @@ export default function EditStudentForm({
                 value={values.guardianRelationship}
                 onChange={(value) => handleSelectChange('guardianRelationship', value)}
                 onOpenChange={onSelectOpenChange}
-                options={[
-                  { value: 'father', label: 'אב' },
-                  { value: 'mother', label: 'אם' },
-                  { value: 'self', label: 'עצמי' },
-                  { value: 'caretaker', label: 'מטפל' },
-                  { value: 'other', label: 'אחר' },
-                ]}
-                placeholder="בחר קרבה"
+                options={GUARDIAN_RELATIONSHIP_OPTIONS}
+                placeholder="בחירת קרבה"
                 required
                 disabled={isSubmitting}
                 error={showGuardianRelationshipError ? 'יש לבחור קרבה לאפוטרופוס.' : ''}
@@ -341,11 +343,19 @@ export default function EditStudentForm({
             ) : null}
           </div>
 
+          <SafetyNoteField
+            value={values.safetyNote}
+            onChange={(nextValue) => handleSelectChange('safetyNote', nextValue)}
+            orgId={loadedStudent?.org_id}
+            clientProfileId={loadedStudent?.client_profile_id}
+            disabled={isSubmitting}
+          />
+
           <MedicalProviderField
             value={values.medicalProvider}
             onChange={(nextValue) => handleSelectChange('medicalProvider', nextValue)}
             disabled={isSubmitting}
-            description="אופציונלי"
+            description="לא חובה"
           />
 
           <SelectField
@@ -359,7 +369,7 @@ export default function EditStudentForm({
               { value: 'whatsapp', label: 'WhatsApp' },
               { value: 'email', label: 'דואר אלקטרוני' },
             ]}
-            placeholder="בחר שיטת התראה"
+            placeholder="בחירת שיטת התראה"
             required
             disabled={isSubmitting}
             description="כיצד ישלח המערכת תזכורות ואישורים"
@@ -377,9 +387,21 @@ export default function EditStudentForm({
             onBlur={handleBlur}
             required={false}
             disabled={isSubmitting}
-            description="אופציונלי – תעריף מיוחד לתלמיד זה (במקום תעריף ברירת מחדל)"
+            description={loadedStudent?.special_rate_next_on
+              ? `לא חובה. מחיר אישי במקום מחיר השירות. ישתנה ב-${formatDateKey(loadedStudent.special_rate_next_on)} ל-${loadedStudent.special_rate_next != null ? formatCurrency(loadedStudent.special_rate_next) : 'מחיר השירות'}.`
+              : 'לא חובה. מחיר אישי במקום מחיר השירות.'}
             placeholder="0.00"
           />
+          {specialRateChanged ? (
+            <DatedSettingFields
+              idPrefix="special-rate"
+              effectiveDate={values.specialRateEffectiveDate}
+              onEffectiveDateChange={(value) => setValues((prev) => ({ ...prev, specialRateEffectiveDate: value }))}
+              changed
+              pastDateWarning="המחיר יחול על שיעורים שכבר היו מהתאריך הזה, והחיוב שלהם יחושב לפיו."
+              disabled={isSubmitting}
+            />
+          ) : null}
         </div>
 
         {/* ── Status & organisation ── */}
@@ -436,14 +458,14 @@ export default function EditStudentForm({
       </div>
 
       {error && (
-        <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 text-end" role="alert">
+        <div className="rounded-md bg-red-50 p-3 text-sm text-red-700 text-start" role="alert">
           {error}
         </div>
       )}
 
       {!renderFooterOutside && (
         <div className="border-t -mx-4 sm:-mx-6 mt-6 pt-3 sm:pt-4 px-4 sm:px-6">
-          <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+          <div className="flex gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
             <Button
               type="submit"
               disabled={isSubmitting || Boolean(preventSubmitReason)}
@@ -465,7 +487,7 @@ export default function EditStudentForm({
 
 export function EditStudentFormFooter({ onSubmit, onCancel, isSubmitting = false, disableSubmit = false }) {
   return (
-    <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end">
+    <div className="flex gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
       <Button type="button" onClick={onSubmit} disabled={isSubmitting || disableSubmit} className="gap-2 shadow-md hover:shadow-lg transition-shadow">
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
         שמירת שינויים

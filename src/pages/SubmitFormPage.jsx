@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Loader2, ShieldCheck, FileCheck2, Info, UserRound, PhoneCall, CalendarClock, WalletCards, ClipboardList, CheckCircle2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,6 +9,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import SectionedFormRenderer from '@/features/forms/components/SectionedFormRenderer.jsx';
+import { clearAnswersDraft, readAnswersDraft, saveAnswersDraft } from '@/features/forms/lib/answers-draft.js';
+import { focusFirstInvalidField } from '@/features/forms/lib/focus-invalid.js';
 import { buildInitialAnswers, getVisibleSections, normalizeFormSchema, normalizeVisibilityRules, validateVisibleAnswers } from '@/features/forms/lib/form-schema.js';
 import { normalizePreferredTimeRangeToGrid, ceilClockTimeToGrid } from '@/lib/time-grid.js';
 
@@ -185,7 +187,7 @@ function mapOtpErrorMessage(code) {
     case 'invalid_or_expired_otp':
     case 'קוד האימות שגוי או שפג תוקפו':
     case 'מזהה או קוד אימות שגויים':
-      return 'פרטי הגישה אינם תקינים. בדקו את מזהה הגישה וקוד האימות ונסו שוב.';
+      return 'פרטי הגישה אינם תקינים. יש לבדוק את מזהה הגישה וקוד האימות ולנסות שוב.';
     default:
       return 'לא הצלחנו לאמת את הפרטים. אפשר לנסות שוב או ליצור קשר עם הארגון.';
   }
@@ -199,15 +201,36 @@ function resolvePublicApiErrorMessage(payload, status, mapMessage) {
   return mapMessage(payload?.message || payload?.error);
 }
 
+// An answer of the server, already in words for the person filling the form. Any other failure is a
+// request that never reached it.
+class PublicFormError extends Error {
+  constructor(message, payload) {
+    super(message);
+    this.alreadySent = payload?.message === 'submission_already_finalized';
+  }
+}
+
+const ALREADY_SENT_MESSAGE = 'הטופס כבר נשלח, ואין צורך לשלוח אותו שוב. לעדכון פרטים יש לפנות לארגון.';
+
+function publicErrorText(error) {
+  return error instanceof PublicFormError
+    ? error.message
+    : 'אין חיבור לשרת. יש לבדוק את החיבור לאינטרנט ולנסות שוב. מה שמולא בטופס נשאר.';
+}
+
 const LEGAL_NOTICE_DISMISSED_KEY = 'reinex_submit_legal_notice_dismissed';
 
-function RequiredLabel({ htmlFor, children, required = false }) {
+function RequiredLabel({ id, htmlFor, children, required = false }) {
   return (
-    <Label htmlFor={htmlFor} className="text-sm font-medium text-slate-800">
+    <Label id={id} htmlFor={htmlFor} className="text-sm font-medium text-slate-800">
       {children}
-      {required ? <span className="ms-1 text-red-500">*</span> : null}
+      {required ? <span aria-hidden="true" className="ms-1 text-red-600">*</span> : null}
     </Label>
   );
+}
+
+function FieldError({ name, message }) {
+  return message ? <p id={`invite-error-${name}`} className="text-xs text-red-600">{message}</p> : null;
 }
 
 function getPublicInputClass(hasError) {
@@ -227,6 +250,7 @@ export default function SubmitFormPage() {
   const [visibilityRules, setVisibilityRules] = useState([]);
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
+  const [formFor, setFormFor] = useState(''); // the organization and the client the form is about
   const [answers, setAnswers] = useState({});
   const [customValidationErrors, setCustomValidationErrors] = useState({});
   const [inviteToken, setInviteToken] = useState('');
@@ -261,20 +285,50 @@ export default function SubmitFormPage() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [showLegalNotice, setShowLegalNotice] = useState(false);
+  // Counts refused submits. The button is at the bottom of a long form, so each one moves the
+  // screen to the first field to complete, or to the message at the top.
+  const [refusedSubmits, setRefusedSubmits] = useState(0);
+  const messageRef = useRef(null);
+  const openFormRef = useRef(null);
+  // Under which name this form's answers are kept in the tab until they are sent.
+  const draftId = submissionId || inviteToken;
+  const [draftRestored, setDraftRestored] = useState(false);
+  const emptyForm = useRef(null);
+  const startedFrom = useRef('');
+
+  /** Opens the form with what was already filled in this tab, if anything was. */
+  const fillForm = (id, schema, intake = null) => {
+    const emptyAnswers = buildInitialAnswers(schema);
+    emptyForm.current = { answers: emptyAnswers, intake };
+    const draft = readAnswersDraft(id, schema);
+    setDraftRestored(Boolean(draft));
+    setAnswers({ ...emptyAnswers, ...draft?.answers });
+    if (intake) setIntakeValues({ ...intake, ...draft?.intake });
+  };
+
+  const startOver = () => {
+    clearAnswersDraft(draftId);
+    setDraftRestored(false);
+    setAnswers(emptyForm.current?.answers || {});
+    if (emptyForm.current?.intake) setIntakeValues(emptyForm.current.intake);
+    startedFrom.current = JSON.stringify([emptyForm.current?.answers || {}, emptyForm.current?.intake || intakeValues]);
+  };
 
   const canVerify = Boolean(identityNumber.trim() && otp.trim().length === 6);
 
   const title = useMemo(() => {
     if (step === 'done') return 'הטופס נשלח בהצלחה';
+    if (step === 'sent') return 'הטופס כבר נשלח';
     if (step === 'form') {
       if (submissionMode === 'invite') return formName || (inviteFlow === 'required_form' ? 'טופס חובה' : 'טופס הצטרפות לרשימת המתנה');
-      return 'מילוי טופס';
+      return formName || 'מילוי טופס';
     }
     return 'אימות פרטי תלמיד';
   }, [formName, inviteFlow, step, submissionMode]);
 
   const description = useMemo(() => {
     if (step === 'done') return 'תודה רבה, הטופס התקבל במערכת.';
+    if (step === 'sent') return '';
     if (step === 'form') {
       if (submissionMode === 'invite') {
         if (inviteFlow === 'required_form') return formDescription || 'נא למלא את הטופס ולשלוח.';
@@ -282,13 +336,20 @@ export default function SubmitFormPage() {
       }
       return 'נא למלא את כל הפרטים הנדרשים ולשלוח.';
     }
-    return 'הזן מזהה גישה וקוד אימות כדי להמשיך.';
+    return 'יש להזין מזהה גישה וקוד אימות כדי להמשיך.';
   }, [formDescription, inviteFlow, step, submissionMode]);
 
   const inviteValidationErrors = useMemo(
     () => (submissionMode === 'invite' && inviteFlow !== 'required_form' ? validateInviteIntake(intakeValues) : {}),
     [intakeValues, inviteFlow, submissionMode],
   );
+  const inviteError = (name) => (showInviteValidation && inviteValidationErrors[name]) || '';
+  // Every field that uses this is required.
+  const fieldA11y = (name) => ({
+    'aria-required': true,
+    'aria-invalid': inviteError(name) ? true : undefined,
+    'aria-describedby': inviteError(name) ? `invite-error-${name}` : undefined,
+  });
   const visibilityEvaluationAnswers = useMemo(
     () => (submissionMode === 'invite' && inviteFlow !== 'required_form' ? buildWaitingListEvaluationAnswers(intakeValues, answers) : answers),
     [answers, intakeValues, inviteFlow, submissionMode],
@@ -307,6 +368,17 @@ export default function SubmitFormPage() {
   useEffect(() => {
     setCustomValidationErrors({});
   }, [submissionId, inviteToken, formSchema]);
+
+  useEffect(() => {
+    if (refusedSubmits > 0 && !focusFirstInvalidField()) {
+      messageRef.current?.scrollIntoView({ block: 'center' });
+      messageRef.current?.focus({ preventScroll: true });
+    }
+  }, [refusedSubmits]);
+
+  useEffect(() => {
+    if (step === 'done') window.scrollTo({ top: 0 });
+  }, [step]);
 
   useEffect(() => {
     try {
@@ -334,7 +406,7 @@ export default function SubmitFormPage() {
         const response = await fetch(`/api/invite-load?invite=${encodeURIComponent(invite)}`);
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(resolvePublicApiErrorMessage(payload, response.status, mapInviteLoadErrorMessage));
+          throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapInviteLoadErrorMessage));
         }
         if (cancelled) return;
 
@@ -345,29 +417,29 @@ export default function SubmitFormPage() {
         const normalizedSchema = normalizeFormSchema(payload?.form_schema || {});
         setFormSchema(normalizedSchema);
         setVisibilityRules(normalizeVisibilityRules(payload?.visibility_rules));
-        setAnswers(buildInitialAnswers(normalizedSchema));
+        const formId = String(payload?.submission_id || payload?.invite_token || invite);
         setFormName(String(payload?.form_name || ''));
         setFormDescription(String(payload?.form_description || ''));
 
         if (flow === 'required_form') {
           setInviteServiceName(String(payload?.service_name || ''));
           setInviteRequiredFormLabel(String(payload?.required_form_label || ''));
-          setIntakeValues((prev) => ({
-            ...prev,
+          fillForm(formId, normalizedSchema, {
+            ...intakeValues,
             studentFirstName: String(payload?.prospect?.first_name || ''),
             studentLastName: String(payload?.prospect?.last_name || ''),
             identityNumber: String(payload?.prospect?.identity_number || ''),
             phone: String(payload?.prospect?.phone || ''),
             email: String(payload?.prospect?.email || ''),
-          }));
+          });
         } else {
           setInviteConfig({
             primaryServiceId: String(payload?.intake_config?.primary_service_id || ''),
             allowAdditionalServices: Boolean(payload?.intake_config?.allow_additional_services),
             serviceOptions: Array.isArray(payload?.intake_config?.service_options) ? payload.intake_config.service_options : [],
           });
-          setIntakeValues((prev) => ({
-            ...prev,
+          fillForm(formId, normalizedSchema, {
+            ...intakeValues,
             studentFirstName: String(payload?.prospect?.student_first_name || ''),
             studentLastName: String(payload?.prospect?.student_last_name || ''),
             contactName: String(payload?.prospect?.contact_name || ''),
@@ -383,12 +455,12 @@ export default function SubmitFormPage() {
             preferredTimesByDay: {},
             additionalServiceIds: [],
             notes: '',
-          }));
+          });
         }
         setStep('form');
       } catch (loadError) {
         if (!cancelled) {
-          setError(loadError?.message || mapInviteLoadErrorMessage('failed_to_load_invite'));
+          setError(publicErrorText(loadError));
         }
       } finally {
         if (!cancelled) {
@@ -402,26 +474,41 @@ export default function SubmitFormPage() {
     return () => {
       cancelled = true;
     };
+    // The empty intake values are read once, when the link is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   useEffect(() => {
-    const prefilledIdentity = String(
-      searchParams.get('identity_number') ||
-      searchParams.get('identityNumber') ||
-      searchParams.get('access_identifier') ||
-      '',
-    ).replace(/\D/g, '');
-
     const prefilledOtp = String(searchParams.get('otp') || '').replace(/\D/g, '').slice(0, 6);
-
-    if (prefilledIdentity) {
-      setIdentityNumber((prev) => prev || prefilledIdentity);
-    }
 
     if (prefilledOtp) {
       setOtp((prev) => prev || prefilledOtp);
     }
+
+    // A link that names its form opens it at once. The code must be typed only when that fails.
+    const linkedSubmission = String(searchParams.get('submission') || '').trim();
+    if (linkedSubmission && prefilledOtp.length === 6) {
+      void openFormRef.current({ submission_id: linkedSubmission, otp: prefilledOtp });
+    }
   }, [searchParams]);
+
+  // Until they are sent the answers are only in this tab, so closing a started form asks first.
+  const filled = JSON.stringify([answers, intakeValues]);
+  useEffect(() => {
+    if (step === 'form') startedFrom.current = draftRestored ? '' : filled;
+    if (step === 'done' || step === 'sent') clearAnswersDraft(draftId);
+    // Only the values the form opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+  useEffect(() => {
+    if (step !== 'form' || startedFrom.current === filled) return undefined;
+    saveAnswersDraft(draftId, { schema: formSchema, answers, intake: submissionMode === 'invite' ? intakeValues : null });
+    const askFirst = (event) => event.preventDefault();
+    window.addEventListener('beforeunload', askFirst);
+    return () => window.removeEventListener('beforeunload', askFirst);
+    // `filled` stands for the answers and the intake values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filled, step]);
 
   const dismissLegalNotice = () => {
     setShowLegalNotice(false);
@@ -432,10 +519,17 @@ export default function SubmitFormPage() {
     }
   };
 
-  const handleVerify = async (event) => {
-    event.preventDefault();
-    if (!canVerify) return;
+  const showAlreadySent = () => {
+    setSuccessMessage(ALREADY_SENT_MESSAGE);
+    setStep('sent');
+  };
 
+  const handleVerify = (event) => {
+    event.preventDefault();
+    if (canVerify) void openForm({ identity_number: identityNumber, otp });
+  };
+
+  const openForm = async (access) => {
     setLoading(true);
     setError('');
 
@@ -443,31 +537,41 @@ export default function SubmitFormPage() {
       const response = await fetch('/api/form-submissions/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identity_number: identityNumber,
-          otp,
-        }),
+        body: JSON.stringify(access),
       });
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(resolvePublicApiErrorMessage(payload, response.status, mapOtpErrorMessage));
+        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapOtpErrorMessage), payload);
       }
 
       setSubmissionId(String(payload?.submission_id || submissionId || ''));
       const normalizedSchema = normalizeFormSchema(payload?.form_schema || {});
       setFormSchema(normalizedSchema);
       setVisibilityRules(normalizeVisibilityRules(payload?.visibility_rules));
-      setAnswers(buildInitialAnswers(normalizedSchema));
+      fillForm(String(payload?.submission_id || submissionId || ''), normalizedSchema);
       setFormName(String(payload?.form_name || ''));
       setFormDescription(String(payload?.form_description || ''));
+      setFormFor([payload?.organization_name, payload?.client_first_name && `הטופס עבור ${payload.client_first_name}`].filter(Boolean).join(' · '));
       setStep('form');
     } catch (verifyError) {
+      if (verifyError?.alreadySent) {
+        clearAnswersDraft(access.submission_id);
+        showAlreadySent();
+        return;
+      }
       console.error('Verify failed', verifyError);
-      setError(verifyError?.message || mapOtpErrorMessage());
+      setError(publicErrorText(verifyError));
     } finally {
       setLoading(false);
     }
+  };
+
+  openFormRef.current = openForm;
+
+  const refuseSubmit = (message) => {
+    setError(message);
+    setRefusedSubmits((count) => count + 1);
   };
 
   const handleSubmitForm = async () => {
@@ -476,11 +580,11 @@ export default function SubmitFormPage() {
 
     if (submissionMode === 'invite' && inviteFlow === 'required_form') {
       if (!inviteToken) {
-        setError('חסר מזהה קישור, נא לפתוח את הקישור מחדש.');
+        refuseSubmit('הקישור לא נטען במלואו. יש לפתוח אותו מחדש.');
         return;
       }
       if (Object.keys(nextCustomValidationErrors).length > 0) {
-        setError('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
+        refuseSubmit('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
         return;
       }
 
@@ -495,14 +599,14 @@ export default function SubmitFormPage() {
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(resolvePublicApiErrorMessage(payload, response.status, mapInviteSubmitErrorMessage));
+          throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapInviteSubmitErrorMessage));
         }
-        setSuccessMessage('טופס החובה הוגש בהצלחה!');
+        setSuccessMessage('הטופס נקלט בהצלחה. אפשר לסגור את החלון.');
         setStep('done');
         return;
       } catch (submitError) {
         console.error('Required form submit failed', submitError);
-        setError(submitError?.message || mapInviteSubmitErrorMessage());
+        refuseSubmit(publicErrorText(submitError));
       } finally {
         setSubmitLoading(false);
       }
@@ -511,17 +615,17 @@ export default function SubmitFormPage() {
 
     if (submissionMode === 'invite') {
       if (!inviteToken) {
-        setError('חסר מזהה קישור, נא לפתוח את הקישור מחדש.');
+        refuseSubmit('הקישור לא נטען במלואו. יש לפתוח אותו מחדש.');
         return;
       }
       setShowInviteValidation(true);
 
       if (Object.keys(inviteValidationErrors).length > 0) {
-        setError('יש להשלים את כל שדות החובה המסומנים לפני שליחת הטופס.');
+        refuseSubmit('יש להשלים את כל שדות החובה המסומנים לפני שליחת הטופס.');
         return;
       }
       if (Object.keys(nextCustomValidationErrors).length > 0) {
-        setError('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
+        refuseSubmit('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
         return;
       }
 
@@ -557,15 +661,15 @@ export default function SubmitFormPage() {
 
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(resolvePublicApiErrorMessage(payload, response.status, mapInviteSubmitErrorMessage));
+          throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapInviteSubmitErrorMessage));
         }
 
-        setSuccessMessage('הטופס נקלט בהצלחה. נציג יחזור אליך בהקדם.');
+        setSuccessMessage('הטופס נקלט בהצלחה. נחזור אליכם בהקדם.');
         setStep('done');
         return;
       } catch (submitError) {
         console.error('Waiting-list intake submit failed', submitError);
-        setError(submitError?.message || mapInviteSubmitErrorMessage());
+        refuseSubmit(publicErrorText(submitError));
       } finally {
         setSubmitLoading(false);
       }
@@ -573,11 +677,11 @@ export default function SubmitFormPage() {
     }
 
     if (!submissionId) {
-      setError('חסר מזהה שליחה, נא לחזור למסך האימות.');
+      refuseSubmit('הטופס לא נטען במלואו. יש לפתוח מחדש את הקישור שנשלח.');
       return;
     }
     if (Object.keys(nextCustomValidationErrors).length > 0) {
-      setError('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
+      refuseSubmit('יש להשלים את כל השאלות הנדרשות לפני שליחת הטופס.');
       return;
     }
 
@@ -597,14 +701,18 @@ export default function SubmitFormPage() {
 
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(resolvePublicApiErrorMessage(payload, response.status, mapPublicFormSubmitErrorMessage));
+        throw new PublicFormError(resolvePublicApiErrorMessage(payload, response.status, mapPublicFormSubmitErrorMessage), payload);
       }
 
       setSuccessMessage('הטופס נקלט בהצלחה. אפשר לסגור את החלון.');
       setStep('done');
     } catch (submitError) {
+      if (submitError?.alreadySent) {
+        showAlreadySent();
+        return;
+      }
       console.error('Submit failed', submitError);
-      setError(submitError?.message || mapPublicFormSubmitErrorMessage());
+      refuseSubmit(publicErrorText(submitError));
     } finally {
       setSubmitLoading(false);
     }
@@ -691,7 +799,7 @@ export default function SubmitFormPage() {
   const primaryService = inviteConfig.serviceOptions.find((service) => service.id === inviteConfig.primaryServiceId) || null;
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-8 pb-28" dir="rtl">
+    <div className={`min-h-screen bg-slate-50 px-4 pt-8 ${showLegalNotice ? 'pb-64' : 'pb-8'}`} dir="rtl">
       <div className="mx-auto w-full max-w-2xl">
         <Card className="shadow-sm">
           <CardHeader>
@@ -699,12 +807,13 @@ export default function SubmitFormPage() {
               {step === 'form' ? <FileCheck2 className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
               {title}
             </CardTitle>
-            <CardDescription>{description}</CardDescription>
+            {step === 'form' && formFor ? <p className="text-sm font-medium text-slate-700">{formFor}</p> : null}
+            {description ? <CardDescription>{description}</CardDescription> : null}
           </CardHeader>
 
           <CardContent className="space-y-4">
             {error && !(step === 'login' && submissionMode === 'invite') && (
-              <Alert>
+              <Alert ref={messageRef} tabIndex={-1}>
                 <AlertDescription className="text-red-700">{error}</AlertDescription>
               </Alert>
             )}
@@ -712,9 +821,9 @@ export default function SubmitFormPage() {
             {step === 'login' && submissionMode === 'invite' && (
               <div className="space-y-4">
                 {loading ? (
-                  <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
+                  <div role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-slate-600">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    טוען את קישור ההצטרפות...
+                    טוענים את הטופס...
                   </div>
                 ) : (
                   <Alert>
@@ -732,7 +841,8 @@ export default function SubmitFormPage() {
                   <RequiredLabel htmlFor="identity-number" required>מזהה גישה</RequiredLabel>
                   <Input
                     id="identity-number"
-                    dir="rtl"
+                    dir="ltr"
+                    aria-required="true"
                     inputMode="numeric"
                     value={identityNumber}
                     onChange={(e) => setIdentityNumber(e.target.value.replace(/\D/g, ''))}
@@ -744,7 +854,9 @@ export default function SubmitFormPage() {
                   <RequiredLabel htmlFor="otp" required>קוד אימות</RequiredLabel>
                   <Input
                     id="otp"
-                    dir="rtl"
+                    dir="ltr"
+                    aria-required="true"
+                    autoComplete="one-time-code"
                     inputMode="numeric"
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -761,6 +873,12 @@ export default function SubmitFormPage() {
 
             {step === 'form' && (
               <div className="space-y-5">
+                {draftRestored ? (
+                  <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-sm text-slate-700" data-draft-restored>
+                    <span>התשובות שמילאתם קודם נשמרו.</span>
+                    <Button type="button" variant="link" className="px-1" onClick={startOver}>מילוי מההתחלה</Button>
+                  </div>
+                ) : null}
                 {submissionMode === 'invite' && inviteFlow === 'required_form' && (
                   <div className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-slate-50 p-5 shadow-sm">
                     <div className="flex items-start gap-3">
@@ -814,11 +932,10 @@ export default function SubmitFormPage() {
                             value={intakeValues.studentFirstName}
                             onChange={(e) => setIntakeValues((prev) => ({ ...prev, studentFirstName: e.target.value }))}
                             placeholder="שם פרטי"
-                            className={getPublicInputClass(Boolean(showInviteValidation && inviteValidationErrors.studentFirstName))}
+                            {...fieldA11y('studentFirstName')}
+                            className={getPublicInputClass(Boolean(inviteError('studentFirstName')))}
                           />
-                          {showInviteValidation && inviteValidationErrors.studentFirstName ? (
-                            <p className="text-xs text-red-600">{inviteValidationErrors.studentFirstName}</p>
-                          ) : null}
+                          <FieldError name="studentFirstName" message={inviteError('studentFirstName')} />
                         </div>
                         <div className="space-y-2">
                           <RequiredLabel htmlFor="invite-student-last-name" required>שם משפחה של התלמיד/ה</RequiredLabel>
@@ -827,11 +944,10 @@ export default function SubmitFormPage() {
                             value={intakeValues.studentLastName}
                             onChange={(e) => setIntakeValues((prev) => ({ ...prev, studentLastName: e.target.value }))}
                             placeholder="שם משפחה"
-                            className={getPublicInputClass(Boolean(showInviteValidation && inviteValidationErrors.studentLastName))}
+                            {...fieldA11y('studentLastName')}
+                            className={getPublicInputClass(Boolean(inviteError('studentLastName')))}
                           />
-                          {showInviteValidation && inviteValidationErrors.studentLastName ? (
-                            <p className="text-xs text-red-600">{inviteValidationErrors.studentLastName}</p>
-                          ) : null}
+                          <FieldError name="studentLastName" message={inviteError('studentLastName')} />
                         </div>
                       </div>
 
@@ -844,17 +960,17 @@ export default function SubmitFormPage() {
                             value={intakeValues.identityNumber}
                             onChange={(e) => setIntakeValues((prev) => ({ ...prev, identityNumber: e.target.value.replace(/\D/g, '') }))}
                             placeholder="מספר זהות של התלמיד/ה"
-                            className={getPublicInputClass(Boolean(showInviteValidation && inviteValidationErrors.identityNumber))}
+                            {...fieldA11y('identityNumber')}
+                            className={getPublicInputClass(Boolean(inviteError('identityNumber')))}
                           />
-                          {showInviteValidation && inviteValidationErrors.identityNumber ? (
-                            <p className="text-xs text-red-600">{inviteValidationErrors.identityNumber}</p>
-                          ) : null}
+                          <FieldError name="identityNumber" message={inviteError('identityNumber')} />
                         </div>
                         <div className="space-y-2">
                           <RequiredLabel htmlFor="invite-contact-relationship" required>קרבה לתלמיד/ה</RequiredLabel>
                           <select
                             id="invite-contact-relationship"
-                            className={`h-11 w-full rounded-xl border bg-white px-3 text-sm shadow-sm ${showInviteValidation && inviteValidationErrors.contactRelationship ? 'border-red-300' : 'border-slate-200'}`}
+                            {...fieldA11y('contactRelationship')}
+                            className={`h-11 w-full rounded-xl border bg-white px-3 text-sm shadow-sm ${inviteError('contactRelationship') ? 'border-red-300' : 'border-slate-200'}`}
                             value={intakeValues.contactRelationship}
                             onChange={(e) => setIntakeValues((prev) => ({
                               ...prev,
@@ -867,35 +983,32 @@ export default function SubmitFormPage() {
                               <option key={option.value || 'empty'} value={option.value}>{option.label}</option>
                             ))}
                           </select>
-                          {showInviteValidation && inviteValidationErrors.contactRelationship ? (
-                            <p className="text-xs text-red-600">{inviteValidationErrors.contactRelationship}</p>
-                          ) : null}
+                          <FieldError name="contactRelationship" message={inviteError('contactRelationship')} />
                         </div>
                       </div>
 
                       {intakeValues.contactRelationship && intakeValues.contactRelationship !== 'self' && (
-                        <div className="mt-4 grid grid-cols-2 gap-3">
+                        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                           <div className="space-y-2">
-                            <RequiredLabel htmlFor="invite-contact-name" required>שם פרטי איש קשר</RequiredLabel>
+                            <RequiredLabel htmlFor="invite-contact-name" required>שם פרטי של איש הקשר</RequiredLabel>
                             <Input
                               id="invite-contact-name"
                               value={intakeValues.contactName}
                               onChange={(e) => setIntakeValues((prev) => ({ ...prev, contactName: e.target.value }))}
                               placeholder="שם פרטי"
-                              className={getPublicInputClass(Boolean(showInviteValidation && inviteValidationErrors.contactName))}
+                              {...fieldA11y('contactName')}
+                              className={getPublicInputClass(Boolean(inviteError('contactName')))}
                             />
-                            {showInviteValidation && inviteValidationErrors.contactName ? (
-                              <p className="text-xs text-red-600">{inviteValidationErrors.contactName}</p>
-                            ) : null}
+                            <FieldError name="contactName" message={inviteError('contactName')} />
                           </div>
                           <div className="space-y-2">
-                            <RequiredLabel htmlFor="invite-contact-last-name">שם משפחה</RequiredLabel>
+                            <RequiredLabel htmlFor="invite-contact-last-name">שם משפחה של איש הקשר</RequiredLabel>
                             <Input
                               id="invite-contact-last-name"
                               value={intakeValues.contactLastName}
                               onChange={(e) => setIntakeValues((prev) => ({ ...prev, contactLastName: e.target.value }))}
                               placeholder="שם משפחה (רשות)"
-                              className={getPublicInputClass()}
+                              className={getPublicInputClass(false)}
                             />
                           </div>
                         </div>
@@ -918,6 +1031,9 @@ export default function SubmitFormPage() {
                           <RequiredLabel htmlFor="invite-phone">טלפון</RequiredLabel>
                           <Input
                             id="invite-phone"
+                            type="tel"
+                            dir="ltr"
+                            autoComplete="tel"
                             value={intakeValues.phone}
                             onChange={(e) => setIntakeValues((prev) => ({ ...prev, phone: e.target.value }))}
                             placeholder="05X-XXXXXXX"
@@ -929,6 +1045,8 @@ export default function SubmitFormPage() {
                           <Input
                             id="invite-email"
                             type="email"
+                            dir="ltr"
+                            autoComplete="email"
                             value={intakeValues.email}
                             onChange={(e) => setIntakeValues((prev) => ({ ...prev, email: e.target.value }))}
                             placeholder="name@example.com"
@@ -972,24 +1090,32 @@ export default function SubmitFormPage() {
                         </div>
                         <div>
                           <h4 className="text-sm font-semibold text-slate-900">זמינות מועדפת</h4>
-                          <p className="text-xs text-slate-500">כך יהיה לנו קל יותר למצוא עבורכם התאמה מתאימה.</p>
+                          <p className="text-xs text-slate-500">כך יהיה לנו קל יותר למצוא עבורכם שיבוץ מתאים.</p>
                         </div>
                       </div>
 
                       <div className="space-y-2">
-                        <RequiredLabel required>ימי זמינות מועדפים</RequiredLabel>
-                        <div className="flex flex-wrap gap-2">
+                        <RequiredLabel id="invite-days-label" required>ימי זמינות מועדפים</RequiredLabel>
+                        <div
+                          role="group"
+                          tabIndex={-1}
+                          aria-labelledby="invite-days-label"
+                          aria-describedby={inviteError('preferredDays') ? 'invite-error-preferredDays' : undefined}
+                          data-invalid={inviteError('preferredDays') ? 'true' : undefined}
+                          className="flex flex-wrap gap-2"
+                        >
                           {DAYS_OF_WEEK.map((day) => {
                             const selected = intakeValues.preferredDays.includes(day.value);
                             return (
                               <button
                                 key={day.value}
                                 type="button"
+                                aria-pressed={selected}
                                 onClick={() => togglePreferredDay(day.value)}
-                                className={`rounded-xl border px-3 py-2 text-sm shadow-sm transition-colors ${
+                                className={`min-h-11 rounded-xl border px-3 py-2 text-sm shadow-sm transition-colors ${
                                   selected
                                     ? 'border-primary bg-primary text-white'
-                                    : showInviteValidation && inviteValidationErrors.preferredDays
+                                    : inviteError('preferredDays')
                                       ? 'border-red-300 bg-white text-slate-700 hover:border-red-300'
                                       : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                                 }`}
@@ -1000,15 +1126,20 @@ export default function SubmitFormPage() {
                           })}
                         </div>
                         <p className="text-xs text-slate-500">יש לבחור לפחות יום אחד ולהגדיר עבורו טווח שעות מתאים.</p>
-                        {showInviteValidation && inviteValidationErrors.preferredDays ? (
-                          <p className="text-xs text-red-600">{inviteValidationErrors.preferredDays}</p>
-                        ) : null}
+                        <FieldError name="preferredDays" message={inviteError('preferredDays')} />
                       </div>
                     </div>
 
                     {intakeValues.preferredDays.length > 0 && (
-                      <div className="space-y-3">
-                        <RequiredLabel required>טווחי שעות מועדפים</RequiredLabel>
+                      <div
+                        role="group"
+                        tabIndex={-1}
+                        aria-labelledby="invite-times-label"
+                        aria-describedby={inviteError('preferredTimes') ? 'invite-error-preferredTimes' : undefined}
+                        data-invalid={inviteError('preferredTimes') ? 'true' : undefined}
+                        className="space-y-3"
+                      >
+                        <RequiredLabel id="invite-times-label" required>טווחי שעות מועדפים</RequiredLabel>
                         {intakeValues.preferredDays.map((day) => {
                           const dayInfo = DAYS_OF_WEEK.find((entry) => entry.value === day);
                           const ranges = intakeValues.preferredTimesByDay[day] || [{ start: '', end: '' }];
@@ -1021,6 +1152,7 @@ export default function SubmitFormPage() {
                                     <Input
                                       type="time"
                                       step="900"
+                                      aria-label={`משעה, יום ${dayInfo?.label || day}`}
                                       value={range.start}
                                       className={getPublicInputClass(false)}
                                       onChange={(e) => updatePreferredRange(day, index, 'start', e.target.value)}
@@ -1030,6 +1162,7 @@ export default function SubmitFormPage() {
                                     <Input
                                       type="time"
                                       step="900"
+                                      aria-label={`עד שעה, יום ${dayInfo?.label || day}`}
                                       value={range.end}
                                       className={getPublicInputClass(false)}
                                       onChange={(e) => updatePreferredRange(day, index, 'end', e.target.value)}
@@ -1037,7 +1170,7 @@ export default function SubmitFormPage() {
                                     />
                                     {ranges.length > 1 && (
                                       <Button type="button" variant="outline" onClick={() => removePreferredRange(day, index)}>
-                                        הסר
+                                        הסרה
                                       </Button>
                                     )}
                                   </div>
@@ -1045,16 +1178,14 @@ export default function SubmitFormPage() {
                               </div>
                               <div className="mt-3">
                                 <Button type="button" variant="outline" onClick={() => addPreferredRange(day)}>
-                                  הוסף טווח
+                                  הוספת טווח
                                 </Button>
                               </div>
                             </div>
                           );
                         })}
                         <p className="text-xs text-slate-500">לכל יום שנבחר צריך להיות לפחות טווח שעות מלא אחד.</p>
-                        {showInviteValidation && inviteValidationErrors.preferredTimes ? (
-                          <p className="text-xs text-red-600">{inviteValidationErrors.preferredTimes}</p>
-                        ) : null}
+                        <FieldError name="preferredTimes" message={inviteError('preferredTimes')} />
                       </div>
                     )}
 
@@ -1097,17 +1228,17 @@ export default function SubmitFormPage() {
                                 value={intakeValues.hmoProviderName}
                                 onChange={(e) => setIntakeValues((prev) => ({ ...prev, hmoProviderName: e.target.value }))}
                                 placeholder="למשל: כללית"
-                                className={getPublicInputClass(Boolean(showInviteValidation && inviteValidationErrors.hmoProviderName))}
+                                {...fieldA11y('hmoProviderName')}
+                                className={getPublicInputClass(Boolean(inviteError('hmoProviderName')))}
                               />
-                              {showInviteValidation && inviteValidationErrors.hmoProviderName ? (
-                                <p className="text-xs text-red-600">{inviteValidationErrors.hmoProviderName}</p>
-                              ) : null}
+                              <FieldError name="hmoProviderName" message={inviteError('hmoProviderName')} />
                             </div>
                             <div className="space-y-2">
                               <RequiredLabel htmlFor="hmo-approval-status" required>סטטוס אישור גורם מממן</RequiredLabel>
                               <select
                                 id="hmo-approval-status"
-                                className={`h-11 w-full rounded-xl border bg-white px-3 text-sm shadow-sm ${showInviteValidation && inviteValidationErrors.hmoApprovalStatus ? 'border-red-300' : 'border-slate-200'}`}
+                                {...fieldA11y('hmoApprovalStatus')}
+                                className={`h-11 w-full rounded-xl border bg-white px-3 text-sm shadow-sm ${inviteError('hmoApprovalStatus') ? 'border-red-300' : 'border-slate-200'}`}
                                 value={intakeValues.hmoApprovalStatus}
                                 onChange={(e) => setIntakeValues((prev) => ({ ...prev, hmoApprovalStatus: e.target.value }))}
                               >
@@ -1115,9 +1246,7 @@ export default function SubmitFormPage() {
                                   <option key={option.value || 'empty'} value={option.value}>{option.label}</option>
                                 ))}
                               </select>
-                              {showInviteValidation && inviteValidationErrors.hmoApprovalStatus ? (
-                                <p className="text-xs text-red-600">{inviteValidationErrors.hmoApprovalStatus}</p>
-                              ) : null}
+                              <FieldError name="hmoApprovalStatus" message={inviteError('hmoApprovalStatus')} />
                             </div>
                           </>
                         )}
@@ -1157,21 +1286,23 @@ export default function SubmitFormPage() {
                     <div className="pt-2">
                       <Button type="submit" className="h-11 w-full gap-2 rounded-xl" disabled={submitLoading}>
                         {submitLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        שלח טופס
+                        שליחת הטופס
                       </Button>
                     </div>
                   </form>
                 ) : (
                   <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="mb-4 flex items-center gap-3">
-                      <div className="rounded-2xl bg-slate-100 p-3 text-slate-700">
-                        <FileCheck2 className="h-5 w-5" />
+                    {visibleCustomSections.length > 0 ? (
+                      <div className="mb-4 flex items-center gap-3">
+                        <div className="rounded-2xl bg-slate-100 p-3 text-slate-700">
+                          <FileCheck2 className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-semibold text-slate-900">{submissionMode === 'invite' ? 'שאלות נוספות' : 'שאלות הטופס'}</h4>
+                          <p className="text-xs text-slate-500">שדות החובה מסומנים בכוכבית.</p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 className="text-sm font-semibold text-slate-900">שאלות נוספות</h4>
-                        <p className="text-xs text-slate-500">מלאו כל שאלה רלוונטית כדי שנוכל להמשיך את הטיפול מהר יותר.</p>
-                      </div>
-                    </div>
+                    ) : null}
                     <form
                       className="space-y-4"
                       onSubmit={(event) => {
@@ -1190,7 +1321,7 @@ export default function SubmitFormPage() {
                       <div className="pt-4">
                         <Button type="submit" className="h-11 w-full gap-2 rounded-xl" disabled={submitLoading}>
                           {submitLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                          שלח טופס
+                          שליחת הטופס
                         </Button>
                       </div>
                     </form>
@@ -1199,7 +1330,7 @@ export default function SubmitFormPage() {
               </div>
             )}
 
-            {step === 'done' && (
+            {(step === 'done' || step === 'sent') && (
               <Alert>
                 <AlertDescription className="text-emerald-700">{successMessage}</AlertDescription>
               </Alert>
@@ -1218,7 +1349,7 @@ export default function SubmitFormPage() {
                 ניהול השירות ותפעול הארגון. אין למסור מידע שאינו נדרש לצורך הפנייה. לפרטים נוספים ראו{' '}
                 <a href="#/legal/privacy" className="font-semibold text-slate-900 underline">מדיניות הפרטיות</a>.
               </p>
-              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={dismissLegalNotice}>
+              <Button type="button" variant="ghost" size="sm" className="h-10 px-3 text-xs" onClick={dismissLegalNotice}>
                 הבנתי
               </Button>
             </div>

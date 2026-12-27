@@ -84,7 +84,7 @@ export function DataMaintenanceHelpContent() {
             </li>
             <li>
               <strong className="text-amber-700">למחוק שדה אופציונלי?</strong>
-              {' '}הקלידו <code className="bg-white px-1 rounded font-bold">CLEAR</code> או <code className="bg-white px-1 rounded font-bold">-</code> כדי למחוק את הערך (עובד בהערות, שירות ברירת מחדל, שם איש קשר).
+              {' '}הקלידו <code className="bg-white px-1 rounded font-bold">CLEAR</code> או <code className="bg-white px-1 rounded font-bold">-</code> כדי למחוק את הערך (אפשרי רק בהערות).
             </li>
             <li>
               <strong className="text-green-700">מספרי טלפון מתוקנים אוטומטית!</strong>
@@ -94,8 +94,7 @@ export function DataMaintenanceHelpContent() {
             <li><strong>אל תשנו את עמודת UUID</strong> - זה המזהה שמחבר לתלמיד במערכת</li>
             <li><strong className="text-red-700">אל תשנו שמות עמודות!</strong> המערכת מזהה עמודות בשמות קבועים (עברית או אנגלית). שינוי שם עמודה יגרום לשגיאה.</li>
             <li><strong>שמרו תמיד כ-CSV</strong>, לא XLSX! File → Save As → CSV (UTF-8)</li>
-            <li><strong>שמות מדריכים עובדים</strong> - לא צריך UUID, פשוט שם המדריך. <span className="text-amber-700">מדריכים לא פעילים יידחו.</span></li>
-            <li><strong>ימים בשבוע:</strong> השתמשו בשמות העבריים (ראשון, שני, שלישי וכו')</li>
+            <li><strong>מדריך, יום ושעה:</strong> העמודות האלה מיוצאות לידיעה בלבד. שינוי שלהן בקובץ לא נשמר; את השיבוץ משנים ביומן.</li>
             <li><strong>סטטוס פעיל:</strong> השתמשו ב"כן" או "לא" (לא TRUE/FALSE)</li>
           </ul>
         </CardContent>
@@ -114,8 +113,8 @@ export function DataMaintenanceHelpContent() {
             <li><strong>רואים הכל לפני השינוי</strong> - ערך נוכחי מול ערך חדש לכל שדה</li>
             <li><strong>בחירה סלקטיבית</strong> - תוכלו לבטל שינויים בודדים או תלמידים ספציפיים</li>
             <li><strong>הרחבה/כיווץ</strong> - לחצו על כל תלמיד לראות פירוט מלא של השינויים</li>
-            <li><strong>תרגום חכם</strong> - שמות מדריכים, ימים בשבוע, וסטטוסים מוצגים בעברית</li>
-            <li><strong>בטל לפני אישור</strong> - כל התלמידים נבחרים כברירת מחדל, אבל אפשר לבטל סימון בנפרד</li>
+            <li><strong>תרגום חכם</strong> - סטטוסים ותגיות מוצגים בעברית</li>
+            <li><strong>ביטול לפני האישור</strong> - כל התלמידים נבחרים כברירת מחדל, אבל אפשר לבטל סימון בנפרד</li>
           </ul>
         </CardContent>
       </Card>
@@ -132,7 +131,6 @@ export function DataMaintenanceHelpContent() {
           <ul className="list-disc list-inside space-y-1 text-sm text-amber-900">
             <li><strong>מקסימום 2000 שורות</strong> בייבוא אחד</li>
             <li><strong>מספרי זהות ייחודיים</strong> - כפילויות נחסמות</li>
-            <li><strong>מדריכים לא פעילים</strong> - לא ניתן לשבץ מדריך שהושבת במערכת</li>
             <li><strong>רק קובצי CSV</strong> - קובצי XLSX לא נתמכים, שמרו כ-CSV בלבד</li>
           </ul>
         </CardContent>
@@ -149,7 +147,7 @@ export function DataMaintenanceHelpContent() {
                   פרטים נוספים ורקע
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {showAdvanced ? '▲ הסתר' : '▼ הצג'}
+                  {showAdvanced ? 'הסתרה' : 'הצגה'}
                 </span>
               </CardTitle>
             </CardHeader>
@@ -181,7 +179,7 @@ export function DataMaintenanceHelpContent() {
                   <li><strong>בחירה סלקטיבית:</strong> אפשר לבטל שינויים לתלמידים ספציפיים, רק מה שנבחר יעודכן</li>
                   <li>המערכת מזהה רק שדות ששונו ומעדכנת אותם בלבד</li>
                   <li><strong>תאים ריקים נשארים ללא שינוי</strong> - רק תאים עם ערכים חדשים מתעדכנים</li>
-                  <li><strong>שדות אופציונליים:</strong> הקלידו <code className="bg-muted px-1 rounded text-xs">CLEAR</code> או <code className="bg-muted px-1 rounded text-xs">-</code> כדי למחוק הערות, שירות, או שם איש קשר</li>
+                  <li><strong>שדות אופציונליים:</strong> הקלידו <code className="bg-muted px-1 rounded text-xs">CLEAR</code> או <code className="bg-muted px-1 rounded text-xs">-</code> כדי למחוק את ההערות</li>
                   <li>תמיכה מלאה בעברית (UTF-8)</li>
                   <li>הודעות שגיאה בעברית עם מספרי שורות מדויקים</li>
                   <li>עמודת "סיבת ייצוא" מתעלמת בייבוא (לא משפיעה)</li>

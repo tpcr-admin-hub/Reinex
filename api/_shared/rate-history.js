@@ -19,7 +19,7 @@
 import { normalizeString, withOrgScope } from './org-bff.js';
 import { selectInChunks } from './query-chunks.js';
 import { coerceAgorot } from './currency.js';
-import { isDateKey, normalizeDateKey } from './local-time.js';
+import { isDateKey, isRecordDateKey, normalizeDateKey } from './local-time.js';
 
 export const PAY_BASIS = Object.freeze({
   LESSON_HOURLY: 'lesson_hourly',
@@ -94,11 +94,12 @@ export function normalizeRateRow(row) {
 function candidateRows(rows, { employeeId, date }) {
   if (!isDateKey(date)) return [];
   const normalizedEmployeeId = normalizeString(employeeId);
+  // The employee's rows are picked before any row is normalized: the org-wide payroll asks this for
+  // every day of every employee, against the rate rows of all of them.
   return (Array.isArray(rows) ? rows : [])
+    .filter((row) => !normalizedEmployeeId || normalizeString(row?.employee_id) === normalizedEmployeeId)
     .map(normalizeRateRow)
-    .filter((row) => row
-      && (!normalizedEmployeeId || row.employee_id === normalizedEmployeeId)
-      && row.effective_date <= date);
+    .filter((row) => row && row.effective_date <= date);
 }
 
 /**
@@ -148,7 +149,7 @@ export function validateRateInput({ employeeId, payBasis, serviceId = null, rate
   if (normalizedBasis === PAY_BASIS.LEAVE_DAY && numericRate <= 0) return { error: 'invalid_leave_day_rate' };
 
   const normalizedDate = normalizeString(effectiveDate);
-  if (!isDateKey(normalizedDate)) return { error: 'invalid_effective_date' };
+  if (!isRecordDateKey(normalizedDate)) return { error: 'invalid_effective_date' };
 
   return {
     value: {
@@ -205,9 +206,9 @@ export async function loadRateHistoryRows(tenantClient, orgId, { employeeIds = [
 
   const bases = Array.isArray(payBases) ? payBases.filter((basis) => PAY_BASES.has(basis)) : null;
   const { data, error } = await selectInChunks(() => {
-    const query = withOrgScope(tenantClient, 'RateHistory', orgId).select(RATE_HISTORY_COLUMNS);
+    const query = withOrgScope(tenantClient, 'RateHistory', orgId).select(RATE_HISTORY_COLUMNS).order('id', { ascending: true });
     return bases && bases.length > 0 ? query.in('pay_basis', bases) : query;
-  }, 'employee_id', ids);
+  }, 'employee_id', ids, { pageSize: 1000 });
   if (error) {
     throw error;
   }

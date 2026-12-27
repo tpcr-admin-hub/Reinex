@@ -45,6 +45,7 @@ async function handleGet(context, req, supabase) {
     .from('email_log')
     .select('id, email_type, to_email, subject, status, error_message, org_id, actor_user_id, metadata, sent_at', { count: 'exact' })
     .order('sent_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
 
   if (emailType && ALLOWED_TYPES.has(emailType)) {

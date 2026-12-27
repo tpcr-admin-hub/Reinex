@@ -1,13 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { toast } from '@/lib/toast.jsx';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { authenticatedFetch } from '@/lib/api-client.js';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EnhancedDialogHeader } from '@/components/ui/DialogHeader';
-import { Sparkles, ClipboardList, ShieldCheck, Tag, EyeOff, HardDrive, FileText, Briefcase, History, CalendarClock } from 'lucide-react';
+import { Sparkles, ShieldCheck, Tag, EyeOff, HardDrive, FileText, FolderInput, Briefcase, History, CalendarClock } from 'lucide-react';
 import LocalExportImportManager from '@/components/settings/LocalExportImportManager.jsx';
-import BackupManager from '@/components/settings/BackupManager.jsx';
 import LogoManager from '@/components/settings/LogoManager.jsx';
 import TagsManager from '@/components/settings/TagsManager.jsx';
 import StudentVisibilitySettings from '@/components/settings/StudentVisibilitySettings.jsx';
@@ -19,177 +18,57 @@ import AuditLogViewer from '@/components/settings/AuditLogViewer.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
 import LeaveDefaultSettings from '@/features/finance/components/LeaveDefaultSettings.jsx';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
-import { upsertSetting } from '@/features/settings/api/settings.js';
-import { useInstructorEarningsPolicy } from '@/features/finance/hooks/useInstructorEarningsPolicy.js';
+import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import { OnboardingCard } from '@/features/onboarding/components/OnboardingCard.jsx';
+import { useInstructors } from '@/hooks/useOrgData.js';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 
-const DEFAULT_BILLING_POLICY = {
-  attended: true,
-  no_show: false,
-  cancelled_student: false,
-  cancelled_clinic: false,
-};
-
 export default function Settings() {
-  const { activeOrg, activeOrgId, refreshOrganizations } = useOrg();
+  const { activeOrg, activeOrgId, orgSettings, refreshOrganizations } = useOrg();
   const { authClient, user, loading, session } = useSupabase();
   const orgReady = Boolean(session && activeOrgId);
   const membershipRole = activeOrg?.membership?.role ?? null;
   const normalizedRole = typeof membershipRole === 'string' ? membershipRole.trim().toLowerCase() : '';
   const canManageSessionForm = normalizedRole === 'admin' || normalizedRole === 'owner';
-  const orgIdSyncCompletedRef = useRef(new Set());
-  const orgIdSyncInFlightRef = useRef(new Set());
-  const [selectedModule, setSelectedModule] = useState(null); // 'backup' | 'localExport' | 'logo' | 'tags' | 'studentVisibility' | 'storage' | 'documents' | 'orgDocuments' | 'myDocuments' | 'auditLogs' | 'billingSettings' | 'leaveDefault'
-  const [localExportEnabled, setLocalExportEnabled] = useState(false);
-  const [logoEnabled, setLogoEnabled] = useState(false);
-  const [storageEnabled, setStorageEnabled] = useState(false);
+  const [selectedModule, setSelectedModule] = useState(null); // 'localExport' | 'logo' | 'tags' | 'studentVisibility' | 'storage' | 'documents' | 'orgDocuments' | 'myDocuments' | 'auditLogs' | 'billingSettings' | 'leaveDefault'
   const [orgDocsVisibility, setOrgDocsVisibility] = useState(false);
-  const [refreshingPermissions, setRefreshingPermissions] = useState(false);
-  const [isInstructor, setIsInstructor] = useState(false);
-  const [billingPolicy, setBillingPolicy] = useState(DEFAULT_BILLING_POLICY);
-  const [savingBillingPolicy, setSavingBillingPolicy] = useState(false);
-  // A dated setting: read and saved as versions from a date (dated-settings.js on the server).
-  const instructorEarnings = useInstructorEarningsPolicy({
+  // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
+  const billingPolicies = useBillingPolicies({
     session,
     orgId: activeOrgId,
     enabled: canManageSessionForm,
   });
 
-  // Fetch organization feature permissions and initialize if empty using the proper RPC function.
+  // The employee record linked to the signed-in user: their own documents open from here.
+  const { instructors: employees } = useInstructors({ orgId: activeOrgId, session, enabled: Boolean(session && orgReady) });
+  const isEmployee = Boolean(user?.id) && employees.some((employee) => employee.user_id === user.id);
+
+  const { confirmLeave, leaveDialog } = useLeaveGuard();
+
+  const orgPermissions = orgSettings.permissions;
+  const localExportEnabled = orgPermissions.backup_local_enabled === true;
+  const logoEnabled = orgPermissions.logo_enabled === true;
+  // storage_access_level is false, or one of byos_only, managed_only, all
+  const storageEnabled = Boolean(orgPermissions.storage_access_level);
+
+  // Adds the permissions the organisation does not have yet; the ones already set keep their value.
+  const addMissingPermissions = useCallback(async () => {
+    await authenticatedFetch('organizations', {
+      method: 'PATCH',
+      body: { org_id: activeOrgId, add_default_permissions: true },
+    });
+    await refreshOrganizations({ keepSelection: true });
+  }, [activeOrgId, refreshOrganizations]);
+
   useEffect(() => {
-    if (!activeOrgId || !authClient) return;
-    let isCancelled = false;
-    
-    const fetchAndInitializePermissions = async () => {
-      try {
-        // Use the initialize_org_permissions RPC function
-        // This function checks if permissions are null/empty and initializes them if needed
-        const { data: permissions, error: initError } = await authClient
-          .rpc('initialize_org_permissions', { p_org_id: activeOrgId });
-        
-        if (isCancelled) return;
-        if (initError) {
-          console.error('Error initializing permissions:', initError);
-          setLocalExportEnabled(false);
-          setLogoEnabled(false);
-          setStorageEnabled(false);
-          return;
-        }
-        
-        console.log('Permissions initialized/fetched successfully');
-        
-        // Refresh organizations context to reload updated permissions
-        if (refreshOrganizations) {
-          try {
-            await refreshOrganizations({ keepSelection: true });
-            console.log('Organizations context refreshed after permission initialization');
-          } catch (refreshError) {
-            console.error('Error refreshing organizations context:', refreshError);
-          }
-        }
-        
-        if (isCancelled) return;
-        setLocalExportEnabled(permissions?.backup_local_enabled === true);
-        setLogoEnabled(permissions?.logo_enabled === true);
-        // Storage is enabled if storage_access_level is not false (can be byos_only, managed_only, or all)
-        setStorageEnabled(permissions?.storage_access_level && permissions.storage_access_level !== false);
-      } catch (err) {
-        console.error('Error in permissions initialization:', err);
-        if (!isCancelled) {
-          setLocalExportEnabled(false);
-          setLogoEnabled(false);
-          setStorageEnabled(false);
-        }
-      }
-    };
-    
-    fetchAndInitializePermissions();
-    return () => { isCancelled = true; };
-  }, [activeOrgId, authClient, refreshOrganizations]);
-
-  // Check if current user is an instructor (with caching)
-  useEffect(() => {
-    if (!user?.id || !orgReady) {
-      console.log('[Settings] Instructor check skipped:', {
-        userId: user?.id,
-        hasSession: !!session,
-        orgReady,
-        activeOrgId
-      });
-      setIsInstructor(false);
-      return;
-    }
-
-    let isCancelled = false;
-    const checkInstructorStatus = async () => {
-      const cacheKey = `instructor_status_${activeOrgId}_${user.id}`;
-      
-      // Check cache first (valid for 5 minutes)
-      try {
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          const { isInstructor: cachedValue, timestamp } = JSON.parse(cached);
-          const age = Date.now() - timestamp;
-          if (age < 5 * 60 * 1000) { // 5 minutes
-            console.log('[Settings] Using cached instructor status:', cachedValue);
-            if (!isCancelled) setIsInstructor(cachedValue);
-            return;
-          }
-        }
-      } catch (e) {
-        console.warn('[Settings] Cache read error:', e);
-      }
-
-      try {
-        console.log('[Settings] Checking instructor status for user:', user.id);
-        const response = await fetch(`/api/instructors?org_id=${activeOrgId}`, {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'X-Supabase-Authorization': `Bearer ${session.access_token}`,
-            'x-supabase-authorization': `Bearer ${session.access_token}`,
-            'x-supabase-auth': `Bearer ${session.access_token}`,
-          },
-        });
-
-        if (isCancelled) return;
-        if (response.ok) {
-          const instructors = await response.json();
-          console.log('[Settings] Instructors response:', {
-            instructors,
-            currentUserId: user.id,
-            instructorIds: instructors.map(i => i.id)
-          });
-          // Check if current user exists in the instructors list
-          const isInstructorRecord = Array.isArray(instructors) && 
-            instructors.some(instructor => instructor.id === user.id);
-          console.log('[Settings] Is instructor:', isInstructorRecord);
-          if (!isCancelled) setIsInstructor(isInstructorRecord);
-          
-          // Cache the result
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify({
-              isInstructor: isInstructorRecord,
-              timestamp: Date.now()
-            }));
-          } catch (e) {
-            console.warn('[Settings] Cache write error:', e);
-          }
-        } else {
-          console.log('[Settings] Instructors API failed:', response.status, response.statusText);
-          if (!isCancelled) setIsInstructor(false);
-        }
-      } catch (error) {
-        console.error('[Settings] Error checking instructor status:', error);
-        if (!isCancelled) setIsInstructor(false);
-      }
-    };
-
-    checkInstructorStatus();
-    return () => { isCancelled = true; };
-  }, [user?.id, session, activeOrgId, orgReady]);
+    if (!activeOrgId || !canManageSessionForm) return;
+    addMissingPermissions().catch((error) => {
+      console.error('Failed to add missing permissions', error);
+    });
+  }, [activeOrgId, canManageSessionForm, addMissingPermissions]);
 
   // Fetch org documents visibility setting
   useEffect(() => {
@@ -220,214 +99,17 @@ export default function Settings() {
     return () => { isCancelled = true; };
   }, [session, activeOrgId, normalizedRole]);
 
-  // Save org_id to Settings table for migration script
-  useEffect(() => {
-    if (!session || !activeOrgId) return;
-
-    const completedSet = orgIdSyncCompletedRef.current;
-    const inFlightSet = orgIdSyncInFlightRef.current;
-
-    if (completedSet.has(activeOrgId) || inFlightSet.has(activeOrgId)) {
-      return;
-    }
-
-    inFlightSet.add(activeOrgId);
-    let isCancelled = false;
-
-    const saveOrgId = async () => {
-      try {
-        const existingOrgIdSetting = await fetchSettingsValue({
-          session,
-          orgId: activeOrgId,
-          key: '_system_org_id',
-        });
-
-        if (isCancelled) {
-          return;
-        }
-
-        const existingValue = typeof existingOrgIdSetting?.value === 'string'
-          ? existingOrgIdSetting.value.trim()
-          : existingOrgIdSetting?.value;
-
-        const shouldUpsert = !existingOrgIdSetting?.exists || existingValue !== activeOrgId;
-
-        if (shouldUpsert) {
-          await upsertSetting({
-            session,
-            orgId: activeOrgId,
-            key: '_system_org_id',
-            value: activeOrgId,
-          });
-
-          if (!isCancelled) {
-            console.log('[Settings] Org ID saved to Settings table:', activeOrgId);
-          }
-        } else {
-          console.log('[Settings] Org ID already synced in Settings table:', activeOrgId);
-        }
-
-        if (!isCancelled) {
-          completedSet.add(activeOrgId);
-        }
-      } catch (error) {
-        // Silently fail - this is a helper for migration, not critical for app functionality
-        console.warn('[Settings] Failed to save org_id to Settings:', error);
-      } finally {
-        inFlightSet.delete(activeOrgId);
-      }
-    };
-
-    saveOrgId();
-
-    return () => {
-      isCancelled = true;
-      inFlightSet.delete(activeOrgId);
-    };
-  }, [session, activeOrgId]);
-
-  useEffect(() => {
-    if (!session || !activeOrgId || !canManageSessionForm) {
-      setBillingPolicy(DEFAULT_BILLING_POLICY);
-      return;
-    }
-
-    let cancelled = false;
-    const loadBillingPolicy = async () => {
-      try {
-        const billingResponse = await fetchSettingsValue({
-          session,
-          orgId: activeOrgId,
-          key: 'billing_consumption_policy',
-        });
-        if (!cancelled) {
-          setBillingPolicy({
-            ...DEFAULT_BILLING_POLICY,
-            ...(billingResponse?.value && typeof billingResponse.value === 'object' ? billingResponse.value : {}),
-          });
-        }
-      } catch (error) {
-        console.error('Failed to load billing policy in settings', error);
-        if (!cancelled) {
-          setBillingPolicy(DEFAULT_BILLING_POLICY);
-        }
-      }
-    };
-
-    void loadBillingPolicy();
-    return () => {
-      cancelled = true;
-    };
-  }, [session, activeOrgId, canManageSessionForm]);
-
-  const handleModuleDialogChange = (open) => {
-    if (!open) {
-      setSelectedModule(null);
-    }
-  };
-
-  // Manual permission refresh handler - adds missing permissions without overwriting existing
-  const handleRefreshPermissions = async () => {
-    if (!activeOrgId || !authClient || refreshingPermissions) return;
-    
-    setRefreshingPermissions(true);
-    try {
-      // Get current permissions
-      const { data: orgSettings, error: fetchError } = await authClient
-        .from('organizations')
-        .select('permissions')
-        .eq('id', activeOrgId)
-        .single();
-      
-      if (fetchError) {
-        console.error('Error fetching current permissions:', fetchError);
-        toast.error('שגיאה בטעינת הרשאות נוכחיות');
-        return;
-      }
-      
-      // Get default permissions from registry
-      const { data: defaults, error: defaultsError } = await authClient
-        .rpc('get_default_permissions');
-      
-      if (defaultsError) {
-        console.error('Error fetching default permissions:', defaultsError);
-        toast.error('שגיאה בטעינת הרשאות ברירת מחדל');
-        return;
-      }
-      
-      // Merge: only add missing permissions, preserve existing values
-      const currentPermissions = orgSettings?.permissions || {};
-      const mergedPermissions = { ...currentPermissions };
-      
-      // Add only missing keys from defaults
-      for (const [key, value] of Object.entries(defaults || {})) {
-        if (!(key in mergedPermissions)) {
-          mergedPermissions[key] = value;
-          console.log(`Adding missing permission: ${key} = ${JSON.stringify(value)}`);
-        }
-      }
-      
-      // Update organizations with merged permissions
-      const { error: updateError } = await authClient
-        .from('organizations')
-        .update({ permissions: mergedPermissions })
-        .eq('id', activeOrgId);
-      
-      if (updateError) {
-        console.error('Error updating permissions:', updateError);
-        toast.error('שגיאה בעדכון הרשאות');
-        return;
-      }
-      
-      console.log('Permissions merged successfully (missing permissions added, existing preserved)');
-      
-      // Update local state
-      setLocalExportEnabled(mergedPermissions?.backup_local_enabled === true);
-      setLogoEnabled(mergedPermissions?.logo_enabled === true);
-      setStorageEnabled(mergedPermissions?.storage_access_level && mergedPermissions.storage_access_level !== false);
-      
-      // Refresh organizations context
-      if (refreshOrganizations) {
-        await refreshOrganizations({ keepSelection: true });
-        console.log('Organizations context refreshed after permission merge');
-      }
-      
-      toast.success('ההרשאות עודכנו בהצלחה');
-    } catch (err) {
-      console.error('Error refreshing permissions:', err);
-      toast.error('שגיאה בעדכון הרשאות');
-    } finally {
-      setRefreshingPermissions(false);
-    }
-  };
-
-  const handleSaveBillingPolicy = async () => {
-    if (!session || !activeOrgId || !canManageSessionForm) {
-      return;
-    }
-
-    setSavingBillingPolicy(true);
-    try {
-      await upsertSetting({
-        session,
-        orgId: activeOrgId,
-        key: 'billing_consumption_policy',
-        value: billingPolicy,
-      });
-      await instructorEarnings.save();
-      toast.success('מדיניות החיוב נשמרה.');
-    } catch (error) {
-      console.error('Failed to save billing policy from settings', error);
-      toast.error('שמירת מדיניות החיוב נכשלה.');
-    } finally {
-      setSavingBillingPolicy(false);
-    }
-  };
+  // X, Esc and a click outside ask before unsaved typing is dropped.
+  const requestCloseModule = () => confirmLeave(() => {
+    // The billing policies are kept by this page, so closing without saving reads them again.
+    if (selectedModule === 'billingSettings' && billingPolicies.changedKeys.length) void billingPolicies.reload();
+    setSelectedModule(null);
+  });
 
   if (loading || !authClient) {
     return (
       <div className="p-6 text-center text-slate-500">
-        טוען את חיבור המערכת...
+        טוענים את ההגדרות...
       </div>
     );
   }
@@ -443,73 +125,18 @@ export default function Settings() {
   return (
     <PageLayout
       title="הגדרות הארגון"
-      description="נטרו את מצב החיבור, הזמינו חברי צוות, ונטרו את טופס שאלות המפגש עבור הארגון הפעיל."
+      description="ההגדרות של הארגון הפעיל: חיוב, חופשה, מסמכים, תגיות, אחסון וייצוא."
       contentClassName="space-y-md md:space-y-lg"
     >
 
-        <Card className="w-full border-0 bg-white/90 shadow-lg">
-          <CardHeader className="border-b border-slate-200 space-y-xs">
-            <div className="flex items-center justify-between">
-              <div className="space-y-xs">
-                <CardTitle className="text-base font-semibold text-slate-900 sm:text-lg md:text-xl">מידע לניפוי באגים</CardTitle>
-                <p className="text-xs text-slate-600 sm:text-sm">
-                  שימוש בנתונים אלו מאפשר להבין איך האפליקציה מזהה את המשתמש הנוכחי וההרשאות שלו.
-                </p>
-              </div>
-              {canManageSessionForm && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleRefreshPermissions}
-                  disabled={refreshingPermissions || !authClient}
-                  className="gap-2"
-                >
-                  <Sparkles className={`h-4 w-4 ${refreshingPermissions ? 'animate-spin' : ''}`} />
-                  רענן הרשאות
-                </Button>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid gap-sm text-xs text-slate-700 sm:grid-cols-2 sm:gap-md sm:text-sm md:grid-cols-3">
-              <div className="space-y-1">
-                <dt className="font-medium text-slate-500">מזהה משתמש</dt>
-                <dd className="break-all text-slate-900">{user?.id ?? '—'}</dd>
-              </div>
-              <div className="space-y-1">
-                <dt className="font-medium text-slate-500">אימייל</dt>
-                <dd className="break-all text-slate-900">{user?.email ?? '—'}</dd>
-              </div>
-              <div className="space-y-1">
-                <dt className="font-medium text-slate-500">תפקיד מזוהה</dt>
-                <dd className="text-slate-900">{membershipRole ? membershipRole : '—'}</dd>
-              </div>
-              <div className="space-y-1">
-                <dt className="font-medium text-slate-500">מדריך במערכת</dt>
-                <dd className="text-slate-900">
-                  {isInstructor ? (
-                    <Badge variant="default" className="bg-green-100 text-green-800 hover:bg-green-200">
-                      כן
-                    </Badge>
-                  ) : (
-                    <Badge variant="secondary" className="bg-slate-100 text-slate-600">
-                      לא
-                    </Badge>
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
-
         {/* Onboarding Tour Card - Available to all users */}
-        <div className="w-full">
+        <div className="settings-tiles w-full">
           <OnboardingCard />
         </div>
 
         {/* Selector grid - only visible to admin/owner */}
         {canManageSessionForm && (
-        <div className="grid w-full gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="settings-tiles grid w-full gap-2 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
           {/* Student Visibility Card */}
           <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] flex flex-col">
             <CardHeader className="space-y-2 pb-3 flex-1">
@@ -592,6 +219,28 @@ export default function Settings() {
             </CardContent>
           </Card>
 
+          {/* Bringing in data: a page of its own, for a computer screen */}
+          <Card className="group relative hidden w-full flex-col overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] md:flex">
+            <CardHeader className="space-y-2 pb-3 flex-1">
+              <div className="flex items-start gap-2">
+                <div className="rounded-lg bg-amber-100 p-2 text-amber-700 transition-colors group-hover:bg-amber-600 group-hover:text-white">
+                  <FolderInput className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle className="text-lg font-bold text-slate-900">
+                  ייבוא נתונים
+                </CardTitle>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
+                הכנסת נתונים מקבצים של מערכת קודמת.
+              </p>
+            </CardHeader>
+            <CardContent className="pt-0 mt-auto">
+              <Button asChild size="sm" className="w-full gap-2">
+                <Link to="/import-workspaces"><FolderInput className="h-4 w-4" aria-hidden="true" /> פתיחת הייבוא</Link>
+              </Button>
+            </CardContent>
+          </Card>
+
           {/* Local Export & Import Card */}
           <Card className={`group relative w-full overflow-hidden border-0 shadow-md transition-all duration-200 flex flex-col ${
             localExportEnabled ? 'bg-white/80 hover:shadow-xl hover:scale-[1.02]' : 'bg-slate-50 opacity-75'
@@ -628,34 +277,6 @@ export default function Settings() {
               </Button>
             </CardContent>
           </Card>
-
-          {localExportEnabled ? (
-            <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 flex flex-col hover:scale-[1.02] hover:shadow-xl">
-              <CardHeader className="space-y-2 pb-3 flex-1">
-                <div className="flex items-start gap-2">
-                  <div className="rounded-lg bg-cyan-100 p-2 text-cyan-600 transition-colors group-hover:bg-cyan-600 group-hover:text-white">
-                    <HardDrive className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <CardTitle className="text-lg font-bold text-slate-900">
-                    גיבויים ושחזור
-                  </CardTitle>
-                </div>
-                <p className="min-h-[2.5rem] text-sm leading-relaxed text-slate-600">
-                  צפייה בגיבויים מוצפנים ושחזור additive של הארגון.
-                </p>
-              </CardHeader>
-              <CardContent className="mt-auto pt-0">
-                <Button
-                  size="sm"
-                  className="w-full gap-2"
-                  onClick={() => setSelectedModule('backup')}
-                  disabled={!canManageSessionForm}
-                >
-                  <HardDrive className="h-4 w-4" /> ניהול גיבויים
-                </Button>
-              </CardContent>
-            </Card>
-          ) : null}
 
           {/* Custom Logo Card */}
           <Card className={`group relative w-full overflow-hidden border-0 shadow-md transition-all duration-200 flex flex-col ${
@@ -845,41 +466,11 @@ export default function Settings() {
           </Card>
           )}
 
-          {/* Session Form Card (Future Feature) */}
-          <Card className="group relative w-full overflow-hidden border-0 bg-slate-50 shadow-md transition-all duration-200 flex flex-col opacity-85">
-            <CardHeader className="space-y-2 pb-3 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <div className="rounded-lg bg-emerald-100 p-2 text-emerald-600">
-                    <ClipboardList className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <CardTitle className="text-lg font-bold text-slate-900">
-                    טופס שאלות מפגש
-                  </CardTitle>
-                </div>
-                <Badge className="bg-amber-100 text-amber-800 border-0">פיצ׳ר עתידי</Badge>
-              </div>
-              <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
-                יתווסף מחדש בעתיד כחלק ממודל דוחות/מפגשים של Reinex או אינטגרציה עם TutTiud.
-              </p>
-            </CardHeader>
-            <CardContent className="pt-0 mt-auto">
-              <Button
-                size="sm"
-                className="w-full gap-2"
-                disabled
-                variant="secondary"
-                title="פיצ׳ר עתידי"
-              >
-                <ClipboardList className="h-4 w-4" /> יתווסף בהמשך
-              </Button>
-            </CardContent>
-          </Card>
         </div>
         )}
 
-        {/* Instructor Documents Card - visible to any user who is an instructor (outside admin-only section) */}
-        {isInstructor && orgReady && (
+        {/* The signed-in employee's own documents (outside the admin-only section) */}
+        {isEmployee && orgReady && (
           <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02]">
             <CardHeader className="space-y-2 pb-3">
               <div className="flex items-start justify-between gap-2">
@@ -898,15 +489,12 @@ export default function Settings() {
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-sm text-slate-600 leading-relaxed">
-                הצג והעלה מסמכים נדרשים ומסמכים נוספים.
+                צפייה והעלאה של מסמכים נדרשים ומסמכים נוספים.
               </p>
               <Button
                 size="sm"
                 className="w-full gap-2"
-                onClick={() => {
-                  console.log('[Settings] Opening myDocuments modal');
-                  setSelectedModule('myDocuments');
-                }}
+                onClick={() => setSelectedModule('myDocuments')}
                 disabled={!orgReady}
                 variant={(!orgReady) ? 'secondary' : 'default'}
               >
@@ -918,12 +506,11 @@ export default function Settings() {
         )}
 
         {/* Floating dialog for the selected module */}
-        <Dialog open={Boolean(selectedModule)} onOpenChange={handleModuleDialogChange}>
+        <Dialog open={Boolean(selectedModule)} onOpenChange={(open) => { if (!open) requestCloseModule(); }}>
           <DialogContent hideDefaultClose className="max-w-5xl max-h-[90vh] p-0 gap-0 overflow-hidden bg-white border border-slate-200 shadow-2xl">
             <EnhancedDialogHeader
               icon={
                 selectedModule === 'localExport' ? <ShieldCheck /> :
-                  selectedModule === 'backup' ? <HardDrive /> :
                 selectedModule === 'logo' ? <Sparkles /> :
                 selectedModule === 'tags' ? <Tag /> :
                 selectedModule === 'studentVisibility' ? <EyeOff /> :
@@ -938,7 +525,6 @@ export default function Settings() {
               }
               title={
                 selectedModule === 'localExport' ? 'ייצוא וייבוא מקומי' :
-                  selectedModule === 'backup' ? 'גיבויים ושחזור' :
                 selectedModule === 'logo' ? 'לוגו מותאם אישית' :
                 selectedModule === 'tags' ? 'ניהול תגיות וסיווגים' :
                 selectedModule === 'studentVisibility' ? 'תצוגת תלמידים לא פעילים' :
@@ -951,7 +537,7 @@ export default function Settings() {
                 selectedModule === 'auditLogs' ? 'יומן ביקורת' :
                 ''
               }
-              onClose={() => setSelectedModule(null)}
+              onClose={requestCloseModule}
             />
             
             <DialogHeader className="sr-only">
@@ -964,9 +550,6 @@ export default function Settings() {
               <div className="mx-auto max-w-4xl">
                 {selectedModule === 'localExport' && (
                   <LocalExportImportManager session={session} orgId={activeOrgId} />
-                )}
-                {selectedModule === 'backup' && (
-                  <BackupManager session={session} orgId={activeOrgId} />
                 )}
                 {selectedModule === 'logo' && (
                   <LogoManager session={session} orgId={activeOrgId} />
@@ -985,15 +568,8 @@ export default function Settings() {
                 )}
                 {selectedModule === 'billingSettings' && (
                   <BillingSettingsWorkspace
-                    billingPolicy={billingPolicy}
-                    setBillingPolicy={setBillingPolicy}
-                    instructorPolicy={instructorEarnings.policy}
-                    setInstructorPolicy={instructorEarnings.setPolicy}
-                    instructorPolicyDates={instructorEarnings}
+                    policies={billingPolicies}
                     canMutateBillingPolicy={canManageSessionForm}
-                    savingPolicy={savingBillingPolicy}
-                    loadingPolicy={instructorEarnings.loading}
-                    onSaveBillingPolicy={handleSaveBillingPolicy}
                   />
                 )}
                 {selectedModule === 'leaveDefault' && (
@@ -1020,6 +596,7 @@ export default function Settings() {
             </div>
           </DialogContent>
         </Dialog>
+        {leaveDialog}
     </PageLayout>
   );
 }

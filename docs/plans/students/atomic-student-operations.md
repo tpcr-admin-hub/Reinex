@@ -46,6 +46,7 @@ The user always learns the real outcome, even when a response is lost.
   - **The scope** of the three RPCs and of removing `ensureStudentForClientProfile`.
 - [ ] 1.2 Write the tests first (acceptance below), against the local `automatic-tester` stack only.
 - [ ] 1.3 Implement, path by path: import, template create, capacity assign.
+  - [x] Template create and capacity assign: all or nothing through `save_lesson_template` (2026-12-25), proved by `tests/integration/template-changes.test.js`. Decision 3 (a lost response) and decision 4 (measurement) are still open for both.
 - [ ] 1.4 The UI: query the operation's outcome after a lost response, and show success only once verified.
 - [ ] 1.5 Update the domain docs (`docs/project-rules/30`, `40`, `60`) under "Keep documentation current".
 - [ ] 1.6 **Joint review.** Set this plan to `completed` in `index.csv`.
@@ -67,6 +68,8 @@ Proved against local PostgreSQL. The method is in [F1.8](#f18-proof-against-the-
 ## Progress log
 
 - **2026-11-24, plan created.** Moved from the restructure plan's stage 3F (F1.1–F1.9) when the owner split the narrow isolation fix from this reliability work. Nothing is implemented yet. The design in the moved sections predates decisions 3 and 4, and subtask 1.1 reconciles it with them.
+
+- **2026-12-25, creating a student directly.** The student form, the bulk import and the maintenance file now write in one transaction (`create_student`, `create_students`, `update_student`), and `ensure_student_for_client_profile` replaces the JavaScript sequence of the same purpose. The three operations of this plan are still open: each now calls that function, but the rest of the operation is not in the same transaction. The operation id of decision 3 exists for the direct create only (`students.create_request_id`).
 
 - **2026-11-24, issue opened.** [#63](https://github.com/yosefshaked/Reinex/issues/63): "Prevent partial student creation during imports and lesson scheduling". It has one failure example (a template from a waiting-list entry with a missing required form), the expected result for the user, and the permanent plan link at `d0aeaf3`. Before opening, the open and closed issues were searched for a duplicate.
 

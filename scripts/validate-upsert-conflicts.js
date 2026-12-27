@@ -12,10 +12,13 @@ const JS_FILE_PATTERN = /\.js$/i;
 const EXPECTED_CONFLICTS_BY_TABLE = {
   Settings: ['org_id,key'],
   SettingsHistory: ['org_id,key,employee_id,effective_date'],
-  grace_cancellation_requests: ['org_id,lesson_participant_id'],
+  client_settings_history: ['org_id,client_profile_id,setting_key,effective_date'],
+  service_price_history: ['org_id,service_id,effective_date'],
+  hmo_track_price_history: ['org_id,track_id,effective_date'],
   instructor_service_capabilities: ['org_id,employee_id,service_id'],
   instructor_profiles: ['employee_id'],
   client_guardians: ['org_id,client_profile_id,guardian_id'],
+  instructor_breaks: ['org_id,break_template_id,template_occurrence_date'],
   import_rows: ['workspace_id,source_reference,row_index'],
   import_candidates: ['workspace_id,entity_type,import_key'],
 };
@@ -270,13 +273,12 @@ function collectTenantTables(sqlText) {
 
 // Reads in api/_shared that are deliberately not filtered by the request's org, with the reason.
 const UNSCOPED_SHARED_READS_ALLOWED = new Map([
-  // Looked up by id from callers that already read that lesson in the request's org; every read
-  // below it (participants, locks, charges, claim batches) is scoped to the lesson's own org_id.
-  ['api/_shared/calendar-workflow.js:lesson_instances', 'closure state of a lesson the caller already read in its org'],
-  // System-admin maintenance over every organisation (optionally narrowed to one).
-  ['api/_shared/lesson-closure-maintenance.js:lesson_instances', 'system-admin cross-org maintenance batch'],
   // Public invite links: the row is found by its secret token and carries its own org_id.
   ['api/_shared/form-routing.js:active_routing', 'control-plane routing looked up by an unguessable token'],
+  // The hourly limit on refused attempts from outside an org counts rows that have no org_id.
+  ['api/_shared/tenant-audit.js:audit_log', 'counts one user\'s entries that belong to no org'],
+  // The invited person has no org yet: the rows are found by their own confirmed address.
+  ['api/_shared/pending-invitation.js:org_invitations', 'the open invitations of the signed-in user\'s own address'],
 ]);
 
 /**

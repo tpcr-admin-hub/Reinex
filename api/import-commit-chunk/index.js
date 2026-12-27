@@ -34,9 +34,12 @@ import {
   createOrReuseGuardianByParts,
   findClientProfileByIdentityNumber,
 } from '../_shared/client-profiles.js';
-import { validateIsraeliPhone, coerceEmail, coerceOptionalDate } from '../_shared/student-validation.js';
+import { validateIsraeliPhone, coerceEmail, coerceBirthDate } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
+import { readAllPages } from '../_shared/query-chunks.js';
 import { mergeMetadata } from '../_shared/metadata-utils.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 const MAX_CANDIDATES_PER_CALL = 25;
 
@@ -96,7 +99,7 @@ async function commitCustomer(supabase, orgId, candidate) {
   // are already valid by the time a candidate is committable.
   const cleanPhone = validateIsraeliPhone(data.phone);
   const cleanEmail = coerceEmail(data.email);
-  const cleanDob = coerceOptionalDate(data.date_of_birth);
+  const cleanDob = coerceBirthDate(data.date_of_birth);
   const phone = cleanPhone.valid ? cleanPhone.value : null;
   const email = cleanEmail.valid ? cleanEmail.value : null;
   const dateOfBirth = cleanDob.valid ? cleanDob.value : null;
@@ -254,6 +257,18 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
   if (guardianError) throw new Error(`failed_to_find_guardian:${guardianError.message}`);
   if (!guardian?.id) throw new Error('guardian_link_guardian_not_found');
 
+  // A file without a relationship, or with a word the system does not hold, adds nothing to a saved one.
+  let relationship = readGuardianRelationship(data.relationship);
+  if (!relationship) {
+    const { data: saved, error: savedError } = await withOrgScope(supabase, 'client_guardians', orgId)
+      .select('relationship')
+      .eq('client_profile_id', clientProfileId)
+      .eq('guardian_id', guardian.id)
+      .maybeSingle();
+    if (savedError) throw new Error(`failed_to_load_guardian_link:${savedError.message}`);
+    relationship = saved?.relationship || 'other';
+  }
+
   const requestedPrimary = data.is_primary === true;
   if (requestedPrimary) {
     const { error: demoteError } = await withOrgScope(supabase, 'client_guardians', orgId)
@@ -267,7 +282,7 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
       org_id: orgId,
       client_profile_id: clientProfileId,
       guardian_id: guardian.id,
-      relationship: normalizeString(data.relationship) || null,
+      relationship,
       is_primary: requestedPrimary,
     }, { onConflict: 'org_id,client_profile_id,guardian_id' });
   if (upsertError) throw new Error(`failed_to_link_guardian:${upsertError.message}`);
@@ -295,16 +310,22 @@ async function commitGuardianLink(supabase, orgId, candidate, committedProfilesB
   return { clientProfileId, guardianId: guardian.id };
 }
 
+/** The service of that name; the case of Latin letters does not matter, and an active one comes first. */
+async function findServiceByName(supabase, orgId, name) {
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'Services', orgId)
+    .select('id, name, duration_minutes')
+    .order('is_active', { ascending: false })
+    .order('id'));
+  const wanted = name.toLowerCase();
+  return { data: data?.find((service) => normalizeString(service.name).toLowerCase() === wanted) || null, error };
+}
+
 async function commitService(supabase, orgId, candidate) {
   const { candidate_data: data = {} } = candidate;
   const serviceName = normalizeString(data.service_name);
   if (!serviceName) throw new Error('service_name_required');
 
-  const { data: existing, error: lookupError } = await withOrgScope(supabase, 'Services', orgId)
-    .select('id, duration_minutes')
-    .ilike('name', serviceName)
-    .limit(1)
-    .maybeSingle();
+  const { data: existing, error: lookupError } = await findServiceByName(supabase, orgId, serviceName);
   if (lookupError) throw new Error(`failed_to_lookup_service:${lookupError.message}`);
   const durationMinutes = Number.parseInt(data.duration_minutes, 10);
   const validDuration = Number.isInteger(durationMinutes) && durationMinutes > 0 ? durationMinutes : null;
@@ -447,11 +468,7 @@ async function commitLesson(supabase, orgId, workspaceId, candidate) {
 
   const instructor = await findEmployeeByExternalId(supabase, orgId, sourceSystem, sourceInstructorId);
   if (!instructor?.id) throw new Error('lesson_instructor_not_found');
-  const { data: service, error: serviceError } = await withOrgScope(supabase, 'Services', orgId)
-    .select('id, duration_minutes')
-    .ilike('name', serviceName)
-    .limit(1)
-    .maybeSingle();
+  const { data: service, error: serviceError } = await findServiceByName(supabase, orgId, serviceName);
   if (serviceError) throw new Error(`failed_to_find_lesson_service:${serviceError.message}`);
   if (!service?.id) throw new Error('lesson_service_not_found');
 
@@ -486,7 +503,6 @@ async function commitLesson(supabase, orgId, workspaceId, candidate) {
       service_id: service.id,
       status: data.lesson_status,
       documentation_status: 'undocumented',
-      is_closed: false,
       created_source: 'migration',
       metadata,
     })
@@ -564,10 +580,10 @@ export default async function importCommitChunk(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSingleClient(env);
+  const authClient = createSingleClient(env);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (err) {
     context.log?.error?.('import-commit-chunk: auth failed', { message: err?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -576,6 +592,8 @@ export default async function importCommitChunk(context, req) {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(env, { userId, requestId: context.invocationId });
 
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
@@ -649,15 +667,26 @@ export default async function importCommitChunk(context, req) {
   const committedProfilesByIdentity = new Map();
   let committedCount = 0;
 
+  // The status of a candidate is what a retry and the workspace status are based on: when it cannot
+  // be saved, the call fails instead of reporting an outcome the next call will not see.
+  const saveStatus = (candidateId, nextStatus) => withOrgScope(supabase, 'import_candidates', orgId)
+    .update({ status: nextStatus, updated_at: now })
+    .eq('id', candidateId);
+  const respondStatusNotSaved = (candidateId, statusError) => {
+    context.log?.error?.('import-commit-chunk: candidate status was not saved', { candidateId, message: statusError.message });
+    return respondCommitError(context, 500, 'failed_to_save_candidate_status', statusError, {
+      action: 'save_candidate_status', workspaceId, candidate_id: candidateId,
+    });
+  };
+
   for (const candidate of sorted) {
     const { entity_type, status, blocking_issues_count, decisions = {} } = candidate;
     const action = normalizeString(decisions?.action);
 
     // Skipped — mark and continue
     if (status === 'skipped' || action === 'skip') {
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'skipped', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'skipped');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       results.push({ candidate_id: candidate.id, outcome: 'skipped' });
       continue;
     }
@@ -672,18 +701,16 @@ export default async function importCommitChunk(context, req) {
     // Pre-flight: must be 'ready' (or 'failed' for retry) with no blockers
     if (status !== 'ready' && status !== 'failed') {
       const reason = `candidate_not_ready:${status}`;
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       failures.push({ candidate_id: candidate.id, error: reason });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: reason });
       continue;
     }
     if (Number(blocking_issues_count) > 0) {
       const reason = 'candidate_has_blockers';
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
       failures.push({ candidate_id: candidate.id, error: reason });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: reason });
       continue;
@@ -745,9 +772,8 @@ export default async function importCommitChunk(context, req) {
         );
       }
 
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'committed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'committed');
+      if (statusError) throw new Error(`candidate_status_not_saved:${statusError.message}`);
 
       committedCount++;
       results.push({ candidate_id: candidate.id, outcome: 'committed' });
@@ -758,26 +784,13 @@ export default async function importCommitChunk(context, req) {
         message: err?.message,
       });
 
-      await withOrgScope(supabase, 'import_candidates', orgId)
-        .update({ status: 'failed', updated_at: now })
-        .eq('id', candidate.id);
+      const { error: statusError } = await saveStatus(candidate.id, 'failed');
+      if (statusError) return respondStatusNotSaved(candidate.id, statusError);
 
       failures.push({ candidate_id: candidate.id, error: err?.message || 'unknown_error' });
       results.push({ candidate_id: candidate.id, outcome: 'failed', error: err?.message });
     }
   }
-
-  // Flip workspace status: 'committed' only when no non-terminal candidates remain
-  const nonTerminalStatuses = ['needs_review', 'ready', 'blocked', 'blocked_by_dependency', 'failed'];
-  const { count: remainingCount } = await withOrgScope(supabase, 'import_candidates', orgId)
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .in('status', nonTerminalStatuses);
-
-  const newWorkspaceStatus = (remainingCount ?? 1) === 0 ? 'committed' : 'needs_review';
-  await withOrgScope(supabase, 'import_workspaces', orgId)
-    .update({ status: newWorkspaceStatus, updated_at: now })
-    .eq('id', workspaceId);
 
   return respond(context, 200, {
     committed: committedCount,

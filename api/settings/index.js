@@ -1,9 +1,11 @@
 /* eslint-env node */
+import { mergeSessionFormMetadata } from '../_shared/session-form-metadata.js';
 import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeString,
   readEnv,
@@ -11,11 +13,17 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { isMoneySettingKey } from '../_shared/member-view.js';
 import { normalizeSessionFormConfigValue } from '../_shared/settings-utils.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { validateInstructorEarningsPolicyInput, validateLeavePayPolicyInput } from '../_shared/employee-finance.js';
+import {
+  validateBillingConsumptionPolicyInput,
+  validateHmoNonAttendanceBillingPolicyInput,
+  validateInstructorEarningsPolicyInput,
+  validateLeavePayPolicyInput,
+} from '../_shared/employee-finance.js';
 import {
   DATED_SETTING_KEYS,
   isDatedSettingKey,
@@ -33,6 +41,8 @@ const TYPED_SETTING_VALIDATORS = {
   leave_pay_policy: validateLeavePayPolicyInput,
   instructor_earnings_policy: validateInstructorEarningsPolicyInput,
   leave_entitlement_policy: validateLeaveEntitlementPolicyInput,
+  billing_consumption_policy: validateBillingConsumptionPolicyInput,
+  hmo_non_attendance_billing_policy: validateHmoNonAttendanceBillingPolicyInput,
 };
 
 /**
@@ -81,93 +91,6 @@ function splitDatedEntries(entries, body) {
     });
   }
   return { plain, dated };
-}
-
-const SETTINGS_DIAGNOSTIC_CHECKS = new Set([
-  'Table "Settings" exists',
-  'RLS enabled on "Settings"',
-  'Policy "Allow full access to authenticated users on Settings" on "Settings" exists',
-]);
-
-function isSchemaOrPolicyError(error) {
-  if (!error) {
-    return false;
-  }
-  const code = error.code || error.details;
-  // 42P01: undefined_table, 42501: insufficient_privilege, 42703: undefined_column
-  if (code === '42P01' || code === '42501' || code === '42703') {
-    return true;
-  }
-  const message = String(error.message || error.details || '').toLowerCase();
-  if (!message) {
-    return false;
-  }
-  if (message.includes('relation') && message.includes('settings')) {
-    return true;
-  }
-  if (message.includes('permission denied') && message.includes('settings')) {
-    return true;
-  }
-  // Catch missing column metadata on Settings
-  if (message.includes('column') && message.includes('metadata') && message.includes('settings')) {
-    return true;
-  }
-  return false;
-}
-
-async function verifySettingsInfrastructure(context, client) {
-  const { data, error } = await client
-    .rpc('setup_assistant_diagnostics');
-
-  if (error) {
-    context.log?.error?.('settings diagnostics failed', { message: error.message });
-    return {
-      status: 424,
-      body: {
-        message: 'settings_schema_unverified',
-        reason: 'diagnostics_failed',
-        hint: 'Make sure the tenant setup SQL has been applied. If only the metadata column is missing, you can run the idempotent SQL in sql_hint.',
-        sql_hint: 'ALTER TABLE public."Settings" ADD COLUMN IF NOT EXISTS metadata jsonb;'
-      },
-    };
-  }
-
-  const relevantChecks = Array.isArray(data)
-    ? data.filter((entry) => entry && SETTINGS_DIAGNOSTIC_CHECKS.has(entry.check_name))
-    : [];
-
-  const failing = relevantChecks.filter((entry) => entry && entry.success === false);
-
-  if (failing.length) {
-    return {
-      status: 424,
-      body: {
-        message: 'settings_schema_incomplete',
-        diagnostics: failing.map((entry) => ({
-          check: entry.check_name,
-          details: entry.details,
-        })),
-        hint: 'Make sure the tenant setup SQL has been applied. If only the metadata column is missing, you can run the idempotent SQL in sql_hint.',
-        sql_hint: 'ALTER TABLE public."Settings" ADD COLUMN IF NOT EXISTS metadata jsonb;'
-      },
-    };
-  }
-
-  return null;
-}
-
-async function mapSettingsError(context, client, error, fallbackMessage) {
-  if (isSchemaOrPolicyError(error)) {
-    const infrastructureError = await verifySettingsInfrastructure(context, client);
-    if (infrastructureError) {
-      return infrastructureError;
-    }
-  }
-
-  return {
-    status: 500,
-    body: { message: fallbackMessage },
-  };
 }
 
 function normalizeSettingsObject(raw) {
@@ -454,6 +377,8 @@ export default async function (context, req) {
       context.log?.warn?.('settings GET: ensureOrgPermissions failed (non-fatal)', { message: e?.message });
     }
 
+    // Settings that decide charges and pay are not shown to an instructor, asked for or not.
+    const seesMoney = isAdminOrOffice(role);
     const requestedKeys = collectKeysFromQuery(query);
     const includeMeta = query.include_metadata === '1' || query.include_metadata === 'true';
     const includeVersions = query.include_versions === '1' || query.include_versions === 'true';
@@ -463,7 +388,8 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'invalid_as_of_date' });
     }
     const plainKeys = requestedKeys.filter((key) => !isDatedSettingKey(key));
-    const datedKeys = requestedKeys.length ? requestedKeys.filter(isDatedSettingKey) : [...DATED_SETTING_KEYS];
+    const datedKeys = (requestedKeys.length ? requestedKeys.filter(isDatedSettingKey) : [...DATED_SETTING_KEYS])
+      .filter((key) => seesMoney || !isMoneySettingKey(key));
 
     let data = [];
     if (!requestedKeys.length || plainKeys.length) {
@@ -478,8 +404,7 @@ export default async function (context, req) {
 
       if (error) {
         context.log?.error?.('settings fetch failed', { message: error.message });
-        const mapped = await mapSettingsError(context, supabase, error, 'failed_to_fetch_settings');
-        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
+        return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_fetch_settings' }, { error, orgId, userId });
       }
       data = plainRows || [];
     }
@@ -504,8 +429,7 @@ export default async function (context, req) {
         datedRows = await loadDatedSettingRows(supabase, orgId, datedKeys);
       } catch (datedError) {
         context.log?.error?.('settings fetch of dated settings failed', { message: datedError?.message });
-        const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_fetch_settings');
-        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
+        return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_fetch_settings' }, { error: datedError, orgId, userId });
       }
     }
     for (const key of datedKeys) {
@@ -562,15 +486,6 @@ export default async function (context, req) {
 
     const sessionFormResult = await applySessionFormVersioning(supabase, orgId, payload);
     if (sessionFormResult.error) {
-      if (sessionFormResult.error === 'failed_to_load_session_form_config' && sessionFormResult.supabaseError) {
-        const mapped = await mapSettingsError(
-          context,
-          supabase,
-          sessionFormResult.supabaseError,
-          'failed_to_load_session_form_config',
-        );
-        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: sessionFormResult.error, orgId, userId });
-      }
       if (sessionFormResult.error !== 'invalid_session_form_config') {
         context.log?.error?.('settings failed to prepare session form config', {
           reason: sessionFormResult.error,
@@ -580,60 +495,15 @@ export default async function (context, req) {
       const message = sessionFormResult.error === 'invalid_session_form_config'
         ? 'invalid session form config'
         : 'failed_to_load_session_form_config';
-      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.error, orgId, userId });
+      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.supabaseError ?? sessionFormResult.error, orgId, userId });
     }
 
     payload = sessionFormResult.entries;
 
-    // If metadata provided for session_form_config, enforce cap and merge existing metadata
-    try {
-      const target = payload.find((p) => p.key === 'session_form_config' && Object.prototype.hasOwnProperty.call(p, 'metadata'));
-      if (target) {
-        // Read org permissions (organizations.permissions)
-        const permissions = await ensureOrgPermissions(supabase, orgId);
-        const enabled = permissions && (permissions.session_form_preanswers_enabled === true || permissions.session_form_preanswers_enabled === 'true');
-        const capRaw = permissions && permissions.session_form_preanswers_cap;
-        const cap = Number.parseInt(String(capRaw ?? '50'), 10);
-        const effectiveCap = Number.isFinite(cap) && cap > 0 ? cap : 50;
-
-        const incoming = target.metadata && typeof target.metadata === 'object' ? target.metadata : {};
-        const incomingMap = incoming.preconfigured_answers && typeof incoming.preconfigured_answers === 'object' ? incoming.preconfigured_answers : {};
-
-        // Fetch existing metadata to merge
-        const { data: existingRow } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('metadata')
-          .eq('key', 'session_form_config')
-          .maybeSingle();
-        const existingMeta = existingRow?.metadata && typeof existingRow.metadata === 'object' ? existingRow.metadata : {};
-
-        const merged = { ...existingMeta };
-        if (enabled) {
-          const normalizedMap = {};
-          for (const [qid, list] of Object.entries(incomingMap)) {
-            if (!qid || !Array.isArray(list)) continue;
-            const unique = [];
-            const seen = new Set();
-            for (const raw of list) {
-              if (typeof raw !== 'string') continue;
-              const t = raw.trim();
-              if (!t) continue;
-              if (seen.has(t)) continue;
-              seen.add(t);
-              unique.push(t);
-              if (unique.length >= effectiveCap) break;
-            }
-            normalizedMap[qid] = unique;
-          }
-          merged.preconfigured_answers = normalizedMap;
-        } else {
-          // Feature disabled: preserve existing metadata; do not write incoming preanswers
-        }
-
-        target.metadata = merged;
-      }
-    } catch (metaError) {
-      context.log?.error?.('settings metadata processing failed', { message: metaError?.message });
-      // continue without blocking the update
+    const { error: metadataError } = await mergeSessionFormMetadata(supabase, orgId, payload);
+    if (metadataError) {
+      context.log?.error?.('settings metadata processing failed', { message: metadataError.message });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_load_session_form_config' }, { error: metadataError, orgId, userId });
     }
 
     const { error } = payload.length
@@ -643,15 +513,13 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('settings upsert failed', { message: error.message });
-      const mapped = await mapSettingsError(context, supabase, error, 'failed_to_update_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_update_settings' }, { error, orgId, userId });
     }
 
     const { error: datedError } = await saveDatedSettingVersions(supabase, orgId, datedVersions, userId);
     if (datedError) {
       context.log?.error?.('settings dated version upsert failed', { message: datedError.message });
-      const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_update_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_update_settings' }, { error: datedError, orgId, userId });
     }
 
     // Audit log
@@ -705,8 +573,7 @@ export default async function (context, req) {
 
     if (existingError) {
       context.log?.error?.('settings lookup failed before update', { message: existingError.message });
-      const mapped = await mapSettingsError(context, supabase, existingError, 'failed_to_update_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: existingError, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_update_settings' }, { error: existingError, orgId, userId });
     }
 
     const existingMap = new Map();
@@ -730,15 +597,6 @@ export default async function (context, req) {
 
     const sessionFormResult = await applySessionFormVersioning(supabase, orgId, payload, existingMap);
     if (sessionFormResult.error) {
-      if (sessionFormResult.error === 'failed_to_load_session_form_config' && sessionFormResult.supabaseError) {
-        const mapped = await mapSettingsError(
-          context,
-          supabase,
-          sessionFormResult.supabaseError,
-          'failed_to_load_session_form_config',
-        );
-        return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: sessionFormResult.error, orgId, userId });
-      }
       if (sessionFormResult.error !== 'invalid_session_form_config') {
         context.log?.error?.('settings failed to prepare session form config', {
           reason: sessionFormResult.error,
@@ -748,54 +606,15 @@ export default async function (context, req) {
       const message = sessionFormResult.error === 'invalid_session_form_config'
         ? 'invalid session form config'
         : 'failed_to_load_session_form_config';
-      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.error, orgId, userId });
+      return respondWithTracking(context, req, supabase, status, { message }, { error: sessionFormResult.supabaseError ?? sessionFormResult.error, orgId, userId });
     }
 
     payload = sessionFormResult.entries;
 
-    // If metadata provided for session_form_config, enforce cap and merge existing metadata
-    try {
-      const target = payload.find((p) => p.key === 'session_form_config' && Object.prototype.hasOwnProperty.call(p, 'metadata'));
-      if (target) {
-        const permissions = await ensureOrgPermissions(supabase, orgId);
-        const enabled = permissions && (permissions.session_form_preanswers_enabled === true || permissions.session_form_preanswers_enabled === 'true');
-        const capRaw = permissions && permissions.session_form_preanswers_cap;
-        const cap = Number.parseInt(String(capRaw ?? '50'), 10);
-        const effectiveCap = Number.isFinite(cap) && cap > 0 ? cap : 50;
-
-        const incoming = target.metadata && typeof target.metadata === 'object' ? target.metadata : {};
-        const incomingMap = incoming.preconfigured_answers && typeof incoming.preconfigured_answers === 'object' ? incoming.preconfigured_answers : {};
-
-        const { data: existingRow } = await withOrgScope(supabase, 'Settings', orgId)
-          .select('metadata')
-          .eq('key', 'session_form_config')
-          .maybeSingle();
-        const existingMeta = existingRow?.metadata && typeof existingRow.metadata === 'object' ? existingRow.metadata : {};
-
-        const merged = { ...existingMeta };
-        if (enabled) {
-          const normalizedMap = {};
-          for (const [qid, list] of Object.entries(incomingMap)) {
-            if (!qid || !Array.isArray(list)) continue;
-            const unique = [];
-            const seen = new Set();
-            for (const raw of list) {
-              if (typeof raw !== 'string') continue;
-              const t = raw.trim();
-              if (!t) continue;
-              if (seen.has(t)) continue;
-              seen.add(t);
-              unique.push(t);
-              if (unique.length >= effectiveCap) break;
-            }
-            normalizedMap[qid] = unique;
-          }
-          merged.preconfigured_answers = normalizedMap;
-        }
-        target.metadata = merged;
-      }
-    } catch (metaError) {
-      context.log?.error?.('settings metadata processing failed', { message: metaError?.message });
+    const { error: metadataError } = await mergeSessionFormMetadata(supabase, orgId, payload);
+    if (metadataError) {
+      context.log?.error?.('settings metadata processing failed', { message: metadataError.message });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_load_session_form_config' }, { error: metadataError, orgId, userId });
     }
 
     const { error } = payload.length
@@ -805,15 +624,13 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('settings update failed', { message: error.message });
-      const mapped = await mapSettingsError(context, supabase, error, 'failed_to_update_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_update_settings' }, { error, orgId, userId });
     }
 
     const { error: datedError } = await saveDatedSettingVersions(supabase, orgId, datedVersions, userId);
     if (datedError) {
       context.log?.error?.('settings dated version update failed', { message: datedError.message });
-      const mapped = await mapSettingsError(context, supabase, datedError, 'failed_to_update_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error: datedError, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_update_settings' }, { error: datedError, orgId, userId });
     }
 
     // Audit log
@@ -885,8 +702,7 @@ export default async function (context, req) {
 
     if (error) {
       context.log?.error?.('settings delete failed', { message: error.message });
-      const mapped = await mapSettingsError(context, supabase, error, 'failed_to_delete_settings');
-      return respondWithTracking(context, req, supabase, mapped.status, mapped.body, { error, orgId, userId });
+      return respondWithTracking(context, req, supabase, 500, { message: 'failed_to_delete_settings' }, { error, orgId, userId });
     }
 
     if (!data || !data.length) {

@@ -41,14 +41,6 @@ function normalizeInvitationRecord(record) {
     return null;
   }
   const email = typeof record.email === 'string' ? record.email.trim().toLowerCase() : '';
-  const rawAuth = record.auth || record.userAuth || null;
-  const auth = rawAuth && typeof rawAuth === 'object'
-    ? {
-        exists: !!(rawAuth.exists ?? rawAuth.user_exists),
-        emailConfirmed: !!(rawAuth.emailConfirmed ?? rawAuth.email_confirmed),
-        lastSignInAt: rawAuth.lastSignInAt || rawAuth.last_sign_in_at || null,
-      }
-    : null;
   return {
     id: record.id || null,
     orgId: record.orgId || record.org_id || null,
@@ -63,24 +55,23 @@ function normalizeInvitationRecord(record) {
     invitedBy: record.invitedBy || record.invited_by || null,
     createdAt: record.createdAt || record.created_at || null,
     expiresAt: record.expiresAt || record.expires_at || null,
-    auth,
   };
 }
 
 function mapInvitationLoadMessage(code, status) {
   if (code === 'invitation_not_found' || code === 'invite_not_found') {
-    return 'ההזמנה לא נמצאה. ודא שהקישור שלך מעודכן.';
+    return 'ההזמנה לא נמצאה. כדאי לבדוק שהקישור מעודכן.';
   }
   if (code === 'invitation_expired') {
     return 'תוקף ההזמנה פג. בקש ממנהל הארגון לשלוח קישור חדש.';
   }
   if (status === 404) {
-    return 'ההזמנה לא נמצאה. ודא שהקישור שלך מעודכן.';
+    return 'ההזמנה לא נמצאה. כדאי לבדוק שהקישור מעודכן.';
   }
   if (status === 410) {
     return 'תוקף ההזמנה פג. בקש ממנהל הארגון לשלוח קישור חדש.';
   }
-  return 'טעינת פרטי ההזמנה נכשלה. נסה שוב מאוחר יותר.';
+  return 'טעינת פרטי ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.';
 }
 
 function normalizeToken(value) {
@@ -90,7 +81,7 @@ function normalizeToken(value) {
   return value.trim();
 }
 
-export async function createInvitation(orgId, email, { session, expiresAt, redirectTo, emailData, resendPending = false, signal } = {}) {
+export async function createInvitation(orgId, email, { session, expiresAt, resendPending = false, signal } = {}) {
   const activeSession = ensureSession(session);
   const normalizedOrgId = normalizeOrgId(orgId);
   const normalizedEmail = normalizeEmail(email);
@@ -102,12 +93,6 @@ export async function createInvitation(orgId, email, { session, expiresAt, redir
 
   if (expiresAt) {
     payload.expiresAt = expiresAt;
-  }
-  if (redirectTo) {
-    payload.redirectTo = redirectTo;
-  }
-  if (emailData && typeof emailData === 'object') {
-    payload.emailData = emailData;
   }
   if (resendPending) {
     payload.resendPending = true;
@@ -141,7 +126,7 @@ export async function createInvitation(orgId, email, { session, expiresAt, redir
       }
     }
     if (!error?.message) {
-      error.message = 'שליחת ההזמנה נכשלה. נסה שוב מאוחר יותר.';
+      error.message = 'שליחת ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.';
     }
     throw error;
   }
@@ -150,7 +135,7 @@ export async function createInvitation(orgId, email, { session, expiresAt, redir
 export async function getInvitationByToken(token, { signal } = {}) {
   const normalizedToken = normalizeToken(token);
   if (!normalizedToken) {
-    throw new Error('קישור ההזמנה חסר אסימון תקין.');
+    throw new Error('קישור ההזמנה אינו תקין. יש לבקש קישור חדש.');
   }
 
   const response = await fetch(`/api/invitations/token/${encodeURIComponent(normalizedToken)}`, {
@@ -206,7 +191,7 @@ export async function listPendingInvitations(orgId, { session, signal } = {}) {
       throw error;
     }
     if (!error?.message) {
-      error.message = 'טעינת ההזמנות נכשלה. נסה שוב מאוחר יותר.';
+      error.message = 'טעינת ההזמנות נכשלה. כדאי לנסות שוב מאוחר יותר.';
     }
     throw error;
   }
@@ -227,7 +212,7 @@ export async function revokeInvitation(invitationId, { session, signal } = {}) {
     });
   } catch (error) {
     if (!error?.message) {
-      error.message = 'ביטול ההזמנה נכשל. נסה שוב מאוחר יותר.';
+      error.message = 'ביטול ההזמנה נכשל. כדאי לנסות שוב מאוחר יותר.';
     }
     throw error;
   }
@@ -250,11 +235,11 @@ export async function acceptInvitation(invitationId, { session, signal } = {}) {
     if (error?.status === 403) {
       error.message = 'כתובת האימייל של החשבון אינה תואמת להזמנה.';
     } else if (error?.status === 409) {
-      error.message = 'ההזמנה כבר עובדה. רענן את הדף לבדיקה.';
+      error.message = 'ההזמנה כבר עובדה. יש לרענן את הדף.';
     } else if (error?.status === 410) {
       error.message = 'תוקף ההזמנה פג. בקש מאתנו קישור חדש.';
     } else if (!error?.message) {
-      error.message = 'אישור ההזמנה נכשל. נסה שוב מאוחר יותר.';
+      error.message = 'אישור ההזמנה נכשל. כדאי לנסות שוב מאוחר יותר.';
     }
     throw error;
   }
@@ -277,9 +262,9 @@ export async function declineInvitation(invitationId, { session, signal } = {}) 
     if (error?.status === 403) {
       error.message = 'כתובת האימייל של החשבון אינה תואמת להזמנה.';
     } else if (error?.status === 409) {
-      error.message = 'ההזמנה כבר עובדה. רענן את הדף לבדיקה.';
+      error.message = 'ההזמנה כבר עובדה. יש לרענן את הדף.';
     } else if (!error?.message) {
-      error.message = 'דחיית ההזמנה נכשלה. נסה שוב מאוחר יותר.';
+      error.message = 'דחיית ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.';
     }
     throw error;
   }

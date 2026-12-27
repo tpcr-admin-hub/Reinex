@@ -25,6 +25,7 @@ import AvailabilityWindowsEditor from './AvailabilityWindowsEditor.jsx';
 import { buildCapabilitiesPayload } from '@/lib/instructor-capabilities.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { formatCurrency, toAgorot } from '@/lib/currency.js';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useServices } from '@/hooks/useOrgData.js';
 import { todayKey } from '@/lib/local-time.js';
 import { cancelEmployeeRate } from '@/lib/employee-rate-cancel.js';
@@ -116,7 +117,8 @@ function createEmptyForm(payBasis, today) {
 }
 
 /** The fields of a rate: amount, date, how a lesson is counted, and a note. Shared by the card and the dialog. */
-function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, saving, unitBasis }) {
+function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, saving, unitBasis, lessonMinutes }) {
+  const lessonPay = lessonMinutes && form.amount !== '' ? Math.round((toAgorot(form.amount) * lessonMinutes) / 60) : null;
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -166,7 +168,10 @@ function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, savin
             <p className="text-[11px] text-slate-500">
               {form.basis === 'lesson_flat'
                 ? 'אותו סכום על כל מפגש, גם אם המפגש יתקצר או יתארך.'
-                : 'הסכום מוכפל באורך המפגש — מפגש ארוך משלם יותר.'}
+                : 'הסכום הוא לשעה שלמה, ומחושב לפי אורך המפגש.'}
+              {form.basis !== 'lesson_flat' && lessonPay != null
+                ? <strong className="font-bold text-slate-700"> מפגש של {lessonMinutes} דק׳: {formatCurrency(lessonPay)}.</strong>
+                : null}
             </p>
           ) : null}
         </div>
@@ -395,6 +400,7 @@ function RateCard({ card, rates, today, onSave, onSaveScheduling, onCancelRate, 
             unitBasis={isLessonBasis(card.payBasis) ? form.basis : card.payBasis}
             warnings={warnings}
             saving={saving}
+            lessonMinutes={card.minutes}
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -405,7 +411,7 @@ function RateCard({ card, rates, today, onSave, onSaveScheduling, onCancelRate, 
             <Button type="button" size="sm" variant="ghost" onClick={() => { resetForm(); setOpen(false); }} disabled={saving}>
               ביטול
             </Button>
-            <span className="text-xs text-slate-500">התעריף הקודם נשמר בהיסטוריה ומפגשים שקדמו לתאריך לא ישתנו.</span>
+            <span className="text-xs text-slate-500">השכר על מפגשים שלפני התאריך לא ישתנה.</span>
           </div>
         </div>
       ) : null}
@@ -584,7 +590,7 @@ function AddRateDialog({
             <div className="space-y-1.5">
               <Label className="text-xs text-slate-600">שירות</Label>
               <Select value={serviceId} onValueChange={setServiceId} disabled={saving}>
-                <SelectTrigger><SelectValue placeholder="בחירת שירות" /></SelectTrigger>
+                <SelectTrigger aria-label="שירות"><SelectValue placeholder="בחירת שירות" /></SelectTrigger>
                 <SelectContent>
                   {services.map((service) => (
                     <SelectItem key={service.id} value={service.id}>{service.name}</SelectItem>
@@ -606,6 +612,7 @@ function AddRateDialog({
             unitBasis={isLessonKind ? form.basis : kind.payBasis}
             warnings={warnings}
             saving={saving}
+            lessonMinutes={isLessonKind ? services.find((service) => service.id === serviceId)?.duration_minutes : null}
           />
 
         </div>
@@ -700,7 +707,7 @@ export function AddLessonRateDialog({
       .catch((error) => {
         console.error('Failed to load employee rates', error);
         if (cancelled) return;
-        toast.error(error?.message || 'טעינת התעריפים של העובד נכשלה. נסו שוב.');
+        toast.apiError(error, { fallback: 'טעינת התעריפים של העובד נכשלה. נסו שוב.' });
         onOpenChangeRef.current?.(false);
       });
     return () => { cancelled = true; };
@@ -715,7 +722,7 @@ export function AddLessonRateDialog({
       return true;
     } catch (error) {
       console.error('Failed to save rate', error);
-      toast.error(error?.message || 'שמירת התעריף נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת התעריף נכשלה.' });
       return false;
     } finally {
       setSaving(false);
@@ -741,9 +748,10 @@ export function AddLessonRateDialog({
  * Pay rates of one employee: what they earn per service, and from when (RateHistory).
  * Rates are never edited in place; saving adds a rate that applies from the date you choose.
  */
-export default function EmployeeRatesPanel({ employee, orgId, session, services = [], onEmployeeChanged }) {
+export default function EmployeeRatesPanel({ employee, orgId, session, services = [], onEmployeeChanged, onRatesChanged }) {
   const [rates, setRates] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailure, setLoadFailure] = useState(null);
   const [saving, setSaving] = useState(false);
   const [addRateOpen, setAddRateOpen] = useState(false);
   const today = todayKey();
@@ -751,11 +759,12 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
   const loadRates = useCallback(async () => {
     if (!employee?.id || !orgId) return;
     setLoading(true);
+    setLoadFailure(null);
     try {
       setRates(await fetchEmployeeRates({ orgId, employeeId: employee.id, session }));
     } catch (error) {
       console.error('Failed to load employee rates', error);
-      toast.error(error?.message || 'טעינת התעריפים נכשלה.');
+      setLoadFailure(error);
     } finally {
       setLoading(false);
     }
@@ -784,6 +793,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
         capability,
         availabilitySummary: capability ? getAvailabilitySummary(capability.availability_windows) : '',
         paymentModel: services.find((service) => service.id === serviceId)?.payment_model,
+        minutes: services.find((service) => service.id === serviceId)?.duration_minutes,
         unassigned: !capability,
       };
     });
@@ -838,7 +848,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
       return true;
     } catch (error) {
       console.error('Failed to save scheduling', error);
-      toast.error(error?.message || 'שמירת השיבוץ נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת השיבוץ נכשלה.' });
       return false;
     } finally {
       setSaving(false);
@@ -853,11 +863,12 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
         { payBasis, serviceId, rate, effectiveDate, notes, replaceExisting },
       );
       await loadRates();
+      onRatesChanged?.();
       toast.success(rateSavedMessage(effectiveDate, today));
       return true;
     } catch (error) {
       console.error('Failed to save rate', error);
-      toast.error(error?.message || 'שמירת התעריף נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת התעריף נכשלה.' });
       return false;
     } finally {
       setSaving(false);
@@ -869,10 +880,11 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
     try {
       await cancelEmployeeRate({ orgId, employeeId: employee.id, rateId: row.id, session });
       await loadRates();
+      onRatesChanged?.();
       toast.success('התעריף העתידי בוטל.');
     } catch (error) {
       console.error('Failed to cancel the future rate', error);
-      toast.error(error?.message || 'ביטול התעריף העתידי נכשל.');
+      toast.apiError(error, { fallback: 'ביטול התעריף העתידי נכשל.' });
     } finally {
       setSaving(false);
     }
@@ -889,16 +901,18 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
         </div>
         <div className="flex items-center gap-2">
           {loading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
-          <Button type="button" size="sm" variant="outline" className="gap-1" onClick={() => setAddRateOpen(true)} disabled={saving}>
+          <Button type="button" size="sm" variant="outline" className="gap-1" onClick={() => setAddRateOpen(true)} disabled={saving || loading || Boolean(loadFailure)}>
             <Plus className="h-3.5 w-3.5" />
             הוספת תעריף
           </Button>
         </div>
       </div>
 
-      {groups.length === 0 ? (
+      {loadFailure ? (
+        <LoadFailedNotice message="טעינת התעריפים נכשלה." onRetry={loadRates} retrying={loading} error={loadFailure} />
+      ) : groups.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">
-          עדיין לא הוגדרו תעריפים.
+          {loading ? 'טוענים תעריפים...' : 'עדיין לא הוגדרו תעריפים.'}
         </div>
       ) : (
         <div className="space-y-4">
@@ -906,7 +920,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
             <div key={group.key} className="space-y-2">
               <div className="flex items-baseline gap-2 px-1">
                 <h4 className="text-xs font-bold text-slate-700">{group.title}</h4>
-                <span className="text-[11px] text-slate-400">{group.hint}</span>
+                <span className="text-xs text-slate-500">{group.hint}</span>
               </div>
               <div className="grid gap-3">
                 {group.cards.map((card) => (

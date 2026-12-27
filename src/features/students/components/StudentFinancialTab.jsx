@@ -5,7 +5,7 @@ export default function StudentFinancialTab({ studentId, student = null }) {
   return (
     <StudentBillingWorkspace
       studentId={studentId}
-      student={student}
+      medicalProvider={student?.medical_provider || ''}
     />
   );
 }

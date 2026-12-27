@@ -19,6 +19,7 @@ class MockTable {
     this._gteFilters = [];
     this._lteFilters = [];
     this._notFilters = [];
+    this._orFilters = [];
   }
 
   select() { return this; }
@@ -34,8 +35,19 @@ class MockTable {
   gte(col, val) { this._gteFilters.push({ col, val }); return this; }
   lte(col, val) { this._lteFilters.push({ col, val }); return this; }
   not(col, op, val) { this._notFilters.push({ col, op, val }); return this; }
+  /** Only `column.is.null` and `column.gte.value`, without commas inside a value. */
+  or(text) {
+    this._orFilters.push(text.split(',').map((part) => {
+      const [col, op, ...rest] = part.split('.');
+      const val = rest.join('.');
+      if (!(op === 'gte' || (op === 'is' && val === 'null'))) throw new Error(`mock or(): ${part}`);
+      return (row) => (op === 'gte' ? row[col] != null && row[col] >= val : row[col] == null);
+    }));
+    return this;
+  }
   order() { return this; }
   limit(n) { this._limitN = n; return this; }
+  range(from, to) { this._rangeBounds = [from, to]; return this; }
   filter(col, op, val) { this._filters.push({ col, val, op }); return this; }
 
   then(resolve, reject) {
@@ -110,6 +122,9 @@ class MockTable {
     }
 
     let result = this._applyFilters(rows);
+    if (this._rangeBounds) {
+      result = result.slice(this._rangeBounds[0], this._rangeBounds[1] + 1);
+    }
     if (this._limitN !== null) {
       result = result.slice(0, this._limitN);
     }
@@ -136,6 +151,9 @@ class MockTable {
       result = val === null
         ? result.filter((row) => row[col] == null)
         : result.filter((row) => row[col] === val);
+    }
+    for (const parts of this._orFilters) {
+      result = result.filter((row) => parts.some((matches) => matches(row)));
     }
     for (const { col, val } of this._gteFilters) {
       result = result.filter((row) => String(resolveDottedValue(row, col) ?? '') >= String(val));
@@ -177,10 +195,6 @@ export function createMockSupabaseClient(initialStore = {}) {
     hmo_providers: [],
     hmo_provider_tracks: [],
     hmo_authorizations: [],
-    hmo_invoice_batches: [],
-    hmo_invoice_batch_items: [],
-    dashboard_tasks: [],
-    participant_locks: [],
     ...initialStore,
   };
 

@@ -3,6 +3,8 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext.jsx';
 import { useAccount } from '@/account/AccountContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import SessionEndedDialog from './SessionEndedDialog.jsx';
 
 function LoadingScreen() {
   return (
@@ -16,13 +18,18 @@ function LoadingScreen() {
 }
 
 export default function AuthGuard() {
-  const { status: authStatus, session } = useAuth();
+  const { status: authStatus, session, sessionHeld, signingOut } = useAuth();
   const { status: accountStatus, needsSetup, isDisabled } = useAccount();
   const { status: orgStatus, activeOrgId } = useOrg();
   const location = useLocation();
 
   if (authStatus === 'loading') {
     return <LoadingScreen />;
+  }
+
+  if (!session && signingOut) {
+    // A chosen sign-out does not hand this user's page to whoever signs in next.
+    return <Navigate to="/login" replace />;
   }
 
   if (!session) {
@@ -33,7 +40,7 @@ export default function AuthGuard() {
         state={{
           from: location,
           reason: 'auth-required',
-          message: 'היי! צריך להיכנס למערכת כדי להמשיך. התחבר ונחזיר אותך בדיוק לאותו מסך.',
+          message: 'יש להתחבר כדי להמשיך. אחרי הכניסה נחזור לאותו עמוד.',
         }}
       />
     );
@@ -57,6 +64,16 @@ export default function AuthGuard() {
     return <LoadingScreen />;
   }
 
+  const isSystemAdminRoute = location.pathname.startsWith('/system-admin');
+
+  if (orgStatus === 'error' && !activeOrgId && !isSystemAdminRoute) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <LoadFailedNotice message="לא הצלחנו לטעון את פרטי הארגון." onRetry={() => window.location.reload()} />
+      </div>
+    );
+  }
+
   const requiresOrgCreation = orgStatus === 'needs-org';
   const requiresOrgSelection = orgStatus === 'needs-selection';
 
@@ -65,7 +82,8 @@ export default function AuthGuard() {
   // without this exemption the two rules ping-pong (/account/setup ⇄ /select-org)
   // in an infinite replace-navigation loop (white screen + Chrome nav throttling).
   // Account setup completes first; only then does the org redirect apply.
-  if (requiresOrgCreation && location.pathname !== '/select-org' && !exemptFromSetup) {
+  // The admin console needs no organisation; it checks the system admin itself (AdminApp).
+  if (requiresOrgCreation && location.pathname !== '/select-org' && !exemptFromSetup && !isSystemAdminRoute) {
     return <Navigate to="/select-org" replace state={{ from: location }} />;
   }
 
@@ -73,11 +91,14 @@ export default function AuthGuard() {
     return <Outlet />;
   }
 
-  const isSystemAdminRoute = location.pathname.startsWith('/system-admin');
-
   if (!requiresOrgCreation && !requiresOrgSelection && !activeOrgId && location.pathname !== '/Settings' && !isSystemAdminRoute) {
     return <Navigate to="/Settings" replace />;
   }
 
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      <SessionEndedDialog open={sessionHeld} />
+    </>
+  );
 }

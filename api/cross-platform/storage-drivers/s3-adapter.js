@@ -8,6 +8,8 @@
 
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import https from 'node:https';
+import { publicOnlyLookup } from '../storage-config/public-host.js';
 
 /**
  * Create S3 storage driver
@@ -18,11 +20,11 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
  * @param {string} config.bucket - Bucket name
  * @param {string} config.accessKeyId - Access key ID
  * @param {string} config.secretAccessKey - Secret access key
- * @param {string} config.publicUrl - Optional public URL base (for R2 custom domains, bypasses presigned URLs)
+ * @param {boolean} config.publicOnly - Connect only to public addresses (an org's own storage)
  * @returns {Object} Storage driver with upload and delete methods
  */
 export function createS3Driver(config) {
-  const { endpoint, region, bucket, accessKeyId, secretAccessKey, publicUrl } = config;
+  const { endpoint, region, bucket, accessKeyId, secretAccessKey, publicOnly = false } = config;
 
   if (!bucket || !accessKeyId || !secretAccessKey) {
     throw new Error('S3 driver requires bucket, accessKeyId, and secretAccessKey');
@@ -40,6 +42,10 @@ export function createS3Driver(config) {
   // Add endpoint for R2 or other S3-compatible services
   if (endpoint) {
     clientConfig.endpoint = endpoint;
+  }
+
+  if (publicOnly) {
+    clientConfig.requestHandler = { httpsAgent: new https.Agent({ keepAlive: true, lookup: publicOnlyLookup }) };
   }
 
   const s3Client = new S3Client(clientConfig);
@@ -93,26 +99,15 @@ export function createS3Driver(config) {
     },
 
     /**
-     * Get presigned download URL
-     * 
-     * Strategy:
-     * - Preview (inline): Use public URL if available (fast, custom domain)
-     * - Download (attachment): Always use presigned URL with Content-Disposition header
+     * Get presigned download URL. Every URL is signed and expires, for a preview too.
      * 
      * @param {string} path - File path within bucket
-     * @param {number} expiresIn - URL expiration time in seconds (default: 3600 = 1 hour)
+     * @param {number} expiresIn - URL expiration time in seconds (default: 300 = 5 minutes)
      * @param {string} filename - Optional filename for Content-Disposition header
      * @param {string} dispositionType - 'attachment' (download) or 'inline' (preview) (default: 'attachment')
-     * @returns {Promise<string>} Presigned download URL or public URL
+     * @returns {Promise<string>} Presigned download URL
      */
-    async getDownloadUrl(path, expiresIn = 3600, filename = null, dispositionType = 'attachment') {
-      // For preview (inline): use public URL if available (custom domain, fast)
-      // For download (attachment): always use presigned URL to force download behavior
-      if (dispositionType === 'inline' && publicUrl) {
-        const baseUrl = publicUrl.replace(/\/$/, '');
-        return `${baseUrl}/${path}`;
-      }
-
+    async getDownloadUrl(path, expiresIn = 300, filename = null, dispositionType = 'attachment') {
       // Generate presigned URL with Content-Disposition header
       // This ensures proper download behavior with correct filename
       // Build Content-Disposition header with filename if provided

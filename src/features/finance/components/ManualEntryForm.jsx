@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { coerceAgorot, formatCurrency, isValidCurrencyInput, toShekel } from '@/lib/currency.js';
-import { clearSheetDraft, readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
+import { readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
 import { todayKey } from '@/lib/local-time.js';
 
 function buildEntryForm() {
@@ -57,18 +57,18 @@ function getServiceName(services, serviceId) {
 
 export default function ManualEntryForm({
   open = false,
-  resetVersion = 0,
   saving = false,
   availableServices = [],
   showCreditCalculator = false,
   draftStorageKey = '',
+  // The button that opened the form decides its kind ('payment' or 'adjustment'); none keeps the draft's.
+  initialMode = '',
   onSubmit,
   onCancel,
 }) {
   const [form, setForm] = useState(() => buildEntryForm());
   const [errors, setErrors] = useState(() => buildInitialErrors());
   const [draftReady, setDraftReady] = useState(false);
-  const lastResetVersionRef = useRef(resetVersion);
 
   useEffect(() => {
     if (!open) {
@@ -77,21 +77,11 @@ export default function ManualEntryForm({
     }
 
     const draft = readSheetDraft(draftStorageKey);
-    setForm(normalizeDraft(draft));
+    const restored = normalizeDraft(draft);
+    setForm(initialMode === 'payment' || initialMode === 'adjustment' ? { ...restored, mode: initialMode } : restored);
     setErrors(buildInitialErrors());
     setDraftReady(true);
-  }, [draftStorageKey, open]);
-
-  useEffect(() => {
-    if (lastResetVersionRef.current === resetVersion) {
-      return;
-    }
-    lastResetVersionRef.current = resetVersion;
-    clearSheetDraft(draftStorageKey);
-    setForm(buildEntryForm());
-    setErrors(buildInitialErrors());
-    setDraftReady(false);
-  }, [draftStorageKey, open, resetVersion]);
+  }, [draftStorageKey, initialMode, open]);
 
   useEffect(() => {
     if (!open || !draftReady) {
@@ -144,7 +134,7 @@ export default function ManualEntryForm({
     }
 
     if (form.mode === 'adjustment' && !form.notes.trim()) {
-      nextErrors.notes = 'יש להוסיף הערה לתנועת חיוב ידני.';
+      nextErrors.notes = 'יש לכתוב על מה החיוב.';
     }
 
     setErrors(nextErrors);
@@ -182,19 +172,20 @@ export default function ManualEntryForm({
         <div className="space-y-2">
           <Label>סוג תנועה</Label>
           <Select value={form.mode} onValueChange={(value) => updateField('mode', value)} disabled={saving}>
-            <SelectTrigger>
+            <SelectTrigger aria-label="סוג תנועה">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="payment">תשלום ידני</SelectItem>
-              <SelectItem value="adjustment">התאמה ידנית</SelectItem>
+              <SelectItem value="payment">תשלום (מקטין את החוב)</SelectItem>
+              <SelectItem value="adjustment">חיוב נוסף (מגדיל את החוב)</SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         <div className="space-y-2">
-          <Label>סכום</Label>
+          <Label htmlFor="manual-entry-amount">סכום</Label>
           <CurrencyInput
+            id="manual-entry-amount"
             value={form.amount}
             onChange={(value) => updateField('amount', value)}
             disabled={saving}
@@ -206,8 +197,9 @@ export default function ManualEntryForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label>תאריך</Label>
+            <Label htmlFor="manual-entry-date">תאריך</Label>
             <Input
+              id="manual-entry-date"
               type="date"
               value={form.effectiveAt}
               onChange={(event) => updateField('effectiveAt', event.target.value)}
@@ -215,8 +207,9 @@ export default function ManualEntryForm({
             />
           </div>
           <div className="space-y-2">
-            <Label>אסמכתא</Label>
+            <Label htmlFor="manual-entry-reference">אסמכתא</Label>
             <Input
+              id="manual-entry-reference"
               value={form.externalReference}
               onChange={(event) => updateField('externalReference', event.target.value)}
               disabled={saving}
@@ -225,20 +218,21 @@ export default function ManualEntryForm({
         </div>
 
         <div className="space-y-2">
-          <Label>
-            הערות
+          <Label htmlFor="manual-entry-notes">
+            {form.mode === 'adjustment' ? 'על מה החיוב' : 'הערות'}
             {form.mode === 'adjustment' ? <span className="ms-1 text-red-600">*</span> : null}
           </Label>
           <Input
+            id="manual-entry-notes"
             value={form.notes}
             onChange={(event) => updateField('notes', event.target.value)}
-            placeholder={form.mode === 'adjustment' ? 'חובה לציין סיבה לחיוב ידני' : ''}
+            placeholder={form.mode === 'adjustment' ? 'למשל: ציוד שנקנה, או השלמת מחיר' : ''}
             disabled={saving}
           />
           {errors.notes ? (
             <p className="text-xs text-red-600">{errors.notes}</p>
           ) : form.mode === 'adjustment' ? (
-            <p className="text-xs text-slate-500">הסבר לחיוב חובה, כי הלדר הוא מסמך קבוע.</p>
+            <p className="text-xs text-slate-500">יופיע ברשימת החיובים והתשלומים של הלקוח/ה.</p>
           ) : null}
         </div>
       </div>
@@ -263,7 +257,7 @@ export default function ManualEntryForm({
                 }}
                 disabled={saving}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="שירות לחישוב">
                   <SelectValue placeholder="בחירת שירות" />
                 </SelectTrigger>
                 <SelectContent>
@@ -279,7 +273,7 @@ export default function ManualEntryForm({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>כמות שיעורים</Label>
-                <Input
+                <Input aria-label="כמות שיעורים"
                   type="number"
                   inputMode="numeric"
                   min="1"
@@ -309,7 +303,7 @@ export default function ManualEntryForm({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-indigo-800">החישוב הוא עזר בלבד. בפועל נשמרת תנועת זיכוי רגילה בלדר.</p>
+              <p className="text-xs text-indigo-800">החישוב רק עוזר למלא את הסכום.</p>
               <Button
                 type="button"
                 variant="outline"
@@ -334,7 +328,7 @@ export default function ManualEntryForm({
         </Button>
         <Button type="button" onClick={handleSubmit} disabled={saving}>
           {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-          שמור תנועה
+          שמירת התנועה
         </Button>
       </div>
     </div>

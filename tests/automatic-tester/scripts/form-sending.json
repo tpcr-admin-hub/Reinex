@@ -188,7 +188,7 @@
           "endpoint": "/api/forms",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{REQUIRED_FORM_NAME}}",
+            "name": "{{REQUIRED_FORM_NAME}} {{RUN_UUID}}",
             "form_usage": "required_form"
           },
           "store": "REQUIRED_FORM_ID",
@@ -220,7 +220,7 @@
           "endpoint": "/api/services",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{REQUIRED_SERVICE_NAME}}",
+            "name": "{{REQUIRED_SERVICE_NAME}} {{RUN_NUMERIC_ID}}",
             "duration_minutes": 45,
             "payment_model": "fixed_rate",
             "required_forms": [
@@ -297,15 +297,15 @@
         {
           "id": "wait-student-loaded",
           "action": "waitForSelector",
-          "selector": "button:has-text('שלח טופס')",
+          "selector": "button:has-text('שליחת טופס')",
           "description": "Wait for the student header send button to appear"
         },
         {
           "id": "click-send-form-header",
           "action": "click",
-          "selector": "button:has-text('שלח טופס')",
+          "selector": "button:has-text('שליחת טופס')",
           "first": true,
-          "description": "Click the 'שלח טופס' button in the student header"
+          "description": "Click the 'שליחת טופס' button in the student header"
         },
         {
           "id": "wait-dialog-open",
@@ -343,7 +343,7 @@
         {
           "id": "click-send",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('שלח טופס')",
+          "selector": "[role='dialog'] button:has-text('שליחת הטופס')",
           "description": "Click the send button"
         },
         {
@@ -369,7 +369,7 @@
         {
           "id": "close-dialog",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('סגור')",
+          "selector": "[role='dialog'] button:has-text('סגירה') >> nth=0",
           "description": "Close the dialog"
         }
       ]
@@ -388,15 +388,15 @@
         {
           "id": "wait-forms-tab-loaded",
           "action": "waitForSelector",
-          "selector": "[role='tabpanel'] button:has-text('שלח טופס')",
+          "selector": "[role='tabpanel'] button:has-text('שליחת טופס')",
           "description": "Wait for the forms tab send button to appear inside the tab panel"
         },
         {
           "id": "click-send-form-in-tab",
           "action": "click",
-          "selector": "[role='tabpanel'] button:has-text('שלח טופס')",
+          "selector": "[role='tabpanel'] button:has-text('שליחת טופס')",
           "first": true,
-          "description": "Click the 'שלח טופס' button inside the forms tab panel"
+          "description": "Click the 'שליחת טופס' button inside the forms tab panel"
         },
         {
           "id": "wait-dialog-open",
@@ -434,13 +434,13 @@
         {
           "id": "click-send",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('שלח טופס')",
+          "selector": "[role='dialog'] button:has-text('שליחת הטופס')",
           "description": "Click the send button"
         },
         {
           "id": "wait-for-send-confirmation",
           "action": "waitForSelector",
-          "selector": "[role='dialog'] :text-is('נשלח בהצלחה למייל')"
+          "selector": "[role='dialog'] :text-is('הטופס נשלח במייל')"
         },
         {
           "id": "verify-delivered-form-email",
@@ -458,7 +458,7 @@
         {
           "id": "close-dialog",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('סגור')",
+          "selector": "[role='dialog'] button:has-text('סגירה') >> nth=0",
           "description": "Close the dialog"
         }
       ]
@@ -477,15 +477,15 @@
         {
           "id": "wait-client-page-loaded",
           "action": "waitForSelector",
-          "selector": "button:has-text('שלח טופס')",
+          "selector": "button:has-text('שליחת טופס')",
           "description": "Wait for the send form button on the client page"
         },
         {
           "id": "click-send-form",
           "action": "click",
-          "selector": "button:has-text('שלח טופס')",
+          "selector": "button:has-text('שליחת טופס')",
           "first": true,
-          "description": "Click the 'שלח טופס' button on the one-time customer page"
+          "description": "Click the 'שליחת טופס' button on the one-time customer page"
         },
         {
           "id": "wait-dialog-open",
@@ -517,7 +517,7 @@
         {
           "id": "click-send",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('שלח טופס')",
+          "selector": "[role='dialog'] button:has-text('שליחת הטופס')",
           "description": "Click the send button"
         },
         {
@@ -543,7 +543,7 @@
         {
           "id": "close-dialog",
           "action": "click",
-          "selector": "[role='dialog'] button:has-text('סגור')",
+          "selector": "[role='dialog'] button:has-text('סגירה') >> nth=0",
           "description": "Close the dialog"
         }
       ]

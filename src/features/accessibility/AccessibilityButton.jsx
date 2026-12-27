@@ -73,8 +73,8 @@ export default function AccessibilityButton() {
           </div>
 
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">עצור אנימציות</span>
-            <Switch checked={noAnimations} onCheckedChange={toggleNoAnimations} aria-label="עצור אנימציות ומעברים" />
+            <span className="text-sm font-medium">עצירת אנימציות</span>
+            <Switch checked={noAnimations} onCheckedChange={toggleNoAnimations} aria-label="עצירת אנימציות ומעברים" />
           </div>
 
           <div className="flex items-center justify-between">

@@ -7,8 +7,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["\"Nunito\"", "ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", "\"Segoe UI\"", "sans-serif"],
-        heading: ["\"Nunito\"", "ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", "\"Segoe UI\"", "sans-serif"],
+        sans: ["\"Assistant\"", "ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", "\"Segoe UI\"", "sans-serif"],
+        heading: ["\"Assistant\"", "ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", "\"Segoe UI\"", "sans-serif"],
       },
       fontSize: {
         "display-lg": ["2.5rem", { lineHeight: "1.2", fontWeight: "700" }],
@@ -43,7 +43,7 @@ export default {
         foreground: "#1F2933",
         border: "#E1E6EF",
         input: "#E1E6EF",
-        ring: "#B8C2D9",
+        ring: "#5B5BD6",
         // Map shadcn/ui token colors to CSS variables so utility classes like
         // bg-popover, text-popover-foreground, bg-accent, bg-muted, etc. work.
         // This fixes invisible dropdown/popover backgrounds when those classes
@@ -78,14 +78,14 @@ export default {
           200: "#D9DFE7",
           300: "#C0C8D6",
           400: "#9AA6BE",
-          500: "#6C7A95",
+          500: "#5D6B86",
           600: "#4B5774",
           700: "#33405B",
           800: "#242C41",
           900: "#171D2C",
         },
         success: {
-          DEFAULT: "#2D9D78",
+          DEFAULT: "#1D7457",
           foreground: "#F9FAFF",
           surface: "#D8F3E8",
         },
@@ -95,7 +95,7 @@ export default {
           surface: "#FEEEDB",
         },
         error: {
-          DEFAULT: "#E5484D",
+          DEFAULT: "#B9252B",
           foreground: "#F9FAFF",
           surface: "#FAD4D6",
         },

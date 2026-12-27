@@ -14,7 +14,7 @@ const OTHER_PROFILE = '00000000-0000-4000-8000-0000000000e2';
 
 function buildClient() {
   const client = createMockSupabaseClient({
-    Employees: [{ id: EMPLOYEE, org_id: ORG, user_id: USER }],
+    Employees: [{ id: EMPLOYEE, org_id: ORG, user_id: USER, is_active: true }],
     lesson_templates: [
       { id: 't1', org_id: ORG, instructor_employee_id: EMPLOYEE, student_id: MY_STUDENT, is_active: true },
     ],

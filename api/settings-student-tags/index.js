@@ -1,9 +1,9 @@
 /* eslint-env node */
 import { respondTrackedError } from '../_shared/error-events.js';
-import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
+  UUID_PATTERN,
   ensureMembership,
   isAdminRole,
   normalizeString,
@@ -13,19 +13,16 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 
 const SETTINGS_KEY = 'student_tags';
 
-function createTagId() {
-  if (typeof randomUUID === 'function') {
-    try {
-      return randomUUID();
-    } catch {
-      // fall through to fallback
-    }
-  }
-  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}-${Math.random().toString(16).slice(2, 10)}`;
-}
+/** The change each method makes, and the response field that holds the tag it changed. */
+const CHANGE_BY_METHOD = {
+  POST: { action: 'create', resultKey: 'created' },
+  PUT: { action: 'rename', resultKey: 'updated' },
+  DELETE: { action: 'delete', resultKey: 'deleted' },
+};
 
 function normalizeTagEntries(candidate) {
   if (!Array.isArray(candidate)) {
@@ -109,8 +106,8 @@ export default async function (context, req) {
   }
 
   const method = String(req.method || 'GET').toUpperCase();
-  if (!['GET', 'POST'].includes(method)) {
-    return respond(context, 405, { message: 'method_not_allowed' }, { Allow: 'GET,POST' });
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
+    return respond(context, 405, { message: 'method_not_allowed' }, { Allow: 'GET,POST,PUT,DELETE' });
   }
 
   const body = method === 'GET'
@@ -152,43 +149,47 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const nameInput = normalizeString(body?.name);
-  if (!nameInput) {
-    return respond(context, 400, { message: 'missing_tag_name' });
+  const tagId = normalizeString(body?.tag_id);
+  if (method !== 'POST' && !UUID_PATTERN.test(tagId)) {
+    return respond(context, 400, { message: 'invalid_tag_id' });
   }
-  if (nameInput.length > 120) {
-    return respond(context, 400, { message: 'tag_name_too_long' });
-  }
-
-  let existingTags;
-  try {
-    existingTags = await loadExistingTags(supabase, orgId);
-  } catch (error) {
-    context.log?.error?.('settings-student-tags: failed to load tags before insert', { message: error?.message });
-    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_tags', error, orgId });
+  const name = normalizeString(body?.name);
+  if (method !== 'DELETE') {
+    if (!name) {
+      return respond(context, 400, { message: 'missing_tag_name' });
+    }
+    if (name.length > 120) {
+      return respond(context, 400, { message: 'tag_name_too_long' });
+    }
   }
 
-  const duplicate = existingTags.find((tag) => tag.name.toLowerCase() === nameInput.toLowerCase());
-  if (duplicate) {
-    return respond(context, 409, { message: 'tag_already_exists', duplicate: duplicate });
+  // The change is made in the database on the catalog as it is now (change_student_tags), so two
+  // users changing tags at the same time both keep their change.
+  const { data: result, error: changeError } = await supabase.rpc('change_student_tags', {
+    p_org_id: orgId,
+    p_action: CHANGE_BY_METHOD[method].action,
+    p_tag_id: method === 'POST' ? null : tagId,
+    p_name: method === 'DELETE' ? null : name,
+  });
+  if (changeError) {
+    if (changeError.message === 'tag_already_exists') {
+      return respond(context, 409, { message: 'tag_already_exists' });
+    }
+    if (changeError.message === 'tag_not_found') {
+      return respond(context, 404, { message: 'tag_not_found' });
+    }
+    context.log?.error?.('settings-student-tags: failed to change the tags', { message: changeError.message, method });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_tag', error: changeError, orgId });
   }
 
-  const newTag = { id: createTagId(), name: nameInput };
-  const updated = [...existingTags, newTag];
-
-  const { error: upsertError } = await withOrgScope(supabase, 'Settings', orgId)
-    .upsert({ key: SETTINGS_KEY, settings_value: updated }, { onConflict: 'org_id,key' });
-
-  if (upsertError) {
-    context.log?.error?.('settings-student-tags: failed to save tag', { message: upsertError.message });
-    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_tag', error: upsertError, orgId });
-  }
-
-  try {
-    const refreshed = await loadExistingTags(supabase, orgId);
-    return respond(context, 200, { tags: refreshed, created: newTag });
-  } catch (error) {
-    context.log?.warn?.('settings-student-tags: tag saved but reload failed', { message: error?.message });
-    return respond(context, 200, { tags: updated, created: newTag });
-  }
+  await logTenantAuditEvent(supabase, {
+    orgId, actorUserId: authResult.data.user.id, eventType: `settings.student_tag_${CHANGE_BY_METHOD[method].action}`, actionCategory: 'settings',
+    resourceType: 'student_tag', resourceId: result.tag?.id || tagId || null,
+    details: method === 'DELETE' ? { student_count: Number(result.students_updated) || 0 } : null,
+  });
+  return respond(context, 200, {
+    tags: normalizeTagEntries(result.tags),
+    [CHANGE_BY_METHOD[method].resultKey]: result.tag,
+    ...(method === 'DELETE' ? { students_updated: result.students_updated } : {}),
+  });
 }

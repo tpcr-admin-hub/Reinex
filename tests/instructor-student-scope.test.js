@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  fetchSingleLessonStudentIds,
   fetchStudentIdsByInstructor,
   fetchStudentIdsForSignedInInstructor,
 } from '../api/_shared/instructor-student-scope.js';
@@ -20,9 +21,9 @@ const STUDENT_OTHER_ORG = '00000000-0000-4000-8000-0000000000d4';
 function buildStore() {
   return {
     Employees: [
-      { id: EMPLOYEE, org_id: ORG, user_id: USER },
+      { id: EMPLOYEE, org_id: ORG, user_id: USER, is_active: true },
       // The same person is also an employee of another organisation, with another row.
-      { id: OTHER_ORG_EMPLOYEE, org_id: OTHER_ORG, user_id: USER },
+      { id: OTHER_ORG_EMPLOYEE, org_id: OTHER_ORG, user_id: USER, is_active: true },
     ],
     lesson_templates: [
       { id: 't-direct', org_id: ORG, instructor_employee_id: EMPLOYEE, student_id: STUDENT_DIRECT, is_active: true },
@@ -32,6 +33,8 @@ function buildStore() {
     ],
     lesson_template_participants: [
       { org_id: ORG, template_id: 't-group', student_id: STUDENT_GROUP },
+      // Left the farm: the place ended.
+      { org_id: ORG, template_id: 't-group', student_id: 'student-who-left', valid_until: '2020-01-01' },
     ],
   };
 }
@@ -69,4 +72,32 @@ test('the organisation id is required', async () => {
   const result = await fetchStudentIdsForSignedInInstructor(client, USER, {});
   assert.ok(result.error instanceof Error);
   assert.deepEqual(result.studentIds, []);
+});
+
+test('a single lesson opens its student until 60 days after it, and a cancelled one does not', async () => {
+  const lesson = (id, change = {}) => ({
+    id, org_id: ORG, instructor_employee_id: EMPLOYEE, template_id: null, status: 'scheduled', datetime_start: '2026-12-20T08:00:00.000Z', ...change,
+  });
+  const lessons = [
+    lesson('one-time'),
+    lesson('own-template', { template_id: 't-direct' }),
+    lesson('stand-in', { template_id: 't-colleague' }),
+    lesson('cancelled', { status: 'cancelled' }),
+    // The only participant did not come, so the lesson itself is saved as cancelled.
+    lesson('absent', { status: 'cancelled' }),
+    lesson('colleague', { instructor_employee_id: 'e-colleague' }),
+    lesson('last-day', { datetime_start: '2026-10-26T08:00:00.000Z' }),
+    lesson('too-old', { datetime_start: '2026-10-25T08:00:00.000Z' }),
+  ];
+  const client = createMockSupabaseClient({
+    ...buildStore(),
+    lesson_instances: lessons,
+    lesson_participants: [
+      ...lessons.map(({ id }) => ({ id: `p-${id}`, org_id: ORG, lesson_instance_id: id, student_id: id, participant_status: id === 'absent' ? 'no_show' : 'scheduled' })),
+      { id: 'p-left', org_id: ORG, lesson_instance_id: 'one-time', student_id: 'left', participant_status: 'cancelled_student' },
+    ],
+  });
+  const { studentIds, error } = await fetchSingleLessonStudentIds(client, EMPLOYEE, { orgId: ORG, today: '2026-12-25' });
+  assert.equal(error, null);
+  assert.deepEqual(studentIds.sort(), ['absent', 'last-day', 'one-time', 'stand-in']);
 });

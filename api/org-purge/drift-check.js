@@ -1,11 +1,11 @@
 /**
  * Drift Check Validator — runs before every org-purge prepare call.
  *
- * Implements checks C1–C7 defined in:
+ * Implements checks C1–C8 defined in:
  *   docs/project-rules/org-purge.md  Section 5
  *
  * The validator does NOT drive deletion order — it only gates the prepare step.
- * All seven checks run even when earlier ones fail, so the caller gets a
+ * All checks run even when earlier ones fail, so the caller gets a
  * complete picture of all drift issues in one response.
  *
  * Catalog queries (C1–C5) use the live DB RPC public.schema_introspection_v1(),
@@ -90,7 +90,7 @@ function getOrgForeignKeys(snapshot) {
 }
 
 /**
- * Run all seven drift checks against the live database.
+ * Run all drift checks against the live database.
  *
  * @param {import('@supabase/supabase-js').SupabaseClient} client  Service-role client.
  * @param {string} orgId  UUID of the org to be purged.
@@ -143,13 +143,15 @@ export async function runDriftChecks(client, orgId, options = {}) {
     catalogError = err;
   }
 
-  const [c1Result, c2Result, c3Result, c4Result, c5Result] = await Promise.all([
+  const [c1Result, c2Result, c3Result, c4Result, c5Result, c8Issue] = await Promise.all([
     checkC1CoverageGap(catalogSnapshot, catalogError),
     checkC2ManifestGhost(catalogSnapshot, catalogError),
     checkC3FkDrift(catalogSnapshot, catalogError),
     checkC4RetentionCascadeRisk(catalogSnapshot, catalogError),
     checkC5StorageHandlerIntegrity(catalogSnapshot, catalogError),
+    checkC8LegalHold(client, orgId),
   ]);
+  if (c8Issue) blocking.push(c8Issue);
 
   if (c1Result.blocking) blocking.push(c1Result.issue);
   if (c1Result.warning) warnings.push(c1Result.warning);
@@ -563,4 +565,33 @@ async function checkC7BackupGuard(client, orgId, forceSkipBackupCheck, options =
   }
 
   return { orgNotFound: false, orgName: org.name, blocking: false };
+}
+
+/**
+ * C8 — Legal hold (always blocking, no bypass).
+ * A client whose records are needed for a dispute or a legal demand keeps the whole org from being
+ * deleted. execute runs the checks again before every run, so a hold placed after prepare counts too.
+ * A failed read blocks as well.
+ */
+async function checkC8LegalHold(client, orgId) {
+  const { count, error } = await client
+    .from('client_profiles')
+    .select('id', { count: 'exact', head: true })
+    .eq('org_id', orgId)
+    .not('legal_hold_at', 'is', null);
+
+  if (error) {
+    return {
+      check: 'C8_LEGAL_HOLD_UNVERIFIED',
+      message: 'Could not check whether a client of this organization is under a legal hold.',
+      detail: error.message,
+    };
+  }
+  if (!count) return null;
+  return {
+    check: 'C8_LEGAL_HOLD',
+    message: `${count} client${count === 1 ? ' is' : 's are'} under a legal hold, so the organization cannot be deleted.`,
+    clients_on_hold: count,
+    action: 'Release the hold in Organizations → Privacy when the records are no longer needed.',
+  };
 }

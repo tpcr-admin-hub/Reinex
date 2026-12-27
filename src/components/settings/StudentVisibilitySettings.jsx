@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { toast } from '@/lib/toast.jsx';
 import { fetchSettingsValue, upsertSetting } from '@/features/settings/api/settings.js';
 
@@ -24,6 +25,9 @@ export default function StudentVisibilitySettings({ session, orgId }) {
   const [isEnabled, setIsEnabled] = useState(false);
   const [initialEnabled, setInitialEnabled] = useState(false);
   const [error, setError] = useState('');
+  // The stored value is unknown after a failed load, so there is nothing to switch or save.
+  const [loadError, setLoadError] = useState(null);
+  const [reloadCount, setReloadCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +43,7 @@ export default function StudentVisibilitySettings({ session, orgId }) {
 
       setIsLoading(true);
       setError('');
+      setLoadError(null);
 
       try {
         const response = await fetchSettingsValue({ session, orgId, key: SETTING_KEY });
@@ -48,12 +53,10 @@ export default function StudentVisibilitySettings({ session, orgId }) {
         const enabled = normalizeBoolean(response?.value);
         setIsEnabled(enabled);
         setInitialEnabled(enabled);
-      } catch (loadError) {
-        console.error('Failed to load student visibility setting', loadError);
+      } catch (caught) {
+        console.error('Failed to load student visibility setting', caught);
         if (!cancelled) {
-          setIsEnabled(false);
-          setInitialEnabled(false);
-          setError('שגיאה בטעינת ההעדפה. נסו שוב לאחר בדיקת החיבור.');
+          setLoadError(caught);
         }
       } finally {
         if (!cancelled) {
@@ -67,7 +70,7 @@ export default function StudentVisibilitySettings({ session, orgId }) {
     return () => {
       cancelled = true;
     };
-  }, [session, orgId]);
+  }, [session, orgId, reloadCount]);
 
   const hasChanges = useMemo(() => {
     return isEnabled !== initialEnabled;
@@ -102,6 +105,19 @@ export default function StudentVisibilitySettings({ session, orgId }) {
       setIsSaving(false);
     }
   };
+
+  if (loadError) {
+    return (
+      <Card className="border-0 bg-white/80 shadow-lg">
+        <CardHeader className="border-b border-slate-200">
+          <CardTitle className="text-lg font-semibold text-slate-900">תצוגת תלמידים לא פעילים</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <LoadFailedNotice message="טעינת ההעדפה נכשלה." error={loadError} onRetry={() => setReloadCount((count) => count + 1)} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card className="border-0 bg-white/80 shadow-lg">
@@ -142,7 +158,7 @@ export default function StudentVisibilitySettings({ session, orgId }) {
             disabled={isLoading || isSaving || !hasChanges}
             className="min-w-[120px]"
           >
-            {isSaving ? 'שומר...' : 'שמור הגדרה'}
+            {isSaving ? 'שומרים...' : 'שמירת ההגדרה'}
           </Button>
         </div>
       </CardContent>

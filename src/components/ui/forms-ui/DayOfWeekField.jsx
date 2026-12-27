@@ -7,7 +7,7 @@ export default function DayOfWeekField({
   label,
   value,
   onChange,
-  placeholder = 'בחר יום',
+  placeholder = 'בחירת יום',
   required = false,
   disabled = false,
   description = '',

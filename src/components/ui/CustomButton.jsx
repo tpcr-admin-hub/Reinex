@@ -3,9 +3,9 @@ import { forwardRef } from "react"
 import { cn } from "@/lib/utils"
 
 const variantClasses = {
-  primary: "bg-primary text-primary-foreground shadow-sm hover:bg-primary-500 focus-visible:ring-primary-200",
-  secondary: "bg-surface text-primary-600 border border-primary-100 hover:bg-primary-50 focus-visible:ring-primary-100",
-  destructive: "bg-error text-error-foreground shadow-sm hover:bg-error-600 focus-visible:ring-error-200",
+  primary: "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:ring-primary/30",
+  secondary: "bg-surface text-primary border border-primary/20 hover:bg-primary/10 focus-visible:ring-primary/30",
+  destructive: "bg-error text-error-foreground shadow-sm hover:bg-error/90 focus-visible:ring-error/30",
 }
 
 const Button = forwardRef(function Button(

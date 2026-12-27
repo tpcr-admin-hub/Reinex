@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   appendBackupHistory,
+  buildBeforeRestoreFilename,
   findLatestCompletedBackup,
   isManagedBackupFilename,
+  selectExpiredOrgBackups,
+  selectExpiredPurgedOrgBackups,
   summarizeBackupHistory,
 } from './backup-history.js';
 
@@ -143,4 +146,69 @@ test('appendBackupHistory appends through organizations.backup_history and trims
   const updateCall = calls.find((call) => call[0] === 'update');
   assert.equal(updateCall[1].backup_history.length, 100);
   assert.deepEqual(updateCall[1].backup_history.at(-1), nextEntry);
+});
+
+test('a history that cannot be read is never replaced', async () => {
+  for (const answer of [{ data: null, error: { message: 'no answer' } }, { data: null, error: null }]) {
+    let updates = 0;
+    const supabase = {
+      from: () => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => answer }) }),
+        update: () => { updates += 1; return { eq: async () => ({ error: null }) }; },
+      }),
+    };
+    await assert.rejects(appendBackupHistory(supabase, ORG_ID, { type: 'backup' }));
+    assert.equal(updates, 0);
+  }
+});
+
+const fileOf = (date, orgId = ORG_ID) => ({ key: `backups/${orgId}/${date}.enc` });
+const completed = (date) => ({ type: 'backup', status: 'completed', timestamp: `${date}T02:00:00Z`, filename: fileOf(date).key });
+
+test('a live org keeps 14 days of backups and always its 3 newest good ones', () => {
+  const now = Date.parse('2026-12-31T03:00:00Z');
+  const expired = (dates, goodDates, verified = '2026-12-31') => selectExpiredOrgBackups({
+    files: dates.map((date) => fileOf(date)), history: goodDates.map(completed), orgId: ORG_ID, verifiedKey: fileOf(verified).key, now,
+  });
+  const recent = ['2026-12-31', '2026-12-30', '2026-12-29'];
+
+  assert.deepEqual(expired([...recent, '2026-12-17', '2026-12-16'], [...recent, '2026-12-17', '2026-12-16']), [fileOf('2026-12-16').key]);
+  // After a month of failed runs: the two newest good files stay beside the new one, the older go.
+  assert.deepEqual(
+    expired(['2026-12-31', '2026-11-30', '2026-11-29', '2026-11-28'], ['2026-11-30', '2026-11-29', '2026-11-28']),
+    [fileOf('2026-11-28').key],
+  );
+  // A file the history does not call good does not take the place of one it does.
+  assert.deepEqual(
+    expired(['2026-12-31', '2026-11-30', '2026-11-29', '2026-11-28'], ['2026-11-29', '2026-11-28']),
+    [fileOf('2026-11-30').key],
+  );
+});
+
+test('nothing is deleted without a verified backup of this run, and never another org\'s file or an unknown one', () => {
+  const now = Date.parse('2026-12-31T03:00:00Z');
+  const old = ['2020-01-01', '2020-01-02', '2020-01-03', '2020-01-04'].map((date) => fileOf(date));
+  assert.deepEqual(selectExpiredOrgBackups({ files: old, history: [], orgId: ORG_ID, verifiedKey: fileOf('2026-12-31').key, now }), []);
+  const others = [fileOf('2026-12-31'), fileOf('2020-01-01', OTHER_ORG_ID), { key: 'backups/notes.txt' }, { key: `managed/${ORG_ID}/2020-01-01.enc` }];
+  assert.deepEqual(selectExpiredOrgBackups({ files: others, history: [], orgId: ORG_ID, verifiedKey: fileOf('2026-12-31').key, now }), []);
+});
+
+test('the copy a restore takes first is a backup file, expires after 14 days and is not one of the 3 kept', () => {
+  const now = Date.parse('2026-12-31T03:00:00Z');
+  const key = buildBeforeRestoreFilename(ORG_ID, new Date('2026-12-10T08:09:10Z'));
+  assert.equal(key, `backups/${ORG_ID}/2026-12-10-08-09-10-before-restore.enc`);
+  assert.equal(isManagedBackupFilename(key, ORG_ID), true);
+  assert.deepEqual(selectExpiredOrgBackups({
+    files: [{ key }, fileOf('2026-12-31'), fileOf('2026-12-01')],
+    history: [{ ...completed('2026-12-10'), filename: key }, completed('2026-12-01')],
+    orgId: ORG_ID, verifiedKey: fileOf('2026-12-31').key, now,
+  }), [key]);
+});
+
+test('the last backups of a purged org go 45 days after the purge; a live or unknown org\'s files are not touched', () => {
+  const now = Date.parse('2026-12-31T03:00:00Z');
+  const files = [fileOf('2026-11-28'), fileOf('2020-01-01', OTHER_ORG_ID)];
+  const expired = (purgedAt) => selectExpiredPurgedOrgBackups({ files, now, purgedAtByOrg: new Map([[ORG_ID, purgedAt]]) });
+  assert.deepEqual(expired('2026-11-17T08:00:00Z'), []);
+  assert.deepEqual(expired('2026-11-16T03:00:00Z'), [fileOf('2026-11-28').key]);
 });

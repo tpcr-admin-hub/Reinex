@@ -32,7 +32,7 @@ The lesson is the source of truth: whatever is recorded on the participant (stat
 | PAY-B3 | Cancelled by the customer before the day's list was sent: not paid by default. | The instructor never expected the student (PD2). | partly built: always unpaid; the "list sent" moment is not recorded | `payroll-rules` PAY-B3 (real and todo) |
 | PAY-B4 | Cancelled by the customer after the list was sent (a late cancellation): paid by default, as a no-show. | Follow-up 1 to PD2. | not built | `payroll-rules` PAY-B4 (todo) |
 | PAY-B5 | Cancelled by the farm: not paid by default. | PD3. | built | `payroll-rules` PAY-B5 |
-| PAY-B6 | Excused absence: not paid by default. | The instructor was not supposed to expect the lesson (PD4). | built | `payroll-rules` PAY-B6 |
+| PAY-B6 | Excused absence ("ביטול גבייה"): paid only when the answer is that the instructor was already there. | The instructor was not supposed to expect the lesson (PD4), unless they had already come (PD20). | built | `payroll-rules` PAY-B6 |
 | PAY-B7 | For any participant the office can set "paid" / "not paid" in the lesson, pre-filled from B2–B6. That choice is final. | Follow-up 1: the lesson is the source of truth. | partly built: the pre-fill does not know B3/B4 | `payroll-rules` PAY-B7 (real and todo) |
 | PAY-B8 | Whether a participant pays the instructor follows the earnings policy in force on the lesson's date; only a choice made in the absence form is stored, and it overrides the policy. | A policy change from a date must reach exactly the lessons from that date (PD16). | built | `payroll-rules` PAY-B8; `pay-calculation` "a choice made in the absence form overrides the policy" |
 
@@ -66,7 +66,7 @@ The lesson is the source of truth: whatever is recorded on the participant (stat
 
 | ID | Rule | Why | Status | Tests |
 |---|---|---|---|---|
-| PAY-F1 | A full month pays the full salary; joining or leaving mid-month pays the share of working days employed. | — | not built for joining or leaving (a full month is built: `pay-calculation` "a full salaried month adds up to exactly the salary") | `payroll-rules` PAY-F1 (todo) |
+| PAY-F1 | A full month pays the full salary; joining or leaving mid-month pays the share of working days employed, by the start date and the last day of work on the employee's card. Disabling an employee records that day as the last one, and the office can correct it. An employee who left stays in the pay of the months they worked. | What was earned before leaving is still owed. | built | `pay-calculation` PAY-F1; `money-once` "an employee who left…" |
 | PAY-F2 | Unpaid leave reduces the month by the day's share; paid leave does not. | — | built | `payroll-rules` PAY-F2; `pay-calculation` "an unpaid full day on salary takes one daily rate off the salary" |
 
 ### G — Annual leave pay
@@ -81,8 +81,8 @@ The lesson is the source of truth: whatever is recorded on the participant (stat
 
 | ID | Rule | Why | Status | Tests |
 |---|---|---|---|---|
-| PAY-J1 | A monthly summary per employee and in total, with the lines that make up each total. | What the office uses at month end. | not built per the tests (the summary exists, `EmployeePaySummary` and the "שכר" tab; the todo is stale) | `payroll-rules` PAY-J1 (todo); `tests/pay-summary.test.js` |
-| PAY-J2 | An export of a month for the accountant (Excel / CSV), with farm-chosen columns and the legal disclaimer. | PD8: the accountant's software is unknown. | not built | `payroll-rules` PAY-J2 (todo) |
+| PAY-J1 | A monthly summary per employee and in total, with the lines that make up each total. | What the office uses at month end. | built | [`tests/pay-summary.test.js`](../../tests/pay-summary.test.js) |
+| PAY-J2 | An Excel export of a month for the accountant: a sheet with one row per employee and a sheet with every line behind it, what still needs settling, what is not included, and the legal disclaimer. Choosing and ordering columns waits until the accountant has seen the file. | PD8: the accountant's software is unknown. | partly built: the columns are fixed | [`tests/payroll-export.test.js`](../../tests/payroll-export.test.js) |
 | PAY-J3 | An employee sees their own month, read-only. | PD9. | not built | `payroll-rules` PAY-J3 (todo) |
 
 ### K — Legal pay components (Israel)
@@ -128,11 +128,11 @@ Every legal amount is a **dated farm setting** with its source, a legal default 
 | PD1 | A no-show pays the instructor by default, changeable by configuration or per lesson. | 2026-09-17 | owner answers, [`payroll-scenarios.md`](../plans/payroll/payroll-scenarios.md) | PAY-B2 |
 | PD2 | A customer cancellation before the day's list was sent, by a student with an excused absence available, is not paid; after it (late), it is paid. | 2026-09-17 | same, and follow-up 1 | PAY-B3, PAY-B4 |
 | PD3 | A farm cancellation is not paid by default. | 2026-09-17 | same | PAY-B5 |
-| PD4 | An excused absence is not paid. | 2026-09-17 | same | PAY-B6 |
+| PD4 | An excused absence is not paid, unless the instructor was already there (PD20). | 2026-09-17 | same | PAY-B6 |
 | PD5 | A non-instructor hourly employee enters their own hours; the office approves them. | 2026-09-17 | same, follow-up 2 | PAY-E3 (not built) |
 | PD6 | Closing a month is blocked while anything is unmarked or missing, with a list that opens each blocker in a new tab. | 2026-09-17 | same | superseded by PD21 |
 | PD7 | A closed month is never reopened; fixes become pay differences in the next month. | 2026-09-17 | same, the PD7 recommendation | superseded by PD21 |
-| PD8 | Reinex computes gross components only, follows the law as editable settings, and exports for the accountant. | 2026-09-17 | same, follow-up 3 | Scope above; PAY-J2 (not built) |
+| PD8 | Reinex computes gross components only, follows the law as editable settings, and exports for the accountant. | 2026-09-17 | same, follow-up 3 | Scope above; PAY-J2 (fixed columns) |
 | PD9 | An employee may see their own month. | 2026-09-17 | same | PAY-J3 (not built) |
 | PD10 | The office can close a month, as well as owners and admins. | 2026-09-17 | same | superseded by PD21 |
 | PD11 | Every rate is a dated `RateHistory` row of one kind (`pay_basis`: per-service lesson hourly or flat, office hourly, monthly salary, leave day); a lesson reads the rate of its kind in force on its date; there is no fallback between kinds; "once per lesson / per student" stays a service setting. | 2026-09-15 | owner, [`payroll-prerequisites.md`](../plans/payroll/payroll-prerequisites.md) P2 | `api/_shared/rate-history.js`; `tests/dated-settings.test.js` "migration 0002 copies the legacy rates…" |
@@ -144,7 +144,7 @@ Every legal amount is a **dated farm setting** with its source, a legal default 
 | PD17 | Leave entitlement: a manual number, else the organisation's fixed table (the default from 2026-11-22) or the law; the law's choices where it leaves room are listed in `api/_shared/leave-entitlement.js`. | 2026-11-16, 2026-11-22 | owner, recorded in `project-rules/50` | LV-1 to LV-4 |
 | PD18 | A paid leave day counts as a day worked; leave days are kept to 2 decimals, not rounded down; there is no carry-over cap. | 2026-11-17 | owner, [#56](https://github.com/yosefshaked/Reinex/issues/56) comment | LV-2, LV-3, LV-5 |
 | PD19 | "ממוצע מומלץ" values a leave day by the formula in PAY-G1; the window and new-employee assumptions are in the research. The accountant's check is pending. | 2026-11-18 | [#56](https://github.com/yosefshaked/Reinex/issues/56) comment | PAY-G1 |
-| PD20 | "ביטול גבייה" (fee waived) on a participant: the student is not charged. **Instructor pay today:** the waived participant does not pay the instructor either, an interim behaviour. **Decided direction:** a policy the farm or clinic can set (for example, paying the instructor who was already there), tracked in [#60](https://github.com/yosefshaked/Reinex/issues/60). [#57](https://github.com/yosefshaked/Reinex/issues/57) is only about the student's charge. A yearly quota of waivers (the PRD's "up to 3 per year" for a medical note) is open in [#17](https://github.com/yosefshaked/Reinex/issues/17). | 2026-11-17, 2026-11-29 | owner, [#57](https://github.com/yosefshaked/Reinex/issues/57) comment; restructure review 7.1 | instructor side: `pay-calculation` "an excused absence pays nothing even when the status alone would"; student side not built ([#57](https://github.com/yosefshaked/Reinex/issues/57) open) |
+| PD20 | "ביטול גבייה" (fee waived) on a participant: the student is not charged. **Instructor pay:** whoever waives the charge answers whether the instructor was already there ("האם המדריך כבר נכח?"): yes, the lesson is paid; no, it is not. **Before the lesson started** nobody was there, so the choice opens on "לא לשלם" and can be changed to "לשלם" for an instructor who already got the list and prepared (owner, 2026-12-27). An answer is sent with every waiver, is stored on the participant, and alone decides the pay, whatever the policy for the status says. A waived absence with no stored answer is not paid ([#60](https://github.com/yosefshaked/Reinex/issues/60)). [#57](https://github.com/yosefshaked/Reinex/issues/57) is only about the student's charge. A yearly quota of waivers (the PRD's "up to 3 per year" for a medical note) is open in [#17](https://github.com/yosefshaked/Reinex/issues/17). | 2026-11-17, 2026-11-29, 2026-12-24, 2026-12-27 | owner, [#57](https://github.com/yosefshaked/Reinex/issues/57) comment; restructure review 7.1 | instructor side: `payroll-rules` PAY-B6, `pay-calculation` "an excused absence pays the lesson when the instructor was already there" and `tests/integration/lesson-create.test.js`; student side: `tests/integration/charge-waiver.test.js` and the `charge-waiver` tester scenario (stage 7 S5) |
 | PD21 | Pay is computed live for every month, also after a correction back in time. Locking a month's pay is not an active requirement; it is reconsidered only if a need comes up. This retires month closing (PAY-H1–H6, PAY-I1–I2, PAY-J4) and supersedes PD6, PD7 and PD10. | 2026-11-26 | owner, restructure review 4.7 ([plan](../plans/repository/directory-restructure.md)) | PD13; `pay-calculation` "a rate added for a past date changes the pay of that month straight away" |
 
 ---

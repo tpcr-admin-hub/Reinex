@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Copy, Loader2, Pause, Pencil, Play, Send } from 'lucide-react';
+import { AlertCircle, Copy, Loader2, LogOut, Pause, Pencil, Play, Send } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import ProfileMasterStrip from '@/components/ui/ProfileMasterStrip.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { fetchStudentById, updateStudentStatus } from '@/features/students/api/students.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { changeStudentStatus } from '@/features/students/api/students.js';
+import { describeStudentStatus } from '@/features/students/utils/student-status.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import SuspendStudentDialog from '@/features/students/components/SuspendStudentDialog.jsx';
+import LeaveClientDialog from '@/features/clients/components/LeaveClientDialog.jsx';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
+import { WALLET_CHANGED_EVENT } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
+import { ageOn } from '@/lib/birth-date.js';
+import { todayKey } from '@/lib/local-time.js';
 
 function getInitials(student) {
   const first = student?.first_name?.[0] || '';
@@ -30,26 +36,40 @@ function isStudentActive(student) {
   return true;
 }
 
+/**
+ * The head of the student page. `onStatusChanged(statusChange)` runs after a suspension or a
+ * return and refreshes the student. The balance is asked for and shown only with
+ * `canViewBalance`; a number that failed to load is "—", never 0.
+ */
 export default function StudentHeader({
   student,
   canEdit = false,
   isUpdating = false,
+  canViewBalance = false,
   onEdit,
-  onSuspend,
+  onStatusChanged,
   requiredFormsCompliance = [],
 }) {
   const navigate = useNavigate();
   const { session } = useSupabase();
   const { activeOrg } = useOrg();
   const [suspendDialogOpen, setSuspendDialogOpen] = useState(false);
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
   const [sendFormDialogOpen, setSendFormDialogOpen] = useState(false);
   const [isSuspendingOrDeleting, setIsSuspendingOrDeleting] = useState(false);
   const [localStudentOverride, setLocalStudentOverride] = useState(null);
-  const [summary, setSummary] = useState({ lessonsCount: null, balance: 0, debt: 0 });
+  const [templatesCount, setTemplatesCount] = useState(null);
+  const [balance, setBalance] = useState(null);
+  const latestTemplates = useLatestRequest();
+  const latestBalance = useLatestRequest();
 
   const displayStudent = localStudentOverride?.id === student?.id ? localStudentOverride : student;
   const activeOrgId = activeOrg?.id || '';
   const isSuspended = !isStudentActive(displayStudent);
+  const statusView = describeStudentStatus(displayStudent);
+  // The return makes the student active from today onward; it also cancels a suspension or a leaving
+  // that is scheduled ahead.
+  const canReactivate = isSuspended || statusView.state === 'suspension_scheduled';
   const medicalFlags = useMemo(
     () => (Array.isArray(displayStudent?.medical_flags) ? displayStudent.medical_flags : []),
     [displayStudent?.medical_flags],
@@ -72,56 +92,64 @@ export default function StudentHeader({
         label: 'טופס חובה חסר',
         icon: <AlertCircle className="h-3 w-3" />,
         className: 'border-amber-300 bg-amber-50 text-amber-800',
-        onClick: () => navigate(`/students/${student?.id}/forms`),
       });
     }
     return pills;
-  }, [hasMissingRequiredForms, medicalFlags, navigate, student?.id]);
+  }, [hasMissingRequiredForms, medicalFlags]);
 
-  const loadSummary = useCallback(async () => {
+  const loadTemplatesCount = useCallback(async () => {
     if (!student?.id || !session || !activeOrgId) return;
-
+    const isCurrent = latestTemplates.begin();
     try {
-      const [billingPayload, lessonTemplates] = await Promise.all([
-        authenticatedFetch('billing', {
-          session,
-          params: {
-            org_id: activeOrgId,
-            student_id: student.id,
-          },
-        }),
-        authenticatedFetch('lesson-templates', {
-          session,
-          params: {
-            org_id: activeOrgId,
-            student_id: student.id,
-          },
-        }),
-      ]);
-
-      const balanceAgorot = coerceAgorot(billingPayload?.summary?.balance);
-      const activeTemplates = Array.isArray(lessonTemplates)
-        ? lessonTemplates.filter((template) => template?.is_active !== false)
-        : [];
-
-      setSummary({
-        lessonsCount: activeTemplates.length,
-        balance: balanceAgorot > 0 ? balanceAgorot : 0,
-        debt: balanceAgorot < 0 ? Math.abs(balanceAgorot) : 0,
+      const templates = await authenticatedFetch('lesson-templates', {
+        session,
+        params: { org_id: activeOrgId, student_id: student.id },
       });
+      if (!isCurrent()) return;
+      setTemplatesCount(Array.isArray(templates) ? templates.filter((template) => template?.is_active !== false).length : null);
     } catch (error) {
-      console.error('Failed to load student header summary', error);
-      setSummary({ lessonsCount: null, balance: 0, debt: 0 });
+      if (!isCurrent()) return;
+      console.error('Failed to load the student regular lessons', error);
+      setTemplatesCount(null);
     }
-  }, [activeOrgId, session, student?.id]);
+  }, [activeOrgId, latestTemplates, session, student?.id]);
 
+  const loadBalance = useCallback(async () => {
+    if (!canViewBalance || !student?.id || !session || !activeOrgId) return;
+    const isCurrent = latestBalance.begin();
+    try {
+      const payload = await authenticatedFetch('billing', {
+        session,
+        params: { org_id: activeOrgId, view: 'wallet', student_id: student.id },
+      });
+      if (!isCurrent()) return;
+      setBalance(payload?.wallet ? coerceAgorot(payload.wallet.balance) : null);
+    } catch (error) {
+      if (!isCurrent()) return;
+      console.error('Failed to load the student balance', error);
+      setBalance(null);
+    }
+  }, [activeOrgId, canViewBalance, latestBalance, session, student?.id]);
+
+  // Numbers of the previous student never stand beside the next one's name.
   useEffect(() => {
-    void loadSummary();
-  }, [loadSummary]);
+    setTemplatesCount(null);
+    setBalance(null);
+  }, [student?.id]);
+
+  useEffect(() => { void loadTemplatesCount(); }, [loadTemplatesCount]);
+  useEffect(() => { void loadBalance(); }, [loadBalance]);
+
+  // The balance changes on the wallet tab: reload it with the wallet.
+  useEffect(() => {
+    const reload = () => { void loadBalance(); };
+    window.addEventListener(WALLET_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(WALLET_CHANGED_EVENT, reload);
+  }, [loadBalance]);
 
   useEffect(() => {
     setLocalStudentOverride(null);
-  }, [student?.id, student?.is_active]);
+  }, [student?.id, student?.is_active, student?.status_next_on]);
 
   if (!displayStudent) return null;
 
@@ -129,30 +157,18 @@ export default function StudentHeader({
     if (!activeOrgId || isSuspendingOrDeleting) return;
 
     setIsSuspendingOrDeleting(true);
-    const toastId = toast.loading('מפעיל את התלמיד...');
+    const toastId = toast.loading('שומרים...');
     try {
-      const newStatus = true;
-      const updatedStudent = await updateStudentStatus(displayStudent, newStatus, { orgId: activeOrgId, session });
-
-      if (updatedStudent?.is_active !== newStatus) {
-        throw new Error('עדכון סטטוס התלמיד לא נשמר.');
-      }
-
-      const refreshedStudent = await onSuspend?.();
-      const verifiedStudent = refreshedStudent?.id
-        ? refreshedStudent
-        : await fetchStudentById(displayStudent.id, { orgId: activeOrgId, session });
-
-      if (verifiedStudent?.is_active !== newStatus) {
-        throw new Error('עדכון סטטוס התלמיד לא נשמר.');
-      }
-
-      setLocalStudentOverride(verifiedStudent);
-      toast.success('התלמיד הופעל בהצלחה', { id: toastId });
-      void loadSummary();
+      const saved = await changeStudentStatus(displayStudent, { isActive: true }, { orgId: activeOrgId, session });
+      // The saved status shows even when the refresh below fails.
+      setLocalStudentOverride(saved);
+      toast.success('התלמיד פעיל', { id: toastId });
+      await onStatusChanged?.(saved?.status_change || null);
+      void loadBalance();
     } catch (error) {
       console.error('Failed to reactivate student', error);
-      toast.error(error?.message || 'שגיאה בעדכון סטטוס התלמיד', { id: toastId });
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'החזרת תלמיד לפעילות', fallback: 'ההחזרה לפעילות נכשלה.' });
     } finally {
       setIsSuspendingOrDeleting(false);
     }
@@ -160,35 +176,38 @@ export default function StudentHeader({
 
   const handleCopyId = () => {
     if (displayStudent?.id) {
-      navigator.clipboard.writeText(displayStudent.id);
-      toast.success('מזהה הועתק');
+      navigator.clipboard.writeText(displayStudent.id).then(
+        () => toast.success('המזהה הועתק'),
+        () => toast.error('ההעתקה נכשלה.'),
+      );
     }
   };
 
-  const age = displayStudent?.date_of_birth
-    ? Math.floor((Date.now() - new Date(displayStudent.date_of_birth).getTime()) / (365.25 * 24 * 60 * 60 * 1000))
-    : null;
+  const age = ageOn(displayStudent?.date_of_birth, todayKey());
 
   const subtitleParts = [];
   if (displayStudent?.identity_number) subtitleParts.push(`ת.ז. ${displayStudent.identity_number}`);
-  if (age != null && age > 0) subtitleParts.push(`גיל ${age}`);
+  if (age != null) subtitleParts.push(`גיל ${age}`);
+  else if (canViewBalance) subtitleParts.push('חסר תאריך לידה');
 
   const kpis = [
     {
-      label: 'סה״כ שיעורים',
-      value: summary.lessonsCount ?? '—',
+      label: 'שיעורים קבועים',
+      value: templatesCount ?? '—',
       className: 'text-slate-900',
     },
-    {
-      label: 'יתרה',
-      value: formatCurrency(summary.balance),
-      className: summary.balance > 0 ? 'text-emerald-700' : 'text-slate-900',
-    },
-    {
-      label: 'חוב',
-      value: formatCurrency(summary.debt),
-      className: summary.debt > 0 ? 'text-red-600' : 'text-slate-900',
-    },
+    ...(canViewBalance ? [
+      {
+        label: 'זכות',
+        value: balance === null ? '—' : formatCurrency(Math.max(balance, 0)),
+        className: balance > 0 ? 'text-emerald-700' : 'text-slate-900',
+      },
+      {
+        label: 'חוב',
+        value: balance === null ? '—' : formatCurrency(Math.max(-balance, 0)),
+        className: balance < 0 ? 'text-red-600' : 'text-slate-900',
+      },
+    ] : []),
   ];
 
   const primaryActions = canEdit ? [
@@ -199,7 +218,7 @@ export default function StudentHeader({
       disabled: isUpdating || isSuspendingOrDeleting,
     },
     {
-      label: 'שלח טופס',
+      label: 'שליחת טופס',
       icon: <Send className="h-4 w-4" />,
       onClick: () => setSendFormDialogOpen(true),
       disabled: isUpdating || isSuspendingOrDeleting,
@@ -208,20 +227,20 @@ export default function StudentHeader({
 
   const moreActions = canEdit ? [
     {
-      label: 'העתק מזהה',
+      label: 'העתקת מזהה',
       icon: <Copy className="h-4 w-4" />,
       onClick: handleCopyId,
     },
     { separator: true },
     {
-      label: isSuspended ? 'ביטול השהיה' : 'השהיה',
+      label: isSuspended ? 'החזרה לפעילות' : canReactivate ? 'ביטול ההפסקה המתוכננת' : 'השהיה',
       icon: isSuspendingOrDeleting
         ? <Loader2 className="h-4 w-4 animate-spin" />
-        : isSuspended
+        : canReactivate
           ? <Play className="h-4 w-4" />
           : <Pause className="h-4 w-4" />,
       onClick: () => {
-        if (isSuspended) {
+        if (canReactivate) {
           void handleReactivate();
         } else {
           setSuspendDialogOpen(true);
@@ -230,9 +249,16 @@ export default function StudentHeader({
       disabled: isUpdating || isSuspendingOrDeleting,
       className: 'text-amber-600 focus:text-amber-600',
     },
+    ...(isSuspended && !templatesCount ? [] : [{
+      label: 'עזיבה',
+      icon: <LogOut className="h-4 w-4" />,
+      onClick: () => setLeaveDialogOpen(true),
+      disabled: isUpdating || isSuspendingOrDeleting,
+      className: 'text-red-600 focus:text-red-600',
+    }]),
   ] : [
     {
-      label: 'העתק מזהה',
+      label: 'העתקת מזהה',
       icon: <Copy className="h-4 w-4" />,
       onClick: handleCopyId,
     },
@@ -245,9 +271,14 @@ export default function StudentHeader({
         backLabel="חזרה לרשימת התלמידים"
         avatarFallback={getInitials(displayStudent)}
         name={formatStudentName(displayStudent)}
-        status={isSuspended
-          ? { label: 'לא פעיל', className: 'border-red-200 bg-red-50 text-red-700' }
-          : { label: 'פעיל', className: 'border-emerald-200 bg-emerald-50 text-emerald-700' }}
+        status={{
+          label: statusView.label,
+          className: statusView.state === 'inactive'
+            ? 'border-red-200 bg-red-50 text-red-700'
+            : statusView.state === 'suspended' || statusView.state === 'suspension_scheduled'
+              ? 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700',
+        }}
         subtitle={subtitleParts.join(' · ')}
         alertPills={alertPills}
         kpis={kpis}
@@ -261,9 +292,25 @@ export default function StudentHeader({
         student={displayStudent}
         orgId={activeOrgId}
         session={session}
-        onSuccess={async () => {
-          await onSuspend?.();
-          await loadSummary();
+        onSuccess={async (statusChange) => {
+          await onStatusChanged?.(statusChange);
+          await loadBalance();
+        }}
+      />
+
+      <LeaveClientDialog
+        open={leaveDialogOpen}
+        onOpenChange={setLeaveDialogOpen}
+        name={formatStudentName(displayStudent)}
+        onLeave={async (date) => {
+          const saved = await changeStudentStatus(displayStudent, {
+            isActive: false, leaving: true, effectiveDate: date,
+          }, { orgId: activeOrgId, session });
+          return saved?.status_change || null;
+        }}
+        onDone={async (statusChange) => {
+          await onStatusChanged?.(statusChange);
+          await Promise.all([loadBalance(), loadTemplatesCount()]);
         }}
       />
 

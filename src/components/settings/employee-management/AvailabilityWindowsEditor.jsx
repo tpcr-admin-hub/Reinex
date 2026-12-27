@@ -40,7 +40,7 @@ export default function AvailabilityWindowsEditor({ windows = [], onChange, disa
                 disabled={disabled}
               >
                 <SelectTrigger id={`${idPrefix}-day-${index}`}>
-                  <SelectValue placeholder="בחר יום" />
+                  <SelectValue placeholder="בחירת יום" />
                 </SelectTrigger>
                 <SelectContent>
                   {DAY_OPTIONS.map((day) => (
@@ -95,7 +95,7 @@ export default function AvailabilityWindowsEditor({ windows = [], onChange, disa
         disabled={disabled}
       >
         <Plus className="me-2 h-4 w-4" />
-        הוסף שעות עבודה
+        הוספת שעות עבודה
       </Button>
     </div>
   );

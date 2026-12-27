@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { useOrg } from '@/org/OrgContext';
 import { toast } from '@/lib/toast.jsx';
-import { createSupportAwareApiError } from '@/lib/error-support.js';
+import { authenticatedFetch } from '@/lib/api-client.js';
 
 /**
  * Hook for managing guardians (parents, legal representatives)
@@ -25,22 +25,8 @@ export function useGuardians() {
     setError(null);
 
     try {
-      const response = await fetch(`/api/guardians?org_id=${activeOrgId}`, {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'X-Supabase-Authorization': `Bearer ${session.access_token}`,
-          'x-supabase-authorization': `Bearer ${session.access_token}`,
-          'x-supabase-auth': `Bearer ${session.access_token}`,
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw createSupportAwareApiError(errorData, response.status, `Failed to fetch guardians: ${response.status}`);
-      }
-
-      const data = await response.json();
-      setGuardians(data.guardians || []);
+      const data = await authenticatedFetch('guardians', { session, params: { org_id: activeOrgId } });
+      setGuardians(data?.guardians || []);
     } catch (err) {
       console.error('[useGuardians] Fetch error:', err);
       setError(err);
@@ -60,27 +46,11 @@ export function useGuardians() {
     }
 
     try {
-      const response = await fetch('/api/guardians', {
+      const data = await authenticatedFetch('guardians', {
+        session,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`,
-          'X-Supabase-Authorization': `Bearer ${session.access_token}`,
-          'x-supabase-authorization': `Bearer ${session.access_token}`,
-          'x-supabase-auth': `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          org_id: activeOrgId,
-          ...guardianData,
-        }),
+        body: { org_id: activeOrgId, ...guardianData },
       });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw createSupportAwareApiError(errorData, response.status, `Failed to create guardian: ${response.status}`);
-      }
-
-      const data = await response.json();
       toast.success('אפוטרופוס נוצר בהצלחה');
       
       // Refresh the list
@@ -89,7 +59,7 @@ export function useGuardians() {
       return data.guardian;
     } catch (err) {
       console.error('[useGuardians] Create error:', err);
-      toast.error(`שגיאה ביצירת אפוטרופוס: ${err.message}`);
+      toast.apiError(err, { fallback: 'הוספת האפוטרופוס נכשלה.' });
       throw err;
     }
   }, [session, activeOrgId, fetchGuardians]);

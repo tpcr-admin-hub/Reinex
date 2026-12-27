@@ -39,7 +39,6 @@
     "RF_STUDENT_DOB": "2000-01-15",
     "RF_STUDENT_PHONE": "0502345678",
     "RF_STUDENT_EMAIL": "rf-workflow-test@reinex-test.local",
-    "RF_FORM_NAME": "טופס חובה E2E אוטומטי",
     "RF_SERVICE_NAME": "שירות טופס חובה E2E",
     "RF_FORM_LABEL": "טופס חובה E2E"
   },
@@ -70,7 +69,7 @@
           "endpoint": "/api/forms",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{RF_FORM_NAME}}",
+            "name": "טופס חובה E2E {{RUN_ID}}",
             "form_usage": "required_form",
             "form_schema": {
               "version": 3,
@@ -151,7 +150,10 @@
           "store": "RF_STUDENT_UUID",
           "storeField": "id",
           "stores": [
-            { "variable": "RF_STUDENT_CLIENT_PROFILE_ID", "field": "client_profile_id" }
+            {
+              "variable": "RF_STUDENT_CLIENT_PROFILE_ID",
+              "field": "client_profile_id"
+            }
           ]
         },
         {
@@ -182,7 +184,7 @@
           "endpoint": "/api/services",
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
-            "name": "{{RF_SERVICE_NAME}}",
+            "name": "{{RF_SERVICE_NAME}} {{RUN_NUMERIC_ID}}",
             "duration_minutes": 45,
             "payment_model": "fixed_rate",
             "required_forms": [
@@ -219,8 +221,14 @@
             "delivery_method": "whatsapp"
           },
           "stores": [
-            { "variable": "RF_INVITE_TOKEN", "field": "invite_token" },
-            { "variable": "RF_SUBMISSION_ID", "field": "submission_id" }
+            {
+              "variable": "RF_INVITE_TOKEN",
+              "field": "invite_token"
+            },
+            {
+              "variable": "RF_SUBMISSION_ID",
+              "field": "submission_id"
+            }
           ]
         },
         {
@@ -232,8 +240,14 @@
           "store": "RF_INVITE_FLOW",
           "storeField": "flow",
           "stores": [
-            { "variable": "RF_INVITE_FLOW", "field": "flow" },
-            { "variable": "RF_INVITE_SCHEMA_FIRST_SECTION_ID", "field": "form_schema.sections.0.id" }
+            {
+              "variable": "RF_INVITE_FLOW",
+              "field": "flow"
+            },
+            {
+              "variable": "RF_INVITE_SCHEMA_FIRST_SECTION_ID",
+              "field": "form_schema.sections.0.id"
+            }
           ]
         }
       ]
@@ -355,10 +369,79 @@
           "description": "Give the controlled form state a short turn to settle after typing before submitting."
         },
         {
+          "id": "refresh-page",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?again={{RUN_ID}}#/submit?invite={{RF_INVITE_TOKEN}}",
+          "description": "The page loads again in the same tab, as a phone does after it was behind another app"
+        },
+        {
+          "id": "answers-kept",
+          "action": "waitForSelector",
+          "selector": "[data-draft-restored]",
+          "description": "The page says the answers were kept"
+        },
+        {
+          "id": "first-kept",
+          "action": "assert",
+          "type": "value",
+          "selector": "#rf_first_name",
+          "value": "{{RF_STUDENT_FIRST_UPDATED}}",
+          "description": "The first name is still there"
+        },
+        {
+          "id": "last-kept",
+          "action": "assert",
+          "type": "value",
+          "selector": "#rf_last_name",
+          "value": "{{RF_STUDENT_LAST_UPDATED}}",
+          "description": "The last name is still there"
+        },
+        {
+          "id": "shot-kept",
+          "action": "screenshot",
+          "name": "form-answers-kept",
+          "description": "Capture the form after the refresh"
+        },
+        {
+          "id": "start-over",
+          "action": "click",
+          "selector": "[data-draft-restored] button:has-text('מילוי מההתחלה')",
+          "description": "Fill from the beginning"
+        },
+        {
+          "id": "emptied",
+          "action": "assert",
+          "type": "value",
+          "selector": "#rf_first_name",
+          "value": "",
+          "description": "The form is empty"
+        },
+        {
+          "id": "fill-first-again",
+          "action": "fill",
+          "selector": "#rf_first_name",
+          "value": "{{RF_STUDENT_FIRST_UPDATED}}",
+          "description": "Fill the first name again"
+        },
+        {
+          "id": "fill-last-again",
+          "action": "fill",
+          "selector": "#rf_last_name",
+          "value": "{{RF_STUDENT_LAST_UPDATED}}",
+          "description": "Fill the last name again"
+        },
+        {
+          "id": "fill-birth-again",
+          "action": "fill",
+          "selector": "#rf_date_of_birth",
+          "value": "{{RF_STUDENT_DOB}}",
+          "description": "Fill the birth date again"
+        },
+        {
           "id": "click-submit",
           "action": "click",
-          "selector": "button[type='submit']:has-text('שלח טופס')",
-          "description": "Click the 'שלח טופס' submit button inside the required_form form element."
+          "selector": "button[type='submit']:has-text('שליחת הטופס')",
+          "description": "Click the 'שליחת הטופס' submit button inside the required_form form element."
         },
         {
           "id": "wait-for-submit-api",
@@ -402,9 +485,18 @@
           "method": "GET",
           "endpoint": "/api/client-profiles/{{RF_STUDENT_CLIENT_PROFILE_ID}}",
           "stores": [
-            { "variable": "RF_PROFILE_FIRST_NAME", "field": "first_name" },
-            { "variable": "RF_PROFILE_LAST_NAME", "field": "last_name" },
-            { "variable": "RF_PROFILE_DOB", "field": "date_of_birth" }
+            {
+              "variable": "RF_PROFILE_FIRST_NAME",
+              "field": "first_name"
+            },
+            {
+              "variable": "RF_PROFILE_LAST_NAME",
+              "field": "last_name"
+            },
+            {
+              "variable": "RF_PROFILE_DOB",
+              "field": "date_of_birth"
+            }
           ]
         }
       ]

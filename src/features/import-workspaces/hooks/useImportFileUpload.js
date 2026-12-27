@@ -1,7 +1,7 @@
 /**
  * useImportFileUpload.js — Orchestrates the three-step import upload pipeline:
  *
- *   1. SELECT  – user picks a file, encoding is sniffed on main thread
+ *   1. SELECT  – user picks a file
  *   2. UPLOAD  – Azure gatekeeper issues a pre-signed R2 PUT URL; browser
  *                PUTs directly to R2 (no auth — URL is time-limited)
  *   3. PARSE   – Web Worker parses the file; result stored in local state
@@ -15,7 +15,6 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
-import jschardet from 'jschardet';
 import { getUploadUrl, patchWorkspaceConfig, getDownloadUrl } from '../api/importWorkspacesApi.js';
 
 // ---------------------------------------------------------------------------
@@ -35,7 +34,6 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024; // 50 MB hard cap
 // ---------------------------------------------------------------------------
 
 const IDLE_FILE = { file: null, error: null };
-const IDLE_ENCODING = { detected: null, override: null, error: null };
 const IDLE_UPLOAD = { status: 'idle', progress: 0, objectKey: null, error: null };
 const IDLE_PARSE = { status: 'idle', pct: 0, stage: null, error: null };
 
@@ -49,7 +47,6 @@ const IDLE_PARSE = { status: 'idle', pct: 0, stage: null, error: null };
  */
 export function useImportFileUpload(workspaceId, existingSources = []) {
   const [fileState, setFileState] = useState(IDLE_FILE);
-  const [encodingState, setEncodingState] = useState(IDLE_ENCODING);
   const [uploadState, setUploadState] = useState(IDLE_UPLOAD);
   const [parseState, setParseState] = useState(IDLE_PARSE);
   const [parsedRows, setParsedRows] = useState(null);
@@ -66,7 +63,6 @@ export function useImportFileUpload(workspaceId, existingSources = []) {
   const selectFile = useCallback((file) => {
     if (!file) {
       setFileState({ file: null, error: null });
-      setEncodingState(IDLE_ENCODING);
       setUploadState(IDLE_UPLOAD);
       setParseState(IDLE_PARSE);
       setParsedRows(null);
@@ -92,39 +88,6 @@ export function useImportFileUpload(workspaceId, existingSources = []) {
     setProfile(null);
     setSourceReference(null);
 
-    // Quick encoding sniff: read first 8 KB on main thread (fast, <1 ms)
-    const isCsv =
-      file.type === 'text/csv' || file['name'].toLowerCase().endsWith('.csv');
-
-    if (isCsv) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const probeBytes = new Uint8Array(e.target.result);
-          let binaryStr = '';
-          for (let i = 0; i < probeBytes.length; i++) binaryStr += String.fromCharCode(probeBytes[i]);
-          const detected = jschardet.detect(binaryStr);
-          setEncodingState({
-            detected: detected?.encoding ?? 'UTF-8',
-            override: null,
-            error: null,
-          });
-        } catch {
-          setEncodingState({ detected: 'UTF-8', override: null, error: null });
-        }
-      };
-      reader.readAsArrayBuffer(file.slice(0, 8192));
-    } else {
-      setEncodingState({ detected: null, override: null, error: null });
-    }
-  }, []);
-
-  // -------------------------------------------------------------------------
-  // setOverrideEncoding
-  // -------------------------------------------------------------------------
-
-  const setOverrideEncoding = useCallback((encoding) => {
-    setEncodingState((prev) => ({ ...prev, override: encoding }));
   }, []);
 
   // -------------------------------------------------------------------------
@@ -465,8 +428,6 @@ export function useImportFileUpload(workspaceId, existingSources = []) {
 
   return {
     fileState,
-    encodingState,
-    setOverrideEncoding,
     uploadState,
     parseState,
     parsedRows,

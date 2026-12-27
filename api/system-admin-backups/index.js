@@ -9,17 +9,13 @@ import {
   readEnv,
   respond,
 } from '../_shared/org-bff.js';
-import {
-  createSingleClient,
-  isValidOrgId,
-} from '../_shared/org-bff.js';
-import {
-  decryptBackup,
-  restoreTenantData,
-} from '../_shared/backup-utils.js';
+import { isValidOrgId } from '../_shared/org-bff.js';
+import { RestoreError, restoreOrgBackup } from '../_shared/backup-restore.js';
+import { createActorClient, historyLogDeleteOptions } from '../_shared/history-actor.js';
 import { summarizeBackupHistory } from '../_shared/backup-history.js';
+import { setOrgPermission } from '../_shared/org-features.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-import { logAuditEvent, logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import backupRun from '../backup/index.js';
 
 function toBoolean(value) {
@@ -49,64 +45,26 @@ function summarizeOrganization(row) {
   };
 }
 
-function buildBackupFilenamePrefix(orgId) {
-  return `backups/${orgId}/`;
-}
-
 async function updateBackupPermission(supabase, orgId, enabled, admin) {
+  const written = await setOrgPermission(supabase, {
+    orgId, key: 'backup_local_enabled', value: enabled, admin, source: 'system-admin-backups',
+  });
+  if (!written) {
+    return null;
+  }
+
   const { data: orgRow, error: fetchError } = await supabase
     .from('organizations')
     .select('id, name, slug, permissions, backup_history, updated_at')
     .eq('id', orgId)
     .maybeSingle();
-
   if (fetchError) {
     throw fetchError;
   }
-
-  if (!orgRow) {
-    return null;
-  }
-
-  const updatedPermissions = {
-    ...(orgRow.permissions && typeof orgRow.permissions === 'object' ? orgRow.permissions : {}),
-    backup_local_enabled: enabled,
-  };
-
-  const { error: updateError } = await supabase
-    .from('organizations')
-    .update({
-      permissions: updatedPermissions,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', orgId);
-
-  if (updateError) {
-    throw updateError;
-  }
-
-  await logAuditEvent(supabase, {
-    orgId,
-    userId: admin.userId,
-    userEmail: admin.email,
-    userRole: 'system_admin',
-    actionType: enabled ? AUDIT_ACTIONS.PERMISSION_ENABLED : AUDIT_ACTIONS.PERMISSION_DISABLED,
-    actionCategory: AUDIT_CATEGORIES.ADMIN_CONTROL,
-    resourceType: 'organization',
-    resourceId: orgId,
-    details: {
-      permission_key: 'backup_local_enabled',
-      enabled,
-    },
-    metadata: {
-      source: 'system-admin-backups',
-    },
-  });
-
-  return summarizeOrganization({ ...orgRow, permissions: updatedPermissions });
+  return orgRow ? summarizeOrganization(orgRow) : null;
 }
 
-async function proxyBackupRun(context, env) {
+async function proxyBackupRun(context, env, after) {
   const serviceKey = env?.BACKUP_SERVICE_KEY;
   if (!serviceKey) {
     throw new Error('missing_backup_service_key');
@@ -118,7 +76,7 @@ async function proxyBackupRun(context, env) {
     headers: {
       'x-backup-service-key': serviceKey,
     },
-    body: {},
+    body: after ? { after } : {},
   };
 
   await backupRun(context, req);
@@ -126,22 +84,16 @@ async function proxyBackupRun(context, env) {
   return typeof context.res.body === 'string' ? JSON.parse(context.res.body) : context.res.body;
 }
 
-async function restoreBackupForOrg(supabase, env, orgId, filename, admin) {
-  const storageDriver = getStorageDriver('managed', null, env);
-  const prefix = buildBackupFilenamePrefix(orgId);
-
-  if (!filename || !String(filename).startsWith(prefix)) {
-    throw new Error('backup_file_must_belong_to_org');
-  }
-
-  const encryptedBuffer = await storageDriver.getFile(filename);
-  const manifest = await decryptBackup(encryptedBuffer, env);
-
-  if (!manifest || manifest.org_id !== orgId) {
-    throw new Error('backup_org_mismatch');
-  }
-
-  const restoreResults = await restoreTenantData(createSingleClient(env), manifest, { clearExisting: false });
+async function restoreBackupForOrg(context, supabase, env, { orgId, filename, replaceExisting, admin }) {
+  const result = await restoreOrgBackup({
+    supabase,
+    actorClient: createActorClient(env, { system: 'restore', requestId: context.invocationId }, historyLogDeleteOptions('restore')),
+    storageDriver: getStorageDriver('managed', null, env),
+    env,
+    orgId,
+    filename,
+    replaceExisting,
+  });
 
   await logSystemAuditEvent(supabase, {
     orgId,
@@ -151,8 +103,10 @@ async function restoreBackupForOrg(supabase, env, orgId, filename, admin) {
     resourceId: filename,
     details: {
       filename,
-      restored: restoreResults.restored,
-      error_count: Array.isArray(restoreResults.errors) ? restoreResults.errors.length : 0,
+      restored: result.restored,
+      replaced: result.replaced,
+      previous_data_file: result.previous_data_file,
+      unlinked_users: result.unlinked,
       admin_override: true,
     },
     metadata: {
@@ -161,11 +115,7 @@ async function restoreBackupForOrg(supabase, env, orgId, filename, admin) {
     },
   });
 
-  return {
-    filename,
-    restored: restoreResults.restored,
-    errors: restoreResults.errors,
-  };
+  return { filename, ...result };
 }
 
 export default async function systemAdminBackups(context, req) {
@@ -260,7 +210,7 @@ export default async function systemAdminBackups(context, req) {
 
   if (action === 'run_backup_now') {
     try {
-      const result = await proxyBackupRun(context, env);
+      const result = await proxyBackupRun(context, env, normalizeString(body?.after));
       const failed = Number(result?.failed || 0);
       if (failed > 0) {
         context.log?.warn?.('system-admin-backups: backup run completed with failures', {
@@ -287,7 +237,9 @@ export default async function systemAdminBackups(context, req) {
     }
 
     try {
-      const result = await restoreBackupForOrg(supabase, env, orgId, filename, admin);
+      const result = await restoreBackupForOrg(context, supabase, env, {
+        orgId, filename, replaceExisting: body?.replace_existing === true, admin,
+      });
       return respond(context, 200, {
         ...result,
         requested_at: new Date().toISOString(),
@@ -300,6 +252,11 @@ export default async function systemAdminBackups(context, req) {
         filename,
         userId: admin.userId,
       });
+      if (error instanceof RestoreError) {
+        return respondWithTracking(
+          context, req, supabase, error.status, { message: error.code, ...error.facts }, { error, orgId },
+        );
+      }
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_restore_backup', error, orgId });
     }
   }

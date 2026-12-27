@@ -2,6 +2,7 @@ import React, { useRef, useCallback, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import EditStudentForm, { EditStudentFormFooter } from './EditStudentForm.jsx';
 import SuspendStudentDialog from '@/features/students/components/SuspendStudentDialog.jsx';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 
 export default function EditStudentModal({
   open,
@@ -17,6 +18,8 @@ export default function EditStudentModal({
   const [editSubmitDisabled, setEditSubmitDisabled] = useState(false);
   const [suspendDialogOpen, setSuspendDialogOpen] = useState(false);
   const [pendingSuspendPayload, setPendingSuspendPayload] = useState(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const { requestClose, discardDialog } = useDiscardGuard({ isDirty, busy: isSubmitting, onClose });
   // Mobile fix: prevent Dialog close when Select is open/closing
   const openSelectCountRef = useRef(0);
   const isClosingSelectRef = useRef(false);
@@ -42,13 +45,9 @@ export default function EditStudentModal({
     }
   }, []);
 
-  const handleCancel = () => {
-    if (!isSubmitting) onClose();
-  };
-
   const handleSubmit = useCallback((payload) => {
-    const wasActive = student?.is_active !== false;
-    const shouldSuspend = wasActive && payload?.isActive === false;
+    const wasActive = payload?.loadedStudent?.is_active !== false;
+    const shouldSuspend = wasActive && payload?.changes?.isActive === false;
 
     if (shouldSuspend) {
       setPendingSuspendPayload(payload);
@@ -57,7 +56,7 @@ export default function EditStudentModal({
     }
 
     onSubmit?.(payload);
-  }, [onSubmit, student?.is_active]);
+  }, [onSubmit]);
 
   const handleSuspendDialogChange = useCallback((nextOpen) => {
     setSuspendDialogOpen(nextOpen);
@@ -66,23 +65,23 @@ export default function EditStudentModal({
     }
   }, []);
 
-  const handleSuspendSuccess = useCallback(async () => {
+  const handleSuspendSuccess = useCallback(async (statusChange) => {
     setPendingSuspendPayload(null);
     setSuspendDialogOpen(false);
     onClose?.();
-    await onSuspendSuccess?.();
+    await onSuspendSuccess?.(statusChange);
   }, [onClose, onSuspendSuccess]);
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
         <DialogContent 
           className="sm:max-w-xl"
           onInteractOutside={handleDialogInteractOutside}
           footer={
             <EditStudentFormFooter
               onSubmit={() => document.getElementById('edit-student-form')?.requestSubmit()}
-              onCancel={handleCancel}
+              onCancel={requestClose}
               isSubmitting={isSubmitting}
               disableSubmit={editSubmitDisabled}
             />
@@ -94,15 +93,17 @@ export default function EditStudentModal({
           <EditStudentForm
             student={student}
             onSubmit={handleSubmit}
-            onCancel={handleCancel}
+            onCancel={requestClose}
             isSubmitting={isSubmitting}
             error={error}
             renderFooterOutside={true}
             onSelectOpenChange={handleSelectOpenChange}
             onSubmitDisabledChange={setEditSubmitDisabled}
+            onDirtyChange={setIsDirty}
           />
         </DialogContent>
       </Dialog>
+      {discardDialog}
 
       <SuspendStudentDialog
         open={suspendDialogOpen}

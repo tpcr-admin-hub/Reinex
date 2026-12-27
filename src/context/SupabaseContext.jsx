@@ -1,8 +1,10 @@
 // src/context/SupabaseContext.jsx
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getAuthClient } from '../lib/supabase-manager.js';
 import { onConfigActivated, onConfigCleared } from '../runtime/config.js';
 import { useRuntimeConfig } from '../runtime/RuntimeConfigContext.jsx';
+import { nextSessionStep } from '../auth/session-hold.js';
+import { hasUnsavedChanges } from '../lib/unsaved-changes.js';
 
 const SupabaseContext = createContext(undefined);
 
@@ -32,6 +34,32 @@ export const SupabaseProvider = ({ children }) => {
   const [authClient, setAuthClient] = useState(null);
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
+  // The session ended by itself while a form held unsaved typing: `session` still holds the last one.
+  const [sessionHeld, setSessionHeld] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const sessionRef = useRef(null);
+  const heldRef = useRef(false);
+  const signingOutRef = useRef(false);
+
+  const applySession = useCallback((nextSession) => {
+    const step = nextSessionStep({
+      current: sessionRef.current,
+      next: nextSession,
+      held: heldRef.current,
+      signingOut: signingOutRef.current,
+      hasUnsavedChanges: hasUnsavedChanges(),
+    });
+    heldRef.current = step === 'hold';
+    setSessionHeld(heldRef.current);
+    if (heldRef.current) return;
+
+    if (nextSession) {
+      signingOutRef.current = false;
+      setSigningOut(false);
+    }
+    sessionRef.current = mergeSessionReference(sessionRef.current, nextSession);
+    setSession(sessionRef.current);
+  }, []);
 
   const normalizedConfig = useMemo(() => {
     if (!runtimeConfig?.supabaseUrl || !runtimeConfig?.supabaseAnonKey) {
@@ -120,13 +148,13 @@ export const SupabaseProvider = ({ children }) => {
       .getSession()
       .then(({ data }) => {
         if (isMounted) {
-          setSession(data?.session ?? null);
+          applySession(data?.session ?? null);
         }
       })
       .catch((error) => {
         console.error('[SupabaseProvider] Failed to fetch auth session', error);
         if (isMounted) {
-          setSession(null);
+          applySession(null);
         }
       })
       .finally(() => {
@@ -137,7 +165,7 @@ export const SupabaseProvider = ({ children }) => {
 
     const { data } = authClient.auth.onAuthStateChange((_event, nextSession) => {
       if (isMounted) {
-        setSession((previousSession) => mergeSessionReference(previousSession, nextSession));
+        applySession(nextSession);
       }
     });
 
@@ -151,6 +179,19 @@ export const SupabaseProvider = ({ children }) => {
         unsubscribe();
       }
     };
+  }, [authClient, applySession]);
+
+  // Only this device: signing out at home must not end the work on the clinic's computer.
+  const signOut = useCallback(async () => {
+    if (!authClient) throw new Error('שירות ההתחברות אינו זמין כרגע. רעננו את הדף ונסו שוב.');
+    signingOutRef.current = true;
+    setSigningOut(true);
+    const { error } = await authClient.auth.signOut({ scope: 'local' });
+    if (error) {
+      signingOutRef.current = false;
+      setSigningOut(false);
+      throw error;
+    }
   }, [authClient]);
 
   const value = useMemo(() => ({
@@ -159,7 +200,10 @@ export const SupabaseProvider = ({ children }) => {
     user: session?.user ?? null,
     activeOrg: null,
     loading: loading || !authClient,
-  }), [authClient, session, loading]);
+    sessionHeld,
+    signingOut,
+    signOut,
+  }), [authClient, session, loading, sessionHeld, signingOut, signOut]);
 
   return (
     <SupabaseContext.Provider value={value}>

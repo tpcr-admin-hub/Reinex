@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { ChevronDown, Search, RotateCcw } from 'lucide-react';
+import React, { useId, useState, useMemo } from 'react';
+import { ChevronDown, Search, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils.js';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -37,6 +37,7 @@ export function StudentFilterSection({
   const handleDayChange = onDayChange || onDayFilterChange || (() => {});
 
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const idPrefix = useId();
 
   const hasAdvancedFilters = useMemo(() => {
     return dayFilter !== null || (showInstructorFilter && instructorFilterId !== null && instructorFilterId !== '') || (showStatusFilter && statusFilter !== 'active') || (tagFilter !== null && tagFilter !== '');
@@ -45,53 +46,55 @@ export function StudentFilterSection({
   return (
     <div className="space-y-sm">
       {/* Search Box with Collapsible Advanced Filters - matching NewSessionForm design */}
-      <div className="space-y-2 p-3 bg-neutral-50 rounded-lg border border-neutral-200">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <p className="text-xs font-medium text-neutral-600 text-end">🔍 חיפוש</p>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:block sm:space-y-2 sm:rounded-lg sm:border sm:border-neutral-200 sm:bg-neutral-50 sm:p-3">
+        <div className="col-start-2 row-start-1 flex items-center justify-between gap-2 sm:mb-2">
+          <label htmlFor={`${idPrefix}-search`} className="text-xs font-medium text-neutral-600 text-start max-sm:sr-only">חיפוש</label>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-            className="gap-2 text-sm"
+            aria-expanded={showAdvancedFilters}
+            className="relative gap-2 text-sm max-sm:h-10 max-sm:w-10 max-sm:px-0"
           >
-            <span>סינון מתקדם</span>
-            <ChevronDown 
+            <SlidersHorizontal className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="max-sm:sr-only">מסננים נוספים</span>
+            <ChevronDown
+              aria-hidden="true"
               className={cn(
-                "h-4 w-4 transition-transform duration-200",
+                "hidden h-4 w-4 sm:block transition-transform duration-200",
                 showAdvancedFilters && "rotate-180"
               )}
             />
             {hasAdvancedFilters && !showAdvancedFilters && (
-              <span className="inline-flex h-2 w-2 rounded-full bg-primary" title="יש מסננים פעילים" />
+              <span className="inline-flex h-2 w-2 rounded-full bg-primary max-sm:absolute max-sm:end-1.5 max-sm:top-1.5" title="יש מסננים פעילים" />
             )}
           </Button>
         </div>
-        <div className="relative">
+        <div className="relative col-start-1 row-start-1">
           <Search className="absolute end-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" aria-hidden="true" />
           <Input
+            id={`${idPrefix}-search`}
             type="text"
             placeholder="חיפוש לפי שם, טלפון, תעודת זהות..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             className="pe-9"
-           
           />
         </div>
 
         {/* Advanced Filters - Collapsible within search box */}
         {showAdvancedFilters && (
-          <div className="pt-2 border-t border-neutral-200 animate-in fade-in slide-in-from-top-2 duration-200">
-            <p className="text-xs font-medium text-neutral-600 text-end mb-2">⚙️ מסננים מתקדמים</p>
+          <div className="col-span-2 pt-2 sm:border-t border-neutral-200 animate-in fade-in slide-in-from-top-2 duration-200">
             <div className="grid gap-sm sm:grid-cols-2 lg:grid-cols-4">
           {/* Status filter - only shown if showStatusFilter is true */}
           {showStatusFilter && (
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-neutral-600 text-end">
+              <label htmlFor={`${idPrefix}-status`} className="block text-xs font-medium text-neutral-600 text-start">
                 סטטוס
               </label>
               <Select value={statusFilter} onValueChange={handleStatusChange}>
-                <SelectTrigger className="text-end">
+                <SelectTrigger id={`${idPrefix}-status`} className="text-start">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -105,10 +108,11 @@ export function StudentFilterSection({
 
           {/* Day filter */}
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-neutral-600 text-end">
+            <label htmlFor={`${idPrefix}-day`} className="block text-xs font-medium text-neutral-600 text-start">
               יום בשבוע
             </label>
             <DayOfWeekSelect
+              id={`${idPrefix}-day`}
               value={dayFilter}
               onChange={handleDayChange}
               placeholder="כל הימים"
@@ -118,11 +122,11 @@ export function StudentFilterSection({
           {/* Instructor filter - only shown if showInstructorFilter is true */}
           {showInstructorFilter && (
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-neutral-600 text-end">
+              <label htmlFor={`${idPrefix}-instructor`} className="block text-xs font-medium text-neutral-600 text-start">
                 מדריך
               </label>
               <Select value={instructorFilterId || 'all-instructors'} onValueChange={(v) => onInstructorFilterChange(v === 'all-instructors' ? '' : v)}>
-                <SelectTrigger className="text-end">
+                <SelectTrigger id={`${idPrefix}-instructor`} className="text-start">
                   <SelectValue placeholder="כל המדריכים" />
                 </SelectTrigger>
                 <SelectContent>
@@ -143,11 +147,11 @@ export function StudentFilterSection({
           {/* Tag filter */}
           {tags.length > 0 && (
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-neutral-600 text-end">
+              <label htmlFor={`${idPrefix}-tag`} className="block text-xs font-medium text-neutral-600 text-start">
                 תגית
               </label>
               <Select value={tagFilter || 'all-tags'} onValueChange={(v) => onTagFilterChange(v === 'all-tags' ? '' : v)}>
-                <SelectTrigger className="text-end">
+                <SelectTrigger id={`${idPrefix}-tag`} className="text-start">
                   <SelectValue placeholder="כל התגיות" />
                 </SelectTrigger>
                 <SelectContent>
@@ -164,11 +168,11 @@ export function StudentFilterSection({
 
           {/* Sort option */}
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-neutral-600 text-end">
-              מיין לפי
+            <label htmlFor={`${idPrefix}-sort`} className="block text-xs font-medium text-neutral-600 text-start">
+              מיון לפי
             </label>
             <Select value={sortBy} onValueChange={onSortChange}>
-              <SelectTrigger className="text-end">
+              <SelectTrigger id={`${idPrefix}-sort`} className="text-start">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

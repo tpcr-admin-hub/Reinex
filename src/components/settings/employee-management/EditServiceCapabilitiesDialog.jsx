@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Briefcase, CalendarClock, Plus, Trash2, Users, AlertCircle } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { getAvailabilitySummary, normalizeAvailabilityWindows } from '@/lib/instructor-availability.js';
 import AvailabilityWindowsEditor from './AvailabilityWindowsEditor.jsx';
 
@@ -55,11 +56,17 @@ export default function EditServiceCapabilitiesDialog({
 }) {
   const [services, setServices] = useState([]);
   const [capabilities, setCapabilities] = useState([]);
+  const [openedCapabilities, setOpenedCapabilities] = useState(capabilities);
   const [loadingServices, setLoadingServices] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Filled when the window opens; a refresh of the list behind it does not replace what was typed.
+  const openedFor = useRef('');
   useEffect(() => {
-    if (open && instructor) {
+    const nextFor = open && instructor ? `${instructor.id}|${focusServiceId}` : '';
+    if (openedFor.current === nextFor) return;
+    openedFor.current = nextFor;
+    if (nextFor) {
       const baseCapabilities = Array.isArray(instructor.service_capabilities)
         ? instructor.service_capabilities.map((capability) => ({
             ...capability,
@@ -73,10 +80,17 @@ export default function EditServiceCapabilitiesDialog({
       }
 
       setCapabilities(baseCapabilities);
+      setOpenedCapabilities(baseCapabilities);
       loadServices();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, instructor, focusServiceId]);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && JSON.stringify(capabilities) !== JSON.stringify(openedCapabilities),
+    busy: isSaving,
+    onClose: () => onOpenChange(false),
+  });
 
   const loadServices = async () => {
     setLoadingServices(true);
@@ -106,7 +120,7 @@ export default function EditServiceCapabilitiesDialog({
     const remainingServices = availableServices.filter((service) => !selectedServiceIds.has(service.id));
 
     if (hasUnselectedRow) {
-      toast.error('בחר שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
+      toast.error('יש לבחור שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
       return;
     }
 
@@ -143,7 +157,7 @@ export default function EditServiceCapabilitiesDialog({
         toast.error('כל היכולות חייבות להיות משויכות לשירות.');
         return;
       }
-      if (capability.max_students < 1) {
+      if (!(Number(capability.max_students) >= 1)) {
         toast.error('מספר התלמידים המקסימלי חייב להיות לפחות 1.');
         return;
       }
@@ -170,7 +184,7 @@ export default function EditServiceCapabilitiesDialog({
           instructor_id: instructor.id,
           service_capabilities: capabilities.map((capability, index) => ({
             service_id: capability.service_id,
-            max_students: capability.max_students || 1,
+            max_students: Number(capability.max_students),
             availability_windows: validationByCapability[index].value,
           })),
         },
@@ -180,14 +194,15 @@ export default function EditServiceCapabilitiesDialog({
       onSaved?.();
     } catch (error) {
       console.error('Failed to update service capabilities', error);
-      toast.error(error?.message || 'עדכון השירותים והזמינות נכשל.');
+      toast.apiError(error, { fallback: 'עדכון השירותים והזמינות נכשל.' });
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogContent className="sm:max-w-4xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>שירותים וזמינות לפי שירות</DialogTitle>
@@ -207,12 +222,14 @@ export default function EditServiceCapabilitiesDialog({
 
             {capabilities.length === 0 ? (
               <div className="text-center py-8 text-sm text-muted-foreground">
-                לא הוגדרו יכולות שירות. לחץ על "הוסף שירות" כדי להתחיל.
+                לא הוגדרו יכולות שירות. אפשר להתחיל בלחיצה על "הוספת שירות".
               </div>
             ) : (
               <div className="space-y-4">
                 {capabilities.map((capability, capabilityIndex) => {
                   const availabilityResult = validationByCapability[capabilityIndex];
+                  // A window that was just added has no hours yet: something to fill in, not a mistake.
+                  const filling = !availabilityResult.valid && (capability.availability_windows || []).some((window) => !window?.day || !window?.start || !window?.end);
                   const isFocusedService = focusServiceId && capability.service_id === focusServiceId;
                   const windows = Array.isArray(capability.availability_windows) ? capability.availability_windows : [];
 
@@ -228,17 +245,18 @@ export default function EditServiceCapabilitiesDialog({
                             <span className="font-medium text-sm">
                               {capability.service_id ? getServiceName(services, capability.service_id) : 'שירות חדש'}
                             </span>
-                            {!availabilityResult.valid ? <Badge variant="destructive">זמינות לא תקינה</Badge> : null}
+                            {!availabilityResult.valid ? <Badge variant={filling ? 'outline' : 'destructive'}>{filling ? 'יש להשלים יום ושעות' : 'זמינות לא תקינה'}</Badge> : null}
                             {availabilityResult.valid && availabilityResult.value.length === 0 ? <Badge variant="outline">חסר חלון זמינות</Badge> : null}
                           </div>
                           <div className="text-xs text-slate-500">
-                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : 'חלונות הזמינות דורשים תיקון'}
+                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : (filling ? '' : 'חלונות הזמינות דורשים תיקון')}
                           </div>
                         </div>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
+                          aria-label="הסרת השירות"
                           onClick={() => removeCapability(capabilityIndex)}
                           disabled={isSaving}
                           className="text-destructive hover:text-destructive"
@@ -258,8 +276,8 @@ export default function EditServiceCapabilitiesDialog({
                             onValueChange={(value) => updateCapability(capabilityIndex, 'service_id', value)}
                             disabled={isSaving || loadingServices || Boolean(focusServiceId && capability.service_id === focusServiceId)}
                           >
-                            <SelectTrigger className="text-end">
-                              <SelectValue placeholder="בחר שירות" />
+                            <SelectTrigger className="text-end" aria-label="שירות">
+                              <SelectValue placeholder="בחירת שירות" />
                             </SelectTrigger>
                             <SelectContent>
                               {getSelectableServices(availableServices, capabilities, capabilityIndex).map((service) => (
@@ -277,11 +295,12 @@ export default function EditServiceCapabilitiesDialog({
                             תלמידים מקסימלי
                           </Label>
                           <Input
+                            aria-label="תלמידים מקסימלי"
                             type="number"
                             min="1"
                             max="50"
                             value={capability.max_students}
-                            onChange={(e) => updateCapability(capabilityIndex, 'max_students', parseInt(e.target.value, 10) || 1)}
+                            onChange={(e) => updateCapability(capabilityIndex, 'max_students', e.target.value)}
                             disabled={isSaving}
                             className="text-end"
                             dir="ltr"
@@ -322,21 +341,23 @@ export default function EditServiceCapabilitiesDialog({
                 className="w-full"
               >
                 <Plus className="me-2 h-4 w-4" />
-                הוסף שירות
+                הוספת שירות
               </Button>
             )}
           </div>
 
-          <div className="flex flex-row-reverse gap-2 pt-4 border-t">
+          <div className="flex justify-end gap-2 pt-4 border-t">
             <Button type="submit" disabled={isSaving}>
-              {isSaving ? 'שומר...' : 'שמור שינויים'}
+              {isSaving ? 'שומרים...' : 'שמירת השינויים'}
             </Button>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSaving}>
               ביטול
             </Button>
           </div>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

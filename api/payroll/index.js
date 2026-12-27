@@ -14,16 +14,25 @@ import {
   canManageEmployeeOps,
   isYmdDate,
   loadFinancePolicies,
-  loadLeavePayMethodVersions,
-  resolveEmployeeRecord,
+
 } from '../_shared/employee-finance.js';
 import { firstDayOfMonth, lastDayOfMonth, todayKey } from '../_shared/local-time.js';
 import { coerceAgorot } from '../_shared/currency.js';
-import { computeEmployeePay } from '../_shared/pay-calculation.js';
+import { computeEmployeesPay } from '../_shared/pay-calculation.js';
 import { loadRateHistoryRows } from '../_shared/rate-history.js';
 
 function roundCurrency(value) {
   return coerceAgorot(value);
+}
+
+/** Whether a month has anything of the employee's: work, leave, salary or a correction. */
+function hasPayFacts(row) {
+  return row.total_amount !== 0
+    || row.lesson_count > 0
+    || row.attendance_minutes > 0
+    || row.monthly_salary_amount !== 0
+    || row.leave_breakdown.paid_days > 0
+    || row.corrections.length > 0;
 }
 
 export default async function (context, req) {
@@ -72,7 +81,10 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const canManageAll = canManageEmployeeOps(role);
+  // Pay is the office's: an instructor does not see money, their own included.
+  if (!canManageEmployeeOps(role)) {
+    return respond(context, 403, { message: 'forbidden' });
+  }
   const employeeId = normalizeString(req?.query?.employee_id);
   const startDate = normalizeString(req?.query?.start_date);
   const endDate = normalizeString(req?.query?.end_date);
@@ -83,66 +95,44 @@ export default async function (context, req) {
   // leave_pay_policy echoed in the response is the one in force at the end of the period.
   const policies = await loadFinancePolicies(supabase, orgId, { asOf: resolvedEnd });
 
-  let employees = [];
-  if (canManageAll) {
-    let query = withOrgScope(supabase, 'Employees', orgId)
-      .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, annual_leave_days, working_days')
-      .eq('is_active', true)
-      .order('first_name', { ascending: true });
-
-    if (employeeId) {
-      query = query.eq('id', employeeId);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      context.log?.error?.('payroll failed to load employees', { message: error.message });
-      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error, orgId, userId });
-    }
-    employees = data || [];
-    // One read of every employee's own leave pay method versions, instead of one per employee.
-    const methodVersions = await loadLeavePayMethodVersions(supabase, orgId, employees.map((row) => row.id));
-    employees = employees.map((row) => ({
-      ...row,
-      leave_pay_method_versions: methodVersions.filter((version) => version.employee_id === row.id),
-    }));
-  } else {
-    const employeeResult = await resolveEmployeeRecord(supabase, orgId, {
-      employeeId,
-      userId,
-      canManageAll,
-    });
-
-    if (employeeResult.error) {
-      if (employeeResult.error === 'employee_not_found') return respond(context, 404, { message: 'employee_not_found' });
-      return respond(context, 403, { message: 'forbidden' });
-    }
-    employees = [employeeResult.employee];
+  let employeesQuery = withOrgScope(supabase, 'Employees', orgId)
+    .select('id, user_id, first_name, last_name, employee_id, employee_type, start_date, end_date, is_active, annual_leave_days, working_days')
+    .order('first_name', { ascending: true });
+  if (employeeId) {
+    employeesQuery = employeesQuery.eq('id', employeeId);
   }
+  const { data: employeeRows, error: employeesError } = await employeesQuery;
+  if (employeesError) {
+    context.log?.error?.('payroll failed to load employees', { message: employeesError.message });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employees', error: employeesError, orgId, userId });
+  }
+  const employees = employeeRows || [];
 
   const rateRows = await loadRateHistoryRows(supabase, orgId, {
     employeeIds: employees.map((row) => row.id),
   });
   const includeDetails = ['1', 'true'].includes(normalizeString(req?.query?.details).toLowerCase());
   const now = new Date();
-  const previews = [];
+  let previews = [];
   try {
-    for (const employee of employees) {
-      const pay = await computeEmployeePay(supabase, orgId, {
-        employee,
-        startDate: resolvedStart,
-        endDate: resolvedEnd,
-        policies,
-        rateRows,
-        now,
-        includeDetails,
-      });
-      previews.push(pay);
-    }
+    // One load of the organisation's facts for every employee, not a round of reads per employee.
+    previews = await computeEmployeesPay(supabase, orgId, {
+      employees,
+      startDate: resolvedStart,
+      endDate: resolvedEnd,
+      policies,
+      rateRows,
+      now,
+      includeDetails,
+    });
   } catch (payError) {
     context.log?.error?.('payroll failed to compute pay', { message: payError?.message });
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_compute_pay', error: payError, orgId, userId });
   }
+
+  // A disabled employee is listed in the months that have something of theirs: what they earned before
+  // leaving is still owed.
+  previews = previews.filter((row) => row.is_active || hasPayFacts(row));
 
   const totals = previews.reduce((acc, row) => ({
     base_amount: roundCurrency(acc.base_amount + row.base_amount),

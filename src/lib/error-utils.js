@@ -32,8 +32,8 @@ export function asError(value, fallbackMessage = DEFAULT_ERROR_MESSAGE) {
 }
 
 export class MissingRuntimeConfigError extends Error {
-  constructor(message = 'טעינת ההגדרות נכשלה. ודא שפונקציית /api/config זמינה ומחזירה JSON תקין.') {
+  constructor(message = 'טעינת ההגדרות נכשלה. יש לבדוק שפונקציית /api/config זמינה ומחזירה JSON תקין.') {
     const finalMessage = message === undefined || message === null ? undefined : message;
-    super(finalMessage ?? 'טעינת ההגדרות נכשלה. ודא שפונקציית /api/config זמינה ומחזירה JSON תקין.');
+    super(finalMessage ?? 'טעינת ההגדרות נכשלה. יש לבדוק שפונקציית /api/config זמינה ומחזירה JSON תקין.');
   }
 }

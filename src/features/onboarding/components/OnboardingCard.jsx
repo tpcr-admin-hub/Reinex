@@ -69,7 +69,7 @@ export function OnboardingCard() {
           ) : (
             <>
               <Play className="h-4 w-4" /> 
-              {completed ? 'הפעל שוב' : 'התחל סיור'}
+              {completed ? 'הפעלה חוזרת' : 'התחלת הסיור'}
             </>
           )}
         </Button>

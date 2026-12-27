@@ -12,37 +12,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from '@/lib/toast.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveApiErrorMessage } from '@/lib/error-support.js';
-import { buildFormAccessWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
+import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contact.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { buildFormAccessWhatsAppMessage, buildFormSubmissionLink } from '@/lib/whatsapp-message-templates.js';
 import { formatInstant } from '@/lib/local-time.js';
-
-function normalizeWaPhone(value) {
-  const digits = String(value || '').replace(/[^\d]/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00')) return digits.slice(2);
-  if (digits.startsWith('972')) return digits;
-  if (digits.startsWith('0')) return `972${digits.slice(1)}`;
-  if (digits.length === 9 && digits.startsWith('5')) return `972${digits}`;
-  return digits;
-}
-
-function buildSubmissionLink({ accessIdentifier = '', otp = '' } = {}) {
-  const origin = window?.location?.origin || '';
-  const params = new URLSearchParams();
-  const normalizedIdentifier = String(accessIdentifier || '').trim();
-  const normalizedOtp = String(otp || '').trim();
-
-  if (normalizedIdentifier) params.set('identity_number', normalizedIdentifier);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${origin}/#/submit${query ? `?${query}` : ''}`;
-}
 
 function formatDateTime(value) {
   if (!value) return '—';
@@ -52,13 +32,13 @@ function formatDateTime(value) {
   }) || String(value);
 }
 
-function buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, formName, expiresAt, organizationName) {
-  const normalizedPhone = normalizeWaPhone(phone);
+function buildWhatsAppLink(phone, otp, submitLink, clientFirstName, formName, expiresAt, organizationName) {
+  const normalizedPhone = normalizeFormDeliveryPhone(phone);
   const expiryText = formatDateTime(expiresAt);
   const message = buildFormAccessWhatsAppMessage({
     formName,
     submitLink,
-    accessIdentifier,
+    clientFirstName,
     otp,
     expiresText: expiryText,
     organizationName,
@@ -76,21 +56,21 @@ function buildSubjectName(subject) {
 function mapSendFormErrorMessage(code) {
   switch (String(code || '').trim()) {
     case 'form_not_found':
-      return 'הטופס שנבחר אינו זמין כרגע. אפשר לרענן ולנסות שוב.';
+      return 'הטופס שנבחר כבר לא זמין.';
     case 'form_requires_publish_migration':
-      return 'מבנה הפרסום של הטופס ישן ודורש מיגרציה. לחצו על "בצע מיגרציה" ואז נסו שוב.';
+      return 'הטופס נשמר בגרסה ישנה. יש לעדכן אותו לפני השליחה.';
     case 'form_not_published':
-      return 'הטופס קיים אך לא פורסם למילוי. יש לפרסם אותו במסך הטפסים ואז לנסות שוב.';
+      return 'הטופס עדיין לא פורסם. יש לפרסם אותו במסך הטפסים.';
     case 'form_unavailable':
-      return 'הטופס אינו זמין כרגע (רכיב משותף חסר). יש להשלים את הרכיב החסר ולנסות שוב.';
+      return 'חסר בטופס מקטע משותף. יש להשלים אותו במסך הטפסים.';
     case 'failed_to_create_otp':
-      return 'לא הצלחנו ליצור קוד אימות כרגע. נסו שוב בעוד כמה דקות.';
+      return 'יצירת קוד האימות נכשלה. אפשר לנסות שוב.';
     case 'failed_to_create_active_routing':
-      return 'לא הצלחנו להכין קישור מילוי כרגע. נסו שוב בעוד כמה דקות.';
+      return 'הכנת הקישור נכשלה. אפשר לנסות שוב.';
     case 'failed_to_send_email':
-      return 'שליחת האימייל נכשלה כרגע. אפשר לנסות שוב או לבחור וואטסאפ.';
+      return 'שליחת האימייל נכשלה. אפשר לנסות שוב או לבחור וואטסאפ.';
     default:
-      return String(code || '').trim() || 'שליחת הטופס נכשלה';
+      return '';
   }
 }
 
@@ -101,6 +81,8 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
 
   const [templates, setTemplates] = useState([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [templatesError, setTemplatesError] = useState(null);
+  const latest = useLatestRequest();
   const [selectedFormId, setSelectedFormId] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState('whatsapp');
   const [validityOption, setValidityOption] = useState('10080');
@@ -114,24 +96,25 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
   const loadTemplates = useCallback(async () => {
     if (!canFetch) return;
 
+    const isCurrent = latest.begin();
     setLoadingTemplates(true);
+    setTemplatesError(null);
     try {
       const data = await authenticatedFetch('forms', {
         session,
         params: { org_id: activeOrgId, selection_mode: 'delivery' },
       });
+      if (!isCurrent()) return;
       const activeTemplates = (Array.isArray(data) ? data : []).filter((form) => form?.is_active !== false);
       setTemplates(activeTemplates);
-      if (!selectedFormId && activeTemplates.length > 0) {
-        setSelectedFormId(activeTemplates[0].id);
-      }
+      setSelectedFormId((selected) => selected || activeTemplates[0]?.id || '');
     } catch (error) {
       console.error('Failed to load form templates', error);
-      toast.error(error?.message || 'טעינת תבניות טפסים נכשלה');
+      if (isCurrent()) setTemplatesError(error);
     } finally {
-      setLoadingTemplates(false);
+      if (isCurrent()) setLoadingTemplates(false);
     }
-  }, [activeOrgId, canFetch, selectedFormId, session]);
+  }, [activeOrgId, canFetch, latest, session]);
 
   useEffect(() => {
     if (open) {
@@ -153,7 +136,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
       return;
     }
     if (selectedTemplate?.requires_publish_migration) {
-      toast.error('הטופס דורש מיגרציית פרסום לפני שליחה');
+      toast.error(mapSendFormErrorMessage('form_requires_publish_migration'));
       return;
     }
 
@@ -180,7 +163,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
 
       if (deliveryMethod === 'email') {
         setResult({ mode: 'email', expiresAt: String(response?.expires_at || '') });
-        toast.success('נשלח בהצלחה למייל');
+        toast.success('הטופס נשלח במייל');
         onSent?.({ mode: 'email', response });
         return;
       }
@@ -191,10 +174,9 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
         throw new Error('response_missing_whatsapp_payload');
       }
 
-      const accessIdentifier = String(response?.access_identifier || subject?.identity_number || subject?.national_id || '');
       const expiresAt = String(response?.expires_at || '');
-      const submitLink = buildSubmissionLink({ accessIdentifier, otp });
-      const wa = buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, selectedTemplate?.name || 'טופס', expiresAt, activeOrg?.name);
+      const submitLink = buildFormSubmissionLink(window.location.origin, { submissionId: response.submission_id, otp });
+      const wa = buildWhatsAppLink(phone, otp, submitLink, subject?.first_name, selectedTemplate?.name || 'טופס', expiresAt, activeOrg?.name);
       setResult({
         mode: 'whatsapp',
         otp,
@@ -207,8 +189,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
       toast.success('קוד אימות נוצר. אפשר לשלוח בוואטסאפ.');
     } catch (error) {
       console.error('Failed to initiate form submission', error);
-      const errorCode = resolveApiErrorMessage(error);
-      toast.error(mapSendFormErrorMessage(errorCode));
+      toast.apiError(error, { action: 'שליחת טופס', message: mapSendFormErrorMessage(resolveApiErrorMessage(error)), fallback: 'שליחת הטופס נכשלה.' });
     } finally {
       setSubmitting(false);
     }
@@ -216,7 +197,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
 
   const handleMigrateTemplate = async () => {
     if (!selectedFormId || !activeOrgId || !session) {
-      toast.error('חסרים נתונים לביצוע מיגרציה');
+      toast.error('חסרים נתונים לעדכון הטופס');
       return;
     }
 
@@ -230,12 +211,11 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
           action: 'migrate_publish_structure',
         },
       });
-      toast.success('מיגרציית מבנה הפרסום הושלמה');
+      toast.success('הטופס עודכן ומוכן לשליחה');
       await loadTemplates();
     } catch (error) {
       console.error('Failed to migrate publish structure', error);
-      const errorCode = resolveApiErrorMessage(error);
-      toast.error(mapSendFormErrorMessage(errorCode));
+      toast.apiError(error, { action: 'עדכון טופס לפני שליחה', message: mapSendFormErrorMessage(resolveApiErrorMessage(error)), fallback: 'עדכון הטופס נכשל.' });
     } finally {
       setMigrating(false);
     }
@@ -245,18 +225,18 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>שלח טופס</DialogTitle>
+          <DialogTitle>שליחת טופס</DialogTitle>
           <DialogDescription>
-            בחר תבנית טופס וערוץ שליחה עבור {buildSubjectName(subject)}.
+            בחירת טופס ודרך שליחה ל{buildSubjectName(subject)}.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label>תבנית טופס</Label>
+            <Label htmlFor="send-form-template">טופס</Label>
             <Select value={selectedFormId} onValueChange={setSelectedFormId} disabled={loadingTemplates || submitting || migrating}>
-              <SelectTrigger>
-                <SelectValue placeholder="בחר תבנית" />
+              <SelectTrigger id="send-form-template">
+                <SelectValue placeholder="בחירת טופס" />
               </SelectTrigger>
               <SelectContent>
                 {templates.map((template) => (
@@ -267,17 +247,20 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
               </SelectContent>
             </Select>
             {loadingTemplates && (
-              <p className="text-xs text-muted-foreground flex items-center gap-1 justify-end">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                טוען תבניות...
+              <p className="text-xs text-muted-foreground flex items-center gap-1" role="status">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                טוענים טפסים...
               </p>
             )}
+            {templatesError ? (
+              <LoadFailedNotice message="טעינת הטפסים נכשלה." error={templatesError} onRetry={loadTemplates} retrying={loadingTemplates} className="py-2" />
+            ) : null}
           </div>
 
           <div className="space-y-2">
-            <Label>שיטת שליחה</Label>
+            <Label htmlFor="send-form-method">שיטת שליחה</Label>
             <Select value={deliveryMethod} onValueChange={setDeliveryMethod} disabled={submitting || migrating}>
-              <SelectTrigger>
+              <SelectTrigger id="send-form-method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -288,9 +271,9 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
           </div>
 
           <div className="space-y-2">
-            <Label>תוקף הקישור</Label>
+            <Label htmlFor="send-form-validity">תוקף הקישור</Label>
             <Select value={validityOption} onValueChange={setValidityOption} disabled={submitting || migrating}>
-              <SelectTrigger>
+              <SelectTrigger id="send-form-validity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -305,11 +288,13 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
             {validityOption === 'custom' && (
               <div className="flex items-center gap-2">
                 <Input
+                  aria-label="תוקף הקישור בימים"
                   type="number"
                   min={1}
                   max={14}
                   value={customDays}
-                  onChange={(e) => setCustomDays(Math.min(14, Math.max(1, Number(e.target.value) || 1)))}
+                  onChange={(e) => setCustomDays(e.target.value)}
+                  onBlur={() => setCustomDays((days) => Math.min(14, Math.max(1, Math.round(Number(days)) || 1)))}
                   disabled={submitting || migrating}
                   className="w-24"
                 />
@@ -329,7 +314,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
           {selectedTemplate?.requires_publish_migration && (
             <Alert>
               <AlertDescription className="space-y-2">
-                <p>הטופס נבחר אך מבנה הפרסום שלו ישן, ולכן אי אפשר לשלוח אותו עד ביצוע מיגרציה.</p>
+                <p>הטופס נשמר בגרסה ישנה. יש לעדכן אותו לפני השליחה.</p>
                 <Button
                   type="button"
                   variant="outline"
@@ -338,7 +323,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
                   className="gap-2"
                 >
                   {migrating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  בצע מיגרציה למבנה הפרסום
+                  עדכון הטופס
                 </Button>
               </AlertDescription>
             </Alert>
@@ -347,7 +332,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
           {result?.mode === 'email' && (
             <Alert>
               <AlertDescription className="text-emerald-700">
-                <p>נשלח בהצלחה למייל</p>
+                <p>הטופס נשלח במייל</p>
                 <p>תוקף הקישור עד: <strong>{formatDateTime(result?.expiresAt)}</strong></p>
               </AlertDescription>
             </Alert>
@@ -370,7 +355,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
                 className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-95"
               >
                 <MessageCircle className="h-4 w-4" />
-                שלח הודעת וואטסאפ
+                פתיחת הודעת וואטסאפ
                 <ExternalLink className="h-4 w-4" />
               </a>
             </div>
@@ -379,7 +364,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
 
         <DialogFooter className="gap-2 sm:justify-start">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting || migrating}>
-            סגור
+            סגירה
           </Button>
           {!result && (
             <Button
@@ -389,7 +374,7 @@ export default function SendFormDialog({ open, onOpenChange, student = null, cli
               className="gap-2"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : deliveryMethod === 'email' ? <Mail className="h-4 w-4" /> : <MessageCircle className="h-4 w-4" />}
-              שלח טופס
+              שליחת הטופס
             </Button>
           )}
         </DialogFooter>

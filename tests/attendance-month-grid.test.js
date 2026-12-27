@@ -134,8 +134,8 @@ describe('attendance month grid', () => {
       assert.match(leaveSaveErrorMessage({ data: { message: 'leave_conflicts_with_attendance' } }), /שעות/);
       assert.match(leaveSaveErrorMessage({ data: { message: 'leave_conflicts_with_lessons' } }), /שיעורים/);
       assert.match(leaveSaveErrorMessage({ data: { message: 'leave_conflicts_with_existing_leave' } }), /כבר רשומה/);
-      assert.equal(leaveSaveErrorMessage({ message: 'boom' }), 'boom');
-      assert.equal(leaveSaveErrorMessage(null), 'שמירת החופשה נכשלה.');
+      assert.equal(leaveSaveErrorMessage({ message: 'boom' }), '');
+      assert.equal(leaveSaveErrorMessage(null), '');
     });
 
     it('shows the balance as one line with the figures behind it', () => {

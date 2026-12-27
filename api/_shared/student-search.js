@@ -1,11 +1,11 @@
+import { containsFilterValue } from './filter-text.js';
 import { withOrgScope } from './org-bff.js';
-
-export const STUDENT_SEARCH_SELECT = 'id, first_name, middle_name, last_name, identity_number, phone, email, is_active';
 
 function normalizeStudentSearchQuery(value) {
   return String(value || '').trim();
 }
 
+// The roster RPC compares the first term as it is, so the LIKE wildcards are removed from it.
 function escapeStudentSearchValue(value) {
   return String(value || '').replace(/[%_,]/g, '');
 }
@@ -50,14 +50,10 @@ export function buildStudentSearchFilter(searchQuery) {
     return '';
   }
 
-  return [
-    `first_name.ilike.%${searchSpec.primaryTerm}%`,
-    `middle_name.ilike.%${searchSpec.primaryTerm}%`,
-    `last_name.ilike.%${searchSpec.primaryTerm}%`,
-    `identity_number.ilike.%${searchSpec.primaryTerm}%`,
-    `phone.ilike.%${searchSpec.primaryTerm}%`,
-    `email.ilike.%${searchSpec.primaryTerm}%`,
-  ].join(',');
+  const value = containsFilterValue(searchSpec.primaryTerm);
+  return ['first_name', 'middle_name', 'last_name', 'identity_number', 'phone', 'email']
+    .map((column) => `${column}.ilike.${value}`)
+    .join(',');
 }
 
 export function applyStudentSearchFilter(builder, searchQuery) {

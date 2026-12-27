@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { toast } from '@/lib/toast.jsx';
+import { readCsvFile } from '@/lib/csv-decode.js';
 import { Download, FileWarning, UploadCloud, HelpCircle, ArrowRight, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { authenticatedFetch, authenticatedFetchBlob } from '@/lib/api-client.js';
 import { useInstructors } from '@/hooks/useOrgData.js';
+import { csvImportErrorMessage } from '../lib/csv-import-error.js';
 import DataMaintenancePreview from './DataMaintenancePreview.jsx';
 import { DataMaintenanceHelpContent } from './DataMaintenanceHelpContent.jsx';
 
@@ -76,10 +78,10 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
       link.download = 'student-data-maintenance.csv';
       link.click();
       window.URL.revokeObjectURL(url);
-      toast.success('הקובץ ירד בהצלחה.');
+      toast.success('הקובץ ירד');
     } catch (error) {
       console.error('Failed to download maintenance CSV', error);
-      toast.error('הורדת הקובץ נכשלה.');
+      toast.apiError(error, { action: 'הורדת קובץ תלמידים', fallback: 'הורדת הקובץ נכשלה.' });
     } finally {
       setIsDownloading(false);
     }
@@ -103,7 +105,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
     // Check if all unmatched tags are mapped
     const unmapped = unmatchedTags.filter(tag => !tagMappings[tag]);
     if (unmapped.length > 0) {
-      toast.error('נא למפות את כל התוויות שלא נמצאו.');
+      toast.error('יש לבחור תגית קיימת לכל תגית שלא נמצאה.');
       return;
     }
 
@@ -121,7 +123,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
   const handleImport = async (event, retryMappings = null) => {
     event.preventDefault();
     if (!orgId || !selectedFile) {
-      setImportError('נא לבחור קובץ CSV לעדכון.');
+      setImportError('יש לבחור קובץ CSV.');
       return;
     }
 
@@ -129,7 +131,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
     setImportError('');
 
     try {
-      const text = await selectedFile.text();
+      const text = await readCsvFile(selectedFile);
       setCsvText(text); // Store for later use when confirming
       
       const payload = await authenticatedFetch('students-maintenance-import', {
@@ -166,14 +168,15 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
 
       // This shouldn't happen with dry_run: true, but handle it just in case
       setSummary(payload);
-      toast.success('ייבוא העדכונים הושלם.');
+      toast.success('העדכונים יובאו');
       if (typeof onRefresh === 'function') {
         onRefresh();
       }
     } catch (error) {
       console.error('Failed to import maintenance CSV', error);
-      setImportError(error?.message || 'ייבוא הקובץ נכשל.');
-      toast.error(error?.message || 'ייבוא הקובץ נכשל.');
+      const message = csvImportErrorMessage(error, 'ייבוא הקובץ נכשל.');
+      setImportError(message);
+      toast.apiError(error, { action: 'ייבוא עדכוני תלמידים', message });
     } finally {
       setIsImporting(false);
     }
@@ -181,7 +184,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
 
   const handleConfirmChanges = async (excludedIds) => {
     if (!orgId || !csvText) {
-      toast.error('נתונים חסרים לביצוע העדכון.');
+      toast.error('הקובץ לא נמצא. יש לבחור אותו שוב.');
       return;
     }
 
@@ -210,14 +213,15 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
 
       setSummary(payload);
       setPreviewData(null); // Clear preview
-      toast.success('ייבוא העדכונים הושלם.');
+      toast.success('העדכונים יובאו');
       if (typeof onRefresh === 'function') {
         onRefresh();
       }
     } catch (error) {
       console.error('Failed to apply maintenance CSV changes', error);
-      setImportError(error?.message || 'ייבוא הקובץ נכשל.');
-      toast.error(error?.message || 'ייבוא הקובץ נכשל.');
+      const message = csvImportErrorMessage(error, 'ייבוא הקובץ נכשל.');
+      setImportError(message);
+      toast.apiError(error, { action: 'ייבוא עדכוני תלמידים', message });
     } finally {
       setIsApplying(false);
     }
@@ -236,9 +240,9 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
             {showHelp 
               ? 'מדריך תחזוקת נתונים'
               : unmatchedTags.length > 0 
-              ? 'מיפוי תוויות' 
+              ? 'תגיות שלא נמצאו' 
               : previewData 
-              ? 'תצוגה מקדימה - אשר שינויים'
+              ? 'בדיקת השינויים'
               : 'תחזוקת נתונים (CSV)'}
           </DialogTitle>
           {showHelp ? (
@@ -246,7 +250,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
               className="absolute start-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
             >
               <X className="h-4 w-4" />
-              <span className="sr-only">סגור</span>
+              <span className="sr-only">סגירה</span>
             </DialogPrimitive.Close>
           ) : null}
         </DialogHeader>
@@ -258,7 +262,7 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
             <div className="flex justify-end pt-2">
               <Button onClick={() => setShowHelp(false)} variant="outline" className="gap-2">
                 <ArrowRight className="h-4 w-4" />
-                חזור לייבוא
+                חזרה לייבוא
               </Button>
             </div>
           </>
@@ -274,9 +278,9 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
           />
         ) : unmatchedTags.length > 0 ? (
           // Tag Mapping UI
-          <div className="space-y-4 text-sm text-neutral-700 text-end">
+          <div className="space-y-4 text-sm text-neutral-700">
             <p className="text-neutral-600">
-              התוויות הבאות בקובץ CSV לא נמצאו בקטלוג. אנא מפו אותן לתוויות קיימות:
+              התגיות האלה מהקובץ לא קיימות במערכת. יש לבחור תגית קיימת לכל אחת.
             </p>
 
             <div className="space-y-3 max-h-96 overflow-y-auto">
@@ -284,18 +288,19 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
                 <div key={unmatchedTag} className="space-y-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
                   <div className="flex items-center justify-between">
                     <div className="flex-1">
-                      <p className="font-semibold text-neutral-900">תווית לא מצאה:</p>
+                      <p className="font-semibold text-neutral-900">לא נמצאה:</p>
                       <p className="text-neutral-700 break-words">{unmatchedTag}</p>
                     </div>
                   </div>
                   
                   <div className="space-y-1">
-                    <p className="text-sm text-neutral-600">בחרו תווית קיימת:</p>
+                    <p className="text-sm text-neutral-600">תגית קיימת:</p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {availableTags.map((tag) => (
                         <button
                           key={tag.id}
                           type="button"
+                          aria-pressed={tagMappings[unmatchedTag] === tag.id}
                           onClick={() => handleTagMapping(unmatchedTag, tag.id)}
                           className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                             tagMappings[unmatchedTag] === tag.id
@@ -326,23 +331,22 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
                 onClick={handleRetryImportWithMappings}
                 disabled={isImporting || unmatchedTags.some(tag => !tagMappings[tag])}
               >
-                {isImporting ? 'מייבא...' : 'המשך עם המיפוי'}
+                {isImporting ? 'מייבאים...' : 'המשך'}
               </Button>
             </div>
           </div>
         ) : (
-          <div className="space-y-4 text-sm text-neutral-700 text-end">
+          <div className="space-y-4 text-sm text-neutral-700">
             <p className="text-neutral-600">
-              הורידו את קובץ התחזוקה כדי למלא שדות חסרים (תעודת זהות, טלפון, מדריך, תוויות ועוד) ואז העלו את הקובץ המעודכן.
-              מזהה המערכת (UUID) משמש להשוואת השורות, ולכן אין למחוק או לערוך אותו.
+              מורידים את הקובץ, משלימים בו פרטים ומעלים אותו שוב. אין לשנות את עמודת המזהה (UUID): לפיה המערכת מזהה כל תלמיד.
             </p>
 
             <div className="grid gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 sm:grid-cols-2 sm:grid-flow-col sm:auto-cols-fr">
               <div className="space-y-2 sm:order-2">
-                <p className="font-semibold text-neutral-900">2. העלאת CSV מעודכן</p>
+                <p className="font-semibold text-neutral-900">2. העלאת הקובץ המעודכן</p>
                 <form className="space-y-2" onSubmit={handleImport}>
                   <div className="space-y-1">
-                    <Label htmlFor="maintenance-upload" className="block text-end">בחרו קובץ CSV</Label>
+                    <Label htmlFor="maintenance-upload" className="block">קובץ CSV</Label>
                   <Input
                     id="maintenance-upload"
                     type="file"
@@ -350,9 +354,9 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
                     onChange={handleFileChange}
                   />
                   <p className="text-xs text-neutral-500">
-                    צריכים עזרה? <button type="button" onClick={() => setShowHelp(true)} className="inline-flex items-center gap-1 text-primary hover:underline font-semibold">
+                    <button type="button" onClick={() => setShowHelp(true)} className="inline-flex items-center gap-1 text-primary hover:underline font-semibold">
                       <HelpCircle className="h-3.5 w-3.5" />
-                      לחצו כאן לעזרה
+                      עזרה
                     </button>
                   </p>
                 </div>
@@ -361,16 +365,16 @@ export default function DataMaintenanceModal({ open, onClose, orgId, onRefresh }
                 ) : null}
                 <Button type="submit" disabled={isImporting || !selectedFile} className="gap-2">
                   <UploadCloud className="h-4 w-4" />
-                  {isImporting ? 'מייבא...' : 'ייבוא עדכונים'}
+                  {isImporting ? 'מייבאים...' : 'ייבוא עדכונים'}
                 </Button>
               </form>
             </div>
             <div className="space-y-2 sm:order-1">
-              <p className="font-semibold text-neutral-900">1. הורדת CSV</p>
-              <p className="text-neutral-600">כולל כל התלמידים והעמודות הניתנות לעריכה.</p>
+              <p className="font-semibold text-neutral-900">1. הורדת הקובץ</p>
+              <p className="text-neutral-600">כולל את כל התלמידים. מדריך, יום, שעה, שירות ואיש קשר מוצגים לידיעה בלבד, והייבוא אינו משנה אותם.</p>
               <Button type="button" onClick={handleDownload} disabled={isDownloading} className="gap-2">
                 <Download className="h-4 w-4" />
-                {isDownloading ? 'מוריד...' : 'הורד קובץ תחזוקה'}
+                {isDownloading ? 'מורידים...' : 'הורדת הקובץ'}
               </Button>
             </div>
           </div>

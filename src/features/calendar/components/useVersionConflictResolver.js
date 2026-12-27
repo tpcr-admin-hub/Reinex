@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-function isVersionConflict(error) {
-  return error?.status === 409 && error?.data?.code === 'version_conflict';
-}
+import { isVersionConflict } from '../utils/lessonMoveRequest.js';
 
 export function useVersionConflictResolver({ fetchLatestValue, clearError, scopeKey = '' }) {
   const [conflictState, setConflictState] = useState(null);
@@ -25,7 +22,14 @@ export function useVersionConflictResolver({ fetchLatestValue, clearError, scope
     }
 
     const scopeVersion = scopeVersionRef.current;
-    const latestValue = await fetchLatestValue();
+    let latestValue;
+    try {
+      latestValue = await fetchLatestValue();
+    } catch (loadError) {
+      // Without the current lesson there is nothing to compare: the caller shows the conflict itself.
+      console.error('Failed to load the current version after a conflict:', loadError);
+      return false;
+    }
     if (scopeVersion !== scopeVersionRef.current) {
       return false;
     }
@@ -64,7 +68,14 @@ export function useVersionConflictResolver({ fetchLatestValue, clearError, scope
         if (scopeVersion !== scopeVersionRef.current) {
           return false;
         }
-        const latestValue = await fetchLatestValue();
+        let latestValue;
+        try {
+          latestValue = await fetchLatestValue();
+        } catch (loadError) {
+          console.error('Failed to load the current version after a conflict:', loadError);
+          if (scopeVersion === scopeVersionRef.current) onUnhandledError?.(error);
+          return false;
+        }
         if (scopeVersion !== scopeVersionRef.current) {
           return false;
         }

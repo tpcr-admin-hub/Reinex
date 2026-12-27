@@ -121,6 +121,19 @@ export function isDateKey(value) {
   return parseDateKey(value) !== null;
 }
 
+/**
+ * True for the date a record may be saved with: a real calendar day from `earliest` to the end of
+ * 2099. A year typed as "26" reaches the API as 0026, and a payment or a lesson saved there is in a
+ * month no screen opens. 2000-01-01 itself means "since the beginning" (dated versions). For an
+ * instant use `isRecordInstant`.
+ * @param {unknown} value
+ * @param {{ earliest?: string }} [options]
+ * @returns {value is string}
+ */
+export function isRecordDateKey(value, { earliest = '2000-01-01' } = {}) {
+  return isDateKey(value) && value.trim() >= earliest && value.trim() <= '2099-12-31';
+}
+
 /** @param {unknown} value @returns {value is string} */
 export function isMonthKey(value) {
   if (typeof value !== 'string') return false;
@@ -322,6 +335,16 @@ export function localDateKey(value, timeZone = resolveOrgTimeZone()) {
   const parts = localParts(value, timeZone);
   if (!parts) return '';
   return `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+/**
+ * The rule of `isRecordDateKey` for an instant, or a date key, as text. Its own day must exist too:
+ * `Date` reads 31 February as 3 March and would save another day.
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+export function isRecordInstant(value) {
+  return typeof value === 'string' && isDateKey(value.trim().slice(0, 10)) && isRecordDateKey(localDateKey(value.trim()));
 }
 
 /** 'YYYY-MM' of an instant (or of a date key) in the zone. */

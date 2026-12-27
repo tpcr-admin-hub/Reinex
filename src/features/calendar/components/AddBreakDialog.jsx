@@ -8,15 +8,9 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
-
-const BREAK_TYPE_OPTIONS = [
-  { value: 'break', label: 'הפסקה' },
-  { value: 'meeting', label: 'פגישה' },
-  { value: 'unavailable', label: 'לא זמין' },
-  { value: 'personal', label: 'אישי' },
-];
-
-const DEFAULT_DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
+import { BreakDurationField } from './BreakDurationField.jsx';
 
 function getDefaultTimeString() {
   const now = new Date();
@@ -89,19 +83,26 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה בשמירת ההפסקה.');
+      toast.apiError(err, { fallback: 'הוספת ההפסקה נכשלה.' });
     } finally {
       setIsSubmitting(false);
     }
   }, [activeOrgId, instructorId, date, startTime, durationMinutes, breakType, note, onSuccess, onClose]);
 
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && Boolean(instructorId || note.trim()),
+    busy: isSubmitting,
+    onClose,
+  });
+
   const activeInstructors = (instructors || []).filter((i) => i.is_active !== false);
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose?.(); }}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
-          <DialogTitle>הוסף הפסקה</DialogTitle>
+          <DialogTitle>הוספת הפסקה</DialogTitle>
           <DialogDescription>
             הפסקה תחסום את הזמן של המדריך/ה בלוח ותמנע שיבוץ שיעורים.
           </DialogDescription>
@@ -113,7 +114,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
             <Label htmlFor="break-instructor">מדריך/ה *</Label>
             <Select value={instructorId} onValueChange={setInstructorId}>
               <SelectTrigger id="break-instructor">
-                <SelectValue placeholder="בחר מדריך/ה" />
+                <SelectValue placeholder="בחירת מדריך/ה" />
               </SelectTrigger>
               <SelectContent>
                 {activeInstructors.map((instructor) => (
@@ -150,42 +151,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
                 required
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="break-duration">משך (דקות) *</Label>
-              <Select value={String(durationMinutes)} onValueChange={setDurationMinutes}>
-                <SelectTrigger id="break-duration">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DEFAULT_DURATION_OPTIONS.map((d) => (
-                    <SelectItem key={d} value={String(d)}>{d} דקות</SelectItem>
-                  ))}
-                  <SelectItem value="custom">אחר</SelectItem>
-                </SelectContent>
-              </Select>
-              {!DEFAULT_DURATION_OPTIONS.map(String).includes(String(durationMinutes)) && durationMinutes !== 'custom' ? (
-                <Input
-                  type="number"
-                  min="1"
-                  max="720"
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  placeholder="הזן דקות"
-                  className="mt-1"
-                />
-              ) : null}
-              {durationMinutes === 'custom' ? (
-                <Input
-                  type="number"
-                  min="1"
-                  max="720"
-                  value=""
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  placeholder="הזן דקות"
-                  className="mt-1"
-                />
-              ) : null}
-            </div>
+            <BreakDurationField id="break-duration" value={durationMinutes} onChange={setDurationMinutes} />
           </div>
 
           {/* Break type */}
@@ -216,15 +182,17 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
           </div>
 
           <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSubmitting}>
               ביטול
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'שומר...' : 'הוסף הפסקה'}
+              {isSubmitting ? 'שמירה...' : 'הוספת הפסקה'}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

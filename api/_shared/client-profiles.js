@@ -1,25 +1,20 @@
 /* eslint-env node */
-import { randomUUID } from 'node:crypto';
 import { UUID_PATTERN, normalizeString, withOrgScope } from './org-bff.js';
 import {
   coerceEmail,
-  coerceIdentityNumber,
+  coerceIdentityNumber, identitySpellings,
   coerceNotificationMethod,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceTags,
   validateIsraeliPhone,
+  coerceSafetyNote,
 } from './student-validation.js';
+import { setClientProfileStatus, takeStatusFromPayload } from './client-status.js';
+import { todayKey } from './local-time.js';
+import { selectInChunks } from './query-chunks.js';
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-export function splitContactName(value) {
-  const normalized = normalizeString(value);
-  if (!normalized) return { firstName: '', lastName: '' };
-  const parts = normalized.split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return { firstName: parts[0] || normalized, lastName: '' };
-  return { firstName: parts.shift() || normalized, lastName: parts.join(' ') };
 }
 
 function normalizeProfilePayload(payload = {}) {
@@ -31,7 +26,8 @@ function normalizeProfilePayload(payload = {}) {
   const identityResult = coerceIdentityNumber(payload.identity_number ?? payload.identityNumber);
   const phoneResult = validateIsraeliPhone(payload.phone);
   const emailResult = coerceEmail(payload.email);
-  const dateOfBirthResult = coerceOptionalDate(payload.date_of_birth ?? payload.dateOfBirth);
+  const dateOfBirthResult = coerceBirthDate(payload.date_of_birth ?? payload.dateOfBirth);
+  const safetyNoteResult = coerceSafetyNote(payload.safety_note ?? payload.safetyNote);
   const notificationMethodResult = coerceNotificationMethod(payload.default_notification_method ?? payload.defaultNotificationMethod ?? payload.delivery_method ?? payload.deliveryMethod);
   const tagsResult = coerceTags(payload.tags);
   const metadataResult = typeof payload.metadata === 'object' && payload.metadata !== null && !Array.isArray(payload.metadata)
@@ -54,6 +50,7 @@ function normalizeProfilePayload(payload = {}) {
       && phoneResult.valid
       && emailResult.valid
       && dateOfBirthResult.valid
+      && safetyNoteResult.valid
       && notificationMethodResult.valid
       && tagsResult.valid
       && metadataResult.valid
@@ -68,6 +65,7 @@ function normalizeProfilePayload(payload = {}) {
       phone: phoneResult.value,
       email: emailResult.value,
       date_of_birth: dateOfBirthResult.value,
+      safety_note: safetyNoteResult.value,
       default_notification_method: notificationMethodResult.value || 'whatsapp',
       tags: tagsResult.value,
       onboarding_status: onboardingStatus,
@@ -92,15 +90,16 @@ export async function findClientProfileByIdentityNumber(tenantClient, identityNu
 
   let query = withOrgScope(tenantClient, 'client_profiles', normalizedOrgId)
     .select('*')
-    .eq('identity_number', normalized.value)
-    .limit(1);
+    .in('identity_number', identitySpellings(normalized.value))
+    .order('id');
 
   if (excludeId) {
     query = query.neq('id', excludeId);
   }
 
-  const { data, error } = await query.maybeSingle();
-  return { data, error };
+  const { data, error } = await query;
+  if (error) return { data: null, error };
+  return { data: data.find((profile) => profile.identity_number === normalized.value) || data[0] || null, error: null };
 }
 
 export async function findClientProfileById(tenantClient, orgId, clientProfileId) {
@@ -165,10 +164,13 @@ export async function createOrReuseClientProfile(tenantClient, payload = {}) {
     }
   }
 
+  // The status is dated (client_settings_history), not a column: a profile created inactive gets
+  // an "inactive" version from today.
+  const { columns, isActive } = takeStatusFromPayload(normalized.payload);
   const { data, error } = await tenantClient
     .from('client_profiles')
     .insert({
-      ...normalized.payload,
+      ...columns,
       org_id: orgId || undefined,
       created_at: nowIso(),
       updated_at: nowIso(),
@@ -180,6 +182,16 @@ export async function createOrReuseClientProfile(tenantClient, payload = {}) {
     throw new Error(`failed_to_create_client_profile:${error?.message || 'unknown_error'}`);
   }
 
+  if (isActive === false) {
+    await setClientProfileStatus(tenantClient, {
+      orgId: data.org_id,
+      clientProfileId: data.id,
+      status: 'inactive',
+      effectiveDate: todayKey(),
+      actorUserId: payload.actor_user_id || payload.actorUserId || null,
+    });
+  }
+
   return {
     clientProfileId: data.id,
     action: 'created',
@@ -188,95 +200,8 @@ export async function createOrReuseClientProfile(tenantClient, payload = {}) {
   };
 }
 
-export async function createOrReuseGuardian(tenantClient, { orgId, contactName, phone, email }) {
-  if (!UUID_PATTERN.test(String(orgId || ''))) {
-    throw new Error('invalid_org_id');
-  }
-
-  const normalizedContactName = normalizeString(contactName);
-  if (!normalizedContactName) return null;
-
-  const { firstName, lastName } = splitContactName(normalizedContactName);
-  const normalizedPhone = validateIsraeliPhone(phone);
-  const normalizedEmail = coerceEmail(email);
-
-  let existingGuardian = null;
-
-  if (normalizedPhone.valid && normalizedPhone.value) {
-    const { data, error } = await withOrgScope(tenantClient, 'guardians', orgId)
-      .select('id, first_name, last_name, phone, email')
-      .eq('phone', normalizedPhone.value)
-      .limit(1)
-      .maybeSingle();
-    if (error) throw new Error(`failed_to_lookup_guardian:${error.message}`);
-    existingGuardian = data || null;
-  }
-
-  if (!existingGuardian && normalizedEmail.valid && normalizedEmail.value) {
-    const { data, error } = await withOrgScope(tenantClient, 'guardians', orgId)
-      .select('id, first_name, last_name, phone, email')
-      .eq('email', normalizedEmail.value)
-      .limit(1)
-      .maybeSingle();
-    if (error) throw new Error(`failed_to_lookup_guardian:${error.message}`);
-    existingGuardian = data || null;
-  }
-
-  if (existingGuardian?.id) {
-    const updates = {};
-    if (!normalizeString(existingGuardian.phone) && normalizedPhone.value) updates.phone = normalizedPhone.value;
-    if (!normalizeString(existingGuardian.email) && normalizedEmail.value) updates.email = normalizedEmail.value;
-
-    if (Object.keys(updates).length) {
-      const { data: updatedGuardian, error } = await withOrgScope(tenantClient, 'guardians', orgId)
-        .update(updates)
-        .eq('id', existingGuardian.id)
-        .select('id, first_name, last_name, phone, email')
-        .single();
-      if (error || !updatedGuardian?.id) throw new Error(`failed_to_update_guardian:${error?.message || 'unknown_error'}`);
-      return {
-        guardianId: updatedGuardian.id,
-        action: 'updated_existing',
-        beforeState: existingGuardian,
-        afterState: updatedGuardian,
-      };
-    }
-
-    return {
-      guardianId: existingGuardian.id,
-      action: 'reused_existing',
-      beforeState: existingGuardian,
-      afterState: existingGuardian,
-    };
-  }
-
-  const { data, error } = await withOrgScope(tenantClient, 'guardians', orgId)
-    .insert({
-      first_name: firstName || normalizedContactName,
-      last_name: lastName || null,
-      phone: normalizedPhone.value || null,
-      email: normalizedEmail.value || null,
-    })
-    .select('id, first_name, last_name, phone, email')
-    .single();
-
-  if (error || !data?.id) {
-    throw new Error(`failed_to_create_guardian:${error?.message || 'unknown_error'}`);
-  }
-
-  return {
-    guardianId: data.id,
-    action: 'created',
-    beforeState: null,
-    afterState: data,
-  };
-}
-
 /**
- * Like createOrReuseGuardian but accepts pre-split first_name / last_name
- * instead of a full contactName string. Looks up by phone before inserting,
- * so calling it multiple times with the same phone (e.g. in a bulk-create loop)
- * is safe — only one guardian record is ever created.
+ * The organisation's guardian with this phone (then this e-mail), or a new one.
  */
 export async function createOrReuseGuardianByParts(tenantClient, { orgId, firstName, lastName, phone, email }) {
   if (!UUID_PATTERN.test(String(orgId || ''))) {
@@ -345,166 +270,82 @@ export async function upsertClientGuardianLink(tenantClient, { orgId, clientProf
   if (error) throw new Error(`failed_to_link_guardian:${error.message}`);
 }
 
-export async function fetchPrimaryGuardianForClientProfile(tenantClient, orgId, clientProfileId) {
-  if (!UUID_PATTERN.test(String(clientProfileId || '')) || !normalizeString(orgId)) return { guardian: null, error: null };
+/**
+ * The primary guardian of each of the given client profiles: { data: Map(profile id -> guardian), error }.
+ * The same order as set_client_primary_guardian: primary first, then the earliest link.
+ */
+export async function fetchPrimaryGuardiansByClientProfileIds(client, orgId, clientProfileIds) {
+  const ids = Array.from(new Set((clientProfileIds || []).filter((id) => UUID_PATTERN.test(String(id || '')))));
+  if (!ids.length || !normalizeString(orgId)) return { data: new Map(), error: null };
 
-  const { data, error } = await withOrgScope(tenantClient, 'client_guardians', orgId)
-    .select('guardian_id, relationship, is_primary')
-    .eq('client_profile_id', clientProfileId)
-    .order('is_primary', { ascending: false })
-    .limit(1);
+  const { data: links, error: linksError } = await selectInChunks(
+    () => withOrgScope(client, 'client_guardians', orgId)
+      .select('client_profile_id, guardian_id, relationship, is_primary')
+      .order('is_primary', { ascending: false })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
+    'client_profile_id',
+    ids,
+  );
+  if (linksError) return { data: new Map(), error: linksError };
 
-  if (error) return { guardian: null, error };
-  if (!data || !data.length) return { guardian: null, error: null };
+  const linkByProfile = new Map();
+  for (const link of links || []) {
+    if (!linkByProfile.has(link.client_profile_id)) linkByProfile.set(link.client_profile_id, link);
+  }
+  const { data: guardians, error: guardiansError } = await selectInChunks(
+    () => withOrgScope(client, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
+    'id',
+    Array.from(new Set(Array.from(linkByProfile.values()).map((link) => link.guardian_id))),
+  );
+  if (guardiansError) return { data: new Map(), error: guardiansError };
 
-  const link = data[0];
-  const { data: guardianRow, error: guardianError } = await withOrgScope(tenantClient, 'guardians', orgId)
-    .select('id, first_name, middle_name, last_name, phone, email')
-    .eq('id', link.guardian_id)
-    .maybeSingle();
-
-  if (guardianError) return { guardian: null, error: guardianError };
-  if (!guardianRow) return { guardian: null, error: null };
-
-  return {
-    guardian: {
-      id: guardianRow.id,
-      first_name: guardianRow.first_name,
-      middle_name: guardianRow.middle_name || null,
-      last_name: guardianRow.last_name,
-      phone: guardianRow.phone || null,
-      email: guardianRow.email || null,
+  const guardianById = new Map((guardians || []).map((row) => [row.id, row]));
+  const result = new Map();
+  for (const [clientProfileId, link] of linkByProfile) {
+    const guardian = guardianById.get(link.guardian_id);
+    if (!guardian) continue;
+    result.set(clientProfileId, {
+      id: guardian.id,
+      first_name: guardian.first_name,
+      middle_name: guardian.middle_name || null,
+      last_name: guardian.last_name,
+      phone: guardian.phone || null,
+      email: guardian.email || null,
       relationship: link.relationship,
       is_primary: link.is_primary ?? true,
-    },
-    error: null,
-  };
-}
-
-export async function resolveClientProfileDestination(tenantClient, orgId, clientProfileId, deliveryMethod) {
-  const { data: clientProfile, error } = await findClientProfileById(tenantClient, orgId, clientProfileId);
-  if (error) throw error;
-  if (!clientProfile) return '';
-
-  const { guardian } = await fetchPrimaryGuardianForClientProfile(tenantClient, orgId, clientProfileId);
-  if (String(deliveryMethod || '').trim().toLowerCase() === 'email') {
-    return normalizeString(clientProfile.email) || normalizeString(guardian?.email) || '';
+    });
   }
-
-  return normalizeString(clientProfile.phone) || normalizeString(guardian?.phone) || '';
+  return { data: result, error: null };
 }
 
-export async function ensureStudentForClientProfile(tenantClient, orgId, clientProfileId, {
-  medicalProvider = null,
-  notesInternal = null,
-  specialRate = null,
-  medicalFlags = null,
-  metadata = null,
-} = {}) {
+export async function fetchPrimaryGuardianForClientProfile(client, orgId, clientProfileId) {
+  const { data, error } = await fetchPrimaryGuardiansByClientProfileIds(client, orgId, [clientProfileId]);
+  return { guardian: data.get(clientProfileId) || null, error };
+}
+
+/**
+ * The student of a client profile, created when there is none. The profile's earlier forms, codes,
+ * waiting-list entries and lessons are linked to it in the same transaction, also when the student
+ * already exists. Needs a client that names the actor (history-actor.js): lessons are recorded.
+ */
+export async function ensureStudentForClientProfile(client, orgId, clientProfileId) {
   if (!UUID_PATTERN.test(String(clientProfileId || ''))) {
     return { student: null, created: false, error: 'invalid_client_profile_id' };
   }
-  const scopedOrgId = normalizeString(orgId);
-  if (!UUID_PATTERN.test(scopedOrgId)) {
-    throw new Error('ensureStudentForClientProfile needs the organisation id');
-  }
-
-  const { data: existingStudent, error: existingStudentError } = await withOrgScope(tenantClient, 'students', scopedOrgId)
-    .select('*')
-    .eq('client_profile_id', clientProfileId)
-    .limit(1)
-    .maybeSingle();
-
-  if (existingStudentError) {
-    throw existingStudentError;
-  }
-  if (existingStudent) {
-    return { student: existingStudent, created: false, error: null };
-  }
-
-  const { data: profile, error: profileError } = await withOrgScope(tenantClient, 'client_profiles', scopedOrgId)
-    .select('*')
-    .eq('id', clientProfileId)
-    .maybeSingle();
-
-  if (profileError) {
-    throw profileError;
-  }
-  if (!profile) {
+  const { data, error } = await client.rpc('ensure_student_for_client_profile', {
+    p_org_id: orgId,
+    p_client_profile_id: clientProfileId,
+  });
+  if (error?.message === 'client_profile_not_found') {
     return { student: null, created: false, error: 'client_profile_not_found' };
   }
-  if (!UUID_PATTERN.test(String(profile.org_id || ''))) {
-    throw new Error('client_profile_missing_org_id');
-  }
-
-  const createdAt = nowIso();
-  const { data: createdStudent, error: createError } = await withOrgScope(tenantClient, 'students', scopedOrgId)
-    .insert({
-      client_profile_id: clientProfileId,
-      medical_provider: medicalProvider,
-      notes_internal: notesInternal,
-      special_rate: specialRate,
-      medical_flags: medicalFlags,
-      metadata: metadata,
-      created_at: createdAt,
-      updated_at: createdAt,
-    })
-    .select('*')
-    .single();
-
-  if (createError || !createdStudent?.id) {
-    throw createError || new Error('failed_to_create_student');
-  }
-
-  // Link the profile's earlier rows to the new student, in this organisation only: a profile id
-  // read in this org does not replace the org filter (docs/project-rules/30, "Org isolation").
-  // Partial failure and retry are not handled here yet; they are tracked in issue #63
-  // (https://github.com/yosefshaked/Reinex/issues/63), planned in docs/plans/students/atomic-student-operations.md.
-  await Promise.all([
-    withOrgScope(tenantClient, 'form_submissions', scopedOrgId).update({ student_id: createdStudent.id }).eq('client_profile_id', clientProfileId).is('student_id', null),
-    withOrgScope(tenantClient, 'otp_challenges', scopedOrgId).update({ student_id: createdStudent.id }).eq('client_profile_id', clientProfileId).is('student_id', null),
-    withOrgScope(tenantClient, 'waiting_list_entries', scopedOrgId).update({ student_id: createdStudent.id }).eq('client_profile_id', clientProfileId).is('student_id', null),
-    withOrgScope(tenantClient, 'lesson_participants', scopedOrgId).update({ student_id: createdStudent.id }).eq('client_profile_id', clientProfileId).is('student_id', null),
-  ]);
-
-  const { data: refreshedStudent } = await withOrgScope(tenantClient, 'students', scopedOrgId)
-    .select('*')
-    .eq('id', createdStudent.id)
-    .maybeSingle();
-
-  return { student: refreshedStudent || createdStudent, created: true, error: null };
+  if (error) throw error;
+  return { student: data.student, created: data.created, error: null };
 }
 
 export function buildClientProfileDisplayName(row) {
   return [row?.first_name, row?.middle_name, row?.last_name].filter(Boolean).join(' ').trim() || 'ללא שם';
-}
-
-export function buildClientProfileMetadataPatch(metadata = {}, patch = {}) {
-  const base = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
-  return {
-    ...base,
-    ...patch,
-  };
-}
-
-export function buildClientProfileReference(row = {}) {
-  return {
-    id: row.id || randomUUID(),
-    client_profile_id: row.id || null,
-    first_name: row.first_name || '',
-    middle_name: row.middle_name || null,
-    last_name: row.last_name || '',
-    full_name: buildClientProfileDisplayName(row),
-    identity_number: row.identity_number || null,
-    phone: row.phone || null,
-    email: row.email || null,
-    date_of_birth: row.date_of_birth || null,
-    default_notification_method: row.default_notification_method || 'whatsapp',
-    tags: Array.isArray(row.tags) ? row.tags : [],
-    onboarding_status: row.onboarding_status || 'not_started',
-    is_active: row.is_active !== false,
-    metadata: row.metadata || null,
-  };
 }
 
 // ── Privacy masking ───────────────────────────────────────────────────────────
@@ -516,6 +357,7 @@ const ANONYMIZED_PROFILE_NULLS = Object.freeze({
   phone: null,
   email: null,
   date_of_birth: null,
+  safety_note: null,
   metadata: null,
 });
 
@@ -523,7 +365,7 @@ const ANONYMIZED_PROFILE_NULLS = Object.freeze({
  * Mask sensitive fields for a client_profile row before it is returned to callers.
  *
  * Always strips the internal `pii_encrypted_data` bucket column.
- * Nulls encrypted fields (identity_number, phone, email, date_of_birth, metadata)
+ * Nulls encrypted fields (identity_number, phone, email, date_of_birth, safety_note, metadata)
  * when privacy_status === 'anonymized'.
  *
  * Optimised for tight roster loops:

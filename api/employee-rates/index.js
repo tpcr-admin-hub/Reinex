@@ -22,6 +22,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
 import { canManageEmployeeOps } from '../_shared/employee-finance.js';
 import { attachErrorTracking, respondTracked, respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import {
@@ -108,6 +109,10 @@ export default async function employeeRates(context, req) {
       }
       return respondWithTracking(context, req, supabase, cancelled.status || 400, { message: cancelled.error }, { error: cancelled.error, orgId, userId });
     }
+    await logMoneyAudit(supabase, {
+      orgId, userId, eventType: 'money.rate_cancelled', resourceType: 'instructor', resourceId: employeeId,
+      details: { rate_before: cancelled.rate?.rate ?? null, effective_date: cancelled.rate?.effective_date ?? null, service_id: cancelled.rate?.service_id ?? null },
+    });
     return respond(context, 200, { cancelled: true, rate: cancelled.rate, today: todayKey() });
   }
 
@@ -153,16 +158,18 @@ export default async function employeeRates(context, req) {
       }
     }
 
-    const existingRows = await loadRateHistoryRows(supabase, orgId, { employeeIds: [input.employeeId] });
-    const { warnings, existingOnDate } = buildRateChangeWarnings(existingRows, input, todayKey());
+    const loadRateWarnings = async () => buildRateChangeWarnings(
+      await loadRateHistoryRows(supabase, orgId, { employeeIds: [input.employeeId] }), input, todayKey(),
+    );
+    const refuseExisting = ({ existingOnDate: existingRate, warnings: rateWarnings }) => respond(context, 409, {
+      message: 'rate_exists_on_date',
+      existing_rate: existingRate,
+      warnings: rateWarnings,
+    });
 
-    if (existingOnDate && body?.replace_existing !== true) {
-      return respond(context, 409, {
-        message: 'rate_exists_on_date',
-        existing_rate: existingOnDate,
-        warnings,
-      });
-    }
+    const loaded = await loadRateWarnings();
+    const { warnings, existingOnDate } = loaded;
+    if (existingOnDate && body?.replace_existing !== true) return refuseExisting(loaded);
 
     const notes = normalizeString(body?.notes) || null;
     const payload = {
@@ -200,9 +207,23 @@ export default async function employeeRates(context, req) {
         .insert(payload)
         .select('id, employee_id, service_id, pay_basis, rate, effective_date, created_at, notes, metadata')
         .single();
+      if (error?.code === '23505') {
+        // Another request saved a rate for this date after the check above.
+        const current = await loadRateWarnings();
+        if (current.existingOnDate) return refuseExisting(current);
+      }
       if (error) throw error;
       saved = data;
     }
+
+    // The replaced rate leaves RateHistory, so its amount is kept here.
+    await logMoneyAudit(supabase, {
+      orgId, userId, eventType: 'money.rate_saved', resourceType: 'instructor', resourceId: input.employeeId,
+      details: {
+        ...(existingOnDate ? { rate_before: existingOnDate.rate } : {}),
+        rate_after: input.rate, effective_date: input.effectiveDate, pay_basis: input.payBasis, service_id: input.serviceId,
+      },
+    });
 
     return respond(context, 200, {
       rate: saved,

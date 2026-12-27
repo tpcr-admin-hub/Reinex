@@ -4,7 +4,7 @@ import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/s
 import {
   UUID_PATTERN,
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -14,6 +14,7 @@ import {
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
+import { isNameTaken, nextFreeName } from '../_shared/name-taken.js';
 import {
   buildSharedBlockMap,
   collectSharedBlockIds,
@@ -300,7 +301,7 @@ export default async function forms(context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const canManage = isAdminOrOffice(role);
 
   // ── GET: Fetch form templates ──
   if (method === 'GET') {
@@ -309,7 +310,7 @@ export default async function forms(context, req) {
     const selectionMode = normalizeSelectionMode(req?.query?.selection_mode ?? req?.query?.selectionMode ?? body?.selection_mode ?? body?.selectionMode);
 
     if (formId) {
-      if (!isAdmin) {
+      if (!canManage) {
         return respond(context, 403, { message: 'forbidden' });
       }
 
@@ -349,7 +350,7 @@ export default async function forms(context, req) {
       }
     }
 
-    if (!isAdmin && !selectionMode) {
+    if (!canManage && !selectionMode) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -361,7 +362,7 @@ export default async function forms(context, req) {
       .order('created_at', { ascending: false });
 
     const isActiveParam = normalizeString(req?.query?.is_active ?? req?.query?.isActive);
-    if (selectionMode || !isAdmin || isActiveParam === 'true') {
+    if (selectionMode || !canManage || isActiveParam === 'true') {
       query.eq('is_active', true);
     }
     if (usageFilter) {
@@ -387,6 +388,11 @@ export default async function forms(context, req) {
           is_published: isPublishedFormRecord(row),
           requires_publish_migration: requiresPublishMigration(row),
         }));
+      // A session report is filled in by the staff, so it is never offered for sending to a client;
+      // a service asks for exactly these, to choose its report.
+      if (selectionMode === 'delivery' && usageFilter !== 'session_report') {
+        rows = rows.filter((row) => row?.form_usage !== 'session_report');
+      }
       if (selectionMode === 'waiting_list_invite') {
         rows = rows.filter((row) => row?.form_usage === 'waiting_list_intake');
       }
@@ -396,7 +402,7 @@ export default async function forms(context, req) {
   }
 
   // All write operations require admin
-  if (!isAdmin) {
+  if (!canManage) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
@@ -405,6 +411,13 @@ export default async function forms(context, req) {
     const name = normalizeString(body?.name);
     if (!name) {
       return respond(context, 400, { message: 'missing_form_name' });
+    }
+    try {
+      if (await isNameTaken(supabase, orgId, 'forms', name)) {
+        return respond(context, 409, { message: 'form_name_taken', suggested_name: await nextFreeName(supabase, orgId, 'forms', name) });
+      }
+    } catch (nameError) {
+      return respondTracked(context, 500, { message: 'failed_to_create_form' }, undefined, { error: nameError, metadata: { action: 'check_form_name' } });
     }
 
     const description = normalizeOptionalText(body?.description);
@@ -482,7 +495,6 @@ export default async function forms(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'form',
       resourceId: data.id,
-      details: { name },
     });
     await writeTenantFormAudit(supabase, context, {
       orgId,
@@ -491,7 +503,7 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: data.id,
-      afterState: { name: data.name, version: data.version, form_usage: data.form_usage, is_active: data.is_active },
+      details: { version: data.version, form_usage: data.form_usage, is_active: data.is_active },
     });
 
     try {
@@ -644,13 +656,11 @@ export default async function forms(context, req) {
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'form',
         resourceId: formId,
-        beforeState: {
-          published_at: existing.published_at,
-          had_published_form_schema: isPublishedMetadata(existing.metadata),
-        },
-        afterState: {
+        details: {
+          previous_published_at: existing.published_at,
           published_at: migrated.published_at,
-          has_published_form_schema: isPublishedMetadata(migrated.metadata),
+          had_published_structure: isPublishedMetadata(existing.metadata),
+          has_published_structure: isPublishedMetadata(migrated.metadata),
         },
       });
 
@@ -683,6 +693,16 @@ export default async function forms(context, req) {
       const name = normalizeString(body.name);
       if (!name) {
         return respond(context, 400, { message: 'missing_form_name' });
+      }
+      // Only a new name is checked, so forms that already share one can still be saved.
+      if (name !== existing.name) {
+        try {
+          if (await isNameTaken(supabase, orgId, 'forms', name, { exceptId: formId })) {
+            return respond(context, 409, { message: 'form_name_taken', suggested_name: await nextFreeName(supabase, orgId, 'forms', name) });
+          }
+        } catch (nameError) {
+          return respondTracked(context, 500, { message: 'failed_to_update_form' }, undefined, { error: nameError, metadata: { action: 'check_form_name' } });
+        }
       }
       updates['name'] = name;
     }
@@ -843,17 +863,11 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: formId,
-      beforeState: {
-        version: existing.version,
-        published_at: existing.published_at,
-        is_active: existing.is_active,
-      },
-      afterState: {
-        version: data.version,
+      details: {
+        previous_version: existing.version,
+        new_version: data.version,
         published_at: data.published_at,
         is_active: data.is_active,
-      },
-      details: {
         updated_fields: Object.keys(updates).filter((k) => k !== 'updated_at'),
         published: publishRequested,
       },
@@ -924,7 +938,6 @@ export default async function forms(context, req) {
       actionCategory: AUDIT_CATEGORIES.FORMS,
       resourceType: 'form',
       resourceId: formId,
-      details: { name: data.name },
     });
     await writeTenantFormAudit(supabase, context, {
       orgId,
@@ -933,7 +946,7 @@ export default async function forms(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'form',
       resourceId: formId,
-      afterState: { is_active: data.is_active, name: data.name },
+      details: { is_active: data.is_active },
     });
 
     return respond(context, 200, data);

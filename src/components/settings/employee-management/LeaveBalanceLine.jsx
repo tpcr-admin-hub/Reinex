@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,10 +11,12 @@ import {
 } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { Loader2 } from 'lucide-react';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { createEntryKey } from '@/lib/entry-key.js';
 import { todayKey } from '@/lib/local-time.js';
 import {
   BALANCE_ACTIONS,
@@ -42,11 +44,14 @@ function isManualBalanceEvent(entry) {
  * office's manual balance movements (allocation, carryover, adjustment) behind "שינוי יתרה". How
  * many days a year and how a leave day is paid are set in the "חופשה" row (EmployeeLeaveSettings).
  */
-export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, employee, orgId, session, onChanged }) {
+export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, employee, orgId, session, onChanged, canEdit }) {
   const employeeId = employee?.id;
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyBalanceForm());
+  const [pendingRemoval, setPendingRemoval] = useState(null);
+  const entryKey = useRef(null);
+  entryKey.current ??= createEntryKey();
   const text = leaveBalanceText(summary, entitlement, Number(todayKey().slice(0, 4)));
   if (!text) return null;
   const manualReason = entitlementManualReason(entitlement);
@@ -66,17 +71,19 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
   async function handleAdd() {
     setSaving(true);
     try {
+      const body = buildBalanceEventBody(form, { orgId, employeeId, effectiveDate });
       await authenticatedFetch('employee-leave', {
         session,
         method: 'POST',
-        body: buildBalanceEventBody(form, { orgId, employeeId, effectiveDate }),
+        body: { ...body, idempotency_key: entryKey.current.keyFor(body) },
       });
+      entryKey.current.saved();
       setForm(emptyBalanceForm());
       toast.success('שינוי היתרה נשמר.');
       await onChanged?.();
     } catch (error) {
       console.error('Failed to save leave balance event', error);
-      toast.error(error?.message || 'שמירת שינוי היתרה נכשלה.');
+      toast.apiError(error, { action: 'שינוי יתרת חופשה', fallback: 'שמירת שינוי היתרה נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -94,7 +101,7 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
       await onChanged?.();
     } catch (error) {
       console.error('Failed to delete leave balance event', error);
-      toast.error(error?.message || 'מחיקת שינוי היתרה נכשלה.');
+      toast.apiError(error, { action: 'הסרת שינוי יתרה', fallback: 'הסרת שינוי היתרה נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -121,6 +128,7 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
           </PopoverContent>
         </Popover>
       ) : null}
+      {canEdit ? (
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs">שינוי יתרה</Button>
@@ -143,7 +151,7 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
                     {line.reason ? <span className="block text-slate-600">{line.reason}</span> : null}
                     {line.who ? <span className="block text-[11px] text-slate-500">{line.who}</span> : null}
                   </span>
-                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => handleRemove(entry.id)} disabled={saving}>הסרה</Button>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setPendingRemoval({ id: entry.id, title: line.title })} disabled={saving}>הסרה</Button>
                 </li>
                 </React.Fragment>
                 );
@@ -202,7 +210,20 @@ export default function LeaveBalanceLine({ summary, entitlement, balanceEvents, 
           </Button>
         </PopoverContent>
       </Popover>
+      ) : null}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingRemoval)}
+        onOpenChange={(next) => { if (!next) setPendingRemoval(null); }}
+        onConfirm={() => {
+          const { id } = pendingRemoval;
+          setPendingRemoval(null);
+          void handleRemove(id);
+        }}
+        confirmLabel="הסרה"
+        title="להסיר את שינוי היתרה?"
+        description={pendingRemoval ? <bdi dir="ltr">{pendingRemoval.title}</bdi> : ''}
+      />
       {manualReason ? <p className="text-xs text-amber-700" data-leave-entitlement-reason>{manualReason}</p> : null}
     </div>
   );

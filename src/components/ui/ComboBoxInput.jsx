@@ -2,6 +2,9 @@ import React from 'react';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ChevronDown } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { useListKeyboard } from '@/components/ui/helpers/useListKeyboard.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 /**
  * ComboBoxInput - Input with dropdown suggestions (allows free text + selection from list)
@@ -30,7 +33,7 @@ export default function ComboBoxInput({
   options = [],
   disabled = false,
   required = false,
-  placeholder = 'בחר מהרשימה או הקלד',
+  placeholder = 'בחירה מהרשימה או הקלדה',
   className = '',
   dir = 'rtl',
   emptyMessage = 'לא נמצאו תוצאות',
@@ -38,7 +41,8 @@ export default function ComboBoxInput({
 }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState(value);
-  const lastCommittedRef = React.useRef(value);
+  const [lastCommitted, setLastCommitted] = React.useState(value);
+  const [syncedValue, setSyncedValue] = React.useState(value);
 
   const normalizedOptions = React.useMemo(() => {
     const normalize = (opt) => {
@@ -98,19 +102,20 @@ export default function ComboBoxInput({
     });
   }, [options]);
 
-  // Sync displayed text when value changes from outside
-  React.useEffect(() => {
+  // A value from outside is taken during the render, text and committed value together. In an effect,
+  // the check below would compare the old text with the new value and clear the selection when the
+  // value and the options arrive at once.
+  if (value !== syncedValue) {
+    setSyncedValue(value);
     setQuery(value);
-    lastCommittedRef.current = value;
-  }, [value]);
+    setLastCommitted(value);
+  }
 
   const filtered = React.useMemo(() => {
-    const q = String(query || '').toLowerCase().trim();
-    if (!q) return normalizedOptions;
-    return normalizedOptions.filter((opt) => {
+    return findWithLayoutFix(String(query || '').toLowerCase().trim(), (q) => normalizedOptions.filter((opt) => {
       const searchText = String(opt.searchText || '').toLowerCase();
       return opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q) || searchText.includes(q);
-    });
+    }));
   }, [query, normalizedOptions]);
 
   const commitOption = React.useCallback((option) => {
@@ -118,7 +123,7 @@ export default function ComboBoxInput({
     if (!optionLabel) {
       onChange?.('');
       onOptionSelect?.(null);
-      lastCommittedRef.current = '';
+      setLastCommitted('');
       setQuery('');
       setOpen(false);
       return;
@@ -126,7 +131,7 @@ export default function ComboBoxInput({
 
     onChange?.(optionLabel);
     onOptionSelect?.(option);
-    lastCommittedRef.current = optionLabel;
+    setLastCommitted(optionLabel);
     setQuery(optionLabel);
     setOpen(false);
   }, [onChange, onOptionSelect]);
@@ -147,7 +152,7 @@ export default function ComboBoxInput({
     if (!allowCustomValue) {
       onChange?.('');
       onOptionSelect?.(null);
-      lastCommittedRef.current = '';
+      setLastCommitted('');
       setQuery('');
       setOpen(false);
       return;
@@ -155,27 +160,26 @@ export default function ComboBoxInput({
 
     onChange?.(trimmed);
     onOptionSelect?.(null);
-    lastCommittedRef.current = trimmed;
+    setLastCommitted(trimmed);
     setQuery(trimmed);
     setOpen(false);
   }, [allowCustomValue, commitOption, normalizedOptions, onChange, onOptionSelect]);
 
   // Commit when popover closes and query differs from last committed value
   React.useEffect(() => {
-    if (!open && query !== lastCommittedRef.current) {
+    if (!open && query !== lastCommitted) {
       commit(query);
     }
-  }, [open, query, commit]);
+  }, [open, query, lastCommitted, commit]);
 
-  const onKeyDown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commit(query);
-    }
-    if (e.key === 'Escape') {
-      setOpen(false);
-    }
-  };
+  const { activeIndex, clearActive, inputProps, listId, optionId } = useListKeyboard({
+    id: id || name,
+    open,
+    setOpen,
+    count: filtered.length,
+    onPick: (index) => commitOption(filtered[index]),
+    onEnter: () => commit(query),
+  });
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -188,23 +192,21 @@ export default function ComboBoxInput({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            clearActive();
             // Open suggestions while typing without stealing focus (PopoverContent prevents auto-focus)
             if (!open) setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
           disabled={disabled}
           required={required}
-          className={className}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={open ? `${id || name}-list` : undefined}
+          className={cn(dir === 'ltr' ? 'ps-9' : 'pe-9', className)}
+          {...inputProps}
         />
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label="פתח רשימת אפשרויות"
-            className="absolute inset-y-0 start-2 flex items-center text-muted-foreground hover:text-foreground pointer-events-auto"
+            aria-label="פתיחת רשימת האפשרויות"
+            className="absolute inset-y-0 end-0 flex w-9 items-center justify-center text-muted-foreground hover:text-foreground pointer-events-auto"
             tabIndex={-1}
             disabled={disabled}
           >
@@ -218,13 +220,17 @@ export default function ComboBoxInput({
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <ul id={`${id || name}-list`} role="listbox" className="py-1" dir={dir}>
+        <ul id={listId} role="listbox" className="py-1" dir={dir}>
           {filtered.map((option, index) => (
             <li
               key={`${option.value}::${index}`}
+              id={optionId(index)}
               role="option"
               aria-selected={value === option.label}
-              className="cursor-pointer select-none px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground"
+              className={cn(
+                'cursor-pointer select-none px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground',
+                index === activeIndex && 'bg-accent text-accent-foreground ring-2 ring-inset ring-ring',
+              )}
               onMouseDown={(e) => {
                 // Prevent Input blur before we handle selection
                 e.preventDefault();
@@ -237,7 +243,7 @@ export default function ComboBoxInput({
             </li>
           ))}
           {filtered.length === 0 && (
-            <li className="px-3 py-2 text-sm text-muted-foreground">{emptyMessage}</li>
+            <li role="presentation" className="px-3 py-2 text-sm text-muted-foreground">{emptyMessage}</li>
           )}
         </ul>
       </PopoverContent>

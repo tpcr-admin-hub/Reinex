@@ -14,7 +14,9 @@
  * Usage:
  *   node setup.js                  — auto-discover + create everything
  *   node setup.js --dry-run        — show what would happen, write nothing
- *   node setup.js --reset          — delete existing test data first, then re-create
+ *   node setup.js --reset          — delete every row of the test organisation (all tables with org_id),
+ *                                    keep the organisation, its memberships and the test users, then
+ *                                    re-create the baseline (the test service and the clean students)
  *   node setup.js --password <pw>  — override default test password
  */
 
@@ -321,7 +323,6 @@ const SCHEMA_PROBE_TABLES = [
   'client_profiles',
   'lesson_instances',
   'lesson_templates',
-  'commitments',
   'ledger_transactions',
   'profiles',
   'organizations',
@@ -342,11 +343,11 @@ const SCHEMA_PROBE_COLUMNS = [
 
 // ── Direct DB probes via psql (bypasses PostgREST cache) ─────────────────
 
-function psqlQuery(dbContainer, sql) {
+function psqlQuery(dbContainer, sql, { timeout = 10_000 } = {}) {
   const result = spawnSync(
     'docker',
-    ['exec', '-i', dbContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-tAc', sql],
-    { encoding: 'utf8', timeout: 10_000 }
+    ['exec', '-i', dbContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-tAc', sql],
+    { encoding: 'utf8', timeout }
   );
   if (result.status !== 0) throw new Error(result.stderr || 'psql failed');
   return result.stdout.trim();
@@ -670,22 +671,6 @@ async function createOrFindUser(supabaseUrl, serviceKey, { email, firstName, las
   return data.id;
 }
 
-async function deleteTestUsers(supabaseUrl, serviceKey) {
-  const existing = await listAuthUsers(supabaseUrl, serviceKey);
-  for (const user of TEST_USERS) {
-    const found = existing.find(u => u.email?.toLowerCase() === user.email.toLowerCase());
-    if (found) {
-      const res = await fetch(`${supabaseUrl}/auth/v1/admin/users/${found.id}`, {
-        method: 'DELETE',
-        headers: supabaseHeaders(serviceKey),
-      });
-      if (res.ok) {
-        ok(`Deleted user: ${found.email}`);
-      }
-    }
-  }
-}
-
 // ─── 4. Ensure profile rows are marked setup-complete ─────────────────────
 
 async function ensureProfileComplete(supabaseUrl, serviceKey, userId, { firstName, lastName, phone, identityNumber }) {
@@ -718,26 +703,10 @@ async function findExistingTestOrg(supabaseUrl, serviceKey) {
   }
 }
 
-async function ensureOrgVerified(supabaseUrl, serviceKey, orgId) {
-  const now = new Date().toISOString();
-  const res = await fetch(`${supabaseUrl}/rest/v1/organizations?id=eq.${orgId}`, {
-    method: 'PATCH',
-    headers: supabaseHeaders(serviceKey, { 'Prefer': 'return=minimal' }),
-    body: JSON.stringify({ verified_at: now, updated_at: now }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    warn(`Could not set verified_at on org: ${res.status} ${text.slice(0, 200)}`);
-  } else {
-    ok('Organisation verified_at set');
-  }
-}
-
 async function createOrg(supabaseUrl, serviceKey, adminUserId) {
   const existing = await findExistingTestOrg(supabaseUrl, serviceKey);
   if (existing) {
     ok(`Organisation already exists  ${C.grey('(id: ' + existing.slice(0, 8) + '...)')}`);
-    await ensureOrgVerified(supabaseUrl, serviceKey, existing);
     return existing;
   }
 
@@ -746,7 +715,6 @@ async function createOrg(supabaseUrl, serviceKey, adminUserId) {
   const res = await supabaseUpsert(supabaseUrl, serviceKey, '/rest/v1/organizations', {
     name: TEST_ORG_NAME,
     slug,
-    verified_at: now,
     created_by: adminUserId,
     created_at: now,
     updated_at: now,
@@ -771,22 +739,46 @@ async function ensureMembership(supabaseUrl, serviceKey, orgId, userId, role) {
   });
 }
 
-async function deleteTestOrg(supabaseUrl, serviceKey) {
-  const orgId = await findExistingTestOrg(supabaseUrl, serviceKey);
-  if (!orgId) return;
-
-  // Clean up dependent tables first
-  const deps = [
-    'ledger_transactions', 'commitments',
-    'lesson_instances', 'lesson_templates', 'students',
-    'client_profiles', 'Employees', 'Services', 'forms',
-    'org_memberships',
-  ];
-  for (const table of deps) {
-    await supabaseDelete(supabaseUrl, serviceKey, `/rest/v1/${table}`, `org_id=eq.${orgId}`).catch(() => { /* ignore cleanup errors */ });
+/**
+ * Deletes every row of the test organisation from every public table that has an org_id, in one
+ * transaction, and keeps the organisation, its memberships and the test users (so TEST_ORG_ID and the
+ * logins stay the same). Foreign keys and triggers are off for the transaction (session_replication_role
+ * = replica), so the order of the tables does not matter and a new table is covered without a list.
+ * Local stack only: it runs through `docker exec` in the tester's own database container.
+ */
+function wipeTestOrgData(dbContainer) {
+  const orgId = psqlQuery(dbContainer, `SELECT id FROM public.organizations WHERE name = '${TEST_ORG_NAME.replace(/'/g, "''")}' LIMIT 1;`);
+  if (!orgId) {
+    ok('No test organisation yet — nothing to reset.');
+    return;
   }
-  await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/organizations', `id=eq.${orgId}`).catch(() => { /* ignore cleanup errors */ });
-  ok(`Deleted test organisation`);
+  if (!/^[0-9a-f-]{36}$/i.test(orgId)) throw new Error(`Unexpected organisation id: ${orgId}`);
+  const output = psqlQuery(dbContainer, `
+    BEGIN;
+    SET LOCAL session_replication_role = replica;
+    CREATE TEMP TABLE reset_counts (table_name text, deleted bigint) ON COMMIT DROP;
+    DO $reset$
+    DECLARE
+      target record;
+      deleted bigint;
+    BEGIN
+      FOR target IN
+        SELECT c.table_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND c.column_name = 'org_id' AND t.table_type = 'BASE TABLE'
+          AND c.table_name NOT IN ('organizations', 'org_memberships')
+      LOOP
+        EXECUTE format('DELETE FROM public.%I WHERE org_id::text = %L', target.table_name, '${orgId}');
+        GET DIAGNOSTICS deleted = ROW_COUNT;
+        IF deleted > 0 THEN INSERT INTO reset_counts VALUES (target.table_name, deleted); END IF;
+      END LOOP;
+    END
+    $reset$;
+    SELECT 'RESET:' || COALESCE(SUM(deleted), 0) || ':' || COALESCE(COUNT(*), 0) FROM reset_counts;
+    COMMIT;`, { timeout: 120_000 });
+  const [, rows = '0', tables = '0'] = (output.match(/RESET:(\d+):(\d+)/) || []);
+  ok(`Deleted ${rows} rows from ${tables} tables of the test organisation (kept the org, memberships and users)`);
 }
 
 // ─── HTTP API availability check ─────────────────────────────────────────
@@ -942,21 +934,15 @@ function findOrCreateOrgViaSQL(dbContainer, adminUserId) {
 
   if (orgId) {
     ok(`Organisation already exists  ${C.grey('(id: ' + orgId.slice(0, 8) + '...)')}`);
-    // Ensure the org is marked ready with the current verified_at flag.
-    psqlQuery(dbContainer,
-      `UPDATE public.organizations SET verified_at = NOW(), updated_at = NOW()
-        WHERE id = '${e(orgId)}';`
-    );
-    ok('Organisation verified_at set');
     return orgId;
   }
 
   const slug = TEST_ORG_NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   orgId = psqlQuery(
     dbContainer,
-    `INSERT INTO public.organizations (name, slug, verified_at, created_by, created_at, updated_at)
+    `INSERT INTO public.organizations (name, slug, created_by, created_at, updated_at)
       VALUES (
-        '${e(TEST_ORG_NAME)}', '${e(slug)}', NOW(),
+        '${e(TEST_ORG_NAME)}', '${e(slug)}',
         '${e(adminUserId)}', NOW(), NOW()
       ) RETURNING id::text;`
   ).trim();
@@ -1020,7 +1006,7 @@ function ensureTestStudentCleanViaSQL(dbContainer, orgId) {
 
     const studentIds = rows.split('\n').filter(Boolean);
     for (const sid of studentIds) {
-      for (const table of ['waiting_list_entries', 'form_submissions', 'hmo_authorizations', 'commitments', 'lesson_templates']) {
+      for (const table of ['waiting_list_entries', 'form_submissions', 'hmo_authorizations', 'lesson_templates']) {
         try {
           psqlQuery(dbContainer, `DELETE FROM public.${table} WHERE student_id = '${e(sid)}';`);
         } catch { /* table may not exist — not critical */ }
@@ -1089,7 +1075,6 @@ async function ensureTestStudentClean(supabaseUrl, serviceKey, orgId) {
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/waiting_list_entries', `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/form_submissions',     `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/hmo_authorizations',   `student_id=eq.${sid}`).catch(() => {});
-      await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/commitments',          `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/lesson_templates',     `student_id=eq.${sid}`).catch(() => {});
       await supabaseDelete(supabaseUrl, serviceKey, '/rest/v1/students',             `id=eq.${sid}`).catch(() => {});
     }
@@ -1250,13 +1235,12 @@ async function main() {
   // 4. (Optional) Reset existing test data
   if (RESET && !DRY_RUN) {
     section('── Resetting Existing Test Data');
-    if (httpWorks) {
-      await deleteTestOrg(supabaseUrl, serviceRoleKey);
-      await deleteTestUsers(supabaseUrl, serviceRoleKey);
-    } else {
-      warn('[SQL fallback] Reset via SQL is not yet implemented — skipping reset.');
-      warn('To fully reset, run:  supabase db reset --local  (in tests/automatic-tester)');
+    const resetContainer = dbContainer || findDbContainer(supabaseUrl);
+    if (!resetContainer) {
+      fail('Could not find the Supabase database Docker container to reset the test data.');
+      process.exit(1);
     }
+    wipeTestOrgData(resetContainer);
   }
 
   // 5. Create test users

@@ -25,6 +25,15 @@ export function getParticipantDisplayName(participant, fallback = 'ללא לקו
   return composedName || fallback;
 }
 
+const CANCELLED_STATUSES = new Set(['cancelled_student', 'cancelled_clinic']);
+
+/** The participants still in the lesson. When everyone cancelled, all of them, so the lesson keeps its names. */
+export function participantsStillIn(participants) {
+  const all = Array.isArray(participants) ? participants : [];
+  const remaining = all.filter((participant) => !CANCELLED_STATUSES.has(participant?.participant_status));
+  return remaining.length > 0 ? remaining : all;
+}
+
 export function getParticipantDisplayNames(participants, fallback = 'ללא לקוח/ה') {
   const names = Array.isArray(participants)
     ? participants
@@ -54,4 +63,13 @@ export function resolveParticipantReminderContact(participant) {
     phone: person?.phone || null,
     email: person?.email || null,
   };
+}
+
+/** What the office is told before a participant is taken out of a lesson. */
+export function removalDescription({ fromTemplate = false, reminderSent = false } = {}) {
+  return [
+    'לא יירשמו היעדרות, חיוב או שכר, כאילו לא היה שיבוץ לשיעור הזה.',
+    fromTemplate ? 'ההסרה היא מהשיעור הזה בלבד. השיעור הקבוע לא משתנה.' : '',
+    reminderSent ? 'כבר נשלחה תזכורת לשיעור, כדאי לעדכן.' : '',
+  ].filter(Boolean).join(' ');
 }

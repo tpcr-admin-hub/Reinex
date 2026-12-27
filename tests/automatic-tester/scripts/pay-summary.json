@@ -45,10 +45,10 @@
           "role": "admin"
         },
         {
-          "id": "assert-dashboard",
+          "id": "assert-calendar",
           "action": "assert",
           "type": "url",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         }
       ]
     },
@@ -375,6 +375,17 @@
           "id": "screenshot-financials",
           "action": "screenshot",
           "name": "pay-summary-financials"
+        },
+        {
+          "id": "download-accountant-file",
+          "description": "The Excel file for the accountant: what it holds is proven in tests/payroll-export.test.js",
+          "action": "click",
+          "selector": "[data-payroll-excel]"
+        },
+        {
+          "id": "assert-file-downloaded",
+          "action": "waitForSelector",
+          "selector": "text=הקובץ ירד, אבל"
         }
       ]
     },
@@ -462,6 +473,7 @@
           "endpoint": "{{SUPABASE_URL}}/rest/v1/RateHistory?employee_id=eq.{{PAY_INSTRUCTOR_ID}}&service_id=eq.{{OTHER_SERVICE_ID}}&org_id=eq.{{TEST_ORG_ID}}",
           "headers": {
             "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
             "Prefer": "return=minimal"
           },
           "body": {
@@ -694,12 +706,12 @@
           "id": "leave-page",
           "description": "Leave the employees page so the summary is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees-after",
@@ -834,12 +846,12 @@
           "id": "leave-page",
           "description": "Leave the employees page so the month is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",
@@ -1013,12 +1025,12 @@
           "id": "leave-page",
           "description": "Leave the page so the month is read again",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/dashboard"
+          "url": "{{BASE_URL}}/#/calendar"
         },
         {
-          "id": "wait-dashboard",
+          "id": "wait-calendar",
           "action": "waitForURL",
-          "pattern": "#/dashboard"
+          "pattern": "#/calendar"
         },
         {
           "id": "navigate-employees",

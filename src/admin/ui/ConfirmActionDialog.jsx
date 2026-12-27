@@ -108,7 +108,7 @@ export default function ConfirmActionDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-lg">
+      <AlertDialogContent dir="ltr" className="max-w-lg">
         <AlertDialogHeader>
           <div className="flex items-start gap-3">
             <div className={cn(

@@ -1,24 +1,24 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useId, useMemo, useRef, useCallback } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../../../components/ui/dialog';
 import { Button } from '../../../components/ui/button';
 import { Label } from '../../../components/ui/label';
 import { Input } from '../../../components/ui/input';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../../../components/ui/select';
 import { formatTimeDisplay } from '../utils/timeGrid';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../../components/ui/tooltip';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { DetailHint } from './DetailHint.jsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu';
 import { useOrg } from '@/org/OrgContext';
 import { useServices } from '@/hooks/useOrgData';
 import { useCalendarInstructors } from '../hooks/useCalendar';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
-import { AlertCircle, AlertTriangle, Check, Clock, Loader2, Lock, MoreHorizontal, Pencil, Search, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Clock, Loader2, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from 'lucide-react';
 import { Alert, AlertDescription } from '../../../components/ui/alert';
 import ErrorDetails from '../../../components/ui/ErrorDetails.jsx';
 import { stripSupportCode, withErrorContext } from '../../../lib/error-support.js';
 import { Textarea } from '../../../components/ui/textarea';
 import { Checkbox } from '../../../components/ui/checkbox';
-import { LockedCorrectionPanel } from './LockedCorrectionPanel';
 import { LessonParticipantRoster } from './LessonParticipantRoster.jsx';
 import { LessonDialogHeader } from './LessonDialogHeader.jsx';
 import { LessonHistoryTab } from './LessonHistoryTab.jsx';
@@ -31,13 +31,16 @@ import {
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
+  suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn, removalDescription, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import { acknowledgedLessonIds, readLessonOverlapRefusal } from '../utils/addLessonModel.js';
+import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
 import {
-  toLocalDateString,
   toUtcIsoString,
   buildSchedulingOverrideMetadata,
   isCancellationStatus,
@@ -47,22 +50,28 @@ import {
   resolveMutationError,
   readMissingLessonRate,
   getParticipantStatusLabel,
-  getWorkflowReasonLabel,
-  resolveLatestWorkflowState,
   getPreviewImpactClass,
   buildConflictLines,
   hasAttendanceMarkChanged,
+  resolveExcuseRequestField,
+  absenceNeedsPayChoice,
   absenceCompensationChoice,
+  waiverPayDefault,
+  INSTRUCTOR_PRESENCE_REQUIRED,
+  readStoredAttendanceMark,
   resolveEditClockChangeNotice,
 } from '../utils/lessonDialogModel.js';
+import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
-import { localDateKey } from '@/lib/local-time.js';
+import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
+import { localDateKey, todayKey } from '@/lib/local-time.js';
 import {
   useAbsenceRequirements,
   useLessonFinancePolicies,
   useLessonSessionReports,
   useLessonVersions,
 } from '../hooks/useLessonDialogData.js';
+import { fetchWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 function getDayTokenForDateString(dateString) {
   if (!dateString) return null;
@@ -131,7 +140,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const canManageAll = role === 'admin' || role === 'owner' || role === 'office';
   const displayInstance = useMemo(() => getDisplayInstance(instance), [instance]);
   const displayParticipants = useMemo(() => getDisplayParticipants(instance), [instance]);
-  const dialogScopeKey = `${instance?.id || ''}:${instance?.latest_correction?.id || ''}`;
+  const dialogScopeKey = instance?.id || '';
 
   const sessionReportsEnabled = useSessionReportsEnabled();
   const { openSessionReportModal } = useSessionModal();
@@ -147,7 +156,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     orgId: org?.id,
     instanceId: instance?.id,
   });
-  const { billingPolicy, instructorEarningsPolicy } = useLessonFinancePolicies(org?.id, localDateKey(instance?.datetime_start) || '');
+  const { billingPolicy, instructorEarningsPolicy } = useLessonFinancePolicies(canManageAll ? org?.id : null, localDateKey(instance?.datetime_start) || '');
   const {
     getCurrentInstanceVersion,
     getCurrentParticipantVersion,
@@ -177,6 +186,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const [absenceForm, setAbsenceForm] = useState(null);
   const [absenceFormError, setAbsenceFormError] = useState('');
   const { requirements: absenceRequirements, loading: absenceRequirementsLoading } = useAbsenceRequirements({
+    enabled: canManageAll,
     orgId: org?.id,
     instanceId: instance?.id,
     participantId: absenceForm?.participantId,
@@ -185,7 +195,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   });
   // { participantId, targetStatus } of the one-line confirm strip currently shown under a row.
   const [attendancePreviewTarget, setAttendancePreviewTarget] = useState(null);
-  const [isCorrectionMode, setIsCorrectionMode] = useState(false);
   // 'close' | 'edit' while asking whether to discard unsaved edit-mode changes.
   const [discardConfirm, setDiscardConfirm] = useState(null);
   const [restorePreview, setRestorePreview] = useState(null);
@@ -216,6 +225,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const [useSchedulingOverride, setUseSchedulingOverride] = useState(false);
   const [selectedOverrideReasonCode, setSelectedOverrideReasonCode] = useState('');
   const [customOverrideReason, setCustomOverrideReason] = useState('');
+  // The lesson the edit form was filled from, and its version then.
+  const [editOpened, setEditOpened] = useState(null);
 
   useEffect(() => {
     setEditPreview(null);
@@ -224,6 +235,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setEditPreviewLoading(false);
     setPendingEditBody(null);
   }, [formData, useSchedulingOverride, selectedOverrideReasonCode, customOverrideReason]);
+
+  // The saved report that is open: { report, name }.
+  const [savedReport, setSavedReport] = useState(null);
+  const [participantToRemove, setParticipantToRemove] = useState(null);
+  // The student who is being added and has another lesson at that time: { studentId, studentName, overlaps }.
+  const [addOverlap, setAddOverlap] = useState(null);
 
   const handleOpenSessionReport = useCallback((participant) => {
     if (!participant?.id) return;
@@ -244,18 +261,21 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       return;
     }
 
-    const dateTime = new Date(instanceValue.datetime_start);
+    const baseline = buildLessonEditBaseline(instanceValue);
+    if (!baseline) {
+      return;
+    }
+    setEditOpened({ instance: instanceValue, version: instanceValue.version });
     setFormData({
-      instructor_employee_id: instanceValue.instructor_employee_id || '',
-      service_id: instanceValue.service_id || '',
-      date: toLocalDateString(dateTime),
-      time: dateTime.toTimeString().slice(0, 5),
+      instructor_employee_id: baseline.instructor_employee_id,
+      service_id: baseline.service_id,
+      date: baseline.date,
+      time: baseline.time,
       duration_minutes: instanceValue.duration_minutes || 60,
     });
-    const overrideState = resolveSchedulingOverrideFormState(instanceValue?.metadata?.scheduling_override);
-    setUseSchedulingOverride(overrideState.enabled);
-    setSelectedOverrideReasonCode(overrideState.selectedReasonCode);
-    setCustomOverrideReason(overrideState.customReason);
+    setUseSchedulingOverride(baseline.useSchedulingOverride);
+    setSelectedOverrideReasonCode(baseline.selectedOverrideReasonCode);
+    setCustomOverrideReason(baseline.customOverrideReason);
     setEditPreview(null);
     setEditPreviewError('');
     setEditMissingRate(null);
@@ -263,10 +283,23 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setPendingEditBody(null);
   }, [displayInstance]);
 
-  // Initialize form data when instance changes
+  const editBaseline = useMemo(() => buildLessonEditBaseline(editOpened?.instance), [editOpened]);
+  const isEditDirty = isEditMode && isLessonEditDirty(
+    { ...formData, useSchedulingOverride, selectedOverrideReasonCode, customOverrideReason },
+    editBaseline,
+  );
+
+  const editFormKey = useId();
   useEffect(() => {
-    resetEditState(displayInstance);
-  }, [displayInstance, resetEditState]);
+    setUnsavedChanges(editFormKey, open && isEditDirty);
+    return () => setUnsavedChanges(editFormKey, false);
+  }, [editFormKey, isEditDirty, open]);
+
+  // The form follows the lesson until something was typed; from then on a reload of the lesson does
+  // not touch it (see resolveLessonEditVersion for the save).
+  useEffect(() => {
+    if (!isEditDirty) resetEditState(displayInstance);
+  }, [displayInstance, isEditDirty, resetEditState]);
 
   // Reset transient dialog state when a different lesson (or correction) is shown, and on every reopen:
   // the component stays mounted between opens, so edit mode / errors would otherwise leak across lessons.
@@ -275,7 +308,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setIsEditMode(false);
     setError(null);
     setAttendancePreviewTarget(null);
-    setIsCorrectionMode(false);
     setDiscardConfirm(null);
     setAddingParticipantId(null);
     resetVersions();
@@ -307,7 +339,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   useEffect(() => {
     resetTransientState();
-  }, [instance?.id, instance?.latest_correction?.id, resetTransientState]);
+  }, [instance?.id, resetTransientState]);
 
   useEffect(() => {
     if (open) {
@@ -415,7 +447,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           instance_id: latestValue.id,
           participant_id: payload.participantId,
           participant_status: payload.requestedStatus,
-          instance_version: latestValue.version,
           participant_version: latestParticipant?.version,
         };
         if (typeof payload.notes === 'string') {
@@ -424,10 +455,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         if (payload.instructorCompensationDecision) {
           body.instructor_compensation_decision = payload.instructorCompensationDecision;
         }
-        if (payload.isExcused === true) {
-          body.is_excused = true;
-          body.reason = payload.notes || null;
-        }
+        const retryExcuseField = resolveExcuseRequestField(latestParticipant, payload.isExcused);
+        if (retryExcuseField !== undefined) body.is_excused = retryExcuseField;
+        if (retryExcuseField === true) body.reason = payload.notes || null;
         const result = await authenticatedFetch('calendar/attendance', {
           method: 'POST',
           body,
@@ -449,7 +479,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       buildConflictState: ({ latestValue }) => ({
         title: 'השיעור השתנה מאז שפתחתם אותו.',
         actionLabel: 'שמירת שינויים בשיעור',
-        diffLines: buildConflictLines(instance, latestValue),
+        diffLines: buildConflictLines(editOpened?.instance || instance, latestValue),
       }),
       retry: async ({ latestValue, payload }) => {
         const datetime_start = toUtcIsoString(payload.formData.date, payload.formData.time);
@@ -562,7 +592,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       duration_minutes: formData.duration_minutes,
       instructor_employee_id: formData.instructor_employee_id,
       service_id: formData.service_id,
-      expected_version: getCurrentInstanceVersion(),
+      expected_version: resolveLessonEditVersion({
+        openedInstance: editOpened?.instance,
+        openedVersion: editOpened?.version,
+        currentInstance: displayInstance,
+        currentVersion: getCurrentInstanceVersion(),
+      }),
       metadata: buildSchedulingOverrideMetadata(displayInstance?.metadata, {
         enabled: useSchedulingOverride,
         selectedReasonCode: selectedOverrideReasonCode,
@@ -679,7 +714,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         instance_id: instance.id,
         participant_id: participantId,
         participant_status: status,
-        instance_version: getCurrentInstanceVersion(),
         participant_version: getCurrentParticipantVersion(participantId),
       };
       if (typeof notes === 'string') {
@@ -688,10 +722,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       if (options.instructorCompensationDecision) {
         body.instructor_compensation_decision = options.instructorCompensationDecision;
       }
-      if (options.isExcused === true) {
-        body.is_excused = true;
-        body.reason = typeof notes === 'string' ? notes.trim() : null;
-      }
+      const storedParticipant = displayParticipants.find((entry) => entry.id === participantId);
+      const excuseField = resolveExcuseRequestField(storedParticipant, options.isExcused);
+      if (excuseField !== undefined) body.is_excused = excuseField;
+      if (excuseField === true) body.reason = typeof notes === 'string' ? notes.trim() : null;
       const result = await authenticatedFetch('calendar/attendance', {
         method: 'POST',
         body,
@@ -745,20 +779,20 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     const participant = displayParticipants.find((entry) => entry.id === participantId);
     const existingStatus = participant?.participant_status;
     const existingNotes = typeof participant?.metadata?.notes === 'string' ? participant.metadata.notes : '';
-    const existingCompensationDecision = participant?.metadata?.workflow?.instructor_compensation?.decision;
+    const existingCompensationDecision = readStoredAttendanceMark(participant).instructorCompensationDecision;
     const requestedStatus = typeof options?.status === 'string' ? options.status : '';
     const nextStatus = ['no_show', 'cancelled_student', 'cancelled_clinic'].includes(requestedStatus)
       ? requestedStatus
       : (['no_show', 'cancelled_student', 'cancelled_clinic'].includes(existingStatus)
       ? existingStatus
-      : 'no_show');
+      : (lessonDayReached ? 'no_show' : 'cancelled_student'));
 
     setAbsenceForm({
       participantId,
       status: nextStatus,
       notes: existingNotes,
       // Start from what is stored, so an untouched form compares as unchanged.
-      waiveFee: participant?.metadata?.workflow?.is_excused === true,
+      waiveFee: Boolean(participant?.charge_waived_at),
       instructorCompensationDecision:
         existingCompensationDecision === 'compensated' || existingCompensationDecision === 'not_compensated'
           ? existingCompensationDecision
@@ -773,11 +807,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       if (prev.status === nextStatus) {
         return prev;
       }
+      const waiveFee = shouldShowGraceWaiver(billingPolicy, nextStatus) ? prev.waiveFee : false;
       return {
         ...prev,
         status: nextStatus,
-        waiveFee: shouldShowGraceWaiver(billingPolicy, nextStatus) ? prev.waiveFee : false,
-        instructorCompensationDecision: '',
+        waiveFee,
+        instructorCompensationDecision: waiveFee ? waiverPayDefault(lessonStarted) : '',
       };
     });
     setAbsenceFormError('');
@@ -791,16 +826,22 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   async function confirmAbsenceForm() {
     if (!absenceForm) return;
     setAbsenceFormError('');
+    if (!canManageAll) {
+      const participant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
+      if (participant) await openAttendancePreview(participant, 'no_show', { notes: absenceForm.notes });
+      return;
+    }
     if (absenceRequirementsLoading) {
       setAbsenceFormError('טוענים את דרישות הסטטוס, נסו שוב בעוד רגע.');
       return;
     }
     if (!absenceRequirements) {
-      setAbsenceFormError('לא ניתן להמשיך לפני טעינת דרישות הסטטוס מהשרת.');
+      setAbsenceFormError('לא ניתן להמשיך לפני שהפרטים של הסטטוס נטענים.');
       return;
     }
-    if (absenceRequirements.requires_instructor_compensation_decision && !absenceForm.instructorCompensationDecision) {
-      setAbsenceFormError('יש לבחור אם המדריך/ה יקבל/תקבל שכר על המפגש.');
+    const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
+    if (absenceNeedsPayChoice(absenceRequirements, applyGraceWaiver) && !absenceForm.instructorCompensationDecision) {
+      setAbsenceFormError(applyGraceWaiver && lessonStarted ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם שכר על המפגש.');
       return;
     }
     const currentParticipant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
@@ -808,7 +849,6 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       setAbsenceFormError('לא ניתן למצוא את המשתתף/ת לעדכון.');
       return;
     }
-    const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
     // Every absence is previewed by the server (the one-line confirm strip) before it is saved.
     await openAttendancePreview(currentParticipant, absenceForm.status, {
       notes: absenceForm.notes,
@@ -957,9 +997,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     setIsSearchingStudents(true);
     setError(null);
     try {
-      const results = await authenticatedFetch('students-search', {
-        params: { q: query, org_id: org.id },
-      });
+      const results = await fetchWithLayoutFix(
+        query,
+        (q) => authenticatedFetch('students-search', { params: { q, org_id: org.id } }),
+        (rows) => !rows?.length,
+      );
       if (requestId !== latestStudentSearchRequestIdRef.current) {
         return;
       }
@@ -982,6 +1024,21 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     const requestId = latestPreviewRequestIdRef.current + 1;
     latestPreviewRequestIdRef.current = requestId;
     setAttendancePreviewTarget({ participantId: participant.id, targetStatus });
+    if (!canManageAll) {
+      // An instructor confirms the mark only: what it does to charges and pay is not shown to them.
+      setRestorePreviewError('');
+      setRestorePreview({
+        participantId: participant.id,
+        participantName: getParticipantDisplayName(participant, 'לקוח/ה'),
+        targetStatus,
+        notes: options.notes || '',
+        instructorCompensationDecision: null,
+        isExcused: false,
+        preview: {},
+      });
+      setAbsenceForm(null);
+      return;
+    }
     setRestorePreview(null);
     setRestorePreviewLoading(true);
     setError(null);
@@ -999,7 +1056,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           ...(options.instructorCompensationDecision
             ? { instructor_compensation_decision: options.instructorCompensationDecision }
             : {}),
-          ...(options.isExcused === true ? { is_excused: true } : {}),
+          ...(() => {
+            const excuseField = resolveExcuseRequestField(participant, options.isExcused);
+            return excuseField === undefined ? {} : { is_excused: excuseField };
+          })(),
         },
       });
       if (requestId !== latestPreviewRequestIdRef.current) {
@@ -1042,7 +1102,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     await openAttendancePreview(participant, 'scheduled');
   }
 
-  async function handleAddParticipant(studentId, studentName = '') {
+  /** `acknowledged`: the other lessons of the student at that time, once the office chose to add anyway. */
+  async function handleAddParticipant(studentId, studentName = '', acknowledged = []) {
     if (!org?.id || !instance?.id || addingParticipantId) return;
     setAddingParticipantId(studentId);
     setError(null);
@@ -1054,6 +1115,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           org_id: org.id,
           instance_id: instance.id,
           student_id: studentId,
+          acknowledged_conflict_instance_ids: acknowledged,
         },
       });
       setIsAddingParticipant(false);
@@ -1063,9 +1125,40 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       onUpdate?.();
       toast.success(studentName ? `${studentName} נוסף/ה לשיעור.` : 'המשתתף/ת נוסף/ה לשיעור.');
     } catch (err) {
-      setError(err);
+      const overlaps = readLessonOverlapRefusal(err);
+      if (overlaps) {
+        setAddOverlap({ studentId, studentName, overlaps });
+      } else {
+        setError(err);
+      }
     } finally {
       setAddingParticipantId(null);
+    }
+  }
+
+  async function handleRemoveParticipant(participant) {
+    if (!org?.id || !instance?.id || isSaving) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      await authenticatedFetch('lesson-instances', {
+        method: 'PATCH',
+        body: {
+          action: 'remove-participant',
+          org_id: org.id,
+          instance_id: instance.id,
+          participant_id: participant.id,
+          expected_version: getCurrentParticipantVersion(participant.id),
+        },
+      });
+      await syncVersionsFromServer();
+      onUpdate?.();
+      toast.success(`${getParticipantDisplayName(participant, 'המשתתף')}: ההשתתפות הוסרה מהשיעור.`);
+    } catch (removeError) {
+      console.error('Failed to remove a participant from a lesson', removeError);
+      setError(removeError);
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -1168,6 +1261,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     time: formData.time,
     durationMinutes: Number(formData.duration_minutes) || 0,
   }), [formData.date, formData.duration_minutes, formData.time, selectedInstructorCapability]);
+  const suggestedOverrideReason = suggestSchedulingOverrideReason({
+    availabilityWindows: selectedInstructorCapability?.availability_windows,
+    day: getDayTokenForDateString(formData.date),
+    startTime: formData.time,
+    durationMinutes: formData.duration_minutes,
+  });
   const activeServices = services?.filter(s => s.is_active) || [];
   const selectedEditService = useMemo(
     () => (services || []).find((service) => String(service.id) === String(formData.service_id || '')) || null,
@@ -1179,32 +1278,14 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   );
   const selectedEditServiceHasValidDuration = selectedEditServiceDurationMinutes > 0;
   const isReportable = displayInstance?.status === 'scheduled';
-  const isOperationallyOpen = !instance?.is_locked && !displayInstance?.is_closed;
-  const displayWorkflowState = displayInstance?.metadata?.workflow_state && typeof displayInstance.metadata.workflow_state === 'object'
-    ? displayInstance.metadata.workflow_state
-    : null;
-  const rawWorkflowState = instance?.metadata?.workflow_state && typeof instance.metadata.workflow_state === 'object'
-    ? instance.metadata.workflow_state
-    : null;
-  const workflowState = resolveLatestWorkflowState(displayWorkflowState, rawWorkflowState);
-  const workflowReasonsOpen = Array.isArray(workflowState.reasons_open) ? workflowState.reasons_open : [];
-  const lockRows = [
-    ...(Array.isArray(instance?.locks?.instance) ? instance.locks.instance : []),
-    ...(Array.isArray(instance?.locks?.participants) ? instance.locks.participants : []),
-  ];
-  const paidClaimBatchIds = Array.isArray(instance?.paid_claim_batch_ids) ? instance.paid_claim_batch_ids : [];
-  const hardBlockedByPaidClaim = Boolean(
-    instance?.hard_blocked_by_paid_claim
-      || paidClaimBatchIds.length > 0
-      || lockRows.some((lock) => lock.lock_source_type === 'claim_batch' && lock.claim_batch_status === 'paid'),
-  );
-
-  const canEdit = canManageAll && isOperationallyOpen;
-  const canMarkAttendance = isOperationallyOpen;
-  const canQuickReport = isReportable && isOperationallyOpen;
+  // A lesson has no closed or locked state (stage 7 decisions): it stays editable.
+  const canEdit = canManageAll;
+  const canQuickReport = isReportable;
   const lessonStarted = displayInstance?.datetime_start
     ? new Date(displayInstance.datetime_start).getTime() <= Date.now()
     : false;
+  // Who came can be marked from the day of the lesson (api/calendar-attendance checks it too).
+  const lessonDayReached = Boolean(displayInstance?.datetime_start) && localDateKey(displayInstance.datetime_start) <= todayKey();
 
   const scheduledParticipantsCount = displayParticipants.filter(
     (p) => p.participant_status === 'scheduled'
@@ -1235,7 +1316,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   // says (the server's answer), marked "לפי הגדרות השכר". Left as is, nothing is stored and the
   // policy decides; a person's click is stored as their choice (see absenceCompensationChoice).
   useEffect(() => {
-    if (!absenceForm || absenceForm.instructorCompensationDecision) return;
+    // With a waiver the pay follows the person's answer, not the policy (payroll PD20).
+    if (!absenceForm || absenceForm.waiveFee || absenceForm.instructorCompensationDecision) return;
     if (!absenceRequirements?.requires_instructor_compensation_decision) return;
     const policyValue = absenceRequirements.instructor_earnings_applies;
     if (typeof policyValue !== 'boolean') return;
@@ -1244,34 +1326,11 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       : prev));
   }, [absenceForm, absenceRequirements]);
 
-  const editBaseline = useMemo(() => {
-    if (!displayInstance?.datetime_start) return null;
-    const dateTime = new Date(displayInstance.datetime_start);
-    const overrideState = resolveSchedulingOverrideFormState(displayInstance?.metadata?.scheduling_override);
-    return {
-      instructor_employee_id: displayInstance.instructor_employee_id || '',
-      service_id: displayInstance.service_id || '',
-      date: toLocalDateString(dateTime),
-      time: dateTime.toTimeString().slice(0, 5),
-      useSchedulingOverride: overrideState.enabled,
-      selectedOverrideReasonCode: overrideState.selectedReasonCode,
-      customOverrideReason: overrideState.customReason,
-    };
-  }, [displayInstance]);
   // Spring forward: a new time may not exist (blocked); autumn: it may happen twice (notice).
   const editClockChangeNotice = useMemo(
     () => resolveEditClockChangeNotice(formData, editBaseline),
     [editBaseline, formData],
   );
-  const isEditDirty = Boolean(isEditMode && editBaseline && (
-    formData.instructor_employee_id !== editBaseline.instructor_employee_id
-    || formData.service_id !== editBaseline.service_id
-    || formData.date !== editBaseline.date
-    || formData.time !== editBaseline.time
-    || useSchedulingOverride !== editBaseline.useSchedulingOverride
-    || selectedOverrideReasonCode !== editBaseline.selectedOverrideReasonCode
-    || customOverrideReason !== editBaseline.customOverrideReason
-  ));
 
   function cancelStatusStrip() {
     latestPreviewRequestIdRef.current += 1;
@@ -1340,65 +1399,19 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   if (!instance || !displayInstance) return null;
 
-  const LOCK_SOURCE_LABELS = { claim_batch: 'אצוות תביעות', manual_compliance_lock: 'נעילת ציות ידנית' };
-  const REMAINING_LABELS = {
-    student_billing_unresolved: 'חיוב לקוחות',
-    hmo_claim_unresolved: 'תביעת גורם מממן',
-  };
-  const isLessonLocked = Boolean(instance.is_locked || hardBlockedByPaidClaim);
-  const canOpenCorrection = canManageAll && !hardBlockedByPaidClaim && Boolean(instance.is_locked || instance.latest_correction);
   const isCancelled = isCancellationStatus(displayInstance.status);
   const headerStatusLabel = displayInstance.status === 'completed' ? 'הושלם' : isCancelled ? 'בוטל' : null;
   const lessonDate = displayInstance.datetime_start ? new Date(displayInstance.datetime_start) : null;
   const headerDateLabel = lessonDate && !Number.isNaN(lessonDate.getTime())
     ? new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(lessonDate)
     : 'מועד לא ידוע';
-  const lockSourceLabels = [...new Set(lockRows.map((lock) => LOCK_SOURCE_LABELS[lock.lock_source_type] || 'נעילה פיננסית'))];
-  const headerTabs = !isEditMode && !isCorrectionMode && canManageAll
+  const headerTabs = !isEditMode && canManageAll
     ? [{ value: 'lesson', label: 'משתתפים' }, { value: 'history', label: 'היסטוריה' }]
     : null;
-  const headerModeLabel = isEditMode ? 'עריכת מועד ושיבוץ' : (isCorrectionMode ? 'תיקון שיעור' : null);
-  const HeaderModeIcon = isEditMode ? Pencil : (isCorrectionMode ? ShieldCheck : null);
+  const headerModeLabel = isEditMode ? 'עריכת מועד ושיבוץ' : null;
+  const HeaderModeIcon = isEditMode ? Pencil : null;
   const hasEdgeControl = Boolean(headerTabs || headerModeLabel);
-  const showHistory = canManageAll && activeViewTab === 'history' && !isEditMode && !isCorrectionMode;
-
-  let headerNotice = null;
-  if (!isEditMode && !isCorrectionMode) {
-    if (hardBlockedByPaidClaim) {
-      headerNotice = (
-        <div className="flex items-center gap-2.5 rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
-          <Lock className="h-4 w-4 shrink-0" />
-          <span><b className="font-bold">השיעור חסום לתיקון בגלל תביעה ששולמה.</b> יש להעביר את האירוע לטיפול ידני.</span>
-        </div>
-      );
-    } else if (instance.is_locked) {
-      headerNotice = (
-        <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
-          <Lock className="h-4 w-4 shrink-0" />
-          <span>
-            <b className="font-bold">השיעור נעול לשינוי ישיר.</b>
-            {lockSourceLabels.length ? ' ' + lockSourceLabels.join(' · ') + '.' : ''}
-            {canOpenCorrection ? '' : ' לשינוי יש לפנות למשרד.'}
-          </span>
-          {canOpenCorrection ? (
-            <Button type="button" size="sm" variant="outline" className="ms-auto h-8 bg-white text-xs" onClick={() => setIsCorrectionMode(true)}>
-              פתיחת תיקון
-            </Button>
-          ) : null}
-        </div>
-      );
-    } else if (instance.latest_correction && canOpenCorrection) {
-      headerNotice = (
-        <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-sky-50 px-3 py-2.5 text-[13px] text-sky-800">
-          <ShieldCheck className="h-4 w-4 shrink-0" />
-          <span>השיעור תוקן בעבר. הערכים המוצגים כוללים את התיקון.</span>
-          <Button type="button" size="sm" variant="outline" className="ms-auto h-8 bg-white text-xs" onClick={() => setIsCorrectionMode(true)}>
-            תיקון נוסף
-          </Button>
-        </div>
-      );
-    }
-  }
+  const showHistory = canManageAll && activeViewTab === 'history' && !isEditMode;
 
   // Participants header: count + free seats (cancelled / absent participants don't take a seat).
   const lessonCapability = (instructors || [])
@@ -1407,13 +1420,14 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   const capacity = Number(lessonCapability?.max_students) || 0;
   const seatedCount = displayParticipants.filter((participant) => ['scheduled', 'attended'].includes(participant.participant_status)).length;
   const freeSeats = capacity > 0 && isReportable ? capacity - seatedCount : null;
-  const participantsLabel = displayParticipants.length === 0
+  const stillInCount = participantsStillIn(displayParticipants).length;
+  const participantsLabel = stillInCount === 0
     ? 'אין משתתפים'
-    : (displayParticipants.length === 1 ? 'משתתף/ת אחד/ת' : displayParticipants.length + ' משתתפים');
+    : (stillInCount === 1 ? 'משתתף/ת אחד/ת' : stillInCount + ' משתתפים');
   const seatsLabel = freeSeats == null
     ? ''
     : (freeSeats <= 0 ? ' · השיעור מלא' : (freeSeats === 1 ? ' · מקום פנוי אחד' : ' · ' + freeSeats + ' מקומות פנויים'));
-  const canAddParticipant = canManageAll && isReportable && !instance.is_locked;
+  const canAddParticipant = canManageAll && isReportable;
 
   // One-line confirm strip state for the row it belongs to.
   const pendingPreview = restorePreview && attendancePreviewTarget && restorePreview.participantId === attendancePreviewTarget.participantId
@@ -1427,60 +1441,50 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     error: restorePreviewError,
     note: [
       pendingPreview?.isExcused ? 'ויתור על חיוב' : '',
-      pendingPreview?.instructorCompensationDecision === 'compensated' ? 'המדריך/ה יקבל/תקבל שכר' : '',
-      pendingPreview?.instructorCompensationDecision === 'not_compensated' ? 'ללא שכר למדריך/ה' : '',
+      pendingPreview?.instructorCompensationDecision === 'compensated' ? 'ישולם שכר על המפגש' : '',
+      pendingPreview?.instructorCompensationDecision === 'not_compensated' ? 'ללא שכר על המפגש' : '',
     ].filter(Boolean).join(' · '),
     unchanged: isPendingMarkUnchanged(pendingPreview),
+    hideImpact: !canManageAll,
   } : null;
 
   // Footer: one quiet line that says what is still open (details on hover).
-  const missingReportNames = sessionReportsEnabled && lessonStarted && !sessionReportsLoading && !sessionReportsLoadFailed
+  const missingReportNames = sessionReportsEnabled && displayInstance.service?.report_form_id && lessonStarted && !sessionReportsLoading && !sessionReportsLoadFailed
     ? attendedParticipants
       .filter((participant) => !reportsByParticipant?.[participant.id])
       .map((participant) => getParticipantDisplayName(participant, 'לקוח/ה'))
     : [];
-  const remainingItems = [
-    ...workflowReasonsOpen
-      .filter((reason) => REMAINING_LABELS[reason])
-      .map((reason) => ({ label: REMAINING_LABELS[reason], detail: getWorkflowReasonLabel(reason) })),
-    ...(missingReportNames.length ? [{ label: 'דיווחי מפגש', detail: 'חסר דיווח מפגש עבור: ' + missingReportNames.join(', ') }] : []),
-  ];
   let footNote = null;
-  if (isLessonLocked) {
-    footNote = { tone: 'muted', Icon: Lock, text: 'שינויים בשיעור נעול נעשים דרך תיקון בלבד.' };
-  } else if (isCancelled) {
-    footNote = { tone: 'muted', Icon: null, text: 'השיעור בוטל.' };
+  if (isCancelled) {
+    const nobodyCame = displayParticipants.some((participant) => participant.participant_status === 'no_show');
+    footNote = { tone: 'muted', Icon: null, text: nobodyCame ? 'השיעור לא התקיים.' : 'השיעור בוטל.' };
   } else if (canQuickReport && hasUnsetParticipants) {
     footNote = {
       tone: 'warn',
       Icon: AlertTriangle,
       text: scheduledParticipantsCount === 1 ? 'משתתף/ת אחד/ת טרם סומן/ה' : scheduledParticipantsCount + ' משתתפים טרם סומנו',
     };
-  } else if (remainingItems.length) {
+  } else if (missingReportNames.length) {
     footNote = {
       tone: 'muted',
       Icon: Clock,
-      text: 'נותר לסגירה: ' + remainingItems.map((item) => item.label).join(' · '),
-      tooltip: remainingItems.map((item) => item.label + ': ' + item.detail).join('\n'),
+      text: 'חסר דיווח מפגש',
+      tooltip: 'חסר דיווח מפגש עבור: ' + missingReportNames.join(', '),
     };
-  } else if (displayInstance.is_closed) {
-    footNote = { tone: 'ok', Icon: Check, text: 'השיעור סגור — אין משימות פתוחות.' };
   } else if (displayInstance.status === 'completed') {
     footNote = { tone: 'ok', Icon: Check, text: 'השיעור הושלם.' };
   }
-  const FOOT_TONES = { warn: 'text-amber-700', ok: 'text-emerald-700', muted: 'text-slate-500' };
+  const FOOT_TONES = { warn: 'text-amber-700', ok: 'text-emerald-700', muted: 'text-slate-600' };
+  const footNoteClass = 'inline-flex items-center gap-1.5 text-[13px] font-medium ' + (FOOT_TONES[footNote?.tone] || '');
   const footNoteContent = footNote ? (
-    <span className={'inline-flex items-center gap-1.5 text-[13px] font-medium ' + FOOT_TONES[footNote.tone]} tabIndex={footNote.tooltip ? 0 : undefined}>
+    <>
       {footNote.Icon ? <footNote.Icon className="h-3.5 w-3.5 shrink-0" /> : null}
       {footNote.text}
-    </span>
+    </>
   ) : null;
-  const footNoteNode = footNote?.tooltip ? (
-    <Tooltip>
-      <TooltipTrigger asChild>{footNoteContent}</TooltipTrigger>
-      <TooltipContent className="max-w-sm whitespace-pre-line text-start text-xs leading-relaxed">{footNote.tooltip}</TooltipContent>
-    </Tooltip>
-  ) : footNoteContent;
+  const footNoteNode = footNote?.tooltip
+    ? <DetailHint label={footNote.tooltip} className={footNoteClass + ' min-h-8 rounded-md'}>{footNoteContent}</DetailHint>
+    : (footNote ? <span className={footNoteClass}>{footNoteContent}</span> : null);
 
   // Edit mode: before → after summary next to the save button.
   const findServiceName = (serviceId) => (services || []).find((service) => String(service.id) === String(serviceId))?.service_name || '—';
@@ -1569,7 +1573,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       <AlertDescription className="space-y-3">
         <div className="font-medium">{conflictState.title}</div>
         <div className="text-sm">הפעולה שביקשתם: {conflictState.actionLabel}.</div>
-        <div className="text-sm">המצב הנוכחי בשרת:</div>
+        <div className="text-sm">המצב השמור:</div>
         <ul className="list-disc space-y-1 pe-5 text-sm">
           {(conflictState.diffLines || []).map((line, index) => (
             <li key={line + '-' + index}>{line}</li>
@@ -1588,7 +1592,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             })}
             disabled={isResolvingConflict}
           >
-            {isResolvingConflict ? (<><Loader2 className="me-2 h-4 w-4 animate-spin" />מחיל...</>) : 'החל בכל זאת'}
+            {isResolvingConflict ? (<><Loader2 className="me-2 h-4 w-4 animate-spin" />שומרים...</>) : 'שמירה בכל זאת'}
           </Button>
         </div>
       </AlertDescription>
@@ -1643,7 +1647,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         );
       })() : null}
       {!isSearchingStudents && addStudentQuery.length >= 2 && addStudentResults.length === 0 ? (
-        <p className="text-xs text-slate-500">לא נמצאו לקוחות.</p>
+        <p className="text-xs text-slate-500">לא נמצאו תלמידים. לקוח/ה חד-פעמי/ת אפשר לשבץ בשיעור חדש.</p>
       ) : null}
     </div>
   ) : null;
@@ -1684,10 +1688,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           participants={displayParticipants}
           localReminderState={localReminderState}
           lessonStarted={lessonStarted}
-          canMarkAttendance={canMarkAttendance}
+          lessonDayReached={lessonDayReached}
           canManageAll={canManageAll}
-          isLocked={isLessonLocked}
-          isOperationallyOpen={isOperationallyOpen}
           isMarkingAttendance={isMarkingAttendance}
           reminderUpdating={reminderUpdating}
           sessionReportsEnabled={sessionReportsEnabled}
@@ -1695,6 +1697,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           sessionReportsLoading={sessionReportsLoading}
           sessionReportsLoadFailed={sessionReportsLoadFailed}
           onOpenSessionReport={handleOpenSessionReport}
+          onOpenSavedReport={(participant, report) => setSavedReport({ report, name: getParticipantDisplayName(participant, '') })}
           onRetrySessionReports={() => void loadSessionReports()}
           resolveReminderContact={resolveReminderContact}
           formatPhoneForWhatsApp={formatPhoneForWhatsApp}
@@ -1709,6 +1712,13 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           onRestore={(participant) => {
             closeAbsenceForm();
             void openRestorePreview(participant);
+          }}
+          onAcceptAbsence={(participant) => void handleMarkAttendance(participant.id, 'no_show')
+            .then((result) => { if (result?.error) setError(result.error); })}
+          onRemove={(participant) => {
+            closeAbsenceForm();
+            cancelStatusStrip();
+            setParticipantToRemove(participant);
           }}
           onSendWhatsApp={handleSendWaReminder}
           onSendEmail={handleSendEmailReminder}
@@ -1823,7 +1833,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             <Checkbox
               id="lesson-scheduling-override"
               checked={useSchedulingOverride}
-              onCheckedChange={(checked) => setUseSchedulingOverride(checked === true)}
+              onCheckedChange={(checked) => {
+                setUseSchedulingOverride(checked === true);
+                if (checked === true && !selectedOverrideReasonCode) setSelectedOverrideReasonCode(suggestedOverrideReason);
+              }}
               disabled={schedulingAvailabilityState.status === 'missing_capability' || schedulingAvailabilityState.status === 'missing_availability'}
             />
             <div className="flex flex-col gap-0.5">
@@ -1865,7 +1878,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       ) : null}
 
       <p className="px-1 text-xs text-slate-500">
-        סטטוס השיעור לא נערך כאן: השלמה דרך "סמן כהושלם", וביטול דרך תפריט הפעולות.
+        {instance?.template_id ? 'השינוי הוא רק בשיעור הזה. השיעורים הבאים נשארים במועד הקבוע.' : 'סימון שהשיעור הושלם או בוטל הוא בחלון השיעור, לא כאן.'}
       </p>
     </div>
   );
@@ -1904,7 +1917,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                 <div className="text-xs font-bold text-red-700">השמירה חסומה — יש לתקן את מה שמסומן למעלה.</div>
               ) : (
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                  <Check className="h-3.5 w-3.5" /> נבדק מול השרת — אפשר לשמור
+                  <Check className="h-3.5 w-3.5" /> נבדק, אפשר לשמור
                 </div>
               )}
             </>
@@ -1933,7 +1946,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
               className="min-w-32 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {editPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {editPreviewLoading ? 'בודקים...' : 'בדיקת השפעה'}
+              {editPreviewLoading ? 'בודקים...' : 'המשך'}
             </Button>
           )}
         </div>
@@ -1942,9 +1955,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   );
 
   const viewFooter = (
-    <div className="flex items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-2.5">
       {footNoteNode}
-      <div className="ms-auto flex items-center gap-2">
+      <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
         {canQuickReport ? (
           <Button
             type="button"
@@ -1952,7 +1965,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             disabled={isSaving || hasUnsetParticipants}
             className="gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
           >
-            <Check className="h-4 w-4" /> סמן כהושלם
+            <Check className="h-4 w-4" /> סימון כהושלם
           </Button>
         ) : null}
         {canEdit ? (
@@ -1995,27 +2008,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     </div>
   );
 
-  const correctionFooter = (
-    <div className="flex items-center gap-2.5">
-      <span className="text-[13px] text-slate-500">התיקון נשמר כרשומה נוספת ביומן הביקורת.</span>
-      <Button type="button" variant="ghost" className="ms-auto" onClick={() => setIsCorrectionMode(false)}>חזרה לשיעור</Button>
-    </div>
-  );
-
   let body;
-  if (isCorrectionMode) {
-    body = (
-      <LockedCorrectionPanel
-        instance={instance}
-        orgId={org?.id}
-        forceOpen
-        onApplied={() => {
-          onUpdate?.();
-          setIsCorrectionMode(false);
-        }}
-      />
-    );
-  } else if (isEditMode) {
+  if (isEditMode) {
     body = editBody;
   } else if (showHistory) {
     body = (
@@ -2038,7 +2032,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         <DialogContent
           bare
           hideDefaultClose
-          className="max-w-[860px] overflow-visible rounded-[22px] border-slate-200 bg-background p-0 shadow-2xl sm:rounded-[22px]"
+          className="max-w-[860px] overflow-visible rounded-[22px] max-sm:top-7 max-sm:max-h-[calc(100dvh-2.25rem)] border-slate-200 bg-background p-0 shadow-2xl sm:rounded-[22px]"
         >
           <LessonDialogHeader
             serviceName={displayInstance.service?.service_name || 'שירות לא ידוע'}
@@ -2046,11 +2040,9 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             status={isCancelled ? 'cancelled' : displayInstance.status}
             statusLabel={headerStatusLabel}
             exceptionReason={schedulingOverrideReason}
-            corrected={Boolean(instance.latest_correction)}
             dateLabel={headerDateLabel}
             timeRange={startTime && endTime ? startTime + '–' + endTime : '—'}
             instructorName={displayInstance.instructor?.full_name || 'לא ידוע'}
-            notice={headerNotice}
             tabs={headerTabs}
             activeTab={activeViewTab}
             onTabChange={setActiveViewTab}
@@ -2081,7 +2073,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           </div>
 
           <div className="rounded-b-[22px] border-t border-slate-200 bg-white px-5 py-3.5 sm:px-7">
-            {isCorrectionMode ? correctionFooter : (isEditMode ? editFooter : viewFooter)}
+            {isEditMode ? editFooter : viewFooter}
           </div>
         </DialogContent>
 
@@ -2103,14 +2095,14 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             <DialogHeader>
               <DialogTitle>ביטול השיעור</DialogTitle>
               <DialogDescription>
-                המשתתפים שעדיין מתוכננים יסומנו "ביטול ע״י המכון". ההשפעה מחושבת מול מצב השרת הנוכחי.
+                המשתתפים שעדיין מתוכננים יסומנו "ביטול ע״י המכון". ההשפעה מחושבת לפי הנתונים העדכניים.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
               {cancelPreviewLoading ? (
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-600">
                   <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
-                  טוענים את ההשפעה מהשרת...
+                  בודקים את ההשפעה...
                 </div>
               ) : null}
               {cancelPreviewError ? (
@@ -2139,7 +2131,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                         <>
                           <span className="font-medium text-slate-900">{cancelPreviewScheduledCount} משתתפים</span> יסומנו "ביטול ע״י המכון"
                           {cancelPreviewResolvedCount > 0 ? (
-                            <span className="text-slate-400"> · {cancelPreviewResolvedCount} שכבר הוכרעו לא ישתנו</span>
+                            <span className="text-slate-500"> · {cancelPreviewResolvedCount} שכבר הוכרעו לא ישתנו</span>
                           ) : null}
                         </>
                       ) : (
@@ -2148,15 +2140,15 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
                     </div>
                   </div>
                   <div className="flex items-center gap-3 px-4 py-3 text-sm">
-                    {clinicCancellationChargesClients ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-500" />}
+                    {!billingPolicy || clinicCancellationChargesClients ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-500" />}
                     <span className="text-slate-700">
-                      {clinicCancellationChargesClients ? 'הלקוחות יחויבו לפי מדיניות הארגון' : 'ללא חיוב ללקוחות'}
+                      {!billingPolicy ? 'חיוב הלקוחות ייקבע לפי מדיניות הארגון' : clinicCancellationChargesClients ? 'הלקוחות יחויבו לפי מדיניות הארגון' : 'ללא חיוב ללקוחות'}
                     </span>
                   </div>
                   <div className="flex items-center gap-3 px-4 py-3 text-sm">
-                    {clinicCancellationPaysInstructor ? <Check className="h-4 w-4 shrink-0 text-emerald-500" /> : <X className="h-4 w-4 shrink-0 text-slate-400" />}
+                    {!instructorEarningsPolicy ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : clinicCancellationPaysInstructor ? <Check className="h-4 w-4 shrink-0 text-emerald-500" /> : <X className="h-4 w-4 shrink-0 text-slate-400" />}
                     <span className="text-slate-700">
-                      {clinicCancellationPaysInstructor ? 'המדריך/ה יקבל/תקבל שכר לפי מדיניות הארגון' : 'ללא שכר למדריך/ה'}
+                      {!instructorEarningsPolicy ? 'השכר ייקבע לפי מדיניות הארגון' : clinicCancellationPaysInstructor ? 'ישולם שכר לפי מדיניות הארגון' : 'ללא שכר על המפגש'}
                     </span>
                   </div>
                 </div>
@@ -2177,6 +2169,38 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <SavedReportDialog
+          report={savedReport?.report || null}
+          title={savedReport?.name ? `דיווח מפגש — ${savedReport.name}` : 'דיווח מפגש'}
+          onClose={() => setSavedReport(null)}
+          onChanged={(report) => {
+            recordReport(report);
+            void loadSessionReports();
+          }}
+        />
+
+        <ConfirmDialog
+          open={Boolean(addOverlap)}
+          onOpenChange={(next) => { if (!next) setAddOverlap(null); }}
+          title="יש שיעור נוסף בזמן הזה"
+          description={(addOverlap?.overlaps || []).map((overlap) => overlap.message).join(' ')}
+          confirmLabel="הוספה בכל זאת"
+          destructive={false}
+          onConfirm={() => void handleAddParticipant(addOverlap.studentId, addOverlap.studentName, acknowledgedLessonIds(addOverlap.overlaps))}
+        />
+
+        <ConfirmDialog
+          open={Boolean(participantToRemove)}
+          onOpenChange={(next) => { if (!next) setParticipantToRemove(null); }}
+          title={`להסיר את ${getParticipantDisplayName(participantToRemove, 'המשתתף')} מהשיעור?`}
+          description={removalDescription({
+            reminderSent: localReminderState[participantToRemove?.id]?.reminder_sent ?? participantToRemove?.reminder_sent,
+            fromTemplate: Boolean(instance?.template_id),
+          })}
+          confirmLabel="הסרה מהשיעור"
+          onConfirm={() => void handleRemoveParticipant(participantToRemove)}
+        />
 
         <Dialog open={Boolean(discardConfirm)} onOpenChange={(openValue) => { if (!openValue) setDiscardConfirm(null); }}>
           <DialogContent className="sm:max-w-md">

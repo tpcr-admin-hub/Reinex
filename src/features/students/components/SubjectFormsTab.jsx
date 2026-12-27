@@ -11,23 +11,28 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import { Link } from 'react-router-dom';
 import SendFormDialog from '@/features/students/components/SendFormDialog.jsx';
 import ResendOtpDialog from '@/features/students/components/ResendOtpDialog.jsx';
 import SendRequiredFormDialog from '@/features/students/components/SendRequiredFormDialog.jsx';
 import { toast } from '@/lib/toast.jsx';
-import { findQuestionLabel, normalizeFormSchema } from '@/features/forms/lib/form-schema.js';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { resolveApiErrorMessage } from '@/lib/error-support.js';
+import { normalizeFormDeliveryPhone } from '@/features/forms/lib/delivery-contact.js';
+import { alertSeverityLabel, findQuestionLabel, normalizeFormSchema } from '@/features/forms/lib/form-schema.js';
 import {
   buildFormAccessWhatsAppMessage,
+  buildFormSubmissionLink,
   buildWaitingListInviteWhatsAppMessage,
 } from '@/lib/whatsapp-message-templates.js';
 import { formatInstant } from '@/lib/local-time.js';
 
 const WAITING_LIST_RELATIONSHIP_LABELS = {
-  self: 'התלמיד/ה עצמו/ה',
+  self: 'התלמיד',
   mother: 'אם',
   father: 'אב',
   caretaker: 'מטפל/ת',
@@ -37,7 +42,7 @@ const WAITING_LIST_RELATIONSHIP_LABELS = {
 const WAITING_LIST_PAYMENT_PATH_LABELS = {
   private: 'פרטי',
   hmo: 'קופת חולים',
-  unsure: 'לא בטוח/ה עדיין',
+  unsure: 'עדיין לא ידוע',
 };
 
 const WAITING_LIST_HMO_APPROVAL_LABELS = {
@@ -47,36 +52,13 @@ const WAITING_LIST_HMO_APPROVAL_LABELS = {
 
 const DAYS_OF_WEEK = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
-function normalizeWaPhone(value) {
-  const digits = String(value || '').replace(/[^\d]/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00')) return digits.slice(2);
-  if (digits.startsWith('972')) return digits;
-  if (digits.startsWith('0')) return `972${digits.slice(1)}`;
-  if (digits.length === 9 && digits.startsWith('5')) return `972${digits}`;
-  return digits;
-}
-
-function buildSubmissionLink({ accessIdentifier = '', otp = '' } = {}) {
-  const origin = window?.location?.origin || '';
-  const params = new URLSearchParams();
-  const normalizedIdentifier = String(accessIdentifier || '').trim();
-  const normalizedOtp = String(otp || '').trim();
-
-  if (normalizedIdentifier) params.set('identity_number', normalizedIdentifier);
-  if (normalizedOtp) params.set('otp', normalizedOtp);
-
-  const query = params.toString();
-  return `${origin}/#/submit${query ? `?${query}` : ''}`;
-}
-
-function buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, formName, expiresAt, organizationName) {
-  const normalizedPhone = normalizeWaPhone(phone);
+function buildWhatsAppLink(phone, otp, submitLink, clientFirstName, formName, expiresAt, organizationName) {
+  const normalizedPhone = normalizeFormDeliveryPhone(phone);
   const expiryText = formatDateTime(expiresAt);
   const message = buildFormAccessWhatsAppMessage({
     formName,
     submitLink,
-    accessIdentifier,
+    clientFirstName,
     otp,
     expiresText: expiryText,
     organizationName,
@@ -88,7 +70,7 @@ function buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, formName, e
 }
 
 function buildWaitingListInviteWhatsAppLink(phone, inviteUrl, formName, expiresAt, studentName = '', serviceName = '', organizationName = '') {
-  const normalizedPhone = normalizeWaPhone(phone);
+  const normalizedPhone = normalizeFormDeliveryPhone(phone);
   const expiryText = formatDateTime(expiresAt);
   const message = buildWaitingListInviteWhatsAppMessage({
     inviteUrl,
@@ -187,7 +169,7 @@ function getOtpStatus(submission) {
   if (accessMode === 'invite_token') {
     if (inviteStatus === 'submitted' || wasSubmitted) {
       return {
-        label: 'הקישור שומש',
+        label: 'הקישור נוצל',
         className: 'border-emerald-200 bg-emerald-100 text-emerald-700 hover:bg-emerald-100',
       };
     }
@@ -214,14 +196,14 @@ function getOtpStatus(submission) {
 
   if (otpStatus === 'verified' || wasSubmitted) {
     return {
-      label: 'OTP שומש',
+      label: 'הקוד נוצל',
       className: 'border-emerald-200 bg-emerald-100 text-emerald-700 hover:bg-emerald-100',
     };
   }
 
   if (wasOpened) {
     return {
-      label: 'OTP אומת',
+      label: 'הקוד אומת',
       className: 'border-sky-200 bg-sky-100 text-sky-700 hover:bg-sky-100',
     };
   }
@@ -253,8 +235,8 @@ function buildWaitingListIntakeEntries(submission) {
   if (!intake || typeof intake !== 'object' || Array.isArray(intake)) return [];
 
   return [
-    ['שם פרטי של התלמיד/ה', intake.student_first_name || ''],
-    ['שם משפחה של התלמיד/ה', intake.student_last_name || ''],
+    ['שם פרטי של התלמיד', intake.student_first_name || ''],
+    ['שם משפחה של התלמיד', intake.student_last_name || ''],
     ['איש קשר', intake.contact_name || intake.student_first_name || ''],
     ['קשר לאיש הקשר', WAITING_LIST_RELATIONSHIP_LABELS[String(intake.contact_relationship || '').toLowerCase()] || intake.contact_relationship || '—'],
     ['טלפון', intake.phone || '—'],
@@ -377,6 +359,7 @@ function renderAnswerValue(value) {
   if (value && typeof value === 'object' && value._type === 'signature') {
     return <SignaturePreview value={value} />;
   }
+  if (typeof value === 'boolean') return <p className="text-zinc-800">{value ? 'כן' : 'לא'}</p>;
   if (Array.isArray(value)) {
     return <p className="text-zinc-800 break-words whitespace-pre-wrap">{value.join(', ')}</p>;
   }
@@ -396,7 +379,8 @@ export default function SubjectFormsTab({
   const { activeOrg } = useOrg();
 
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
+  const latest = useLatestRequest();
   const [submissions, setSubmissions] = useState([]);
   const [expandedId, setExpandedId] = useState(null);
   const [sendOpen, setSendOpen] = useState(false);
@@ -413,34 +397,34 @@ export default function SubjectFormsTab({
   const loadSubmissions = useCallback(async () => {
     if (!canFetch) return;
 
+    const isCurrent = latest.begin();
     setLoading(true);
-    setError('');
+    setError(null);
 
     try {
       const params = {
         org_id: activeOrgId,
         limit: 100,
       };
-      if (effectiveClientProfileId) {
-        params.client_profile_id = effectiveClientProfileId;
-      } else if (studentId) {
-        params.student_id = studentId;
-      }
+      // Both are sent: an instructor may read only by one of their own students (api/form-submissions).
+      if (effectiveClientProfileId) params.client_profile_id = effectiveClientProfileId;
+      if (studentId) params.student_id = studentId;
 
       const data = await authenticatedFetch('form-submissions', {
         session,
         params,
       });
 
-      setSubmissions(Array.isArray(data) ? data : []);
+      if (isCurrent()) setSubmissions(Array.isArray(data) ? data : []);
     } catch (loadError) {
+      if (!isCurrent()) return;
       console.error('Failed to load subject form submissions', loadError);
-      setError(loadError?.message || 'טעינת הטפסים נכשלה');
+      setError(loadError);
       setSubmissions([]);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [activeOrgId, canFetch, effectiveClientProfileId, session, studentId]);
+  }, [activeOrgId, canFetch, effectiveClientProfileId, latest, session, studentId]);
 
   useEffect(() => {
     if (canFetch) {
@@ -469,7 +453,7 @@ export default function SubjectFormsTab({
         || String(response?.mode || '').toLowerCase() === 'waiting_list_intake';
 
       if (deliveryMethod === 'email') {
-        toast.success(isWaitingListInvite ? 'קישור רשימת ההמתנה נשלח מחדש במייל' : 'קוד האימות החד-פעמי נשלח מחדש במייל');
+        toast.success(isWaitingListInvite ? 'הקישור לרשימת ההמתנה נשלח שוב במייל' : 'קוד האימות נשלח שוב במייל');
       } else if (isWaitingListInvite) {
         const inviteUrl = String(response?.invite_url || '');
         const phone = String(response?.phone || '');
@@ -492,36 +476,33 @@ export default function SubjectFormsTab({
           activeOrg?.name,
         );
         window.open(wa.url, '_blank', 'noopener,noreferrer');
-        toast.success('קישור רשימת ההמתנה נוצר מחדש ונפתחה הודעת וואטסאפ');
+        toast.success('נוצר קישור חדש, ונפתחה הודעת וואטסאפ');
       } else {
         const otp = String(response?.otp || '');
         const phone = String(response?.phone || '');
         const expiresAt = String(response?.expires_at || '');
-        const accessIdentifier = String(response?.access_identifier || subject?.identity_number || subject?.national_id || '');
         if (!otp || !phone) {
           throw new Error('response_missing_whatsapp_payload');
         }
 
-        const submitLink = buildSubmissionLink({ accessIdentifier, otp });
-        const wa = buildWhatsAppLink(phone, otp, submitLink, accessIdentifier, submission?.form_name || 'טופס', expiresAt, activeOrg?.name);
+        const submitLink = buildFormSubmissionLink(window.location.origin, { submissionId: response.submission_id, otp });
+        const wa = buildWhatsAppLink(phone, otp, submitLink, subject?.first_name, submission?.form_name || 'טופס', expiresAt, activeOrg?.name);
         window.open(wa.url, '_blank', 'noopener,noreferrer');
-        toast.success('OTP נוצר מחדש ונפתחה הודעת וואטסאפ');
+        toast.success('נוצר קוד חדש, ונפתחה הודעת וואטסאפ');
       }
 
       await loadSubmissions();
     } catch (resendError) {
-      const isExpectedBusinessError = resendError?.message === 'submission_already_completed';
-      if (!isExpectedBusinessError) {
+      if (resolveApiErrorMessage(resendError) === 'submission_already_completed') {
+        toast.error('הטופס כבר מולא, ולכן אין צורך לשלוח אותו שוב.');
+      } else {
         console.error('Failed to resend form submission OTP', resendError);
+        toast.apiError(resendError, { action: 'שליחת טופס חוזרת', fallback: 'השליחה החוזרת נכשלה.' });
       }
-      const message = resendError?.message === 'submission_already_completed'
-        ? 'לא ניתן לשלוח שוב OTP לטופס שכבר הושלם'
-        : resendError?.message || 'שליחה חוזרת נכשלה';
-      toast.error(message);
     } finally {
       setResendState({ submissionId: '', deliveryMethod: '' });
     }
-  }, [activeOrg?.name, activeOrgId, loadSubmissions, session, subject?.identity_number, subject?.national_id]);
+  }, [activeOrg?.name, activeOrgId, loadSubmissions, session, subject?.first_name]);
 
   const submissionsWithMeta = useMemo(() => submissions.map((submission) => ({
     ...submission,
@@ -552,28 +533,26 @@ export default function SubjectFormsTab({
       <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="h-1.5 bg-blue-500" />
         <div className="p-5 space-y-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center text-lg">📋</div>
             <h3 className="font-semibold text-zinc-800">טפסים</h3>
             <span className="me-auto text-sm text-muted-foreground">
-              {loading ? 'טוען...' : `${submissionsWithMeta.length} שליחות`}
+              {loading ? 'טוענים...' : error ? '' : `${submissionsWithMeta.length} שליחות`}
             </span>
             <Button type="button" variant="outline" size="sm" onClick={() => void loadSubmissions()} disabled={loading} className="gap-2">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
-              רענן
+              רענון
             </Button>
             {canEdit && (
               <Button type="button" size="sm" className="gap-2" onClick={() => setSendOpen(true)}>
                 <Send className="h-4 w-4" />
-                שלח טופס
+                שליחת טופס
               </Button>
             )}
           </div>
 
           {error && (
-            <Alert>
-              <AlertDescription className="text-red-700">{error}</AlertDescription>
-            </Alert>
+            <LoadFailedNotice message="טעינת הטפסים נכשלה." error={error} onRetry={loadSubmissions} retrying={loading} />
           )}
 
           {loading && (
@@ -599,7 +578,7 @@ export default function SubjectFormsTab({
                     <TableHead>נשלח בתאריך</TableHead>
                     <TableHead>תוקף עד</TableHead>
                     <TableHead>סטטוס</TableHead>
-                    <TableHead>OTP</TableHead>
+                    <TableHead>קוד או קישור</TableHead>
                     <TableHead>דגלים</TableHead>
                     <TableHead className="text-end">פרטים</TableHead>
                   </TableRow>
@@ -625,7 +604,7 @@ export default function SubjectFormsTab({
                         {canEdit && (
                           <Button type="button" size="sm" variant="outline" className="gap-1 text-xs" onClick={() => setSendRequiredForm(entry)}>
                             <Send className="h-3 w-3" />
-                            שלח טופס
+                            שליחת טופס
                           </Button>
                         )}
                       </TableCell>
@@ -642,7 +621,15 @@ export default function SubjectFormsTab({
                         <TableRow>
                           <TableCell className="font-medium">
                             <div className="flex flex-col gap-0.5">
-                              <span>{submission.form_name || 'טופס ללא שם'}</span>
+                              {/* The name opens the answers too: on a phone the last column is off the screen. */}
+                              <button
+                                type="button"
+                                className="min-h-10 text-start text-primary underline-offset-2 hover:underline"
+                                aria-expanded={isExpanded}
+                                onClick={() => setExpandedId((prev) => (prev === submission.id ? null : submission.id))}
+                              >
+                                {submission.form_name || 'טופס ללא שם'}
+                              </button>
                               {isRequiredForm && (
                                 <Badge className="w-fit border-amber-300 bg-amber-100 text-amber-800 hover:bg-amber-100 text-xs" variant="outline">חובה</Badge>
                               )}
@@ -669,10 +656,11 @@ export default function SubjectFormsTab({
                               variant="ghost"
                               size="sm"
                               className="gap-1"
+                              aria-expanded={isExpanded}
                               onClick={() => setExpandedId((prev) => (prev === submission.id ? null : submission.id))}
                             >
                               {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                              {isExpanded ? 'הסתר' : 'הצג'}
+                              {isExpanded ? 'הסתרה' : 'הצגה'}
                             </Button>
                           </TableCell>
                         </TableRow>
@@ -692,7 +680,7 @@ export default function SubjectFormsTab({
                                   <div className="space-y-3">
                                     {submission.waitingListEntries.length > 0 ? (
                                       <div className="space-y-2">
-                                        <p className="text-xs font-semibold text-zinc-600">פרטי intake</p>
+                                        <p className="text-xs font-semibold text-zinc-600">פרטי ההרשמה לרשימת ההמתנה</p>
                                         <div className="grid grid-cols-1 gap-2 md:grid-cols-2 text-sm">
                                           {submission.waitingListEntries.map(([key, value]) => (
                                             <div key={`${submission.id}-intake-${key}`} className="rounded-md border bg-white p-2">
@@ -722,6 +710,15 @@ export default function SubjectFormsTab({
                                   </div>
                                 )}
 
+                                {submission.metadata?.identity_number_conflict_client_profile_id ? (
+                                  <p className="text-sm text-amber-800">
+                                    תעודת הזהות שמולאה בטופס שייכת ללקוח אחר ולא נשמרה כאן.{' '}
+                                    <Link className="font-medium underline" to={`/one-time-customers/${submission.metadata.identity_number_conflict_client_profile_id}`}>
+                                      לכרטיס הלקוח
+                                    </Link>
+                                  </p>
+                                ) : null}
+
                                 {submission.alertsCount > 0 && Array.isArray(submission?.alert_flags?.hits) ? (
                                   <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
                                     <p className="text-xs font-semibold text-amber-800">דגלים אדומים שזוהו בטופס</p>
@@ -729,10 +726,10 @@ export default function SubjectFormsTab({
                                       {submission.alert_flags.hits.map((hit, index) => (
                                         <div key={`${submission.id}_hit_${index}`} className="rounded-md border border-amber-200 bg-white p-2 text-sm">
                                           <div className="flex items-center gap-2">
-                                            <Badge variant="outline">{String(hit?.severity || 'medium')}</Badge>
+                                            <Badge variant="outline">{alertSeverityLabel(hit?.severity)}</Badge>
                                             <span className="font-medium text-zinc-800">{String(hit?.question_label || hit?.question_id || 'דגל')}</span>
                                           </div>
-                                          <p className="mt-1 text-zinc-700">תשובה: {typeof hit?.answer_value === 'string' ? hit.answer_value : JSON.stringify(hit?.answer_value)}</p>
+                                          <p className="mt-1 text-zinc-700">תשובה: {typeof hit?.answer_value === 'boolean' ? (hit.answer_value ? 'כן' : 'לא') : typeof hit?.answer_value === 'string' ? hit.answer_value : JSON.stringify(hit?.answer_value)}</p>
                                           {hit?.note ? <p className="mt-1 text-xs text-zinc-500">{hit.note}</p> : null}
                                         </div>
                                       ))}
@@ -742,7 +739,7 @@ export default function SubjectFormsTab({
 
                                 {canEdit && !isSubmitted && !isRequiredForm && (
                                   <div className="pt-2 border-t border-border">
-                                    <p className="text-xs text-muted-foreground mb-1.5">שליחה חוזרת של OTP</p>
+                                    <p className="text-xs text-muted-foreground mb-1.5">שליחה חוזרת</p>
                                     <div className="flex flex-wrap gap-2">
                                       <Button
                                         type="button"
@@ -753,7 +750,7 @@ export default function SubjectFormsTab({
                                         onClick={() => setResendDialog({ open: true, submission, deliveryMethod: 'whatsapp' })}
                                       >
                                         {isResending && resendState.deliveryMethod === 'whatsapp' ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
-                                        שלח שוב בוואטסאפ
+                                        שליחה בוואטסאפ
                                       </Button>
                                       <Button
                                         type="button"
@@ -764,7 +761,7 @@ export default function SubjectFormsTab({
                                         onClick={() => setResendDialog({ open: true, submission, deliveryMethod: 'email' })}
                                       >
                                         {isResending && resendState.deliveryMethod === 'email' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-                                        שלח שוב במייל
+                                        שליחה במייל
                                       </Button>
                                     </div>
                                   </div>
@@ -780,7 +777,7 @@ export default function SubjectFormsTab({
                                       onClick={() => setSendRequiredForm(complianceEntry)}
                                     >
                                       <Send className="h-4 w-4" />
-                                      שלח מחדש
+                                      שליחה חוזרת
                                     </Button>
                                   </div>
                                 )}
@@ -801,13 +798,14 @@ export default function SubjectFormsTab({
                                       })}
                                     >
                                       <Send className="h-4 w-4" />
-                                      שלח שוב
+                                      שליחה חוזרת
                                     </Button>
                                   </div>
                                 )}
 
+                                {canEdit ? (
                                 <div className="pt-2 border-t border-border">
-                                  <p className="text-xs text-muted-foreground mb-1.5">מעקב גישה (IP)</p>
+                                  <p className="text-xs text-muted-foreground mb-1.5">כתובות הגישה (IP)</p>
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                                     {submission.metadata?.verify_ip && (
                                       <div className="flex flex-col gap-0.5">
@@ -832,6 +830,7 @@ export default function SubjectFormsTab({
                                     )}
                                   </div>
                                 </div>
+                                ) : null}
                               </div>
                             </TableCell>
                           </TableRow>

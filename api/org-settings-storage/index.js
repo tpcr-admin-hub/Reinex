@@ -4,7 +4,7 @@
  * 
  * Cross-system storage configuration endpoint.
  * 
- * GET: Read storage profile (all org members)
+ * GET: Read storage profile (all org members; the access keys are never returned)
  * POST: Update storage profile (admin/owner only)
  */
 import { respondTrackedError } from '../_shared/error-events.js';
@@ -24,6 +24,20 @@ import {
 } from '../cross-platform/storage-config/index.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { encryptStorageProfile, decryptStorageProfile } from '../_shared/storage-encryption.js';
+import { hasMaskedKeys, restoreMaskedKeys, toPublicStorageProfile } from '../_shared/storage-profile-view.js';
+
+/**
+ * What saving or reconnecting storage changes besides the profile: the deletion date is removed, so
+ * storage-cleanup-expired never deletes files of an org that has its storage back, and the access
+ * level from before the grace period returns.
+ */
+function endGracePeriod(org) {
+  const permissions = org?.permissions || {};
+  if (permissions.storage_access_level !== 'read_only_grace') return { storage_grace_ends_at: null };
+  // An org whose grace period did not record the earlier level had managed storage.
+  const { access_level_before_grace: earlier = 'managed_only' } = org?.storage_profile || {};
+  return { storage_grace_ends_at: null, permissions: { ...permissions, storage_access_level: earlier } };
+}
 
 export default async function (context, req) {
   context.log?.info?.('org-settings/storage: request received', { method: req.method });
@@ -100,27 +114,7 @@ export default async function (context, req) {
 
     const storageProfile = orgSettings?.storage_profile || null;
 
-    // Decrypt BYOS credentials for admin/owner only
-    let profileToReturn = storageProfile;
-    if (storageProfile && isAdminRole(role)) {
-      profileToReturn = decryptStorageProfile(storageProfile, env);
-    } else if (storageProfile) {
-      // Non-admin: Strip sensitive credentials from BYOS config
-      profileToReturn = { ...storageProfile };
-      if (profileToReturn.mode === 'byos' && profileToReturn.byos) {
-        profileToReturn.byos = {
-          provider: profileToReturn.byos.provider,
-          endpoint: profileToReturn.byos.endpoint,
-          bucket: profileToReturn.byos.bucket,
-          region: profileToReturn.byos.region,
-          validated_at: profileToReturn.byos.validated_at,
-          // Credentials intentionally omitted for non-admin users
-        };
-        // Remove encrypted credentials marker if present
-        delete profileToReturn.byos._encrypted;
-        delete profileToReturn.byos._credentials;
-      }
-    }
+    const profileToReturn = toPublicStorageProfile(storageProfile);
 
     // Check if disconnected
     const isDisconnected = profileToReturn?.disconnected === true;
@@ -131,13 +125,12 @@ export default async function (context, req) {
       mode: profileToReturn?.mode || null,
       disconnected: isDisconnected,
       role: role,
-      credentialsIncluded: isAdminRole(role),
     });
 
     return respond(context, 200, {
       storage_profile: profileToReturn,
       is_disconnected: isDisconnected,
-    }, { 'Cache-Control': 'private, max-age=60' });
+    }, { 'Cache-Control': 'no-store' });
   }
 
   // POST: Admin/Owner only can update storage profile
@@ -152,8 +145,29 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'missing_storage_profile' });
     }
 
+    const { data: currentOrg, error: loadError } = await supabase
+      .from('organizations')
+      .select('storage_profile, permissions')
+      .eq('id', orgId)
+      .maybeSingle();
+    if (loadError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error: loadError, orgId, userId });
+    }
+
     // Normalize the profile
-    const normalizedProfile = normalizeStorageProfile(rawProfile);
+    let normalizedProfile = normalizeStorageProfile(rawProfile);
+    if (normalizedProfile && hasMaskedKeys(normalizedProfile)) {
+      let stored;
+      try {
+        stored = decryptStorageProfile(currentOrg?.storage_profile, env);
+      } catch (error) {
+        return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error, orgId, userId });
+      }
+      normalizedProfile = restoreMaskedKeys(normalizedProfile, stored);
+      if (!normalizedProfile) {
+        return respond(context, 400, { message: 'storage_keys_required' });
+      }
+    }
     if (!normalizedProfile) {
       return respond(context, 400, { 
         message: 'invalid_storage_profile_structure',
@@ -191,6 +205,7 @@ export default async function (context, req) {
       .from('organizations')
       .update({
         storage_profile: encryptedProfile,
+        ...endGracePeriod(currentOrg),
         updated_at: new Date().toISOString(),
       })
       .eq('id', orgId);
@@ -232,7 +247,7 @@ export default async function (context, req) {
     }
 
     return respond(context, 200, {
-      storage_profile: profileToSave,
+      storage_profile: toPublicStorageProfile(profileToSave),
     });
   }
 
@@ -243,15 +258,17 @@ export default async function (context, req) {
       return respond(context, 403, { message: 'admin_or_owner_required' });
     }
 
-    // Fetch current storage profile
-    const { data: orgSettings } = await supabase
+    const { data: orgSettings, error: loadError } = await supabase
       .from('organizations')
-      .select('storage_profile')
+      .select('storage_profile, permissions')
       .eq('id', orgId)
       .maybeSingle();
+    if (loadError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error: loadError, orgId, userId });
+    }
 
     const currentProfile = orgSettings?.storage_profile;
-    if (!currentProfile) {
+    if (!currentProfile?.mode) {
       return respond(context, 400, { message: 'storage_not_configured' });
     }
 
@@ -322,15 +339,17 @@ export default async function (context, req) {
       return respond(context, 403, { message: 'admin_or_owner_required' });
     }
 
-    // Fetch current storage profile
-    const { data: orgSettings } = await supabase
+    const { data: orgSettings, error: loadError } = await supabase
       .from('organizations')
-      .select('storage_profile')
+      .select('storage_profile, permissions')
       .eq('id', orgId)
       .maybeSingle();
+    if (loadError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error: loadError, orgId, userId });
+    }
 
     const currentProfile = orgSettings?.storage_profile;
-    if (!currentProfile) {
+    if (!currentProfile?.mode) {
       return respond(context, 400, { message: 'storage_not_configured' });
     }
 
@@ -349,14 +368,20 @@ export default async function (context, req) {
     // Remove old disconnection metadata
     delete reconnectedProfile.disconnected_at;
     delete reconnectedProfile.disconnected_by;
+    delete reconnectedProfile.access_level_before_grace;
 
-    const { error: updateError } = await supabase
+    // Only while it is still disconnected: the cleanup job may have taken the org since the read.
+    const { data: reconnected, error: updateError } = await supabase
       .from('organizations')
       .update({
         storage_profile: reconnectedProfile,
+        ...endGracePeriod(orgSettings),
         updated_at: new Date().toISOString(),
       })
-      .eq('id', orgId);
+      .eq('id', orgId)
+      .eq('storage_profile->>disconnected', 'true')
+      .select('id')
+      .maybeSingle();
 
     if (updateError) {
       context.log?.error?.('org-settings/storage failed to reconnect storage', {
@@ -366,6 +391,10 @@ export default async function (context, req) {
         userId,
       });
       return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_reconnect_storage', error: updateError, orgId, userId });
+    }
+
+    if (!reconnected) {
+      return respond(context, 409, { message: 'storage_changed' });
     }
 
     context.log?.info?.('org-settings/storage reconnected successfully', {
@@ -395,7 +424,7 @@ export default async function (context, req) {
     }
 
     return respond(context, 200, {
-      storage_profile: reconnectedProfile,
+      storage_profile: toPublicStorageProfile(reconnectedProfile),
       message: 'storage_reconnected',
     });
   }

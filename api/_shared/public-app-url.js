@@ -1,6 +1,17 @@
 /* eslint-env node */
 
-import { normalizeString } from './org-bff.js';
+import { isLocalSupabase, normalizeString } from './org-bff.js';
+
+/**
+ * Links the product sends (invitations, password reset, form links) carry tokens, so their address comes
+ * only from a known one: the configured public address, or a request origin that is allow-listed.
+ * - APP_PUBLIC_APP_URL (or its older names below): this deployment's public address.
+ * - APP_ALLOWED_PUBLIC_ORIGINS: further addresses it is served from, comma separated ("https://host",
+ *   "host" or "*.host").
+ * With the local Supabase stack, localhost origins are allowed too. With nothing configured the links go
+ * to the product's own address.
+ */
+const PRODUCT_ADDRESS = 'https://reinex.thepcrunners.com';
 
 function readHeader(req, key) {
   const headers = req?.headers || {};
@@ -44,14 +55,6 @@ function parseAllowedOriginRules(env) {
     .filter(Boolean);
 }
 
-function isProtocolAllowedForOrigin(parsed) {
-  const protocol = String(parsed?.protocol || '').toLowerCase();
-  const hostname = String(parsed?.hostname || '').toLowerCase();
-  const isLocalhost = hostname === 'localhost' || hostname.endsWith('.localhost');
-  if (protocol === 'https:') return true;
-  return protocol === 'http:' && isLocalhost;
-}
-
 function matchesAllowedRule(origin, rule) {
   const normalizedOrigin = normalizeOriginRule(origin);
   const normalizedRule = normalizeOriginRule(rule);
@@ -77,27 +80,21 @@ function matchesAllowedRule(origin, rule) {
   }
 }
 
-export function isAllowedPublicOrigin(origin, env) {
-  const normalizedOrigin = normalizeOriginRule(origin);
-  if (!normalizedOrigin) return false;
+function isLoopbackOrigin(parsed) {
+  return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname.endsWith('.localhost');
+}
 
+function isAllowedPublicOrigin(origin, env) {
   let parsed;
   try {
-    parsed = new URL(normalizedOrigin);
+    parsed = new URL(origin);
   } catch {
     return false;
   }
-
-  if (!isProtocolAllowedForOrigin(parsed)) {
-    return false;
-  }
-
-  const rules = parseAllowedOriginRules(env);
-  if (!rules.length) {
-    return true;
-  }
-
-  return rules.some((rule) => matchesAllowedRule(normalizedOrigin, rule));
+  if (isLoopbackOrigin(parsed)) return isLocalSupabase(env);
+  if (parsed.protocol !== 'https:') return false;
+  return parsed.origin === toUrlOrigin(normalizeConfiguredBaseUrl(env))
+    || parseAllowedOriginRules(env).some((rule) => matchesAllowedRule(parsed.origin, rule));
 }
 
 function normalizeConfiguredBaseUrl(env) {
@@ -112,37 +109,18 @@ function normalizeConfiguredBaseUrl(env) {
   ).replace(/\/$/, '');
 }
 
-export function resolvePublicAppBaseUrl(req, env, { fallback = 'https://reinex.app' } = {}) {
-  const origin = toUrlOrigin(readHeader(req, 'origin'));
-  if (isAllowedPublicOrigin(origin, env)) {
-    return origin;
-  }
-
-  const referer = toUrlOrigin(readHeader(req, 'referer'));
-  if (isAllowedPublicOrigin(referer, env)) {
-    return referer;
-  }
-
-  const originalUrl = toUrlOrigin(readHeader(req, 'x-ms-original-url'));
-  if (isAllowedPublicOrigin(originalUrl, env)) {
-    return originalUrl;
-  }
-
-  const proto = readHeader(req, 'x-forwarded-proto') || 'https';
-  const host = readHeader(req, 'x-forwarded-host') || readHeader(req, 'host');
-  if (typeof host === 'string' && host.trim()) {
-    const forwardedOrigin = `${String(proto).trim()}://${host.trim()}`;
-    if (isAllowedPublicOrigin(forwardedOrigin, env)) {
-      return forwardedOrigin;
-    }
-  }
-
-  const configuredBaseUrl = normalizeConfiguredBaseUrl(env);
-  if (configuredBaseUrl && isAllowedPublicOrigin(configuredBaseUrl, env)) {
-    return configuredBaseUrl;
-  }
-
-  return normalizeString(fallback).replace(/\/$/, '') || 'https://reinex.app';
+/** The address to build links from: an allow-listed request origin, else the configured one, else the product's. */
+export function resolvePublicAppBaseUrl(req, env) {
+  const forwardedHost = readHeader(req, 'x-forwarded-host') || readHeader(req, 'host');
+  const requestOrigins = [
+    readHeader(req, 'origin'),
+    readHeader(req, 'referer'),
+    readHeader(req, 'x-ms-original-url'),
+    forwardedHost ? `${readHeader(req, 'x-forwarded-proto') || 'https'}://${forwardedHost}` : '',
+  ].map(toUrlOrigin);
+  return requestOrigins.find((origin) => isAllowedPublicOrigin(origin, env))
+    || normalizeConfiguredBaseUrl(env)
+    || PRODUCT_ADDRESS;
 }
 
 function normalizeHashRoute(hashRoute) {
@@ -153,25 +131,7 @@ function normalizeHashRoute(hashRoute) {
   return withoutHashQuery.startsWith('/') ? withoutHashQuery : `/${withoutHashQuery}`;
 }
 
-export function buildPublicAppHashRouteUrl(req, env, hashRoute, options = {}) {
-  const baseUrl = resolvePublicAppBaseUrl(req, env, options);
+export function buildPublicAppHashRouteUrl(req, env, hashRoute) {
+  const baseUrl = resolvePublicAppBaseUrl(req, env);
   return `${baseUrl}/#${normalizeHashRoute(hashRoute)}`;
-}
-
-export function normalizeAbsoluteRedirectUrl(value) {
-  const normalized = normalizeString(value);
-  if (!normalized) {
-    return null;
-  }
-
-  try {
-    const parsed = new URL(normalized);
-    let hash = parsed.hash || '';
-    if (hash.includes('?')) {
-      hash = hash.slice(0, hash.indexOf('?'));
-    }
-    return `${parsed.origin}${parsed.pathname}${hash}`;
-  } catch {
-    return null;
-  }
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, BanknoteX, ChevronDown, Info, Loader2, Plus, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -6,8 +6,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useOrg } from '@/org/OrgContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { formatCurrency } from '@/lib/currency.js';
-import { toast } from '@/lib/toast.jsx';
-import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
+import { useKeyedLoad } from '@/hooks/useKeyedLoad.js';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { AddLessonRateDialog } from '@/components/settings/employee-management/EmployeeRatesPanel.jsx';
 import { buildLessonCalendarPath, buildSummaryRows, formatMonthLabel, monthBounds } from '../lib/pay-summary.js';
 import { PaySummaryPrintSheet, PrintPortal } from './PaySummaryPrint.jsx';
@@ -189,52 +189,32 @@ export default function EmployeePaySummary({
   onMonthChange,
   showHeader = true,
   reloadKey = 0,
-  onLoaded,
   onChanged,
 }) {
   const { currentOrg, activeOrg } = useOrg();
   const org = currentOrg ?? activeOrg;
-  const canManagePay = isAdminOrOffice(org?.membership?.role);
   const { start, end } = useMemo(() => monthBounds(monthDate), [monthDate]);
   const monthLabel = formatMonthLabel(monthDate);
 
-  const [pay, setPay] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [openRow, setOpenRow] = useState(null);
   const [openGroup, setOpenGroup] = useState(null);
   const [rateTarget, setRateTarget] = useState(null);
   const [ratesLoading, setRatesLoading] = useState(false);
   const [printRequest, setPrintRequest] = useState(null);
-  const [localReload, setLocalReload] = useState(0);
-  const onLoadedRef = useRef(onLoaded);
-  useEffect(() => {
-    onLoadedRef.current = onLoaded;
-  }, [onLoaded]);
-
-  useEffect(() => {
-    if (!orgId || !employeeId) return undefined;
-    let cancelled = false;
-    setLoading(true);
-    authenticatedFetch('payroll', {
+  // Keyed by employee and month: the numbers on screen and in print always belong to the title.
+  const load = useCallback(async () => {
+    const payload = await authenticatedFetch('payroll', {
       session,
       params: { org_id: orgId, employee_id: employeeId, start_date: start, end_date: end, details: '1' },
-    })
-      .then((payload) => {
-        if (cancelled) return;
-        setPay(Array.isArray(payload?.employees) ? payload.employees[0] || null : null);
-        onLoadedRef.current?.(payload);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        console.error('Failed to load the pay summary', error);
-        toast.error(error?.message || 'טעינת סיכום השכר נכשלה.');
-        setPay(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [employeeId, end, localReload, orgId, reloadKey, session, start]);
+    });
+    return Array.isArray(payload?.employees) ? payload.employees[0] || null : null;
+  }, [employeeId, end, orgId, session, start]);
+  const { data: pay, loading, ready, failed, error, reload } = useKeyedLoad({
+    loadKey: `${orgId}:${employeeId}:${start}`,
+    load,
+    enabled: Boolean(orgId && employeeId),
+    reloadToken: reloadKey,
+  });
 
   useEffect(() => {
     setOpenRow(null);
@@ -250,9 +230,9 @@ export default function EmployeePaySummary({
 
   const handleRateSaved = useCallback(() => {
     setRateTarget(null);
-    setLocalReload((value) => value + 1);
+    void reload();
     onChanged?.();
-  }, [onChanged]);
+  }, [onChanged, reload]);
 
   function renderRowContent(row) {
     if (row.groups) {
@@ -326,7 +306,7 @@ export default function EmployeePaySummary({
       <ul>
         {lines.map((line) => (
           <DetailLine key={line.id} text={`${line.serviceName ? `${line.serviceName} · ` : ''}${lessonText(line)}`} amount={null}>
-            {row.key === 'missing_rate' && canManagePay ? (
+            {row.key === 'missing_rate' ? (
               <Button
                 type="button"
                 size="sm"
@@ -344,9 +324,6 @@ export default function EmployeePaySummary({
             ) : null}
           </DetailLine>
         ))}
-        {row.key === 'missing_rate' && !canManagePay ? (
-          <li className="py-1 text-xs text-slate-600">רק מנהל/ת או משרד יכולים להוסיף תעריף.</li>
-        ) : null}
       </ul>
     );
   }
@@ -367,11 +344,11 @@ export default function EmployeePaySummary({
             </div>
           ) : <span />}
           <div className="flex items-center gap-1">
-            <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!pay} onClick={() => setPrintRequest({ detailed: false, id: Date.now() })}>
+            <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!ready} onClick={() => setPrintRequest({ detailed: false, id: Date.now(), monthLabel, pay })}>
               <Printer className="h-4 w-4" aria-hidden="true" />
               סיכום
             </Button>
-            <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!pay} onClick={() => setPrintRequest({ detailed: true, id: Date.now() })}>
+            <Button size="sm" variant="ghost" className="gap-1 px-2" disabled={!ready} onClick={() => setPrintRequest({ detailed: true, id: Date.now(), monthLabel, pay })}>
               <Printer className="h-4 w-4" aria-hidden="true" />
               סיכום עם פירוט
             </Button>
@@ -379,10 +356,12 @@ export default function EmployeePaySummary({
         </div>
       ) : null}
 
-      {loading && !pay ? (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          טוען סיכום שכר...
+      {failed ? (
+        <LoadFailedNotice message="לא הצלחנו לטעון את סיכום השכר." onRetry={reload} error={error} />
+      ) : loading && !pay ? (
+        <div role="status" className="flex items-center gap-2 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          טוענים את סיכום השכר...
         </div>
       ) : (
         <div className={loading ? 'opacity-60' : ''} aria-busy={loading || undefined}>
@@ -431,27 +410,25 @@ export default function EmployeePaySummary({
         </div>
       )}
 
-      {canManagePay ? (
-        <AddLessonRateDialog
-          open={Boolean(rateTarget)}
-          onOpenChange={(open) => { if (!open) setRateTarget(null); }}
-          onLoadingChange={setRatesLoading}
-          orgId={orgId}
-          session={session}
-          employeeId={rateTarget?.employeeId || employeeId}
-          serviceId={rateTarget?.serviceId}
-          rateDate={rateTarget?.date}
-          onSaved={handleRateSaved}
-        />
-      ) : null}
+      <AddLessonRateDialog
+        open={Boolean(rateTarget)}
+        onOpenChange={(open) => { if (!open) setRateTarget(null); }}
+        onLoadingChange={setRatesLoading}
+        orgId={orgId}
+        session={session}
+        employeeId={rateTarget?.employeeId || employeeId}
+        serviceId={rateTarget?.serviceId}
+        rateDate={rateTarget?.date}
+        onSaved={handleRateSaved}
+      />
 
-      {printRequest && pay ? (
+      {printRequest ? (
         <PrintPortal
           key={printRequest.id}
-          title={[printRequest.detailed ? 'סיכום שכר עם פירוט' : 'סיכום שכר', pay.employee_name, monthLabel].filter(Boolean).join(' — ')}
+          title={[printRequest.detailed ? 'סיכום שכר עם פירוט' : 'סיכום שכר', printRequest.pay.employee_name, printRequest.monthLabel].filter(Boolean).join(' — ')}
           onDone={() => setPrintRequest(null)}
         >
-          <PaySummaryPrintSheet pay={pay} orgName={org?.name} monthLabel={monthLabel} detailed={printRequest.detailed} />
+          <PaySummaryPrintSheet pay={printRequest.pay} orgName={org?.name} monthLabel={printRequest.monthLabel} detailed={printRequest.detailed} />
         </PrintPortal>
       ) : null}
     </section>

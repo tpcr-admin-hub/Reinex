@@ -378,10 +378,7 @@ async function simulateLesson(supabase, orgId, candidateData) {
 
 async function simulateLessonParticipant(supabase, orgId, candidateData) {
   const identity = normalizeString(candidateData?.identity_number);
-  const { data: profile, error } = await withOrgScope(supabase, 'client_profiles', orgId)
-    .select('id, first_name, last_name')
-    .eq('identity_number', identity)
-    .maybeSingle();
+  const { data: profile, error } = await findClientProfileByIdentityNumber(supabase, identity, { orgId });
   if (error) throw error;
   return {
     outcome: profile?.id ? 'create' : 'blocked',
@@ -426,7 +423,7 @@ async function simulateCandidate(supabase, orgId, candidate) {
     return {
       outcome: 'blocked',
       is_blocked: true,
-      action_description: 'נבחר קישור לרשומה קיימת, אבל לא נבחרה רשומה קיימת במערכת. אם הרשומה עדיין לא קיימת, בחר/י יצירה כרשומה חדשה.',
+      action_description: 'נבחר קישור לרשומה קיימת, אבל לא נבחרה רשומה קיימת במערכת. אם הרשומה עדיין לא קיימת, יש לבחור "יצירה כרשומה חדשה".',
       target_table: null,
       matched_record_id: null,
       matched_record_summary: null,

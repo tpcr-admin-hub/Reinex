@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { isRecordDateKey } from '../_shared/local-time.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
@@ -15,16 +16,12 @@ import {
 } from '../_shared/org-bff.js';
 import { checkInstructorRateForLesson } from '../_shared/employee-finance.js';
 import { respondTrackedError } from '../_shared/error-events.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
 
 function normalizeUuid(value) {
   const normalized = normalizeString(value);
   if (!normalized) return '';
   return UUID_PATTERN.test(normalized) ? normalized : '';
-}
-
-function isIsoDate(value) {
-  if (!value) return false;
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(value).trim());
 }
 
 function normalizeTime(value) {
@@ -219,7 +216,7 @@ export default async function lessonTemplateOverrides(context, req) {
       return respond(context, 400, { message: 'invalid_template_id' });
     }
 
-    if (!targetDate || !isIsoDate(targetDate)) {
+    if (!targetDate || !isRecordDateKey(targetDate)) {
       return respond(context, 400, { message: 'invalid_target_date' });
     }
 
@@ -275,6 +272,20 @@ export default async function lessonTemplateOverrides(context, req) {
       return respond(context, 400, { message: 'target_date_outside_template_range' });
     }
 
+    try {
+      if (payload.new_instructor_employee_id
+        && !await rowExistsInOrg(supabase, 'Employees', orgId, payload.new_instructor_employee_id)) {
+        return respond(context, 404, { message: 'instructor_not_found' });
+      }
+      if (payload.new_service_id && !await rowExistsInOrg(supabase, 'Services', orgId, payload.new_service_id)) {
+        return respond(context, 404, { message: 'service_not_found' });
+      }
+    } catch (lookupError) {
+      return respondTrackedError(context, req, supabase, {
+        status: 500, message: 'failed_to_create_template_override', error: lookupError, orgId, userId,
+      });
+    }
+
     // Giving one date of a template to another instructor or service is a person's choice, so it
     // must pay, like any other lesson someone adds or moves.
     if (overrideType === 'modify' && (newInstructorEmployeeId || newServiceId)) {
@@ -327,7 +338,6 @@ export default async function lessonTemplateOverrides(context, req) {
           new_service_id: data.new_service_id,
           new_time_of_day: data.new_time_of_day,
           new_duration_minutes: data.new_duration_minutes,
-          note: data.note,
         },
       });
     } catch (auditError) {
@@ -396,7 +406,6 @@ export default async function lessonTemplateOverrides(context, req) {
           new_service_id: existingOverride.new_service_id,
           new_time_of_day: existingOverride.new_time_of_day,
           new_duration_minutes: existingOverride.new_duration_minutes,
-          note: existingOverride.note,
         },
       });
     } catch (auditError) {

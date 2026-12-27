@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -12,20 +13,31 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
+import { todayKey } from '../_shared/local-time.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
+import { logRecordAccess, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import {
   coerceBooleanFlag,
   coerceEmail,
   coerceIdentityNumber,
   coerceNotificationMethod,
   coerceOnboardingStatus,
-  coerceOptionalDate,
+  coerceBirthDate,
+  coerceSafetyNote,
   coerceTags,
   validateIsraeliPhone,
 } from '../_shared/student-validation.js';
-import { createOrReuseClientProfile, fetchPrimaryGuardianForClientProfile, maskIfAnonymized } from '../_shared/client-profiles.js';
-import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
-
+import {
+  createOrReuseClientProfile,
+  fetchPrimaryGuardianForClientProfile,
+  fetchPrimaryGuardiansByClientProfileIds,
+  maskIfAnonymized,
+} from '../_shared/client-profiles.js';
+import { applyStatusToday, leaveClientFromDate, setClientProfileStatus, takeStatusFromPayload, withStatusToday } from '../_shared/client-status.js';
+import { attachErrorTracking, respondTracked, respondTrackedError, trackErrorEvent } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { parseStudentSearchQuery } from '../_shared/student-search.js';
 
 function buildDisplayName(row) {
   return [row?.first_name, row?.middle_name, row?.last_name].filter(Boolean).join(' ').trim() || 'ללא שם';
@@ -56,17 +68,43 @@ function isPaginationRequested(query) {
   return Boolean(parsed.valid && parsed.value);
 }
 
-function buildSearchOrClause(searchTerm) {
-  const normalized = normalizeString(searchTerm);
-  if (!normalized) return '';
-  return [
-    `first_name.ilike.%${normalized}%`,
-    `middle_name.ilike.%${normalized}%`,
-    `last_name.ilike.%${normalized}%`,
-    `identity_number.ilike.%${normalized}%`,
-    `phone.ilike.%${normalized}%`,
-    `email.ilike.%${normalized}%`,
-  ].join(',');
+const LIST_KINDS = new Set(['non_student', 'student', 'all']);
+
+/** One client as the API returns it: today's status, the student id and the primary guardian. */
+async function loadClientProfile(client, orgId, clientProfileId) {
+  const { data: profile, error } = await withOrgScope(client, 'client_profiles', orgId)
+    .select('*')
+    .eq('id', clientProfileId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!profile) return null;
+
+  const [profileWithStatus] = await withStatusToday(client, orgId, [profile]);
+  const { data: student, error: studentError } = await withOrgScope(client, 'students', orgId)
+    .select('id')
+    .eq('client_profile_id', clientProfileId)
+    .maybeSingle();
+  if (studentError) throw studentError;
+  const { guardian, error: guardianError } = await fetchPrimaryGuardianForClientProfile(client, orgId, clientProfileId);
+  if (guardianError) throw guardianError;
+  return mergeClientProfile(profileWithStatus, student?.id || null, guardian);
+}
+
+/** The full rows of a page that list_client_profiles chose, in its order. */
+async function loadClientProfilePage(client, orgId, pageRows) {
+  const ids = pageRows.map((row) => row.id);
+  const { data: profiles, error } = await selectInChunks(
+    () => withOrgScope(client, 'client_profiles', orgId).select('*'),
+    'id',
+    ids,
+  );
+  if (error) throw error;
+  const { data: guardians, error: guardiansError } = await fetchPrimaryGuardiansByClientProfileIds(client, orgId, ids);
+  if (guardiansError) throw guardiansError;
+  const profileById = new Map((await withStatusToday(client, orgId, profiles)).map((row) => [row.id, row]));
+  return pageRows
+    .filter((row) => profileById.has(row.id))
+    .map((row) => mergeClientProfile(profileById.get(row.id), row.student_id, guardians.get(row.id) || null));
 }
 
 function buildUpdatePayload(body) {
@@ -108,9 +146,15 @@ function buildUpdatePayload(body) {
     hasAny = true;
   }
   if (Object.prototype.hasOwnProperty.call(body, 'date_of_birth') || Object.prototype.hasOwnProperty.call(body, 'dateOfBirth')) {
-    const result = coerceOptionalDate(body.date_of_birth ?? body.dateOfBirth);
+    const result = coerceBirthDate(body.date_of_birth ?? body.dateOfBirth);
     if (!result.valid) return { error: 'invalid_date_of_birth' };
     updates.date_of_birth = result.value;
+    hasAny = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'safety_note')) {
+    const result = coerceSafetyNote(body.safety_note);
+    if (!result.valid) return { error: 'invalid_safety_note' };
+    updates.safety_note = result.value;
     hasAny = true;
   }
   if (Object.prototype.hasOwnProperty.call(body, 'default_notification_method') || Object.prototype.hasOwnProperty.call(body, 'defaultNotificationMethod')) {
@@ -159,10 +203,10 @@ export default async function handler(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
@@ -171,6 +215,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = method === 'GET' ? parseRequestBody(null) : parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
   if (!orgId) {
@@ -189,99 +235,57 @@ export default async function handler(context, req) {
     });
     return respondTracked(context, 500, { message: 'failed_to_verify_membership' }, undefined, { error: membershipError });
   }
-  if (!role) {
+  const clientProfileId = normalizeString(context?.bindingData?.clientProfileId);
+  if (!role || (method === 'GET' && !isAdminOrOffice(role))) {
+    if (method === 'GET' && UUID_PATTERN.test(clientProfileId)) {
+      await logRecordAccess(supabase, {
+        orgId, userId, resourceType: 'client_profile', resourceId: clientProfileId, action: 'viewed', refusedReason: 'forbidden',
+      });
+    }
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const clientProfileId = normalizeString(context?.bindingData?.clientProfileId);
-
   if (method === 'GET') {
-    if (!isAdminOrOffice(role)) {
-      return respond(context, 403, { message: 'forbidden' });
-    }
 
     if (clientProfileId && UUID_PATTERN.test(clientProfileId)) {
-      const { data: profile, error } = await withOrgScope(supabase, 'client_profiles', orgId)
-        .select('*')
-        .eq('id', clientProfileId)
-        .maybeSingle();
-      if (error) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error });
+      let profile;
+      try {
+        profile = await loadClientProfile(supabase, orgId, clientProfileId);
+      } catch (error) {
+        return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error });
+      }
       if (!profile) return respond(context, 404, { message: 'client_profile_not_found' });
-      const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
-      const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);
-      return respond(context, 200, mergeClientProfile(profile, student?.id || null, guardian || null));
+      await logRecordAccess(supabase, { orgId, userId, resourceType: 'client_profile', resourceId: clientProfileId, action: 'viewed' });
+      return respond(context, 200, profile);
     }
 
     const paginationRequested = isPaginationRequested(req?.query);
     const { limit, offset } = parsePagination(req?.query);
     const status = normalizeString(req?.query?.status) || 'non_student';
     const segment = normalizeString(req?.query?.segment || req?.query?.kind);
-    const search = normalizeString(req?.query?.search);
-
-    let query = withOrgScope(supabase, 'client_profiles', orgId)
-      .select('*', { count: 'exact' })
-      .order('first_name', { ascending: true })
-      .order('last_name', { ascending: true });
-
-    const searchClause = buildSearchOrClause(search);
-    if (searchClause) {
-      query = query.or(searchClause);
+    const { searchTerms } = parseStudentSearchQuery(req?.query?.search);
+    if (!LIST_KINDS.has(status)) {
+      return respond(context, 400, { message: 'invalid_status' });
     }
 
-    const { data: profiles, error } = await query;
-    if (error) return respondTracked(context, 500, { message: 'failed_to_load_client_profiles' }, undefined, { error });
-
-    let rows = Array.isArray(profiles) ? profiles : [];
-
-    const profileIds = rows.map((row) => row.id);
-    const { data: students } = profileIds.length > 0
-      ? await withOrgScope(supabase, 'students', orgId)
-        .select('id, client_profile_id')
-        .in('client_profile_id', profileIds)
-      : { data: [] };
-
-    const studentMap = new Map((students || []).map((row) => [row.client_profile_id, row.id]));
-    if (status === 'non_student') {
-      rows = rows.filter((row) => !studentMap.has(row.id));
-    } else if (status === 'student') {
-      rows = rows.filter((row) => studentMap.has(row.id));
+    // Filtered, searched, sorted and paged in Postgres (public.list_client_profiles).
+    const { data: list, error: listError } = await supabase.rpc('list_client_profiles', {
+      p_org_id: orgId,
+      p_kind: status,
+      p_one_time: segment === 'one_time_customers',
+      p_search_terms: searchTerms,
+      p_limit: paginationRequested ? limit : null,
+      p_offset: paginationRequested ? offset : 0,
+    });
+    if (listError) {
+      return respondTracked(context, 500, { message: 'failed_to_load_client_profiles' }, undefined, { error: listError });
     }
 
-    if (segment === 'one_time_customers' && rows.length > 0) {
-      const currentProfileIds = rows.map((row) => row.id);
-      const [{ data: lessonParticipants }, { data: formSubmissions }, { data: waitingListEntries }] = await Promise.all([
-        withOrgScope(supabase, 'lesson_participants', orgId)
-          .select('client_profile_id')
-          .in('client_profile_id', currentProfileIds),
-        withOrgScope(supabase, 'form_submissions', orgId)
-          .select('client_profile_id')
-          .in('client_profile_id', currentProfileIds),
-        withOrgScope(supabase, 'waiting_list_entries', orgId)
-          .select('client_profile_id, status')
-          .in('client_profile_id', currentProfileIds),
-      ]);
-
-      const historyIds = new Set([
-        ...(lessonParticipants || []).map((row) => row.client_profile_id).filter(Boolean),
-        ...(formSubmissions || []).map((row) => row.client_profile_id).filter(Boolean),
-      ]);
-      const activeWaitingListIds = new Set(
-        (waitingListEntries || [])
-          .filter((row) => ['new', 'open'].includes(String(row?.status || '').toLowerCase()))
-          .map((row) => row.client_profile_id)
-          .filter(Boolean),
-      );
-
-      rows = rows.filter((row) => historyIds.has(row.id) && !activeWaitingListIds.has(row.id));
-    }
-
-    const totalRows = rows.length;
-    const pagedRows = paginationRequested ? rows.slice(offset, offset + limit) : rows;
-
-    const mergedRows = [];
-    for (const row of pagedRows) {
-      const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, row.id);
-      mergedRows.push(mergeClientProfile(row, studentMap.get(row.id) || null, guardian || null));
+    let mergedRows;
+    try {
+      mergedRows = await loadClientProfilePage(supabase, orgId, list.rows);
+    } catch (error) {
+      return respondTracked(context, 500, { message: 'failed_to_load_client_profiles' }, undefined, { error });
     }
 
     if (!paginationRequested) {
@@ -290,11 +294,11 @@ export default async function handler(context, req) {
 
     return respond(context, 200, {
       data: mergedRows,
-      total: totalRows,
+      total: list.total,
       page_size: limit,
       page: Math.floor(offset / limit) + 1,
       offset,
-      has_more: offset + mergedRows.length < totalRows,
+      has_more: offset + mergedRows.length < list.total,
     });
   }
 
@@ -329,14 +333,37 @@ export default async function handler(context, req) {
       return respond(context, 400, { message: 'invalid_email' });
     }
 
-    const dateOfBirthResult = coerceOptionalDate(body?.date_of_birth ?? body?.dateOfBirth);
+    // A client is created to be reached: a phone or an email is required.
+    if (!phoneResult.value && !emailResult.value) {
+      return respond(context, 400, { message: 'missing_contact' });
+    }
+
+    const dateOfBirthResult = coerceBirthDate(body?.date_of_birth ?? body?.dateOfBirth);
     if (!dateOfBirthResult.valid) {
       return respond(context, 400, { message: 'invalid_date_of_birth' });
+    }
+
+    const safetyNoteResult = coerceSafetyNote(body?.safety_note);
+    if (!safetyNoteResult.valid) {
+      return respond(context, 400, { message: 'invalid_safety_note' });
     }
 
     const notificationMethodResult = coerceNotificationMethod(body?.default_notification_method ?? body?.defaultNotificationMethod);
     if (!notificationMethodResult.valid) {
       return respond(context, 400, { message: 'invalid_notification_method' });
+    }
+
+    // With an identity number the client is found by it. Without one, the same full name with the same
+    // contact is the client that was saved a moment ago.
+    if (!identityNumberResult.value) {
+      try {
+        const saved = await findIdenticalRow(supabase, orgId, 'client_profiles', {
+          first_name: firstName, middle_name: middleName, last_name: lastName, phone: phoneResult.value, email: emailResult.value,
+        }, 'id');
+        if (saved) return respond(context, 409, { message: 'client_already_exists', client_profile_id: saved.id });
+      } catch (lookupError) {
+        return respondTracked(context, 500, { message: 'failed_to_create_client_profile' }, undefined, { error: lookupError });
+      }
     }
 
     let result;
@@ -350,6 +377,7 @@ export default async function handler(context, req) {
         phone: phoneResult.value,
         email: emailResult.value,
         date_of_birth: dateOfBirthResult.value,
+        safety_note: safetyNoteResult.value,
         default_notification_method: notificationMethodResult.value || 'whatsapp',
         onboarding_status: 'not_started',
         is_active: true,
@@ -367,21 +395,20 @@ export default async function handler(context, req) {
       return respondTracked(context, 500, { message: 'failed_to_create_client_profile' }, undefined, { error: createError });
     }
 
-    const { data: profile, error: profileError } = await withOrgScope(supabase, 'client_profiles', orgId)
-      .select('*')
-      .eq('id', result.clientProfileId)
-      .maybeSingle();
-
-    if (profileError || !profile) {
-      return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: profileError });
+    let profile;
+    try {
+      profile = await loadClientProfile(supabase, orgId, result.clientProfileId);
+    } catch (profileError) {
+      if (result.action !== 'created') {
+        return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: profileError });
+      }
+      // The client is saved. An error would invite a second attempt, and that would add the client twice.
+      await trackErrorEvent(context, req, supabase, {
+        status: 500, message: 'failed_to_load_client_profile', error: profileError, orgId, userId,
+        metadata: { action: 'load_created_client_profile', client_profile_id: result.clientProfileId },
+      });
+      profile = mergeClientProfile({ ...result.afterState, is_active: true }, null, null);
     }
-
-    const { data: student } = await withOrgScope(supabase, 'students', orgId)
-      .select('id')
-      .eq('client_profile_id', result.clientProfileId)
-      .maybeSingle();
-    const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, result.clientProfileId);
-    const merged = mergeClientProfile(profile, student?.id || null, guardian || null);
 
     try {
       await logTenantAuditEvent(supabase, {
@@ -391,8 +418,6 @@ export default async function handler(context, req) {
         retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
         resourceType: 'client_profile',
         resourceId: result.clientProfileId,
-        beforeState: result.beforeState,
-        afterState: profile,
         details: {
           origin: 'api/client-profiles',
           action: result.action,
@@ -407,13 +432,41 @@ export default async function handler(context, req) {
     }
 
     return respond(context, result.action === 'created' ? 201 : 200, {
-      ...merged,
+      ...profile,
       action: result.action,
     });
   }
 
   if (!clientProfileId || !UUID_PATTERN.test(clientProfileId)) {
     return respond(context, 400, { message: 'invalid_client_profile_id' });
+  }
+
+  // The client leaves from a date, or comes back today (also before the date came): one change of its
+  // own, with what it did to the calendar.
+  const isReturning = body?.returning === true;
+  if (isReturning || Object.prototype.hasOwnProperty.call(body, 'leave_from')) {
+    try {
+      if (!(await rowExistsInOrg(supabase, 'client_profiles', orgId, clientProfileId))) {
+        return respond(context, 404, { message: 'client_profile_not_found' });
+      }
+      const change = { orgId, clientProfileId, actorUserId: userId };
+      const statusChange = isReturning
+        ? await setClientProfileStatus(supabase, { ...change, status: 'active', effectiveDate: todayKey() })
+        : await leaveClientFromDate(supabase, { ...change, effectiveDate: normalizeString(body.leave_from) });
+      await logTenantAuditEvent(supabase, {
+        orgId,
+        actorUserId: userId,
+        eventType: isReturning ? 'client_profile.returned' : 'client_profile.left',
+        retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
+        resourceType: 'client_profile',
+        resourceId: clientProfileId,
+        details: isReturning ? {} : { leave_from: normalizeString(body.leave_from) },
+      });
+      return respond(context, 200, { ...(await loadClientProfile(supabase, orgId, clientProfileId)), status_change: statusChange });
+    } catch (leaveError) {
+      if (leaveError?.code === 'invalid_status_change') return respond(context, 400, { message: leaveError.message });
+      return respondTracked(context, 500, { message: 'failed_to_update_client_status' }, undefined, { error: leaveError });
+    }
   }
 
   const normalized = buildUpdatePayload(body);
@@ -429,21 +482,30 @@ export default async function handler(context, req) {
   if (beforeError) return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: beforeError });
   if (!beforeProfile) return respond(context, 404, { message: 'client_profile_not_found' });
 
-  const { data: updated, error } = await withOrgScope(supabase, 'client_profiles', orgId)
+  // An edit may not remove the last way to reach the client.
+  const nextPhone = 'phone' in normalized.updates ? normalized.updates.phone : beforeProfile.phone;
+  const nextEmail = 'email' in normalized.updates ? normalized.updates.email : beforeProfile.email;
+  if ((beforeProfile.phone || beforeProfile.email) && !nextPhone && !nextEmail) {
+    return respond(context, 400, { message: 'missing_contact' });
+  }
+
+  // The status is dated: a change here applies from today, through the atomic RPC.
+  const { columns: columnUpdates, isActive } = takeStatusFromPayload(normalized.updates);
+  const { error } = await withOrgScope(supabase, 'client_profiles', orgId)
     .update({
-      ...normalized.updates,
+      ...columnUpdates,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', clientProfileId)
-    .select('*')
-    .maybeSingle();
+    .eq('id', clientProfileId);
 
+  if (error?.code === '23505') return respond(context, 409, { message: 'duplicate_identity_number' });
   if (error) return respondTracked(context, 500, { message: 'failed_to_update_client_profile' }, undefined, { error });
-  if (!updated) return respond(context, 404, { message: 'client_profile_not_found' });
 
-  const { data: student } = await withOrgScope(supabase, 'students', orgId).select('id').eq('client_profile_id', clientProfileId).maybeSingle();
-  const { guardian } = await fetchPrimaryGuardianForClientProfile(supabase, orgId, clientProfileId);
-
+  try {
+    await applyStatusToday(supabase, { orgId, clientProfileId, isActive, actorUserId: userId });
+  } catch (statusError) {
+    return respondTracked(context, 500, { message: 'failed_to_update_client_status' }, undefined, { error: statusError });
+  }
   try {
     await logTenantAuditEvent(supabase, {
       orgId,
@@ -452,8 +514,6 @@ export default async function handler(context, req) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'client_profile',
       resourceId: clientProfileId,
-      beforeState: beforeProfile,
-      afterState: updated,
       details: {
         updated_fields: Object.keys(normalized.updates),
       },
@@ -465,5 +525,9 @@ export default async function handler(context, req) {
     });
   }
 
-  return respond(context, 200, mergeClientProfile(updated, student?.id || null, guardian || null));
+  try {
+    return respond(context, 200, await loadClientProfile(supabase, orgId, clientProfileId));
+  } catch (loadError) {
+    return respondTracked(context, 500, { message: 'failed_to_load_client_profile' }, undefined, { error: loadError });
+  }
 }

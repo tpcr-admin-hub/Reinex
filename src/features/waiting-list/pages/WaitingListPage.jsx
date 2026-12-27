@@ -35,9 +35,27 @@ import { normalizeMembershipRole, isAdminOrOffice, isAdminRole } from '@/feature
 import AddStudentForm, { AddStudentFormFooter } from '@/features/admin/components/AddStudentForm.jsx';
 import ReadOnlyFormAnswersPreview from '@/features/forms/components/ReadOnlyFormAnswersPreview.jsx';
 import { toast } from '@/lib/toast.jsx';
-import { toAgorot } from '@/lib/currency.js';
-import { normalizePreferredTimeRangeToGrid, ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { personalPriceToAgorot } from '@/features/students/utils/student-update.js';
+import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { formatInstant } from '@/lib/local-time.js';
+import { rebaseForm, sameValue } from '@/lib/changed-fields.js';
+import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
+import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { useListDetail } from '@/hooks/useListDetail.js';
+import BackToListButton from '@/components/ui/BackToListButton.jsx';
+import {
+  buildEntryForm,
+  buildStudentName,
+  buildStudentOption,
+  entryFormChanges,
+  entryFormToBody,
+  hasOwnOneOffTimes,
+  resolveEntryPerson,
+} from '@/features/waiting-list/lib/entry-form.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const DAYS_OF_WEEK = [
   { value: 0, label: 'ראשון', labelShort: 'א' },
@@ -53,7 +71,7 @@ const STATUS_OPTIONS = [
   { value: 'new', label: 'חדש - טרם נבדק' },
   { value: 'open', label: 'נבדק - בטיפול' },
   { value: 'matched', label: 'שובץ' },
-  { value: 'closed', label: 'לא מעוניין / נסגר' },
+  { value: 'closed', label: 'סגור' },
 ];
 
 const STATUS_FILTER_OPTIONS = [
@@ -62,8 +80,8 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'new', label: 'חדשים בלבד' },
   { value: 'open', label: 'פתוחים בלבד' },
   { value: 'matched', label: 'שובצו בלבד' },
-  { value: 'closed', label: 'בוטלו בלבד' },
-  { value: 'all', label: 'כולל שובצו/בוטלו' },
+  { value: 'closed', label: 'סגורים בלבד' },
+  { value: 'all', label: 'כולל שובצו וסגורים' },
 ];
 
 const STATUS_BADGE_VARIANTS = {
@@ -74,8 +92,8 @@ const STATUS_BADGE_VARIANTS = {
   closed: 'outline',
 };
 const SUGGESTION_MODE_OPTIONS = [
-  { value: 'capacity', label: 'מקום פנוי בתבניות' },
-  { value: 'empty_slots', label: 'חלונות פנויים בלו״ז' },
+  { value: 'capacity', label: 'מקום פנוי בשיעור קבוע' },
+  { value: 'empty_slots', label: 'חלונות פנויים ביומן' },
 ];
 
 const EMPTY_RANGE = { start: '', end: '' };
@@ -134,7 +152,7 @@ function mapWaitingListInviteErrorMessage(code) {
     case 'form_not_found':
       return 'טופס ההמתנה שנבחר אינו זמין כרגע. אפשר לרענן את הרשימה ולנסות שוב.';
     case 'form_requires_publish_migration':
-      return 'מבנה הפרסום של הטופס ישן ודורש מיגרציה. לחצו על "בצע מיגרציה" ואז נסו שוב.';
+      return 'הטופס פורסם בגרסה ישנה. יש ללחוץ על "עדכון הפרסום" ולנסות שוב.';
     case 'form_not_published':
       return 'טופס ההמתנה קיים אך לא פורסם למילוי. יש לפרסם אותו במסך הטפסים ואז לנסות שוב.';
     case 'form_unavailable':
@@ -152,25 +170,60 @@ function mapWaitingListInviteErrorMessage(code) {
   }
 }
 
-function resolveEntryPerson(entry) {
-  return entry?.client_profile || entry?.student || null;
-}
+const REGULAR_TIMES = { days: 'preferredDays', times: 'preferredTimesByDay' };
+const ONE_OFF_TIMES = { days: 'oneOffDays', times: 'oneOffTimesByDay' };
 
-function buildStudentName(student) {
-  if (!student) return '';
-  const name = [student.first_name, student.middle_name, student.last_name]
-    .filter(Boolean)
-    .join(' ')
-    .trim();
-  return name || 'ללא שם';
-}
-
-function buildStudentOption(student) {
-  const name = buildStudentName(student);
-  if (student?.identity_number) {
-    return `${name} • ${student.identity_number}`;
-  }
-  return name;
+function DayTimesPicker({ id, label, days, timesByDay, onToggleDay, onEditTimes }) {
+  return (
+    <div className="space-y-3">
+      <span id={`${id}-label`} className="block text-sm font-medium">{label}</span>
+      <div role="group" aria-labelledby={`${id}-label`} className="grid grid-cols-7 items-start gap-1 pb-2 sm:gap-2">
+        {DAYS_OF_WEEK.map((day) => {
+          const ranges = timesByDay?.[day.value] || [];
+          const isSelected = days.includes(day.value);
+          return (
+            <div key={day.value} className="flex min-w-0 flex-col items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`יום ${day.label}`}
+                onClick={() => onToggleDay(day.value)}
+                className={cn(
+                  'flex flex-col items-center justify-center w-full max-w-[4rem] h-[3rem] rounded-lg border-2 transition-colors',
+                  isSelected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-background hover:bg-muted border-muted-foreground/20'
+                )}
+              >
+                <span className="text-xs font-medium">{day.labelShort}</span>
+                <span className="text-[0.65rem] opacity-80">{day.label}</span>
+              </button>
+              {isSelected ? (
+                <button
+                  type="button"
+                  onClick={() => onEditTimes(day.value)}
+                  aria-label={`עריכת השעות ביום ${day.label}`}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1 rounded-md text-xs text-primary hover:bg-primary/10 sm:h-9"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">עריכה</span>
+                </button>
+              ) : null}
+              {ranges.length > 0 ? (
+                <span className="text-center text-[0.65rem] text-neutral-500">טווחים: {ranges.length}</span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-neutral-600">
+        {days.length === 0
+          ? 'לא נבחרו ימים.'
+          : `${days.length === 1 ? 'נבחר יום אחד' : `נבחרו ${days.length} ימים`}: ${formatPreferredDays(days)}`}
+      </p>
+      <p className="text-xs text-neutral-500">אפשר להוסיף כמה טווחים לכל יום (לדוגמה: 14:00-16:00, 17:00-18:00).</p>
+    </div>
+  );
 }
 
 function formatPreferredDays(days = []) {
@@ -181,54 +234,6 @@ function formatPreferredDays(days = []) {
     .map((day) => DAYS_OF_WEEK.find((entry) => entry.value === day)?.labelShort)
     .filter(Boolean)
     .join(', ');
-}
-
-function buildPreferredTimesMap(preferredTimes) {
-  const map = {};
-  if (!Array.isArray(preferredTimes)) {
-    return map;
-  }
-  preferredTimes.forEach((entry) => {
-    const day = Number(entry?.day);
-    if (!Number.isInteger(day) || day < 0 || day > 6) {
-      return;
-    }
-    const ranges = Array.isArray(entry?.ranges) ? entry.ranges : [];
-    const normalizedRanges = ranges
-      .map((range) => normalizePreferredTimeRangeToGrid(range) || {
-        start: typeof range?.start === 'string' ? range.start : '',
-        end: typeof range?.end === 'string' ? range.end : '',
-      })
-      .filter((range) => range.start || range.end);
-    if (normalizedRanges.length) {
-      map[day] = normalizedRanges;
-    }
-  });
-  return map;
-}
-
-function serializePreferredTimes(preferredTimesByDay) {
-  if (!preferredTimesByDay || typeof preferredTimesByDay !== 'object') {
-    return [];
-  }
-
-  return Object.entries(preferredTimesByDay)
-    .map(([dayKey, ranges]) => {
-      const day = Number(dayKey);
-      if (!Number.isInteger(day) || day < 0 || day > 6) {
-        return null;
-      }
-      const normalizedRanges = Array.isArray(ranges)
-        ? ranges
-            .map((range) => normalizePreferredTimeRangeToGrid(range))
-            .filter(Boolean)
-        : [];
-      if (!normalizedRanges.length) {
-        return null;
-      }
-      return { day, ranges: normalizedRanges };
-    })
-    .filter(Boolean);
 }
 
 function formatPreferredTimes(preferredTimes = []) {
@@ -249,25 +254,6 @@ function formatPreferredTimes(preferredTimes = []) {
     })
     .filter(Boolean)
     .join(' · ');
-}
-
-function buildInitialForm(entry, studentMap) {
-  const profileOption = entry?.client_profile_id && studentMap?.get(entry.client_profile_id)
-    ? studentMap.get(entry.client_profile_id)
-    : buildStudentOption(resolveEntryPerson(entry));
-
-  return {
-    id: entry?.id || '',
-    clientProfileId: entry?.client_profile_id || entry?.student?.client_profile_id || '',
-    studentId: entry?.student_id || '',
-    studentSearch: profileOption || '',
-    serviceId: entry?.desired_service_id || '',
-    preferredDays: Array.isArray(entry?.preferred_days) ? entry.preferred_days : [],
-    preferredTimesByDay: buildPreferredTimesMap(entry?.preferred_times),
-    priorityFlag: Boolean(entry?.priority_flag),
-    notes: entry?.notes || '',
-    status: entry?.status || 'open',
-  };
 }
 
 function formatEntryCreatedAt(value) {
@@ -439,13 +425,23 @@ export default function WaitingListPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(false);
-  const [listError, setListError] = useState('');
-  const [formError, setFormError] = useState('');
+  // Kept as the caught errors: a failed load is shown as unknown, never as an empty list.
+  const [listError, setListError] = useState(null);
+  const [referenceError, setReferenceError] = useState(null);
+  const [formsError, setFormsError] = useState(null);
+  const latestEntries = useLatestRequest();
+  const [formError, setFormError] = useState(null);
+  const [formConflict, setFormConflict] = useState(false);
+  // The entry the edit form was opened with, and the form as it opened.
+  const [editedEntry, setEditedEntry] = useState(null);
+  const [openedForm, setOpenedForm] = useState(() => buildEntryForm());
+  const [entryToClose, setEntryToClose] = useState(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formValues, setFormValues] = useState(buildInitialForm());
+  const [formValues, setFormValues] = useState(() => buildEntryForm());
   const [touched, setTouched] = useState({});
   const [timeEditorDay, setTimeEditorDay] = useState(null);
+  const [timeEditorFields, setTimeEditorFields] = useState(REGULAR_TIMES);
   const [timeEditorOpen, setTimeEditorOpen] = useState(false);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteFormValues, setInviteFormValues] = useState(buildInitialInviteForm());
@@ -454,6 +450,8 @@ export default function WaitingListPage() {
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
   const [inviteMigrating, setInviteMigrating] = useState(false);
   const [inviteResult, setInviteResult] = useState(null);
+  const detail = useListDetail('entry', '(max-width: 1279px)');
+  const { openId: openEntryId } = detail;
   const [selectedEntryId, setSelectedEntryId] = useState('');
   const [autoReviewEligibleEntryId, setAutoReviewEligibleEntryId] = useState('');
   const [autoReviewPendingEntryId, setAutoReviewPendingEntryId] = useState('');
@@ -515,8 +513,7 @@ export default function WaitingListPage() {
   );
   const normalizedSearchQuery = useMemo(() => normalizeSearchText(searchQuery), [searchQuery]);
   const sortedEntries = useMemo(
-    () => [...entries]
-      .filter((entry) => entryMatchesSearch(entry, normalizedSearchQuery))
+    () => [...findWithLayoutFix(normalizedSearchQuery, (query) => entries.filter((entry) => entryMatchesSearch(entry, query)))]
       .sort(compareWaitingListEntries),
     [entries, normalizedSearchQuery]
   );
@@ -535,8 +532,9 @@ export default function WaitingListPage() {
         params: { org_id: activeOrgId, usage: FORM_USAGE_WAITING_LIST, selection_mode: 'waiting_list_invite' },
       });
       setWaitingListForms(Array.isArray(formsPayload) ? formsPayload : []);
+      setFormsError(null);
     } catch (err) {
-      setListError(err?.message || 'טעינת הנתונים נכשלה.');
+      setFormsError(err);
     } finally {
       setLoadingWaitingListForms(false);
     }
@@ -546,7 +544,7 @@ export default function WaitingListPage() {
     if (!canFetch) return;
 
     setLoadingMeta(true);
-    setListError('');
+    setReferenceError(null);
 
     try {
       const [servicesPayload, clientProfilesPayload] = await Promise.all([
@@ -563,7 +561,7 @@ export default function WaitingListPage() {
       setServices(Array.isArray(servicesPayload) ? servicesPayload : []);
       setClientProfiles(Array.isArray(clientProfilesPayload) ? clientProfilesPayload : []);
     } catch (err) {
-      setListError(err?.message || 'טעינת הנתונים נכשלה.');
+      setReferenceError(err);
     } finally {
       setLoadingMeta(false);
     }
@@ -572,22 +570,26 @@ export default function WaitingListPage() {
   const loadEntries = useCallback(async () => {
     if (!canFetch) return;
 
+    // Only the answer of the newest filter is shown.
+    const isCurrent = latestEntries.begin();
     setLoading(true);
-    setListError('');
+    setListError(null);
 
     try {
       const payload = await authenticatedFetch('waiting-list', {
         session,
         params: { org_id: activeOrgId, status: statusFilter },
       });
+      if (!isCurrent()) return;
       setEntries(Array.isArray(payload) ? payload : []);
     } catch (err) {
+      if (!isCurrent()) return;
       setEntries([]);
-      setListError(err?.message || 'טעינת רשימת ההמתנה נכשלה.');
+      setListError(err);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [canFetch, session, activeOrgId, statusFilter]);
+  }, [canFetch, session, activeOrgId, statusFilter, latestEntries]);
 
   const selectedPreferredDaysKey = selectedEntry?.preferred_days?.join(',') ?? '';
   const selectedPreferredTimesKey = JSON.stringify(selectedEntry?.preferred_times ?? []);
@@ -629,12 +631,12 @@ export default function WaitingListPage() {
       return;
     }
 
+    // The entry in the address is chosen first, so a reload stays on it.
     setSelectedEntryId((current) => (
-      current && sortedEntries.some((entry) => entry.id === current)
-        ? current
-        : sortedEntries[0].id
+      [current, openEntryId].find((id) => id && sortedEntries.some((entry) => entry.id === id))
+        ?? sortedEntries[0].id
     ));
-  }, [sortedEntries]);
+  }, [sortedEntries, openEntryId]);
 
   useEffect(() => {
     if (!canFetch || !selectedEntry?.id) {
@@ -694,11 +696,35 @@ export default function WaitingListPage() {
     };
   }, [canFetch, selectedEntry?.id, selectedEntry?.status, selectedEntry?.desired_service_id, selectedPreferredDaysKey, selectedPreferredTimesKey, suggestionMode, session, activeOrgId]);
 
-  const openCreateDialog = () => {
-    setFormValues(buildInitialForm(null, studentOptionMap));
+  const openEntryDialog = (entry) => {
+    const form = buildEntryForm(entry, studentOptionMap);
+    setEditedEntry(entry);
+    setOpenedForm(form);
+    setFormValues(form);
     setTouched({});
-    setFormError('');
+    setFormError(null);
+    setFormConflict(false);
     setDialogOpen(true);
+  };
+
+  const openCreateDialog = () => openEntryDialog(null);
+  const openEditDialog = openEntryDialog;
+
+  const { requestClose: requestCloseEntryDialog, discardDialog: entryDiscardDialog } = useDiscardGuard({
+    isDirty: dialogOpen && !sameValue(openedForm, formValues),
+    busy: isSubmitting,
+    onClose: () => setDialogOpen(false),
+  });
+
+  // Below the wide layout the list and the details of an entry take turns. An entry that left the
+  // list (closed, or filtered out) returns to it.
+  const shown = detail.shown(selectedEntryId === detail.openId);
+  const { open: openDetails } = detail;
+
+  const selectEntry = (entry) => {
+    setSelectedEntryId(entry.id);
+    setAutoReviewEligibleEntryId(entry.status === 'pending_form' ? '' : entry.id);
+    openDetails(entry.id);
   };
 
   const jumpToAdditionalAnswers = useCallback((entry) => {
@@ -706,14 +732,8 @@ export default function WaitingListPage() {
     setSelectedEntryId(entry.id);
     setAutoReviewEligibleEntryId(entry.id);
     setPendingAnswersScrollEntryId(entry.id);
-  }, []);
-
-  const openEditDialog = (entry) => {
-    setFormValues(buildInitialForm(entry, studentOptionMap));
-    setTouched({});
-    setFormError('');
-    setDialogOpen(true);
-  };
+    openDetails(entry.id);
+  }, [openDetails]);
 
   const handleStudentChange = (value) => {
     const normalized = String(value || '').trim();
@@ -730,30 +750,20 @@ export default function WaitingListPage() {
     setFormValues((prev) => ({ ...prev, serviceId: value }));
   };
 
-  const togglePreferredDay = (dayValue) => {
+  const togglePreferredDay = (fields, dayValue) => {
+    const isSelected = formValues[fields.days].includes(dayValue);
     setFormValues((prev) => {
-      const isSelected = prev.preferredDays.includes(dayValue);
-      const nextDays = isSelected
-        ? prev.preferredDays.filter((day) => day !== dayValue)
-        : [...prev.preferredDays, dayValue].sort((a, b) => a - b);
-      const nextPreferredTimes = { ...prev.preferredTimesByDay };
-      if (isSelected) {
-        delete nextPreferredTimes[dayValue];
-      }
-      return { ...prev, preferredDays: nextDays, preferredTimesByDay: nextPreferredTimes };
+      const nextTimes = { ...prev[fields.times] };
+      delete nextTimes[dayValue];
+      return isSelected
+        ? { ...prev, [fields.days]: prev[fields.days].filter((day) => day !== dayValue), [fields.times]: nextTimes }
+        : { ...prev, [fields.days]: [...prev[fields.days], dayValue].sort((a, b) => a - b) };
     });
-
-    const currentlySelected = formValues.preferredDays.includes(dayValue);
-    if (!currentlySelected) {
-      const ranges = formValues.preferredTimesByDay?.[dayValue] || [];
-      if (ranges.length === 0) {
-        setTimeEditorDay(dayValue);
-        setTimeEditorOpen(true);
-      }
-    }
+    if (!isSelected && !(formValues[fields.times]?.[dayValue] || []).length) openTimeEditor(fields, dayValue);
   };
 
-  const openTimeEditor = (dayValue) => {
+  const openTimeEditor = (fields, dayValue) => {
+    setTimeEditorFields(fields);
     setTimeEditorDay(dayValue);
     setTimeEditorOpen(true);
   };
@@ -779,6 +789,13 @@ export default function WaitingListPage() {
     setInviteResult(null);
   }, [waitingListForms]);
 
+  const { requestClose: requestCloseInviteDialog, discardDialog: inviteDiscardDialog } = useDiscardGuard({
+    isDirty: inviteDialogOpen && !inviteResult
+      && !sameValue({ ...inviteFormValues, formId: '' }, buildInitialInviteForm()),
+    busy: inviteSubmitting || inviteMigrating,
+    onClose: () => setInviteDialogOpen(false),
+  });
+
   const openInviteDialog = () => {
     resetInviteComposer();
     setInviteDialogOpen(true);
@@ -799,7 +816,7 @@ export default function WaitingListPage() {
     event.preventDefault();
 
     if (selectedInviteForm?.requires_publish_migration) {
-      setInviteError('הטופס דורש מיגרציית פרסום לפני שליחה.');
+      setInviteError('הטופס פורסם בגרסה ישנה. יש לעדכן את הפרסום לפני השליחה.');
       return;
     }
 
@@ -861,7 +878,7 @@ export default function WaitingListPage() {
   const handleMigrateInviteForm = useCallback(async () => {
     const formId = inviteFormValues.formId;
     if (!formId || !activeOrgId || !session) {
-      setInviteError('חסרים נתונים לביצוע מיגרציה.');
+      setInviteError('יש לבחור טופס.');
       return;
     }
 
@@ -876,7 +893,7 @@ export default function WaitingListPage() {
           action: 'migrate_publish_structure',
         },
       });
-      toast.success('מיגרציית מבנה הפרסום הושלמה');
+      toast.success('הפרסום של הטופס עודכן.');
       await loadWaitingListForms();
     } catch (error) {
       const errorCode = resolveApiErrorMessage(error);
@@ -966,7 +983,7 @@ export default function WaitingListPage() {
 
   const handleAddStudentSubmit = async (formData) => {
     if (!session || !activeOrgId) {
-      setCreateError('חיבור לא זמין. ודא את החיבור וניסיון מחדש.');
+      setCreateError('אין חיבור לשרת. יש לבדוק את החיבור לאינטרנט ולנסות שוב.');
       return;
     }
 
@@ -984,9 +1001,10 @@ export default function WaitingListPage() {
       guardian_relationship: formData.guardianRelationship,
       phone: formData.phone,
       email: formData.email,
+      safety_note: formData.safetyNote,
       medical_provider: formData.medicalProvider,
       default_notification_method: formData.notificationMethod,
-      special_rate: formData.specialRate === '' ? null : toAgorot(formData.specialRate),
+      special_rate: personalPriceToAgorot(formData.specialRate),
       medical_flags: formData.medicalFlags,
       onboarding_status: formData.onboardingStatus,
       notes_internal: formData.notesInternal,
@@ -1027,7 +1045,7 @@ export default function WaitingListPage() {
       } else if (apiMessage === 'invalid national id') {
         message = 'מספר זהות לא תקין. יש להזין 5–12 ספרות.';
       } else if (apiCode === 'schema_upgrade_required') {
-        message = 'נדרשת שדרוג לסכמת מסד הנתונים.';
+        message = 'המערכת בעדכון כרגע. אפשר לנסות שוב בעוד כמה דקות.';
       }
       setCreateError(message);
       toast.error(message);
@@ -1038,12 +1056,12 @@ export default function WaitingListPage() {
 
   const addPreferredTime = (dayValue) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = [...currentRanges, { ...EMPTY_RANGE }];
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1052,14 +1070,14 @@ export default function WaitingListPage() {
 
   const updatePreferredTime = (dayValue, index, field, value) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.map((range, idx) => (
         idx === index ? { ...range, [field]: value } : range
       ));
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1068,9 +1086,9 @@ export default function WaitingListPage() {
 
   const removePreferredTime = (dayValue, index) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.filter((_, idx) => idx !== index);
-      const nextPreferredTimes = { ...prev.preferredTimesByDay };
+      const nextPreferredTimes = { ...prev[timeEditorFields.times] };
       if (nextRanges.length) {
         nextPreferredTimes[dayValue] = nextRanges;
       } else {
@@ -1078,7 +1096,7 @@ export default function WaitingListPage() {
       }
       return {
         ...prev,
-        preferredTimesByDay: nextPreferredTimes,
+        [timeEditorFields.times]: nextPreferredTimes,
       };
     });
   };
@@ -1097,33 +1115,42 @@ export default function WaitingListPage() {
     }
 
     setIsSubmitting(true);
-    setFormError('');
-
-    const payload = {
-      org_id: activeOrgId,
-      client_profile_id: formValues.clientProfileId,
-      student_id: formValues.studentId,
-      desired_service_id: formValues.serviceId,
-      preferred_days: formValues.preferredDays.length ? formValues.preferredDays : [],
-      preferred_times: serializePreferredTimes(formValues.preferredTimesByDay),
-      priority_flag: formValues.priorityFlag,
-      notes: formValues.notes.trim() || null,
-      status: formValues.status,
-    };
-
-    const endpoint = formValues.id ? `waiting-list/${formValues.id}` : 'waiting-list';
-    const method = formValues.id ? 'PUT' : 'POST';
+    setFormError(null);
+    setFormConflict(false);
 
     try {
-      await authenticatedFetch(endpoint, {
-        method,
-        session,
-        body: payload,
-      });
+      if (formValues.id) {
+        const { changes, expected, isEmpty } = entryFormChanges(formValues, editedEntry);
+        if (!isEmpty) {
+          await authenticatedFetch(`waiting-list/${formValues.id}`, {
+            method: 'PUT',
+            session,
+            body: { org_id: activeOrgId, ...changes, expected },
+          });
+        }
+      } else {
+        await authenticatedFetch('waiting-list', {
+          method: 'POST',
+          session,
+          body: { org_id: activeOrgId, ...entryFormToBody(formValues) },
+        });
+      }
       setDialogOpen(false);
       await loadEntries();
     } catch (err) {
-      setFormError(err?.message || 'שמירת רשומת ההמתנה נכשלה.');
+      const current = err?.data?.message === 'record_changed' ? err.data.current : null;
+      if (current) {
+        // What was typed stays; every other field takes the current value, so the next save changes
+        // only what was typed.
+        const currentForm = buildEntryForm(current, studentOptionMap);
+        setFormValues((form) => rebaseForm(openedForm, form, currentForm));
+        setOpenedForm(currentForm);
+        setEditedEntry(current);
+        setFormConflict(true);
+        void loadEntries();
+      } else {
+        setFormError(err);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -1131,14 +1158,14 @@ export default function WaitingListPage() {
 
   const snapPreferredTimeToGrid = (dayValue, index, field) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.map((range, idx) => (
         idx === index ? { ...range, [field]: ceilClockTimeToGrid(range?.[field]) } : range
       ));
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1148,7 +1175,7 @@ export default function WaitingListPage() {
   const updateWaitingListEntry = useCallback(async (entry, updates, successMessage, options = {}) => {
     if (!entry?.id) return;
     const showLoadingToast = options.showLoadingToast !== false;
-    const toastId = showLoadingToast ? toast.loading(options.loadingMessage || 'מעדכן רשומת המתנה...') : null;
+    const toastId = showLoadingToast ? toast.loading(options.loadingMessage || 'מעדכנים את הרשומה...') : null;
     try {
       const updatedEntry = await authenticatedFetch(`waiting-list/${entry.id}`, {
         method: 'PUT',
@@ -1156,9 +1183,11 @@ export default function WaitingListPage() {
         body: {
           org_id: activeOrgId,
           ...updates,
+          expected: Object.fromEntries(Object.keys(updates).map((key) => [key, entry[key] ?? null])),
         },
       });
-      setEntries((current) => current.map((item) => (item.id === entry.id ? updatedEntry : item)));
+      // The answer of a save has no intake form, so the one already loaded stays.
+      setEntries((current) => current.map((item) => (item.id === entry.id ? { ...item, ...updatedEntry } : item)));
       if (showLoadingToast) {
         toast.success(successMessage, { id: toastId });
       } else if (successMessage) {
@@ -1170,8 +1199,9 @@ export default function WaitingListPage() {
       } else {
         toast.apiError(error, { action: 'עדכון רשומת ההמתנה', fallback: 'עדכון רשומת ההמתנה נכשל.' });
       }
+      if (error?.data?.message === 'record_changed') void loadEntries();
     }
-  }, [activeOrgId, session]);
+  }, [activeOrgId, loadEntries, session]);
 
   const handleMarkChecked = useCallback((entry) => {
     setAutoReviewEligibleEntryId('');
@@ -1182,7 +1212,7 @@ export default function WaitingListPage() {
   const handleMarkUnchecked = useCallback((entry) => {
     setAutoReviewEligibleEntryId('');
     setAutoReviewPendingEntryId('');
-    void updateWaitingListEntry(entry, { status: 'new' }, 'הרשומה הוחזרה לסטטוס לא נבדק.');
+    void updateWaitingListEntry(entry, { status: 'new' }, 'הרשומה סומנה כלא נבדקה.');
   }, [updateWaitingListEntry]);
 
   const handleCloseEntry = useCallback((entry) => {
@@ -1194,7 +1224,7 @@ export default function WaitingListPage() {
     void updateWaitingListEntry(
       entry,
       { priority_flag: nextPriority },
-      nextPriority ? 'הרשומה סומנה כדחופה.' : 'העדיפות הדחופה הוסרה.'
+      nextPriority ? 'הרשומה סומנה כדחופה.' : 'סימון הדחיפות הוסר.'
     );
   }, [updateWaitingListEntry]);
 
@@ -1234,10 +1264,10 @@ export default function WaitingListPage() {
   const serviceError = touched.serviceId && !formValues.serviceId ? 'בחרו שירות.' : '';
 
   const pageActions = canManage ? (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button onClick={openInviteDialog} className="gap-2" size="sm" variant="outline">
         <Send className="h-4 w-4" />
-        {inviteResult ? 'שלח טופס נוסף' : 'שלח טופס המתנה'}
+        {inviteResult ? 'שליחת טופס נוסף' : 'שליחת טופס המתנה'}
       </Button>
       <Button onClick={openCreateDialog} className="gap-2" size="sm">
         <Plus className="h-4 w-4" />
@@ -1263,7 +1293,7 @@ export default function WaitingListPage() {
       <PageLayout title="רשימת המתנה">
         <Card>
           <CardContent className="p-4 text-sm text-neutral-600">
-            אין לך הרשאה לנהל את רשימת ההמתנה.
+            אין הרשאה לניהול רשימת ההמתנה.
           </CardContent>
         </Card>
       </PageLayout>
@@ -1271,11 +1301,11 @@ export default function WaitingListPage() {
   }
 
   return (
-    <PageLayout title="רשימת המתנה" description="מרחב עבודה לשיבוץ וניהול מתעניינים" actions={pageActions}>
-      <Card className="mb-4">
-        <CardContent className="p-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div className="grid w-full gap-3 md:grid-cols-[minmax(220px,280px)_minmax(240px,360px)]">
+    <PageLayout title="רשימת המתנה" description="מרחב עבודה לשיבוץ וניהול מתעניינים" actions={shown.back ? null : pageActions}>
+      {shown.list ? <Card className="mb-4">
+        <CardContent className="p-3 sm:p-4">
+          <div className="flex flex-col gap-2 sm:gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="grid w-full gap-2 sm:gap-3 md:grid-cols-[minmax(220px,280px)_minmax(240px,360px)]">
               <SelectField
                 id="waiting-list-status-filter"
                 label="תצוגת תור"
@@ -1284,7 +1314,7 @@ export default function WaitingListPage() {
                 options={STATUS_FILTER_OPTIONS}
               />
               <div className="space-y-2">
-                <Label htmlFor="waiting-list-search">חיפוש בתור</Label>
+                <Label htmlFor="waiting-list-search" className="max-md:sr-only">חיפוש בתור</Label>
                 <div className="relative">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -1292,46 +1322,53 @@ export default function WaitingListPage() {
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    className="h-10 w-full rounded-md border border-input bg-background px-9 py-2 text-sm"
+                    className="h-10 w-full rounded-md border border-input bg-background px-9 py-2 text-base sm:text-sm"
                     placeholder="שם, טלפון, שירות או הערה"
                   />
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span>מוצגות: {sortedEntries.length}</span>
               {statusFilter === 'pending_form' ? (
-                <><span>•</span><span>טפסים ממתינים: {entries.length}</span></>
+                <span>טפסים ממתינים: {entries.length}</span>
               ) : (
                 <>
-                  <span>•</span>
                   <span>חדשות: {entries.filter((entry) => entry.status === 'new').length}</span>
-                  <span>•</span>
                   <span>נבדקו: {entries.filter((entry) => entry.status === 'open').length}</span>
-                  <span>•</span>
                   <span>דחופות: {entries.filter((entry) => entry.priority_flag).length}</span>
-                  <span>•</span>
                   <span>מעל 14 יום: {entries.filter((entry) => ['new', 'open'].includes(entry.status) && getWaitingDays(entry.created_at) >= 14).length}</span>
                 </>
               )}
-              {loadingMeta ? <span>• טוען נתוני עזר...</span> : null}
+              {loadingMeta ? <span>טוענים שירותים ולקוחות...</span> : null}
             </div>
           </div>
         </CardContent>
-      </Card>
+      </Card> : null}
 
-      {listError ? (
-        <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{listError}</div>
+      {referenceError || formsError ? (
+        <LoadFailedNotice
+          className="mb-4 rounded-md border border-red-200 bg-red-50 py-3"
+          message={referenceError ? 'לא הצלחנו לטעון את השירותים והלקוחות.' : 'לא הצלחנו לטעון את טפסי ההמתנה.'}
+          error={referenceError || formsError}
+          retrying={loadingMeta || loadingWaitingListForms}
+          onRetry={() => {
+            if (referenceError) void loadReferenceData();
+            if (formsError) void loadWaitingListForms();
+          }}
+        />
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)_380px]">
-        <Card className="min-h-[70vh]">
-          <CardHeader className="pb-3">
+        {shown.list ? <Card className="max-sm:[--card-space:0.625rem] xl:sticky xl:top-4 xl:max-h-[calc(100vh-6rem)] xl:min-h-[70vh] xl:self-start xl:overflow-y-auto">
+          <CardHeader className="pb-3 max-sm:sr-only">
             <CardTitle className="text-base">{statusFilter === 'pending_form' ? 'טפסים ממתינים למילוי' : 'תור טיפול'}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-2 max-sm:pt-[--card-space] sm:space-y-3">
             {loading ? (
-              <div className="text-sm text-neutral-500">טוען רשומות...</div>
+              <div role="status" className="text-sm text-neutral-500">טוענים את הרשימה...</div>
+            ) : listError ? (
+              <LoadFailedNotice message="לא הצלחנו לטעון את רשימת ההמתנה." error={listError} onRetry={loadEntries} />
             ) : sortedEntries.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border p-6 text-sm text-neutral-500">
                 לא נמצאו רשומות בתצוגה הנוכחית.
@@ -1346,153 +1383,114 @@ export default function WaitingListPage() {
                 const alertAnswerCount = getEntryAlertAnswerCount(entry);
 
                 return (
-                  <button
+                  <div
                     key={entry.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedEntryId(entry.id);
-                      setAutoReviewEligibleEntryId(entry.status === 'pending_form' ? '' : entry.id);
-                    }}
+                    data-testid="waiting-list-entry"
                     className={cn(
-                      'w-full rounded-2xl border p-4 text-right transition-colors',
+                      'w-full rounded-2xl border p-3 text-start transition-colors sm:p-4',
                       isSelected
                         ? 'border-primary bg-primary/5 shadow-sm'
                         : 'border-border/70 bg-background hover:border-primary/30 hover:bg-muted/30',
                       entry.priority_flag && 'border-red-300',
                     )}
                   >
-                    <div className="mb-2 flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="font-medium text-foreground">{buildStudentName(person)}</div>
-                        <div className="text-sm text-muted-foreground">{entry.service?.name || 'ללא שירות'}</div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => selectEntry(entry)}
+                      className="block w-full rounded-lg text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                    <span className="flex items-start justify-between gap-3 sm:mb-2">
+                      <span className="block space-y-1">
+                        <span className="block font-medium text-foreground">{buildStudentName(person)}</span>
+                        <span className="block text-sm text-muted-foreground">{entry.service?.name || 'ללא שירות'}</span>
+                      </span>
+                      <span className="flex flex-col items-end gap-1">
                         <Badge variant={STATUS_BADGE_VARIANTS[entry.status] || 'outline'}>
                           {getStatusLabel(entry.status)}
                         </Badge>
                         {entry.priority_flag ? <Badge variant="destructive">דחוף</Badge> : null}
+                        {entry.accepts_one_off ? <Badge variant="secondary">מפגש מזדמן</Badge> : null}
                         <span className={cn('rounded-full border px-2 py-0.5 text-xs', getWaitingAgeTone(waitingDays))}>
                           {formatWaitingAge(entry.created_at)}
                         </span>
-                      </div>
-                    </div>
+                      </span>
+                    </span>
 
-                    <div className="space-y-1 text-xs text-muted-foreground">
-                      <div>{entry.status === 'pending_form' ? 'נשלח' : 'נוצר'}: {formatEntryCreatedAt(entry.created_at)}</div>
-                      <div>ימי זמינות: {formatPreferredDays(entry.preferred_days)}</div>
-                      <div>טווחים: {formatPreferredTimes(entry.preferred_times)}</div>
-                    </div>
+                    <span className="hidden space-y-1 text-xs text-muted-foreground sm:block">
+                      <span className="block">{entry.status === 'pending_form' ? 'נשלח' : 'נוצר'}: {formatEntryCreatedAt(entry.created_at)}</span>
+                      <span className="block">ימי זמינות: {formatPreferredDays(entry.preferred_days)}</span>
+                      <span className="block">טווחים: {formatPreferredTimes(entry.preferred_times)}</span>
+                    </span>
+                    </button>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 [&>*]:mt-2 sm:[&>*]:mt-3">
                       {!entry?.student_id ? (
-                        <Badge variant="outline">
+                        <Badge variant="outline" className="max-sm:hidden">
                           {entry.status === 'pending_form' ? 'לקוח/ה חד-פעמי/ת' : 'טרם הומר/ה לתלמיד/ה'}
                         </Badge>
                       ) : null}
                       {intakeMeta.source === 'waiting_list_intake' ? <Badge variant="secondary">נוצר מטופס</Badge> : null}
                       {entry.status === 'pending_form' ? <Badge variant="secondary">נשלח וממתין למילוי</Badge> : null}
                       {additionalAnswerCount > 0 ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            jumpToAdditionalAnswers(entry);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              jumpToAdditionalAnswers(entry);
-                            }
-                          }}
+                        <button
+                          type="button"
+                          onClick={() => jumpToAdditionalAnswers(entry)}
                           className={cn(
-                            'inline-flex h-6 items-center rounded-full border px-2 text-xs font-medium hover:bg-muted',
+                            'inline-flex h-8 items-center rounded-full border px-3 text-xs font-medium hover:bg-muted',
                             alertAnswerCount > 0
                               ? 'border-amber-300 bg-amber-50 text-amber-900'
                               : 'border-border bg-background text-foreground',
                           )}
                         >
                           {additionalAnswerCount} תשובות נוספות
-                        </span>
+                        </button>
                       ) : null}
                       {alertAnswerCount > 0 ? <Badge variant="destructive">דורש תשומת לב</Badge> : null}
                     </div>
-                    {entry.status !== 'pending_form' ? <div className="mt-3 flex flex-wrap gap-2">
+                    {entry.status !== 'pending_form' ? <div className="mt-3 hidden flex-wrap gap-2 sm:flex">
                       {entry.status === 'new' ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleMarkChecked(entry);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              handleMarkChecked(entry);
-                            }
-                          }}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-foreground hover:bg-muted"
+                        <button
+                          type="button"
+                          onClick={() => handleMarkChecked(entry)}
+                          className="inline-flex h-10 items-center sm:h-9 gap-1 rounded-md border border-border px-3 text-xs text-foreground hover:bg-muted"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          נבדק
-                        </span>
+                          סימון כנבדק
+                        </button>
                       ) : entry.status === 'open' ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleMarkUnchecked(entry);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              handleMarkUnchecked(entry);
-                            }
-                          }}
-                          className="inline-flex h-7 items-center rounded-md border border-border px-2 text-xs text-foreground hover:bg-muted"
+                        <button
+                          type="button"
+                          onClick={() => handleMarkUnchecked(entry)}
+                          className="inline-flex h-10 items-center sm:h-9 rounded-md border border-border px-3 text-xs text-foreground hover:bg-muted"
                         >
-                          סמן כלא נבדק
-                        </span>
+                          סימון כלא נבדק
+                        </button>
                       ) : null}
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleTogglePriority(entry);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            handleTogglePriority(entry);
-                          }
-                        }}
-                        className="inline-flex h-7 items-center rounded-md border border-border px-2 text-xs text-foreground hover:bg-muted"
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePriority(entry)}
+                        className="inline-flex h-10 items-center sm:h-9 rounded-md border border-border px-3 text-xs text-foreground hover:bg-muted"
                       >
-                        {entry.priority_flag ? 'הסר דחיפות' : 'סמן דחוף'}
-                      </span>
+                        {entry.priority_flag ? 'הסרת דחיפות' : 'סימון כדחוף'}
+                      </button>
                     </div> : null}
-                  </button>
+                  </div>
                 );
               })
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
 
-        <Card className="min-h-[70vh]">
-          <CardHeader className="pb-3">
+        {shown.back ? <BackToListButton onClick={detail.close}>חזרה לרשימה</BackToListButton> : null}
+        {shown.details ? <Card className="xl:min-h-[70vh]">
+          <CardHeader className="pb-3 max-xl:sr-only">
             <CardTitle className="text-base">פרטי רשומה</CardTitle>
           </CardHeader>
           <CardContent>
             {!selectedEntry ? (
               <div className="rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
-                בחרו רשומה מהתור כדי לראות את פרטי המתעניין/ת ולפתוח הצעות שיבוץ.
+                בחרו רשומה מהתור כדי לראות את הפרטים ואת הצעות השיבוץ.
               </div>
             ) : (
               (() => {
@@ -1523,7 +1521,8 @@ export default function WaitingListPage() {
                           <Badge variant={STATUS_BADGE_VARIANTS[selectedEntry.status] || 'outline'}>
                             {getStatusLabel(selectedEntry.status)}
                           </Badge>
-                          {selectedEntry.priority_flag ? <Badge variant="destructive">עדיפות גבוהה</Badge> : null}
+                          {selectedEntry.priority_flag ? <Badge variant="destructive">דחוף</Badge> : null}
+                          {selectedEntry.accepts_one_off ? <Badge variant="secondary">מפגש מזדמן</Badge> : null}
                           {!selectedEntry?.student_id ? (
                             <Badge variant="outline">
                               {selectedEntry.status === 'pending_form' ? 'לקוח/ה חד-פעמי/ת' : 'טרם הומר/ה לתלמיד/ה'}
@@ -1535,7 +1534,7 @@ export default function WaitingListPage() {
                               type="button"
                               onClick={() => jumpToAdditionalAnswers(selectedEntry)}
                               className={cn(
-                                'inline-flex h-6 items-center rounded-full border px-2 text-xs font-medium hover:bg-muted',
+                                'inline-flex h-8 items-center rounded-full border px-3 text-xs font-medium hover:bg-muted',
                                 alertAnswerCount > 0
                                   ? 'border-amber-300 bg-amber-50 text-amber-900'
                                   : 'border-border bg-background text-foreground',
@@ -1555,25 +1554,35 @@ export default function WaitingListPage() {
                         {selectedEntry.status === 'new' ? (
                           <Button variant="outline" size="sm" onClick={() => handleMarkChecked(selectedEntry)} className="gap-2">
                             <CheckCircle2 className="h-4 w-4" />
-                            סמן כנבדק
+                            סימון כנבדק
                           </Button>
                         ) : selectedEntry.status === 'open' ? (
                           <Button variant="outline" size="sm" onClick={() => handleMarkUnchecked(selectedEntry)} className="gap-2">
                             <CheckCircle2 className="h-4 w-4" />
-                            סמן כלא נבדק
+                            סימון כלא נבדק
                           </Button>
                         ) : null}
-                        {['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase()) ? (
-                          <Button variant="outline" size="sm" onClick={() => handleCloseEntry(selectedEntry)} className="gap-2">
+                        {['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase())
+                          || (selectedEntry.status === 'matched' && selectedEntry.accepts_one_off && !selectedEntry.seeks_regular_slot) ? (
+                          <Button variant="outline" size="sm" onClick={() => setEntryToClose(selectedEntry)} className="gap-2">
                             <XCircle className="h-4 w-4" />
-                            לא מעוניין
+                            סגירת הרשומה
+                          </Button>
+                        ) : null}
+                        {selectedEntry.accepts_one_off && selectedEntry.seeks_regular_slot && selectedEntry.status !== 'closed' ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => updateWaitingListEntry(selectedEntry, { accepts_one_off: false }, 'לא יוצעו עוד מפגשים מזדמנים.')}
+                          >
+                            הפסקת הצעות מזדמנות
                           </Button>
                         ) : null}
                         {selectedEntry.status !== 'pending_form' ? (
                           <>
                             <Button variant="outline" size="sm" onClick={() => handleTogglePriority(selectedEntry)} className="gap-2">
                               <AlertTriangle className="h-4 w-4" />
-                              {selectedEntry.priority_flag ? 'הסר דחיפות' : 'סמן דחוף'}
+                              {selectedEntry.priority_flag ? 'הסרת דחיפות' : 'סימון כדחוף'}
                             </Button>
                             <Button variant="outline" size="sm" onClick={() => openEditDialog(selectedEntry)} className="gap-2">
                               <Pencil className="h-4 w-4" />
@@ -1587,8 +1596,8 @@ export default function WaitingListPage() {
                         : `/one-time-customers/${selectedEntry.client_profile_id}${selectedEntry.status === 'pending_form' ? '/forms' : ''}`}>
                         <ArrowLeft className="h-4 w-4" />
                         {selectedEntry.status === 'pending_form'
-                          ? 'פתח טפסים'
-                          : selectedEntry.student_id ? 'פתח כרטיס תלמיד' : 'פתח כרטיס לקוח/ה'}
+                          ? 'פתיחת הטפסים'
+                          : selectedEntry.student_id ? 'פתיחת כרטיס התלמיד' : 'פתיחת כרטיס הלקוח'}
                       </Link>
                         </Button>
                       </div>
@@ -1603,6 +1612,9 @@ export default function WaitingListPage() {
                         <div className="space-y-2 text-sm text-muted-foreground">
                           <div>ימי זמינות: <span className="font-medium text-foreground">{selectedEntry.status === 'pending_form' ? 'טרם מולא' : formatPreferredDays(selectedEntry.preferred_days)}</span></div>
                           <div>טווחי זמן: <span className="font-medium text-foreground">{selectedEntry.status === 'pending_form' ? 'טרם מולא' : formatPreferredTimes(selectedEntry.preferred_times)}</span></div>
+                          {selectedEntry.accepts_one_off && Array.isArray(selectedEntry.one_off_days) ? (
+                            <div>למפגש מזדמן: <span className="font-medium text-foreground">{formatPreferredDays(selectedEntry.one_off_days)}{selectedEntry.one_off_times?.length ? ` · ${formatPreferredTimes(selectedEntry.one_off_times)}` : ''}</span></div>
+                          ) : null}
                           <div>נוצר: <span className="font-medium text-foreground">{formatEntryCreatedAt(selectedEntry.created_at)}</span></div>
                           <div>זמן המתנה: <span className={cn('rounded-full border px-2 py-0.5 text-xs font-medium', getWaitingAgeTone(getWaitingDays(selectedEntry.created_at)))}>{formatWaitingAge(selectedEntry.created_at)}</span></div>
                         </div>
@@ -1616,6 +1628,14 @@ export default function WaitingListPage() {
                         <div className="space-y-2 text-sm text-muted-foreground">
                           <div>טלפון: <span className="font-medium text-foreground">{person?.phone || '—'}</span></div>
                           <div>אימייל: <span className="font-medium text-foreground">{person?.email || '—'}</span></div>
+                          {intakeMeta.identity_number_conflict_client_profile_id ? (
+                            <div className="text-amber-800">
+                              תעודת הזהות שמולאה בטופס שייכת ללקוח אחר ולא נשמרה כאן.{' '}
+                              <Link className="font-medium underline" to={`/one-time-customers/${intakeMeta.identity_number_conflict_client_profile_id}`}>
+                                לכרטיס הלקוח
+                              </Link>
+                            </div>
+                          ) : null}
                           {intakeMeta.contact_relationship && intakeMeta.contact_relationship !== 'self' && intakeMeta.contact_name ? (
                             <div>איש קשר: <span className="font-medium text-foreground">{intakeMeta.contact_name}</span></div>
                           ) : null}
@@ -1676,13 +1696,13 @@ export default function WaitingListPage() {
               })()
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
 
-        <Card className="min-h-[70vh]">
+        {shown.details ? <Card className="xl:min-h-[70vh]">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base">הצעות שיבוץ</CardTitle>
-              <div className="flex items-center gap-2 rounded-full bg-muted p-1">
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted p-1">
                 {SUGGESTION_MODE_OPTIONS.map((option) => (
                   <Button
                     key={option.value}
@@ -1690,6 +1710,7 @@ export default function WaitingListPage() {
                     size="sm"
                     variant={suggestionMode === option.value ? 'default' : 'ghost'}
                     className="h-8 rounded-full px-3 text-xs"
+                    aria-pressed={suggestionMode === option.value}
                     onClick={() => setSuggestionMode(option.value)}
                   >
                     {option.label}
@@ -1712,7 +1733,7 @@ export default function WaitingListPage() {
                 הצעות שיבוץ מוצגות רק לרשומות חדשות או פתוחות.
               </div>
             ) : loadingSuggestions ? (
-              <div className="text-sm text-muted-foreground">מחשב הצעות שיבוץ...</div>
+              <div role="status" className="text-sm text-muted-foreground">מחפשים הצעות שיבוץ...</div>
             ) : suggestionsError ? (
               <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{suggestionsError}</div>
             ) : suggestions.length === 0 ? (
@@ -1737,7 +1758,7 @@ export default function WaitingListPage() {
                         </div>
                         <Button type="button" variant="outline" className="gap-2" onClick={() => handleFixAvailabilityTarget(target)}>
                           <CalendarPlus2 className="h-4 w-4" />
-                          {target.fix_type === 'missing_service_capability' ? 'הגדר שירות וזמינות' : 'תקן זמינות'}
+                          {target.fix_type === 'missing_service_capability' ? 'הגדרת שירות וזמינות' : 'עדכון זמינות'}
                         </Button>
                       </div>
                     ))}
@@ -1773,16 +1794,16 @@ export default function WaitingListPage() {
 
                   <Button type="button" className="w-full gap-2" onClick={() => handleOpenSuggestionInTemplateManager(suggestion)}>
                     <CalendarPlus2 className="h-4 w-4" />
-                    פתח בניהול תבניות
+                    פתיחה בשיעורים הקבועים
                   </Button>
                 </div>
               ))
             )}
           </CardContent>
-        </Card>
+        </Card> : null}
       </div>
 
-      <Dialog open={inviteDialogOpen} onOpenChange={setInviteDialogOpen}>
+      <Dialog open={inviteDialogOpen} onOpenChange={(open) => { if (!open) requestCloseInviteDialog(); }}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>שליחת טופס הצטרפות לרשימת המתנה</DialogTitle>
@@ -1810,27 +1831,27 @@ export default function WaitingListPage() {
                     disabled={loadingWaitingListForms || inviteSubmitting || inviteMigrating}
                   />
                   {loadingWaitingListForms ? (
-                    <p className="text-xs text-neutral-500">טוען טפסי רשימת המתנה...</p>
+                    <p className="text-xs text-neutral-500">טוענים את הטפסים...</p>
                   ) : null}
                   {selectedInviteForm?.requires_publish_migration ? (
                     <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 space-y-2">
-                      <p>הטופס שנבחר דורש מיגרציה למבנה הפרסום החדש לפני שליחה.</p>
+                      <p>הטופס פורסם בגרסה ישנה. יש לעדכן את הפרסום לפני השליחה.</p>
                       <Button
                         type="button"
                         variant="outline"
                         onClick={handleMigrateInviteForm}
                         disabled={inviteSubmitting || inviteMigrating}
                       >
-                        {inviteMigrating ? 'מבצע מיגרציה...' : 'בצע מיגרציה למבנה הפרסום'}
+                        {inviteMigrating ? 'מעדכנים...' : 'עדכון הפרסום'}
                       </Button>
                     </div>
                   ) : null}
 
                   {foundStudentByIdNumber && (
                     <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-                      <span className="font-medium">תלמיד/ה קיים/ת במערכת: </span>
+                      <span className="font-medium">הפרטים כבר קיימים במערכת: </span>
                       {[foundStudentByIdNumber.first_name, foundStudentByIdNumber.last_name].filter(Boolean).join(' ')}
-                      {' — '}הפרטים מולאו אוטומטית. ניתן לשנות לפי הצורך.
+                      {' — '}השדות מולאו אוטומטית, ואפשר לשנות אותם.
                     </div>
                   )}
 
@@ -1911,7 +1932,9 @@ export default function WaitingListPage() {
                   <TextField
                     id="waiting-list-phone"
                     name="phone"
-                    label={inviteFormValues.deliveryMethod === 'whatsapp' ? 'טלפון *' : 'טלפון'}
+                    type="tel"
+                    dir="ltr"
+                    label="טלפון"
                     value={inviteFormValues.phone}
                     onChange={(event) => setInviteFormValues((prev) => ({ ...prev, phone: event.target.value }))}
                     required={inviteFormValues.deliveryMethod === 'whatsapp'}
@@ -1922,17 +1945,20 @@ export default function WaitingListPage() {
                   <TextField
                     id="waiting-list-email"
                     name="email"
-                    label={inviteFormValues.deliveryMethod === 'email' ? 'אימייל *' : 'אימייל'}
+                    type="email"
+                    dir="ltr"
+                    label="אימייל"
                     value={inviteFormValues.email}
                     onChange={(event) => setInviteFormValues((prev) => ({ ...prev, email: event.target.value }))}
                     required={inviteFormValues.deliveryMethod === 'email'}
                   />
                   <div className="flex items-center justify-between rounded-xl border border-border bg-muted/20 px-3 py-3">
                     <div>
-                      <Label className="block">לאפשר בקשה לשירותים נוספים</Label>
-                      <p className="text-xs text-neutral-500">המתעניין יוכל לציין בטופס שירותים נוספים שמעניינים אותו.</p>
+                      <Label htmlFor="waiting-list-allow-services" className="block">בקשה לשירותים נוספים</Label>
+                      <p className="text-xs text-neutral-500">אפשר יהיה לציין בטופס שירותים נוספים.</p>
                     </div>
                     <Switch
+                      id="waiting-list-allow-services"
                       checked={inviteFormValues.allowAdditionalServices}
                       onCheckedChange={(checked) => setInviteFormValues((prev) => ({ ...prev, allowAdditionalServices: checked }))}
                     />
@@ -1974,7 +2000,7 @@ export default function WaitingListPage() {
                     className="inline-flex items-center gap-2 text-primary underline"
                   >
                     <ExternalLink className="h-4 w-4" />
-                    פתח קישור
+                    פתיחת הקישור
                   </a>
                   {inviteWhatsappLink ? (
                     <a
@@ -1984,7 +2010,7 @@ export default function WaitingListPage() {
                       className="inline-flex items-center gap-2 text-primary underline"
                     >
                       <MessageCircle className="h-4 w-4" />
-                      שלח בוואטסאפ
+                      שליחה בוואטסאפ
                     </a>
                   ) : null}
                   {inviteResult?.email ? (
@@ -2000,28 +2026,28 @@ export default function WaitingListPage() {
               ) : null}
             </div>
 
-            <div className="flex flex-row-reverse gap-2 pt-4">
+            <div className="flex justify-end gap-2 pt-4">
               <Button
                 type={inviteResult ? 'button' : 'submit'}
                 onClick={inviteResult ? handlePrepareAdditionalInvite : undefined}
                 disabled={inviteSubmitting || inviteMigrating || waitingListFormOptions.length === 0 || Boolean(selectedInviteForm?.requires_publish_migration)}
               >
-                {inviteSubmitting ? 'שולח...' : inviteResult ? 'שלח טופס נוסף' : 'שלח טופס'}
+                {inviteSubmitting ? 'שולחים...' : inviteResult ? 'שליחת טופס נוסף' : 'שליחת הטופס'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => setInviteDialogOpen(false)} disabled={inviteSubmitting || inviteMigrating}>
-                ביטול
+              <Button type="button" variant="outline" onClick={requestCloseInviteDialog} disabled={inviteSubmitting || inviteMigrating}>
+                {inviteResult ? 'סגירה' : 'ביטול'}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) requestCloseEntryDialog(); }}>
         <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{formValues.id ? 'עריכת רשומה' : 'רשומה חדשה'}</DialogTitle>
             <DialogDescription>
-              הגדירו את צרכי התלמיד כדי שנוכל לשבץ אותו בשיעור קבוע.
+              השירות המבוקש והזמנים שמתאימים.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit}>
@@ -2056,58 +2082,74 @@ export default function WaitingListPage() {
                 error={serviceError}
               />
 
-              <div className="space-y-3">
-                <Label className="block">ימי זמינות</Label>
-                <div className="flex items-start gap-4 overflow-x-auto pb-2">
-                  {DAYS_OF_WEEK.map((day) => {
-                    const ranges = formValues.preferredTimesByDay?.[day.value] || [];
-                    const isSelected = formValues.preferredDays.includes(day.value);
-                    return (
-                      <div key={day.value} className="flex min-w-[120px] flex-col items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => togglePreferredDay(day.value)}
-                          className={cn(
-                            'flex flex-col items-center justify-center min-w-[3rem] h-[3rem] rounded-lg border-2 transition-colors',
-                            isSelected
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-background hover:bg-muted border-muted-foreground/20'
-                          )}
-                        >
-                          <span className="text-xs font-medium">{day.labelShort}</span>
-                          <span className="text-[0.65rem] opacity-80">{day.label}</span>
-                        </button>
-                        {isSelected ? (
-                          <button
-                            type="button"
-                            onClick={() => openTimeEditor(day.value)}
-                            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-primary hover:bg-primary/10"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            עריכה
-                          </button>
-                        ) : null}
-                        {ranges.length > 0 ? (
-                          <span className="text-[0.65rem] text-neutral-500">טווחים: {ranges.length}</span>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+              <DayTimesPicker
+                id="waiting-days"
+                label="ימי זמינות"
+                days={formValues.preferredDays}
+                timesByDay={formValues.preferredTimesByDay}
+                onToggleDay={(day) => togglePreferredDay(REGULAR_TIMES, day)}
+                onEditTimes={(day) => openTimeEditor(REGULAR_TIMES, day)}
+              />
+
+              <div className="space-y-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="waiting-regular">מקום קבוע</Label>
+                  <Switch
+                    id="waiting-regular"
+                    checked={formValues.seeksRegularSlot}
+                    onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, seeksRegularSlot: checked }))}
+                  />
                 </div>
-                <p className="text-xs text-neutral-600">
-                  {formValues.preferredDays.length === 0
-                    ? 'לא נבחרו ימים.'
-                    : `נבחרו ${formValues.preferredDays.length} ימים: ${formatPreferredDays(formValues.preferredDays)}`}
-                </p>
-                <p className="text-xs text-neutral-500">אפשר להוסיף כמה טווחים לכל יום (לדוגמה: 14:00-16:00, 17:00-18:00).</p>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label htmlFor="waiting-one-off" className="block">הצעות למפגש מזדמן</Label>
+                    <p className="text-xs text-neutral-500">כשמתפנה זמן ביומן בימים ובשעות שנבחרו. יום בלי שעות: כל שעה ביום הזה.</p>
+                  </div>
+                  <Switch
+                    id="waiting-one-off"
+                    checked={formValues.acceptsOneOff}
+                    onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, acceptsOneOff: checked }))}
+                  />
+                </div>
+                {formValues.acceptsOneOff && formValues.seeksRegularSlot ? (
+                  <div role="radiogroup" aria-label="ימים ושעות למפגש מזדמן" className="flex flex-wrap gap-2">
+                    {[[false, 'אותם ימים ושעות'], [true, 'ימים ושעות אחרים']].map(([own, label]) => (
+                      <Button
+                        key={label}
+                        type="button"
+                        role="radio"
+                        size="sm"
+                        aria-checked={formValues.oneOffOwnTimes === own}
+                        variant={formValues.oneOffOwnTimes === own ? 'default' : 'outline'}
+                        onClick={() => setFormValues((prev) => ({ ...prev, oneOffOwnTimes: own }))}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+                {hasOwnOneOffTimes(formValues) ? (
+                  <DayTimesPicker
+                    id="waiting-one-off-days"
+                    label="ימים למפגש מזדמן"
+                    days={formValues.oneOffDays}
+                    timesByDay={formValues.oneOffTimesByDay}
+                    onToggleDay={(day) => togglePreferredDay(ONE_OFF_TIMES, day)}
+                    onEditTimes={(day) => openTimeEditor(ONE_OFF_TIMES, day)}
+                  />
+                ) : null}
+                {formValues.acceptsOneOff && (hasOwnOneOffTimes(formValues) ? formValues.oneOffDays : formValues.preferredDays).length === 0 ? (
+                  <p className="text-xs text-amber-700">לא נבחרו ימים, ולכן לא יוצגו הצעות.</p>
+                ) : null}
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
                 <div>
-                  <Label className="block">עדיפות גבוהה</Label>
-                  <p className="text-xs text-neutral-500">סמנו אם נדרש שיבוץ דחוף.</p>
+                  <Label htmlFor="waiting-priority" className="block">דחוף</Label>
+                  <p className="text-xs text-neutral-500">רשומה דחופה מופיעה בראש התור.</p>
                 </div>
                 <Switch
+                  id="waiting-priority"
                   checked={formValues.priorityFlag}
                   onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, priorityFlag: checked }))}
                 />
@@ -2127,22 +2169,27 @@ export default function WaitingListPage() {
                 label="הערות"
                 value={formValues.notes}
                 onChange={(event) => setFormValues((prev) => ({ ...prev, notes: event.target.value }))}
-                placeholder="דוגמה: מדריכה אישה בלבד, 30 דקות"
+                placeholder="לדוגמה: רק בשעות הבוקר, 30 דקות"
                 rows={3}
               />
             </div>
 
+            {formConflict ? (
+              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="alert" data-testid="waiting-list-conflict">
+                הרשומה עודכנה בינתיים במקום אחר, ולכן השינוי עוד לא נשמר. מה שהוקלד כאן נשאר, ושאר השדות התעדכנו. אפשר לבדוק ולשמור שוב.
+              </div>
+            ) : null}
             {formError ? (
               <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
-                {formError}
+                <ErrorMessageText error={formError} fallback="שמירת רשומת ההמתנה נכשלה." showDetails />
               </div>
             ) : null}
 
-            <div className="flex flex-row-reverse gap-2 pt-4">
+            <div className="flex justify-end gap-2 pt-4">
               <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? 'שומר...' : 'שמירה'}
+                {isSubmitting ? 'שומרים...' : 'שמירה'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={isSubmitting}>
+              <Button type="button" variant="outline" onClick={requestCloseEntryDialog} disabled={isSubmitting}>
                 ביטול
               </Button>
             </div>
@@ -2178,17 +2225,18 @@ export default function WaitingListPage() {
                   הוספת טווח
                 </Button>
               </div>
-              {(formValues.preferredTimesByDay?.[timeEditorDay] || []).length === 0 ? (
+              {(formValues[timeEditorFields.times]?.[timeEditorDay] || []).length === 0 ? (
                 <p className="text-xs text-neutral-500">לא הוגדרו טווחים.</p>
               ) : (
                 <div className="space-y-2">
-                  {(formValues.preferredTimesByDay?.[timeEditorDay] || []).map((range, index) => (
+                  {(formValues[timeEditorFields.times]?.[timeEditorDay] || []).map((range, index) => (
                     <div key={`${timeEditorDay}-${index}`} className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-neutral-500">התחלה</span>
                       <input
                         type="time"
                         step="900"
-                        className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                        aria-label="שעת התחלה"
+                        className="h-10 rounded-md border border-input bg-background px-2 text-sm"
                         value={range.start}
                         onChange={(event) => updatePreferredTime(timeEditorDay, index, 'start', event.target.value)}
                         onBlur={() => snapPreferredTimeToGrid(timeEditorDay, index, 'start')}
@@ -2198,7 +2246,8 @@ export default function WaitingListPage() {
                       <input
                         type="time"
                         step="900"
-                        className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                        aria-label="שעת סיום"
+                        className="h-10 rounded-md border border-input bg-background px-2 text-sm"
                         value={range.end}
                         onChange={(event) => updatePreferredTime(timeEditorDay, index, 'end', event.target.value)}
                         onBlur={() => snapPreferredTimeToGrid(timeEditorDay, index, 'end')}
@@ -2209,7 +2258,7 @@ export default function WaitingListPage() {
                         size="sm"
                         onClick={() => removePreferredTime(timeEditorDay, index)}
                       >
-                        הסר
+                        הסרה
                       </Button>
                     </div>
                   ))}
@@ -2218,16 +2267,31 @@ export default function WaitingListPage() {
             </div>
           ) : null}
 
-          <div className="flex flex-row-reverse gap-2 pt-4">
+          <div className="flex justify-end gap-2 pt-4">
             <Button type="button" onClick={closeTimeEditor}>
               שמירה
             </Button>
             <Button type="button" variant="outline" onClick={closeTimeEditor}>
-              דלג
+              ללא שעות
             </Button>
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(entryToClose)}
+        onOpenChange={(open) => { if (!open) setEntryToClose(null); }}
+        onConfirm={() => {
+          const entry = entryToClose;
+          setEntryToClose(null);
+          handleCloseEntry(entry);
+        }}
+        title="לסגור את הרשומה?"
+        description="הרשומה תעבור לרשומות הסגורות ולא תוצע לשיבוץ."
+        confirmLabel="סגירת הרשומה"
+      />
+      {entryDiscardDialog}
+      {inviteDiscardDialog}
 
       {canCreateStudent && (
         <Dialog open={isAddStudentOpen} onOpenChange={handleAddStudentDialogOpenChange}>
@@ -2252,7 +2316,7 @@ export default function WaitingListPage() {
             <DialogHeader>
               <DialogTitle>הוספת תלמיד חדש</DialogTitle>
               <DialogDescription>
-                הזן את פרטי התלמיד. מספר זהות וטלפון (או אפוטרופוס) הם שדות חובה.
+                פרטי התלמיד. חובה למלא מספר זהות, וטלפון או אפוטרופוס.
               </DialogDescription>
             </DialogHeader>
             <AddStudentForm

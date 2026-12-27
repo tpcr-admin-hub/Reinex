@@ -50,6 +50,11 @@ export default async function adminImpersonationList(context, req) {
     return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
+  const expired = await supabase.rpc('expire_impersonation_sessions');
+  if (expired.error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_expiry_failed', error: expired.error });
+  }
+
   const query = req?.query || {};
   const status = normalizeString(query.status).toLowerCase() || 'all';
   const limit = parseLimit(query.limit);

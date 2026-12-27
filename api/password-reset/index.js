@@ -6,6 +6,22 @@ import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
 import { deliverPasswordResetEmail } from '../_shared/password-reset-email.js';
 
+// More requests for the same address inside the window get the same answer, and no mail is sent.
+const MAX_MAILS_PER_ADDRESS = 3;
+const WINDOW_MS = 60 * 60 * 1000;
+
+async function isOverMailLimit(supabase, email) {
+  const { count, error } = await supabase
+    .from('email_log')
+    .select('id', { count: 'exact', head: true })
+    .eq('email_type', 'password_reset')
+    .eq('to_email', email)
+    .eq('status', 'sent')
+    .gte('sent_at', new Date(Date.now() - WINDOW_MS).toISOString());
+  if (error) throw error;
+  return count >= MAX_MAILS_PER_ADDRESS;
+}
+
 function normalizeEmail(value) {
   const trimmed = normalizeString(value).toLowerCase();
   const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -38,11 +54,12 @@ export default async function passwordReset(context, req) {
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
-  const redirectTo = buildPublicAppHashRouteUrl(req, env, '/update-password', {
-    fallback: 'https://reinex.thepcrunners.com',
-  });
+  const redirectTo = buildPublicAppHashRouteUrl(req, env, '/update-password');
 
   try {
+    if (await isOverMailLimit(supabase, email)) {
+      return respond(context, 200, { message: 'password_reset_requested' });
+    }
     await deliverPasswordResetEmail({
       supabase,
       env,

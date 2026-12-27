@@ -11,12 +11,11 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/http.js`](../../api/_shared/http.js)
 - [`../../api/instructors/index.js`](../../api/instructors/index.js)
 - [`../../api/services/index.js`](../../api/services/index.js)
-- [`../../src/components/settings/employee-management/DirectoryView.jsx`](../../src/components/settings/employee-management/DirectoryView.jsx)
-- [`../../src/components/settings/employee-management/InviteUserDialog.jsx`](../../src/components/settings/employee-management/InviteUserDialog.jsx)
+- [`../../src/components/settings/employee-management/UnifiedEmployeeList.jsx`](../../src/components/settings/employee-management/UnifiedEmployeeList.jsx)
 
 ## Architecture: Single-Database Multi-Tenant
 - All tenant tables live in one Supabase project. Every tenant table has `org_id uuid NOT NULL REFERENCES organizations(id)`.
-- RLS protects requests made with a user's token (policies use the `get_active_org_id()` SECURITY DEFINER function, which reads `x-org-id` from request headers and verifies `org_memberships`).
+- **Browser access to the database.** The browser reads and writes data only through the API. The roles a browser request can have (`anon`, `authenticated`) hold no privilege in `public` except the lists in [`../../database/table-privileges.js`](../../database/table-privileges.js) (the user's own `profiles` row, read only) and the `authenticated` entries of [`../../database/function-privileges.js`](../../database/function-privileges.js). Browser code uses the Supabase client for sign-in and for those entries only. See "Schema" below. **Why:** the browser key is public and a role check in the UI protects nothing; one place (the API) decides who may do what.
 - The API uses the `service_role` key, which bypasses RLS, so the API itself keeps each org's data apart: authorise first, then scope every tenant table operation to the org. The rule is in [`30-backend-shared-helpers.md`](30-backend-shared-helpers.md) "Org isolation in the API".
 - **Never** reintroduce per-org database credentials (`dedicated_key`, `supabase_url` on orgs), BYOD patterns, or the `org_settings` table — all are deprecated and removed. Create the client with `createSingleClient(env)` from `api/_shared/org-bff.js`, and scope tenant table access with `withOrgScope(client, table, orgId)`.
 - The schema is defined by a snapshot plus migrations; see "Schema" below.
@@ -24,25 +23,21 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 ## Shared helpers to reuse
 - `respond`, `readEnv`, `ensureMembership`, `resolveOrgId`, `createSingleClient`, `withOrgScope` in [`../../api/_shared/org-bff.js`](../../api/_shared/org-bff.js)
 - `resolveBearerAuthorization` in [`../../api/_shared/http.js`](../../api/_shared/http.js)
-- `createDashboardTask` (idempotent), `listDashboardTasks`, `resolveDashboardTask` in [`../../api/_shared/dashboard-tasks.js`](../../api/_shared/dashboard-tasks.js)
 
 ## Known patterns / do not reinvent
 - All tenant data is in the shared Supabase project; tenant schema is `public`.
 - API route names are domain-based; do not add `reinex` to route paths.
 - For Azure Functions HTTP routes, do not use route names that start with `admin` (reserved by Azure host management routes under `/admin/*`).
-- Instructors are self-scoped unless membership role is `admin` or `owner`.
+- Instructors are self-scoped: only `admin`, `owner` and `office` work on the whole org ([roles](../product/roles-and-permissions.md)).
 - Current instructor shape is split across:
   - [`Employees`](../../api/instructors/index.js): base row, including `working_days`
   - [`instructor_profiles`](../../api/instructors/index.js): `break_time_minutes`, `metadata`
   - [`instructor_service_capabilities`](../../api/instructors/index.js): `service_id`, `max_students`, `availability_windows`, `metadata` (no pay: rates live in `RateHistory`)
 - `GET /api/instructors` manually loads those tables and returns merged rows with `instructor_profile` and `service_capabilities`.
-- Invitation UI lives in Employees management via [`DirectoryView.jsx`](../../src/components/settings/employee-management/DirectoryView.jsx) + [`InviteUserDialog.jsx`](../../src/components/settings/employee-management/InviteUserDialog.jsx); do not move new invitation work back into Settings.
+- Invitation UI lives in Employees management in [`UnifiedEmployeeList.jsx`](../../src/components/settings/employee-management/UnifiedEmployeeList.jsx); do not move new invitation work back into Settings.
 - Azure Functions must return through `respond(context, ...)` (5xx rules in [`30-backend-shared-helpers.md`](30-backend-shared-helpers.md)), must read auth with `resolveBearerAuthorization(req)`, and must use `supabase.auth.getUser(token)`, which returns `{ data, error }`; the user is `result.data.user`.
 - A new Azure Function needs a `function.json` next to its `index.js`; without it the host does not load the endpoint.
 - Services use `is_active` for enable/disable; do not introduce delete-driven disablement.
-- Use `createDashboardTask` (from `dashboard-tasks.js`) to push inbox tasks for domain operations that require user follow-up; it is idempotent — duplicate open tasks for the same `taskType` + `resourceType` + `resourceId` are suppressed automatically.
-- Dashboard task helpers are single-DB org-scoped primitives: always pass `orgId` to `createDashboardTask`, `listDashboardTasks`, and `resolveDashboardTask`. Do not call them without org scope.
-- Dashboard inbox UI should summarize open tasks by task kind/count rather than rendering long flat lists one row per task when volumes grow. Task rows remain the source data, but the default dashboard presentation should aggregate them.
 
 ## Dates and time zones
 Reinex serves Israeli organisations; stored instants stay UTC for data integrity, and every "which local day / month / time is this" decision is made in the organisation's time zone by one module.
@@ -61,6 +56,7 @@ Reinex serves Israeli organisations; stored instants stay UTC for data integrity
 - **One zone per organisation:** there is no per-org setting yet; `resolveOrgTimeZone()` returns `DEFAULT_ORG_TIME_ZONE` (`Asia/Jerusalem`). Adding a setting is a change to that function only. Never write the zone literal elsewhere.
 - **Never cut a date out of a timestamp** (`.toISOString().slice(0, 10)`, `.split('T')[0]`, `.substring(0, 10)`): that is the UTC date, so a lesson at 00:30 Israel time lands on the previous day — and on the 1st, in the previous month's pay.
 - **Frontend month/day ranges** are sent to the API as date keys (`start_date` / `end_date`); the API turns them into UTC ranges through the module. Do not send browser-zone instants as range bounds.
+- **A typed date is checked before it is saved:** `isRecordDateKey(date)` for a date key, `isRecordInstant(value)` for a start time; a date that fails gets 400 with a date code (`invalid_date`, `invalid_effective_date`, ...; Hebrew in `src/lib/error-support.js`). Both accept a real day from 2000 to 2099; employment dates pass `earliest`, and birth dates have their own rule (`birth-date.js`). Tests: `tests/integration/record-dates.test.js`; a new endpoint that saves a typed date gets a line there. **Why:** a year typed as "26" is the year 0026, and `Date` reads 31 February as 3 March: the payment or lesson would be saved in a month no screen opens.
 - **Lint:** `no-restricted-syntax` in [`../../eslint.config.js`](../../eslint.config.js) fails on those cut patterns and on the `'Asia/Jerusalem'` literal outside the module and its test. A per-line disable needs a reason comment and should be rare. Tests: [`../../api/_shared/local-time.test.js`](../../api/_shared/local-time.test.js) (in `npm run test:finance-calendar`).
 
 ## Dated settings (money-affecting policy)
@@ -76,17 +72,18 @@ Reinex serves Israeli organisations; stored instants stay UTC for data integrity
 - **Two parts, applied in this order:**
   - `database/setup-sql.js` is the target snapshot. A new database is set up from it alone.
   - On an existing database, run the new migrations from `database/migrations/` in order, then the snapshot.
-  - The procedure is in [`../../database/migrations/README.md`](../../database/migrations/README.md): migrations are applied by hand, in order, before the snapshot.
+  - The procedure is in [`../../database/migrations/README.md`](../../database/migrations/README.md): [`../../scripts/migrate.js`](../../scripts/migrate.js) applies them. `npm run test:migrations` proves that an older database ends with the same schema as a new one; run it after a change to a migration or to the snapshot.
   - **Why:** a new database needs only the target state; an existing one must first lose what the snapshot no longer defines.
 - **The snapshot is safe to run again.** Every `CREATE TABLE`, `CREATE INDEX` and `ALTER TABLE ... ADD COLUMN` uses `IF NOT EXISTS`; every `ADD CONSTRAINT ... UNIQUE` sits inside a `DO $$ BEGIN IF NOT EXISTS ... END $$` guard. **Why:** the same file is applied to new and existing databases, repeatedly.
 - **Checks:** `npm run lint:sql` checks the snapshot. Some tests read a migration file (for example `tests/dated-settings.test.js`). No general checker validates every migration file yet.
+- **Browser roles start closed.** The snapshot sets the default privileges of `public` so that a new table, view, sequence or function is closed to the browser roles and open to `service_role`, and its "Browser role access" section closes everything again from the catalog on every run. A new table needs `ENABLE ROW LEVEL SECURITY` and no grant and no policy: with no policy, RLS shows no row even if a privilege is granted by mistake. An exception needs an entry in `table-privileges.js` with its reason, and its own policy. Checked by `npm run lint:sql` (SQL004-SQL006, SQL011), [`../../tests/table-privileges.test.js`](../../tests/table-privileges.test.js) and, on a live database, [`../../tests/integration/browser-access.test.js`](../../tests/integration/browser-access.test.js). **Why:** Supabase opens every new object of `public` to the browser roles by default. The defaults cover objects made by the role that runs the snapshot (`postgres`); an object made by another role is closed on the next run.
 - **Function privileges.** Every `SECURITY DEFINER` function in `public` has an entry in [`../../database/function-privileges.js`](../../database/function-privileges.js), by its full signature (each overload is its own entry): the roles that may execute it and why. The snapshot's last section, "Function execute privileges", revokes it from `PUBLIC, anon, authenticated, service_role, app_user` and grants only those roles; no other `GRANT` on it appears in the snapshot. `npm run lint:sql` (SQL019) and `tests/function-privileges.test.js` check this.
   - Grant `service_role` for a function the API calls, and `authenticated` only for one the browser calls with the user's session, which must check `auth.uid()` and the org itself. A function that takes `p_org_id` or an actor id and trusts it is server only.
   - Never grant one to `anon`, `PUBLIC` or `app_user`. A function with no caller gets no grant.
   - A `SECURITY INVOKER` function that only the API may call gets an entry too (for example `list_students_roster`, `service_role` only). A new function needs no migration: the snapshot creates it and its last section sets the privileges.
   - A removed function moves to `REMOVED_FUNCTIONS` in the same file, and its migration drops it without `CASCADE`.
   - A change to the privileges of a function that already exists in a database needs a migration that checks its own result before recording itself, like `0006_function_execute_privileges.sql` (it compares the effective `EXECUTE` of each role with the list and raises on a difference).
-  - **Why:** Supabase's default privileges grant `EXECUTE` on every new function in `public` directly to `anon`, `authenticated` and `service_role`, and `REVOKE ... FROM PUBLIC` does not remove those grants. The snapshot also makes `anon` and `authenticated` members of `app_user`. A `SECURITY DEFINER` function runs as its owner and bypasses RLS, and the anon key is public, so a function left open can be called by anyone through `/rest/v1/rpc`.
+  - **Why:** Supabase's default privileges grant `EXECUTE` on every new function in `public` directly to `anon`, `authenticated` and `service_role`, and `REVOKE ... FROM PUBLIC` does not remove those grants. A `SECURITY DEFINER` function runs as its owner and bypasses RLS, and the anon key is public, so a function left open can be called by anyone through `/rest/v1/rpc`.
 
 **Upsert contract (42P10 prevention).** Every `.upsert(...)` states `onConflict` explicitly. A new or changed `withOrgScope().upsert({ onConflict: '...' })` requires three simultaneous changes:
 1. Add the table+columns to `EXPECTED_CONFLICTS_BY_TABLE` in `scripts/validate-upsert-conflicts.js`.
@@ -96,13 +93,16 @@ Reinex serves Israeli organisations; stored instants stay UTC for data integrity
 Missing step 2 causes PostgreSQL error `42P10` at runtime — silent in code review, only visible when the upsert is exercised on a real DB.
 
 ## Finding and running tests
-- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`).
+- Node tests use `node --test`. A unit test may sit next to its module (`api/**`, `src/**`); shared tests are in `tests/`; tests that need a running local DB or API are in `tests/integration/` (run one with `node --test <file>` against the local stack, never production; `npm run test:isolation-stress-test`); browser and API scenarios are in `tests/automatic-tester/` (runner: `node tests/automatic-tester/runner.js --script <name>`; each run's report is written to `local/reports/automatic-tester/run-<timestamp>/report.html`). A full run (`--all`) first runs `setup.js --reset`, which deletes every row of the test organisation in every table with `org_id` and keeps the organisation, its memberships and the test users; `--keep-data` skips it, and a single `--script` run keeps the data. **Why:** the scenarios leave what they create, and data piled up by earlier runs (hundreds of instructors and lessons) made scenarios fail for reasons that were not in the code under test (2026-12-20).
 - On Windows, `tests\automatic-tester\setup.bat --all` prepares local Supabase, private S3 backup storage, a loopback Brevo-compatible endpoint backed by Mailpit, and the Functions host, then runs every scenario in a visible browser. It reports warnings and returns a failure exit code when a workflow fails. Use a dedicated local QA database: scenarios modify its fixtures and settings.
 - The form-sending scenario checks delivery to the local Mailpit inbox at `http://127.0.0.1:54324`. QA uses the application's ordinary Brevo HTTP client and a local test key. The scenario verifies the recipient, subject and access link in both message formats.
 - Find the tests for a module with `git grep -l "<module or function name>" -- "*.test.js" tests/automatic-tester/scripts`.
-- `npm run test:finance-calendar` runs a fixed list of files (finance and others); `npm run verify:beta` runs it too. Neither `npm run build` nor CI runs it.
-- CI runs `tests/validate-plans-index.test.js` ("Plan registry" workflow) and `tests/check-doc-links.test.js` ("Doc links" workflow) directly.
-- Every other test file has no entry point: run it with `node --test <file>` when you change the code it covers. Not being in an npm list does not mean a test is obsolete.
+- `npm run test:unit` runs every tracked `*.test.js` outside `tests/integration/` ([`../../scripts/run-tests.js`](../../scripts/run-tests.js)); a new test file joins it by itself. `npm run test:integration` runs every tracked `*.test.js` in `tests/integration/`, one file at a time, on a local Supabase stack; a file that needs more than the database is named with its reason in `INTEGRATION_EXCEPTIONS` in the same script. **Why not a list of what runs:** a new file that nobody added to it never ran in CI. The "Tests" workflow runs both on every pull request and push to `staging` and `main`: the integration job starts a local Supabase stack, builds it from `database/setup-sql.js` and runs the list. A failure fails the check. **Why:** a code path that only a real database rejects (a dropped column, a foreign key order) passed every mocked test until the org purge's tombstone was found broken (2026-12-17).
+- The unit job runs on Node 22 in UTC (GitHub runners). A test that depends on the machine's time zone fails there; read days and times through `local-time.js` in the org's zone.
+- `npm run test:finance-calendar` runs a fixed finance-focused subset; `npm run verify:beta` runs it too.
+- `npm run test:migrations` runs the migration tests, each in its own database that it creates and drops on the local Supabase server; the "Tests" workflow runs it in a separate job.
+- Not in `test:integration`: `e2e-smoke` and `isolation-stress-test` need a running Functions host; run them by hand.
+- What each test file and scenario proves, and the rules for adding, naming, merging or deleting one: [`tests-catalog.md`](tests-catalog.md).
 - Which tests a change needs is the "Tests for every behaviour change" rule in [`../../AGENTS.md`](../../AGENTS.md).
 
 ## Where repository code lives

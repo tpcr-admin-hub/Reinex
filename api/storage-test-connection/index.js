@@ -1,8 +1,44 @@
 /* eslint-env node */
-import { respondWithTracking } from '../_shared/error-events.js';
-import { respond, isAdminRole } from '../_shared/org-bff.js';
+import { respondTrackedError } from '../_shared/error-events.js';
+import { resolveBearerAuthorization } from '../_shared/http.js';
+import {
+  ensureMembership,
+  isAdminRole,
+  parseRequestBody,
+  readEnv,
+  resolveOrgId,
+  respond,
+  withUserMessage,
+} from '../_shared/org-bff.js';
+import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { validateStorageProfile } from '../cross-platform/storage-config/index.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
+import { decryptStorageProfile } from '../_shared/storage-encryption.js';
+import { hasMaskedKeys, restoreMaskedKeys } from '../_shared/storage-profile-view.js';
+
+const CONNECTION_PROBLEMS = {
+  invalid_credentials: 'מפתחות הגישה לאחסון שגויים.',
+  bucket_not_found: 'ה-Bucket לא נמצא. יש לבדוק את השם שלו.',
+  invalid_endpoint: 'לא ניתן להתחבר לכתובת האחסון. יש לבדוק את הכתובת.',
+  insufficient_permissions: 'למפתחות הגישה אין הרשאה להעלות ולמחוק קבצים.',
+  connection_test_failed: 'בדיקת החיבור לאחסון נכשלה.',
+};
+
+const PROBLEM_BY_ERROR = {
+  InvalidAccessKeyId: 'invalid_credentials',
+  SignatureDoesNotMatch: 'invalid_credentials',
+  NoSuchBucket: 'bucket_not_found',
+  AccessDenied: 'insufficient_permissions',
+  ESTORAGEHOST: 'invalid_endpoint',
+  ENOTFOUND: 'invalid_endpoint',
+  EAI_AGAIN: 'invalid_endpoint',
+  ECONNREFUSED: 'invalid_endpoint',
+  ETIMEDOUT: 'invalid_endpoint',
+};
+
+function connectionProblem(error) {
+  return PROBLEM_BY_ERROR[error?.name] || PROBLEM_BY_ERROR[error?.code] || PROBLEM_BY_ERROR[error?.Code] || 'connection_test_failed';
+}
 
 /**
  * Test storage connection by attempting to upload and delete a lightweight test file
@@ -16,26 +52,73 @@ export default async function handler(context, req) {
     return respond(context, 405, { error: 'method_not_allowed' });
   }
 
-  let body;
-  try {
-    body = await req.json();
-  } catch {
-    return respond(context, 400, { error: 'invalid_json' });
+  const env = readEnv(context);
+  const adminConfig = readSupabaseAdminConfig(env);
+  if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
-  const { storage_profile: storageProfile } = body;
+  const authorization = resolveBearerAuthorization(req);
+  if (!authorization?.token) {
+    return respond(context, 401, { message: 'missing_bearer' });
+  }
 
+  const supabase = createSupabaseAdminClient(adminConfig);
+  let userId;
+  try {
+    const { data, error } = await supabase.auth.getUser(authorization.token);
+    if (error || !data?.user?.id) {
+      return respond(context, 401, { message: 'invalid_or_expired_token' });
+    }
+    userId = data.user.id;
+  } catch {
+    return respond(context, 401, { message: 'invalid_or_expired_token' });
+  }
+
+  const body = parseRequestBody(req);
+  const orgId = resolveOrgId(req, body);
+  if (!orgId) {
+    return respond(context, 400, { message: 'invalid_org_id' });
+  }
+
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (membershipError) {
+    return respondTrackedError(context, req, supabase, {
+      status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId,
+    });
+  }
+  if (!role) {
+    return respond(context, 403, { message: 'not_a_member' });
+  }
+  if (!isAdminRole(role)) {
+    return respond(context, 403, { message: 'admin_or_owner_required' });
+  }
+
+  let { storage_profile: storageProfile } = body;
   if (!storageProfile) {
     return respond(context, 400, { error: 'storage_profile_required' });
   }
 
-  // Validate admin role for test connection
-  const adminCheck = await isAdminRole(req);
-  if (!adminCheck.authorized) {
-    return respondWithTracking(context, req, null, adminCheck.status, { error: adminCheck.error });
+  if (hasMaskedKeys(storageProfile)) {
+    const { data: org, error: loadError } = await supabase
+      .from('organizations')
+      .select('storage_profile')
+      .eq('id', orgId)
+      .maybeSingle();
+    let stored;
+    try {
+      if (loadError) throw loadError;
+      stored = decryptStorageProfile(org?.storage_profile, env);
+    } catch (error) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_storage_profile', error, orgId, userId });
+    }
+    storageProfile = restoreMaskedKeys(storageProfile, stored);
+    if (!storageProfile) {
+      return respond(context, 400, { message: 'storage_keys_required' });
+    }
   }
-
-  const { orgId } = adminCheck;
 
   // Validate storage profile structure
   const validation = validateStorageProfile(storageProfile);
@@ -49,14 +132,6 @@ export default async function handler(context, req) {
   const { mode } = storageProfile;
 
   try {
-    // Get environment variables for managed mode
-    const env = {
-      SYSTEM_R2_ENDPOINT: process.env.SYSTEM_R2_ENDPOINT,
-      SYSTEM_R2_ACCESS_KEY: process.env.SYSTEM_R2_ACCESS_KEY,
-      SYSTEM_R2_SECRET_KEY: process.env.SYSTEM_R2_SECRET_KEY,
-      SYSTEM_R2_BUCKET_NAME: process.env.SYSTEM_R2_BUCKET_NAME,
-    };
-
     // Get configuration based on mode
     let config;
     if (mode === 'managed') {
@@ -72,7 +147,7 @@ export default async function handler(context, req) {
 
     // Create test file content (lightweight JSON)
     const testFileName = `test-connection-${orgId}-${Date.now()}.txt`;
-    const testContent = `TutTiud Storage Connection Test\nOrganization: ${orgId}\nTimestamp: ${new Date().toISOString()}`;
+    const testContent = `Reinex Storage Connection Test\nOrganization: ${orgId}\nTimestamp: ${new Date().toISOString()}`;
     const testBuffer = Buffer.from(testContent, 'utf-8');
 
     // Build test path
@@ -82,18 +157,18 @@ export default async function handler(context, req) {
 
     // Test 1: Upload file
     context.log(`Testing upload to path: ${testPath}`);
-    await driver.uploadFile(testPath, testBuffer, 'text/plain');
+    await driver.upload(testPath, testBuffer, 'text/plain');
     context.log('Upload successful');
 
     // Test 2: Verify file exists (optional, but confirms upload worked)
-    const fileUrl = await driver.getPresignedUrl(testPath, 60); // 1 minute expiry
+    const fileUrl = await driver.getDownloadUrl(testPath, 60); // 1 minute expiry
     if (!fileUrl) {
       throw new Error('Failed to generate presigned URL after upload');
     }
     context.log('Presigned URL generation successful');
 
     // Test 3: Delete test file (cleanup)
-    await driver.deleteFile(testPath);
+    await driver.delete(testPath);
     context.log('Cleanup successful');
 
     return respond(context, 200, {
@@ -106,30 +181,9 @@ export default async function handler(context, req) {
       },
     });
   } catch (error) {
-    context.log.error('Storage connection test failed:', error);
-
-    // Provide helpful error messages
-    let errorMessage = error.message || 'Unknown error occurred';
-    let errorCode = 'connection_test_failed';
-
-    if (errorMessage.includes('credentials')) {
-      errorCode = 'invalid_credentials';
-      errorMessage = 'Invalid storage credentials. Please verify your access keys.';
-    } else if (errorMessage.includes('bucket') || errorMessage.includes('container')) {
-      errorCode = 'bucket_not_found';
-      errorMessage = 'Storage bucket/container not found. Please verify it exists and is accessible.';
-    } else if (errorMessage.includes('endpoint') || errorMessage.includes('ENOTFOUND')) {
-      errorCode = 'invalid_endpoint';
-      errorMessage = 'Cannot connect to storage endpoint. Please verify the URL.';
-    } else if (errorMessage.includes('permission') || errorMessage.includes('Access Denied')) {
-      errorCode = 'insufficient_permissions';
-      errorMessage = 'Insufficient permissions. Ensure credentials have upload/delete access.';
-    }
-
-    return respond(context, 400, {
-      error: errorCode,
-      message: errorMessage,
-      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
-    });
+    // The storage service's own words stay in the log; the answer names only the kind of problem.
+    context.log.error('Storage connection test failed', { name: error?.name, code: error?.code, message: error?.message });
+    const code = connectionProblem(error);
+    return respond(context, 400, withUserMessage({ error: code, code, message: CONNECTION_PROBLEMS[code] }));
   }
 }

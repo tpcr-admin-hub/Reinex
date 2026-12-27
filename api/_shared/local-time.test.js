@@ -19,6 +19,8 @@ import {
   formatInstant,
   formatLocalDateTime,
   isDateKey,
+  isRecordDateKey,
+  isRecordInstant,
   lastDayOfMonth,
   localDateKey,
   localDateRangeUtc,
@@ -274,4 +276,12 @@ test('a lesson interval that only partly overlaps the skipped hour: only its sta
   assert.ok(change.startTime > '01:30' && change.startTime < localTime(endInstant, DEFAULT_ORG_TIME_ZONE));
   // A start inside the hour is refused.
   assert.equal(findClockChangeAt('2026-03-27', '02:45', DEFAULT_ORG_TIME_ZONE)?.kind, 'skipped');
+});
+
+test('the date of a record is a real day of 2000 to 2099: a year typed as "26" is refused', () => {
+  for (const date of ['2000-01-01', '2026-02-28', '2099-12-31']) assert.equal(isRecordDateKey(date), true, date);
+  for (const date of ['0026-12-26', '1999-12-31', '2100-01-01', '2026-02-31', '20266-01-01', '', null, 20261226]) assert.equal(isRecordDateKey(date), false, String(date));
+  assert.equal(isRecordInstant('2026-12-26T10:00:00Z'), true);
+  for (const value of ['0026-12-26T10:00:00Z', '2026-02-31T10:00:00Z', '2026-02-31', 'abc', undefined]) assert.equal(isRecordInstant(value), false, String(value));
+  assert.equal(isRecordDateKey('1998-05-01', { earliest: '1950-01-01' }), true);
 });
