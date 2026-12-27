@@ -22,6 +22,7 @@
  */
 import { buildAccountDisplayName } from './account-profile.js';
 import { coerceAgorot } from './currency.js';
+import { authorizationOnDate, listTrackPriceVersions } from './hmo-track-prices.js';
 import { currentMonthKey, diffDays, localDateKey, localMonthKey, resolveOrgTimeZone, todayKey } from './local-time.js';
 import { isCoveringAuthorization, resolveCoveringAuthorization } from './billing-calculation.js';
 import { computeLiveCharges, loadBillingFacts } from './billing-facts.js';
@@ -52,8 +53,14 @@ function fullName(client) {
   return [client?.first_name, client?.middle_name, client?.last_name].map(text).filter(Boolean).join(' ');
 }
 
+/** Whether neither the authorization nor its track has a claim amount on the date. Zero is an amount. */
+function claimAmountMissing(authorization, date, trackPriceRows) {
+  const versions = listTrackPriceVersions(trackPriceRows, authorization?.provider_track_id);
+  return authorizationOnDate({ ...authorization, track_price_versions: versions }, date).covered_insurer_claim_amount === null;
+}
+
 /** Why an attended lesson of this fund cannot be submitted; empty when it is ready. */
-function exceptionReasons({ charge, authorization, providerAuthorizations, client, provider }) {
+function exceptionReasons({ charge, authorization, providerAuthorizations, client, provider, trackPriceRows }) {
   const reasons = [];
   if (charge.coverage_status === 'blocked') {
     reasons.push('authorization_conflict');
@@ -69,6 +76,7 @@ function exceptionReasons({ charge, authorization, providerAuthorizations, clien
   if (charge.coverage_status === 'covered') {
     const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
     if (requiresReference && !text(authorization?.authorization_reference)) reasons.push('missing_authorization_reference');
+    if (claimAmountMissing(authorization, charge.lesson_date, trackPriceRows)) reasons.push('missing_claim_amount');
   }
   if (!text(client?.identity_number)) reasons.push('missing_identity_number');
   return reasons;
@@ -179,7 +187,7 @@ function indexHistory(rows = []) {
  * It is computed again on every load, so a quota the fund raised, or a new authorization that
  * replaced the old one, opens the line. `reasons` is empty when it can be submitted.
  */
-function resubmitDecision({ charge, providerAuthorizations, client, provider, activeCountByAuthorization }) {
+function resubmitDecision({ charge, providerAuthorizations, client, provider, activeCountByAuthorization, trackPriceRows }) {
   const reasons = [];
   if (charge.status !== ATTENDED) reasons.push('not_attended');
   const date = charge.lesson_date;
@@ -196,6 +204,7 @@ function resubmitDecision({ charge, providerAuthorizations, client, provider, ac
     if ((activeCountByAuthorization.get(text(authorization.id)) || 0) >= slots) reasons.push('quota_used');
     const requiresReference = Boolean(provider?.requires_authorization_reference || authorization?.provider_requires_authorization_reference);
     if (requiresReference && !text(authorization.authorization_reference)) reasons.push('missing_authorization_reference');
+    if (claimAmountMissing(authorization, date, trackPriceRows)) reasons.push('missing_claim_amount');
   }
   if (!text(client?.identity_number)) reasons.push('missing_identity_number');
   return { reasons, authorization };
@@ -275,6 +284,7 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       if (stage === 'rejected') {
         const decision = resubmitDecision({
           charge, providerAuthorizations, client: clientById.get(text(charge.client_profile_id)), provider, activeCountByAuthorization,
+          trackPriceRows: facts?.trackPriceRows,
         });
         reasons = decision.reasons;
         resubmitAuthorization = decision.authorization;
@@ -283,7 +293,7 @@ export function buildHmoMonth({ facts, charges, provider, month, payments = [], 
       stage = 'unmarked';
     } else if (charge.status === ATTENDED) {
       const client = clientById.get(text(charge.client_profile_id));
-      reasons = exceptionReasons({ charge, authorization: coveringAuthorization, providerAuthorizations, client, provider });
+      reasons = exceptionReasons({ charge, authorization: coveringAuthorization, providerAuthorizations, client, provider, trackPriceRows: facts?.trackPriceRows });
       stage = reasons.length > 0 ? 'exception' : 'ready';
     } else {
       continue;
