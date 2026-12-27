@@ -11,9 +11,12 @@ import { visibleNavItems } from './nav-items.js';
 
 const PINNED_KEY = 'app:sidebarPinned';
 
-// A browser that blocks storage only forgets the choice.
-function readFlag(key) {
-  try { return window.localStorage.getItem(key) === 'true'; } catch { return false; }
+// Open with its words on a wide screen, until the user chooses. A browser that blocks storage only
+// forgets the choice.
+function readPinned() {
+  let stored = null;
+  try { stored = window.localStorage.getItem(PINNED_KEY); } catch { /* no choice kept */ }
+  return stored === null ? window.matchMedia('(min-width: 1280px)').matches : stored === 'true';
 }
 
 function writeFlag(key, value) {
@@ -27,7 +30,7 @@ function isStudentsRoute(pathname) {
 export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }) {
   const navigate = useNavigate();
   const [hovered, setHovered] = useState(false);
-  const [pinned, setPinned] = useState(() => readFlag(PINNED_KEY));
+  const [pinned, setPinned] = useState(readPinned);
   const expanded = pinned || hovered;
   const location = useLocation();
   const { activeOrg } = useOrg();
