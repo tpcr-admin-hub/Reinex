@@ -83,6 +83,8 @@ test('a single lesson opens its student until 60 days after it, and a cancelled 
     lesson('own-template', { template_id: 't-direct' }),
     lesson('stand-in', { template_id: 't-colleague' }),
     lesson('cancelled', { status: 'cancelled' }),
+    // The only participant did not come, so the lesson itself is saved as cancelled.
+    lesson('absent', { status: 'cancelled' }),
     lesson('colleague', { instructor_employee_id: 'e-colleague' }),
     lesson('last-day', { datetime_start: '2026-10-26T08:00:00.000Z' }),
     lesson('too-old', { datetime_start: '2026-10-25T08:00:00.000Z' }),
@@ -91,11 +93,11 @@ test('a single lesson opens its student until 60 days after it, and a cancelled 
     ...buildStore(),
     lesson_instances: lessons,
     lesson_participants: [
-      ...lessons.map(({ id }) => ({ id: `p-${id}`, org_id: ORG, lesson_instance_id: id, student_id: id, participant_status: 'scheduled' })),
+      ...lessons.map(({ id }) => ({ id: `p-${id}`, org_id: ORG, lesson_instance_id: id, student_id: id, participant_status: id === 'absent' ? 'no_show' : 'scheduled' })),
       { id: 'p-left', org_id: ORG, lesson_instance_id: 'one-time', student_id: 'left', participant_status: 'cancelled_student' },
     ],
   });
   const { studentIds, error } = await fetchSingleLessonStudentIds(client, EMPLOYEE, { orgId: ORG, today: '2026-12-25' });
   assert.equal(error, null);
-  assert.deepEqual(studentIds.sort(), ['last-day', 'one-time', 'stand-in']);
+  assert.deepEqual(studentIds.sort(), ['absent', 'last-day', 'one-time', 'stand-in']);
 });

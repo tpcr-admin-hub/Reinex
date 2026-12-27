@@ -83,7 +83,7 @@ describe('weekly template access', () => {
       [{ student_ids: [mine.studentId, 'not-an-id'] }, 'invalid_student_id'],
       [{ student_id: otherOrgStudent.studentId }, 'invalid_student_id'],
       [{ client_profile_id: otherOrgStudent.clientProfileId }, 'invalid_student_id'],
-      [{ student_ids: [mine.studentId], instructor_employee_id: otherOrg.employeeId }, 'missing_instructor_service_capability'],
+      [{ student_ids: [mine.studentId], instructor_employee_id: otherOrg.employeeId }, 'instructor_not_active'],
       [{ student_ids: [mine.studentId], service_id: otherOrg.serviceId }, 'invalid_service_id'],
     ];
     for (const [extra, message] of attempts) {
