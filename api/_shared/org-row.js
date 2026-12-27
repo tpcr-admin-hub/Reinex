@@ -12,6 +12,13 @@ export async function rowExistsInOrg(client, table, orgId, id) {
   return Boolean(data);
 }
 
+/** Whether the employee works now: nothing new is given to one who was disabled. Throws like rowExistsInOrg. */
+export async function employeeIsActive(client, orgId, employeeId) {
+  const { data, error } = await withOrgScope(client, 'Employees', orgId).select('id').eq('id', employeeId).eq('is_active', true).maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
 /** The same check for a list of ids: true when every one of them is a row of the org. */
 export async function rowsExistInOrg(client, table, orgId, ids) {
   const wanted = new Set(ids.map((id) => String(id || '').toLowerCase()));

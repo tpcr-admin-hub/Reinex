@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { employeeIsActive } from '../_shared/org-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { withoutLessonMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -390,7 +391,11 @@ async function validateLessonInstanceAvailability(client, orgId, {
   datetimeStart,
   durationMinutes,
   metadata,
+  instructorChanged,
 }) {
+  if (instructorChanged && !await employeeIsActive(client, orgId, instructorEmployeeId)) {
+    return { ok: false, code: 'instructor_not_active' };
+  }
   const { data, error } = await withOrgScope(client, 'instructor_service_capabilities', orgId)
     .select('employee_id, service_id, availability_windows')
     .eq('employee_id', instructorEmployeeId)
@@ -1010,6 +1015,7 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       datetimeStart: body.datetime_start,
       durationMinutes: serviceDurationMinutes,
       metadata: normalizedSchedulingMetadata.metadata,
+      instructorChanged: false, // checked above
     });
 
     if (!availabilityValidation.ok) {
@@ -1340,6 +1346,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         datetimeStart: body.datetime_start || existingInstance.datetime_start,
         durationMinutes: targetDurationMinutes,
         metadata: targetMetadata,
+        instructorChanged: String(targetInstructorId || '') !== String(existingInstance.instructor_employee_id || ''),
       });
 
       if (!availabilityValidation.ok && !isPreviewUpdate) {

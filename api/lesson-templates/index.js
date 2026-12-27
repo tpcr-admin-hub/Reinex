@@ -26,7 +26,7 @@ import {
 import { loadStatusTodayByProfile } from '../_shared/client-status.js';
 import { fetchStudentIdsForSignedInInstructor } from '../_shared/instructor-student-scope.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
-import { rowExistsInOrg } from '../_shared/org-row.js';
+import { employeeIsActive, rowExistsInOrg } from '../_shared/org-row.js';
 import { ceilClockTimeToGrid } from '../_shared/time-grid.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 import { createActorClient } from '../_shared/history-actor.js';
@@ -452,7 +452,11 @@ async function validateInstructorServiceAvailability(client, orgId, {
   dayOfWeek,
   timeOfDay,
   durationMinutes,
+  instructorChanged,
 }) {
+  if (instructorChanged && !await employeeIsActive(client, orgId, instructorEmployeeId)) {
+    return { ok: false, code: 'instructor_not_active' };
+  }
   const { data, error } = await withOrgScope(client, 'instructor_service_capabilities', orgId)
     .select('employee_id, service_id, availability_windows')
     .eq('employee_id', instructorEmployeeId)
@@ -891,6 +895,7 @@ export default async function lessonTemplates(context, req) {
         dayOfWeek,
         timeOfDay,
         durationMinutes,
+        instructorChanged: true,
       });
       if (!availabilityResult.ok) {
         return respond(context, 409, { message: availabilityResult.code });
@@ -1373,6 +1378,7 @@ export default async function lessonTemplates(context, req) {
         dayOfWeek: nextTemplateState.day_of_week,
         timeOfDay: nextTemplateState.time_of_day,
         durationMinutes: nextTemplateState.duration_minutes,
+        instructorChanged: nextTemplateState.instructor_employee_id !== existingTemplate.instructor_employee_id,
       });
       if (!availabilityResult.ok) {
         return respond(context, 409, { message: availabilityResult.code });

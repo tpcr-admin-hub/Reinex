@@ -7,6 +7,7 @@ import {
   timeToMinutes,
 } from './instructor-availability.js';
 import { daySortValue, normalizeDayToken } from './day-of-week.js';
+import { localDateKey } from './local-time.js';
 import {
   ceilClockTimeToGrid,
   ceilMinutesToGrid,
@@ -199,14 +200,21 @@ function buildCandidateBase({ entry, mode, score, matchType, instructor, instruc
   };
 }
 
-/** The students placed in a template: its participants, or the single student of an old template. */
-function templateStudentIds(template) {
-  const ids = (template?.participants || []).map((participant) => participant?.student_id).filter(Boolean);
-  return ids.length > 0 || !template?.student_id ? ids : [template.student_id];
+/**
+ * The students who have a place in a template on this day: its participants, except one whose last day
+ * (`valid_until`) has passed, or the single student of a template without participants.
+ */
+function templateStudentIds(template, today) {
+  const participants = (template?.participants || []).filter((participant) => participant?.student_id);
+  if (participants.length === 0) return template?.student_id ? [template.student_id] : [];
+  return participants
+    .filter((participant) => !participant.valid_until || participant.valid_until >= today)
+    .map((participant) => participant.student_id);
 }
 
 function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap, validTemplates, now = new Date() }) {
   const groupedTemplates = new Map();
+  const today = localDateKey(now);
 
   validTemplates.forEach((template) => {
     const key = [
@@ -232,7 +240,7 @@ function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap,
     if (!hasConfiguredAvailability(capability.availability_windows)) continue;
 
     const maxStudents = Number(capability.max_students) || 1;
-    const placedStudentIds = new Set(templates.flatMap(templateStudentIds));
+    const placedStudentIds = new Set(templates.flatMap((template) => templateStudentIds(template, today)));
     const currentStudents = placedStudentIds.size;
     const availableSeats = maxStudents - currentStudents;
     if (availableSeats <= 0) continue;

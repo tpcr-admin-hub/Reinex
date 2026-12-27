@@ -1,4 +1,6 @@
 import { toAgorot } from '../../../lib/currency.js';
+import { createStudentFormState } from './form-state.js';
+import { normalizeTagIdsForWrite } from './tags.js';
 
 /**
  * A personal price typed in shekels, in agorot; null when the field is empty ("no personal price").
@@ -7,8 +9,6 @@ import { toAgorot } from '../../../lib/currency.js';
 export function personalPriceToAgorot(value) {
   return value === '' || value === null || value === undefined ? null : toAgorot(value);
 }
-import { createStudentFormState } from './form-state.js';
-import { normalizeTagIdsForWrite } from './tags.js';
 
 /**
  * The student edit form's values in the shape the API takes. Prices are agorot; an empty optional

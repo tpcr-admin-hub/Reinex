@@ -400,6 +400,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
       setError(
         apiError === 'duplicate_template_conflict'
           ? 'לא ניתן לשמור שיעור קבוע זהה וחופף (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיים שיעור קבוע פעיל.'
+          : apiError === 'instructor_not_active'
+            ? 'העובד/ת הושבת/ה, ולכן אי אפשר לשבץ אליו/ה. יש לבחור מדריך/ה אחר/ת.'
           : apiError === 'missing_instructor_service_capability'
             ? 'לא ניתן לשמור בלי יכולת שירות פעילה למדריך/ה עבור השירות שנבחר.'
             : apiError === 'missing_instructor_service_availability'

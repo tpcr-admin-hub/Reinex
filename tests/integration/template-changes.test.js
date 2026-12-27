@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 
+import calendarHandler from '../../api/calendar/index.js';
 import calendarGenerate from '../../api/calendar-generate/index.js';
 import lessonTemplatesHandler from '../../api/lesson-templates/index.js';
 import { localDateKey, localTime } from '../../api/_shared/local-time.js';
@@ -419,5 +420,40 @@ describe('one instructor, one template at a time', () => {
     assert.deepEqual(results.map((result) => result.status).sort(), [201, 409]);
     assert.equal(results.find((result) => result.status === 409).body.message, 'instructor_template_time_conflict');
     assert.equal((await readRows('lesson_templates', org.orgId)).length, 1);
+  });
+});
+
+describe('an instructor who was disabled', () => {
+  let org;
+  let students;
+  before(async () => {
+    org = await seedOrg('disabled', { instructors: 2 });
+    students = await seedStudents(org, 2);
+  });
+
+  it('keeps the lessons they have, and nothing is given to them any more', async () => {
+    const [own, other] = await seedTemplates(org, [
+      { day: 'monday', time: '08:00', students: [students[0]], employeeId: org.employeeIds[1] },
+      { day: 'monday', time: '08:00', students: [students[1]] },
+    ]);
+    await generate(org);
+    await change('Employees', org.employeeIds[1], { is_active: false });
+    const [ownLesson] = await lessonsOf(org, own);
+    const [otherLesson] = await lessonsOf(org, other);
+    const toDisabled = { instructor_employee_id: org.employeeIds[1] };
+
+    const template = await save(org, other, { ...toDisabled, time_of_day: '12:00', future_lessons: 'keep' });
+    assert.deepEqual([template.status, template.body.message], [409, 'instructor_not_active']);
+    const moved = { ...toDisabled, datetime_start: otherLesson.datetime_start.replace(/T\d\d/, 'T12') };
+    for (const metadata of [{}, { scheduling_override: { reason: 'סיבה', code: 'other' } }]) {
+      const lesson = await call(calendarHandler, org, { method: 'PUT', body: { id: otherLesson.id, version: otherLesson.version, ...moved, metadata } });
+      assert.deepEqual([lesson.status, lesson.body.message], [409, 'instructor_not_active']);
+    }
+
+    const handedOver = await call(calendarHandler, org, {
+      method: 'PUT',
+      body: { id: ownLesson.id, version: ownLesson.version, instructor_employee_id: org.employeeIds[0], datetime_start: ownLesson.datetime_start.replace(/T\d\d/, 'T12') },
+    });
+    assertStatus(handedOver, 200);
   });
 });

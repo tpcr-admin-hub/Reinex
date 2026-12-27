@@ -185,6 +185,9 @@ export function resolveMutationError(error, fallback = '') {
   if (supportMessage === 'lesson_conflicts_with_leave') {
     return 'המדריך/ה בחופשה בתאריך הזה. אפשר לבחור תאריך או מדריך/ה אחר/ת.';
   }
+  if (supportMessage === 'instructor_not_active') {
+    return 'העובד/ת הושבת/ה, ולכן אי אפשר לשבץ אליו/ה. יש לבחור מדריך/ה אחר/ת.';
+  }
   if (supportMessage === 'missing_instructor_service_capability') {
     return 'למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.';
   }

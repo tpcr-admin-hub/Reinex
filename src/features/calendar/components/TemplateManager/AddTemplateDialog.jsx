@@ -490,6 +490,8 @@ export function AddTemplateDialog({
             ? 'רשומת ההמתנה כבר אינה פתוחה לשיבוץ.'
           : apiError === 'waiting_list_student_mismatch' || apiError === 'waiting_list_service_mismatch'
             ? 'נתוני השיבוץ אינם תואמים עוד לרשומת ההמתנה. אפשר לחזור לרשימת ההמתנה ולבחור שוב.'
+          : apiError === 'instructor_not_active'
+            ? 'העובד/ת הושבת/ה, ולכן אי אפשר לשבץ אליו/ה. יש לבחור מדריך/ה אחר/ת.'
           : apiError === 'missing_instructor_service_capability'
             ? 'למדריך/ה שנבחר/ה אין יכולת שירות פעילה לשירות הזה.'
           : apiError === 'missing_instructor_service_availability'
