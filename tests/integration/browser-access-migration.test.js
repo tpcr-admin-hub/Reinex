@@ -22,6 +22,7 @@ const OPEN_SCHEMA = `
   GRANT SELECT (org_id) ON public.notes TO anon;
 `;
 
+// A new server has no app_user before the migration, which creates it.
 async function access(client) {
   const { rows } = await client.query(`
     SELECT r.role,
@@ -30,7 +31,7 @@ async function access(client) {
           AND has_any_column_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE')) AS tables,
       (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname), '{}') FROM pg_proc p
         WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege(r.role, p.oid, 'EXECUTE')) AS functions
-    FROM unnest(ARRAY['anon', 'app_user', 'authenticated']) AS r(role)`);
+    FROM (SELECT rolname AS role FROM pg_roles WHERE rolname IN ('anon', 'app_user', 'authenticated')) AS r ORDER BY r.role`);
   return rows;
 }
 
