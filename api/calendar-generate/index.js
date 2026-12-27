@@ -28,6 +28,7 @@ import { buildCoverageWarningFromDecision } from './hmo-warning.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { clientStatusOnDate, loadClientStatusRows } from '../_shared/client-status.js';
 import { createActorClient } from '../_shared/history-actor.js';
+import { fetchApprovedLeaveDaysOf, isHalfDayLeaveRow } from '../_shared/employee-finance.js';
 
 
 const MAX_BODY_BYTES = 128 * 1024;
@@ -345,6 +346,24 @@ function buildActionableIssues({ conflicts, applied }) {
   // dedicated `warnings` array and the hmo_coverage_warnings summary counter.
 
   return [...conflictIssues, ...applyIssues];
+}
+
+/**
+ * Why a lesson is not created though its template is right: the instructor or the service was disabled, or
+ * the instructor is away the whole day. The same rules as scheduling by hand (api/calendar). Null when it can be.
+ */
+function describeUnavailable({ instructor, service, serviceName, onLeave }) {
+  const name = [instructor?.first_name, instructor?.last_name].filter(Boolean).join(' ') || 'מדריך/ה';
+  if (instructor?.is_active === false) {
+    return { type: 'instructor_inactive', message: `כרטיס העובד/ת של ${name} מושבת, ולכן השיעור לא נוצר. אפשר לבחור מדריך/ה אחר/ת בשיעור הקבוע.` };
+  }
+  if (service?.is_active === false) {
+    return { type: 'service_inactive', message: `השירות "${serviceName}" מושבת, ולכן השיעור לא נוצר. אפשר לבחור שירות אחר בשיעור הקבוע, או לסיים אותו.` };
+  }
+  if (onLeave) {
+    return { type: 'instructor_on_leave', message: `ל${name} רשומה היעדרות ביום הזה, ולכן השיעור לא נוצר. אפשר לקבוע אותו ביומן עם מדריך/ה אחר/ת.` };
+  }
+  return null;
 }
 
 function collectCandidateConflicts(candidate, candidateIntervalValue, intervals, maxStudents) {
@@ -721,7 +740,7 @@ export default async function calendarGenerate(context, req) {
   );
   const serviceIds = Array.from(new Set(templateRows.map((row) => normalizeString(row?.service_id)).filter(Boolean)));
   const { data: serviceRows, error: servicesError } = await selectInChunks(
-    () => withOrgScope(supabase, 'Services', orgId).select('id, name'),
+    () => withOrgScope(supabase, 'Services', orgId).select('id, name, is_active'),
     'id',
     serviceIds,
   );
@@ -734,6 +753,8 @@ export default async function calendarGenerate(context, req) {
   const serviceNameById = new Map(
     (serviceRows || []).map((row) => [row.id, buildServiceName(row)]),
   );
+
+  const serviceById = new Map((serviceRows || []).map((row) => [row.id, row]));
 
   const templateIds = templateRows.map((row) => row.id);
   // Whole weeks: a lesson that moved to another day of its week is still the template's lesson.
@@ -753,6 +774,7 @@ export default async function calendarGenerate(context, req) {
     { data: capabilitiesRows, error: capabilitiesError },
     { data: breakTemplateRows, error: breakTemplatesError },
     { data: existingBreakRows, error: existingBreaksError },
+    { data: employeeRows, error: employeesError },
   ] = await Promise.all([
     selectInChunks(
       () => withOrgScope(supabase, 'lesson_template_overrides', orgId)
@@ -779,6 +801,9 @@ export default async function calendarGenerate(context, req) {
       .select('id, instructor_employee_id, datetime_start, break_template_id, template_occurrence_date')
       .or(inWeeks)
       .order('id', { ascending: true })),
+    readAllPages(() => withOrgScope(supabase, 'Employees', orgId)
+      .select('id, first_name, last_name, is_active')
+      .order('id', { ascending: true })),
   ]);
 
   if (overridesError) {
@@ -802,6 +827,29 @@ export default async function calendarGenerate(context, req) {
     return respondTracked(context, 500, { message: 'failed_to_load_breaks' }, undefined, { error: breaksError });
   }
 
+  if (employeesError) {
+    context.log?.error?.('calendar/generate failed to load employees', { message: employeesError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_employees' }, undefined, { error: employeesError });
+  }
+  const employeeById = new Map(employeeRows.map((row) => [row.id, row]));
+
+  // Full leave days as `employee|date`; on a half day there are lessons.
+  let leaveDays;
+  try {
+    const rows = await fetchApprovedLeaveDaysOf(supabase, orgId, {
+      employeeIds: [
+        ...templateRows.map((row) => row.instructor_employee_id),
+        ...overridesRows.map((row) => row.new_instructor_employee_id),
+      ].filter(Boolean),
+      startDate,
+      endDate,
+    });
+    leaveDays = new Set(rows.filter((row) => !isHalfDayLeaveRow(row)).map((row) => `${row.employee_id}|${row.leave_date}`));
+  } catch (leaveError) {
+    context.log?.error?.('calendar/generate failed to load leave days', { message: leaveError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_leave_days' }, undefined, { error: leaveError });
+  }
+
   const overrideServiceIds = Array.from(new Set(
     (overridesRows || [])
       .map((row) => normalizeString(row?.new_service_id))
@@ -809,7 +857,7 @@ export default async function calendarGenerate(context, req) {
   ));
   if (overrideServiceIds.length > 0) {
     const { data: overrideServiceRows, error: overrideServicesError } = await selectInChunks(
-      () => withOrgScope(supabase, 'Services', orgId).select('id, name'),
+      () => withOrgScope(supabase, 'Services', orgId).select('id, name, is_active'),
       'id',
       overrideServiceIds,
     );
@@ -818,6 +866,7 @@ export default async function calendarGenerate(context, req) {
       return respondTracked(context, 500, { message: 'failed_to_load_services' }, undefined, { error: overrideServicesError });
     }
     for (const row of overrideServiceRows || []) {
+      serviceById.set(row.id, row);
       serviceNameById.set(row.id, buildServiceName(row));
     }
   }
@@ -990,6 +1039,27 @@ export default async function calendarGenerate(context, req) {
         continue;
       }
 
+      const unavailable = describeUnavailable({
+        instructor: employeeById.get(finalInstructorId),
+        service: serviceById.get(finalServiceId),
+        serviceName: finalServiceName,
+        onLeave: leaveDays.has(`${finalInstructorId}|${date}`),
+      });
+      if (unavailable) {
+        conflicts.push({
+          ...unavailable,
+          template_id: template.id,
+          student_id: primaryStudentId,
+          student_name: primaryStudentName,
+          client_profile_id: primaryClientProfileId,
+          service_name: finalServiceName,
+          target_date: date,
+          time_of_day: finalTime,
+          retry_item: buildRetryItem(template.id, date),
+        });
+        continue;
+      }
+
       // A template keeps its weekday and time; only the one occurrence whose start falls in the
       // hour the clock skips (spring forward) is not created, and the office is told.
       const clockChange = describeLessonStartClockChange(date, finalTime);
@@ -1114,7 +1184,12 @@ export default async function calendarGenerate(context, req) {
     }
   }
 
-  const plannedBreaks = planBreaks({ templates: breakTemplateRows, existing: existingBreakRows, dates });
+  const plannedBreaks = planBreaks({
+    // A disabled employee has no working day to break.
+    templates: breakTemplateRows.filter((row) => employeeById.get(row.instructor_employee_id)?.is_active !== false),
+    existing: existingBreakRows,
+    dates,
+  });
 
   const applied = {
     createdInstances: [],
