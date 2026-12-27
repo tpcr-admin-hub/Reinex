@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Pencil, Trash2, FileText, Sparkles, Loader2, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -75,6 +75,11 @@ export default function ServicesPage() {
   const [questionsError, setQuestionsError] = useState(null);
   const latestServices = useLatestRequest();
   const [dialogOpen, setDialogOpen] = useState(false);
+  // "עריכה" of a service's own page opens the form here (?edit=<id>), and closing it goes back there.
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const editId = searchParams.get('edit') || '';
+  const openedEditRef = useRef('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toggleId, setToggleId] = useState('');
   const [formValues, setFormValues] = useState(() => buildServiceForm());
@@ -252,6 +257,18 @@ export default function ServicesPage() {
     void loadAvailableReportForms();
     void loadReportFormQuestions(service?.report_form_id || '');
   };
+
+  useEffect(() => {
+    const target = editId && !openedEditRef.current ? services.find((service) => service.id === editId) : null;
+    if (target) {
+      openedEditRef.current = editId;
+      openEditDialog(target);
+    } else if (openedEditRef.current && !dialogOpen) {
+      navigate(`/services/${openedEditRef.current}`, { replace: true });
+    }
+    // Follows the opening and closing of the dialog only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialogOpen, editId, services]);
 
   useEffect(() => {
     if (!dialogOpen) return;

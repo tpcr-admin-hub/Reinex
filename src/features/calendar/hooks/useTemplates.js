@@ -23,7 +23,7 @@ export function useTemplates({ showInactive = false, instructorId = null } = {})
   const { rows, ...status } = useCalendarRows({
     loadKey: activeOrgId ? `${activeOrgId}:${showInactive}:${instructorId || ''}` : null,
     load,
-    fallback: 'טעינת התבניות נכשלה.',
+    fallback: 'טעינת השיעורים הקבועים נכשלה.',
   });
   return { templates: rows, ...status };
 }

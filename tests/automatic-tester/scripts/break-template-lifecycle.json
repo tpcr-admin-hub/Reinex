@@ -65,7 +65,7 @@
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "first_name": "מדריך",
-            "last_name": "תבניות הפסקה {{RUN_NUMERIC_ID}}",
+            "last_name": "שיעורים קבועים הפסקה {{RUN_NUMERIC_ID}}",
             "employee_id": "TEST-BRT-{{RUN_NUMERIC_ID}}",
             "employee_type": "instructor"
           },
@@ -203,11 +203,11 @@
         },
         {
           "id": "assert-dialog-title",
-          "description": "Verify the dialog title is 'הוספת תבנית הפסקה'",
+          "description": "Verify the dialog title is 'הוספת הפסקה קבועה'",
           "action": "assert",
           "type": "text",
           "selector": "[role='dialog'] [data-slot='dialog-title'], [role='dialog'] h2",
-          "value": "הוספת תבנית הפסקה"
+          "value": "הוספת הפסקה קבועה"
         },
         {
           "id": "assert-instructor-select",

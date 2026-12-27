@@ -43,6 +43,7 @@ import {
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
+  suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
 import { getParticipantDisplayName, participantsStillIn } from '../utils/participantDisplay.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
@@ -179,6 +180,12 @@ function resolveCalendarAvailabilityState({ instructorMap, instructorId, service
     return {
       status: 'outside_availability',
       message: 'המועד שנבחר נמצא מחוץ לחלונות הזמינות של השירות אצל המדריך/ה.',
+      suggestedReason: suggestSchedulingOverrideReason({
+        availabilityWindows: targetCapability.availability_windows,
+        day: targetDay,
+        startTime: targetStartTime,
+        durationMinutes,
+      }),
     };
   }
 
@@ -519,9 +526,11 @@ function EventContent({ arg }) {
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
   const serviceLabel = instance.service?.service_name || 'שיעור';
-  const remindersTotal = participants.length;
-  const remindersSent = participants.filter((participant) => participant?.reminder_sent).length;
-  const remindersAccepted = participants.filter((participant) => participant?.reminder_seen).length;
+  // Whoever is already marked present or absent needs no reminder, so only the unmarked are counted.
+  const unmarked = participants.filter((participant) => (participant?.participant_status || 'scheduled') === 'scheduled');
+  const remindersTotal = unmarked.length;
+  const remindersSent = unmarked.filter((participant) => participant?.reminder_sent).length;
+  const remindersAccepted = unmarked.filter((participant) => participant?.reminder_seen).length;
   const remindersDeclined = (instance.participants || []).filter((participant) => participant?.participant_status === 'cancelled_student').length;
   const remindersUnsent = Math.max(0, remindersTotal - remindersSent);
   const remindersPendingApproval = Math.max(0, remindersSent - remindersAccepted);
@@ -1145,7 +1154,7 @@ export default function ReinexFullCalendar({
       clockChangeNotice,
       availabilityState,
       useSchedulingOverride: availabilityState.status === 'outside_availability',
-      selectedReasonCode: overrideState.selectedReasonCode || '',
+      selectedReasonCode: overrideState.selectedReasonCode || availabilityState.suggestedReason || '',
       customReason: overrideState.customReason || '',
     });
   }, [activeOrgId, instructorMap, saveBreakChange]);
@@ -1479,7 +1488,7 @@ export default function ReinexFullCalendar({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {pendingDropInfo?.availabilityState?.status === 'outside_availability'
-                ? 'אפשר עדיין לשמור את ההעברה כחריגה חד-פעמית. יש לציין סיבה כדי שהחריגה תהיה ברורה למשתמשים ולמעקב.'
+                ? 'אפשר לשמור את ההעברה כחריגה חד-פעמית. הסיבה כבר נבחרה, ואפשר לשנות אותה.'
                 : 'הפעולה תעדכן את מועד השיעור ותבדוק התנגשויות לפני השמירה.'}
             </AlertDialogDescription>
           </AlertDialogHeader>

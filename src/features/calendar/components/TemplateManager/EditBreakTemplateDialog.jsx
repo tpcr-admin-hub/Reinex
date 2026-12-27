@@ -76,11 +76,11 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
           valid_until: validUntil || null,
         },
       });
-      toast.success('תבנית ההפסקה עודכנה בהצלחה.');
+      toast.success('ההפסקה הקבועה עודכנה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.apiError(err, { fallback: 'עדכון תבנית ההפסקה נכשל.' });
+      toast.apiError(err, { fallback: 'עדכון ההפסקה הקבועה נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -96,11 +96,11 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
       await authenticatedFetch(`instructor-break-templates?id=${encodeURIComponent(breakTemplate.id)}`, {
         method: 'DELETE',
       });
-      toast.success('תבנית ההפסקה הושבתה.');
+      toast.success('ההפסקה הקבועה הושבתה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.apiError(err, { fallback: 'השבתת תבנית ההפסקה נכשלה.' });
+      toast.apiError(err, { fallback: 'השבתת ההפסקה הקבועה נכשלה.' });
     } finally {
       setIsDeactivating(false);
       setConfirmDelete(false);
@@ -131,7 +131,7 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
-          <DialogTitle>עריכת תבנית הפסקה</DialogTitle>
+          <DialogTitle>עריכת הפסקה קבועה</DialogTitle>
           {instructorName ? (
             <DialogDescription>{instructorName}</DialogDescription>
           ) : null}
@@ -265,7 +265,7 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
               onClick={handleDeactivate}
               disabled={isSaving || isDeactivating}
             >
-              {isDeactivating ? 'השבתה...' : confirmDelete ? 'אישור השבתה' : 'השבתת תבנית'}
+              {isDeactivating ? 'השבתה...' : confirmDelete ? 'אישור השבתה' : 'השבתת ההפסקה'}
             </Button>
           </DialogFooter>
         </form>

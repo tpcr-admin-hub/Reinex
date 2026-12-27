@@ -156,7 +156,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
           idempotency_key: confirmEntry.idempotencyKey,
         },
       });
-      toast.success(confirmEntry.type === 'debit' ? 'ההתאמה נשמרה.' : 'התשלום נשמר.');
+      toast.success(confirmEntry.type === 'debit' ? 'החיוב נוסף.' : 'התשלום נשמר.');
       setConfirmEntry(null);
       // Cleared here and not in the form: closing the panel unmounts the form before it could do it.
       clearSheetDraft(draftKey);
@@ -178,7 +178,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
         method: 'POST',
         body: { org_id: activeOrgId, action: 'reverse_transaction', transaction_id: cancelLine.id, reason_code: 'manual_reversal' },
       });
-      toast.success(cancelLine.kind === 'payment' ? 'התשלום בוטל.' : 'ההתאמה בוטלה.');
+      toast.success(cancelLine.kind === 'payment' ? 'התשלום בוטל.' : 'החיוב בוטל.');
       setCancelLine(null);
       await refresh();
     } catch (error) {
@@ -222,7 +222,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
             <span className="flex-1" />
             {canMutate && statement && resolvedClientProfileId ? (
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={() => setEntryMode('adjustment')}>התאמה ידנית</Button>
+                <Button type="button" variant="outline" onClick={() => setEntryMode('adjustment')}>הוספת חיוב</Button>
                 <Button type="button" onClick={() => setEntryMode('payment')}>רישום תשלום</Button>
               </div>
             ) : null}
@@ -294,7 +294,7 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
                               <DropdownMenuItem onSelect={() => setCancelLine(line)} className="text-red-700">ביטול התשלום</DropdownMenuItem>
                             ) : null}
                             {actions.includes('cancel_adjustment') ? (
-                              <DropdownMenuItem onSelect={() => setCancelLine(line)} className="text-red-700">ביטול ההתאמה</DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setCancelLine(line)} className="text-red-700">ביטול החיוב</DropdownMenuItem>
                             ) : null}
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -312,9 +312,9 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
           <SheetContent side="left" showOverlay={false} className="w-[92vw] overflow-hidden border-slate-200 p-0 sm:max-w-[460px]">
             <div className="flex h-full flex-col p-6">
               <SheetHeader className="shrink-0 text-right">
-                <SheetTitle>{entryMode === 'adjustment' ? 'התאמה ידנית' : 'רישום תשלום'}</SheetTitle>
+                <SheetTitle>{entryMode === 'adjustment' ? 'הוספת חיוב' : 'רישום תשלום'}</SheetTitle>
                 <SheetDescription>
-                  {entryMode === 'adjustment' ? 'התאמה ידנית מקטינה את היתרה, וחובה לכתוב סיבה.' : 'תשלום מגדיל את היתרה.'}
+                  {entryMode === 'adjustment' ? 'הסכום יתווסף לחוב של הלקוח/ה, מעבר לחיוב על השיעורים.' : 'הסכום יקטין את החוב של הלקוח/ה, או יישמר כזכות.'}
                 </SheetDescription>
               </SheetHeader>
               <div className="mt-6 min-h-0 flex-1 overflow-y-auto pe-1">
@@ -345,11 +345,11 @@ export default function ClientWalletWorkspace({ studentId = '', clientProfileId 
           open={Boolean(cancelLine)}
           onOpenChange={(open) => { if (!open) setCancelLine(null); }}
           onConfirm={cancelMoneyLine}
-          title={cancelLine?.kind === 'payment' ? 'לבטל את התשלום?' : 'לבטל את ההתאמה?'}
+          title={cancelLine?.kind === 'payment' ? 'לבטל את התשלום?' : 'לבטל את החיוב?'}
           description={cancelLine
             ? `${formatLineDate(cancelLine.date)} · ${formatCurrency(Math.abs(cancelLine.amount))}. השורה תישאר ברשימה, מסומנת כמבוטלת, והיתרה תתעדכן.`
             : ''}
-          confirmLabel={cancelLine?.kind === 'payment' ? 'ביטול התשלום' : 'ביטול ההתאמה'}
+          confirmLabel={cancelLine?.kind === 'payment' ? 'ביטול התשלום' : 'ביטול החיוב'}
         />
 
         <NotChargeLessonDialog

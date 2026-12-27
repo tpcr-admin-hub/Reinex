@@ -4,7 +4,6 @@ import {
   Coins,
   FileEdit,
   FileText,
-  FolderInput,
   ListChecks,
   Settings,
   UserCog,
@@ -23,6 +22,5 @@ export const NAV_ICONS = {
   financials: Coins,
   forms: FileText,
   'pending-reports': FileEdit,
-  import: FolderInput,
   settings: Settings,
 };

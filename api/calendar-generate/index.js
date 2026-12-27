@@ -39,7 +39,7 @@ const LESSONS_PER_REQUEST = 100;
 const APPLY_ERROR_MESSAGES = {
   instance_insert_failed: 'השיעור לא נוצר בגלל תקלה. אפשר לנסות שוב.',
   participant_insert_failed: 'שיבוץ המשתתפים נכשל, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
-  plan_changed: 'התבנית או היומן השתנו בזמן היצירה, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
+  plan_changed: 'השיעור הקבוע או היומן השתנו בזמן היצירה, ולכן השיעור לא נוצר. אפשר לנסות שוב.',
   break_insert_failed: 'ההפסקות הקבועות לא נוצרו בגלל תקלה. אפשר להריץ את היצירה שוב.',
 };
 
@@ -950,7 +950,7 @@ export default async function calendarGenerate(context, req) {
           client_profile_id: primaryClientProfileId,
           service_name: finalServiceName,
           target_date: date,
-          message: 'נתוני תבנית/חריגה לא תקינים ולכן הדור לא בוצע עבור המופע הזה.',
+          message: 'פרטי השיעור הקבוע או החריגה אינם תקינים, ולכן השיעור לא נוצר.',
           retry_item: buildRetryItem(template.id, date),
         });
         continue;
@@ -968,7 +968,7 @@ export default async function calendarGenerate(context, req) {
             client_profile_id: null,
             service_name: finalServiceName,
             target_date: date,
-            message: 'לתלמיד/ה בתבנית אין client_profile_id ולכן אי אפשר ליצור משתתף לשיעור.',
+            message: 'לתלמיד/ה בשיעור הקבוע אין כרטיס לקוח, ולכן השיעור לא נוצר.',
             retry_item: buildRetryItem(template.id, date),
           });
         }

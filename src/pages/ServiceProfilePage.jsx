@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowRight, CalendarClock, Clock, Users } from 'lucide-react';
+import { ArrowRight, CalendarClock, Clock, Pencil, Users } from 'lucide-react';
 import { formatDateKey } from '@/lib/date-key-format.js';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -45,7 +47,8 @@ function participantNames(template) {
 export default function ServiceProfilePage() {
   const { id } = useParams();
   const serviceId = typeof id === 'string' ? id : '';
-  const { activeOrgId } = useOrg();
+  const { activeOrg, activeOrgId } = useOrg();
+  const canEditService = isAdminRole(activeOrg?.membership?.role);
   const { session } = useSupabase();
 
   const [serviceState, setServiceState] = useState(REQUEST_STATE.idle);
@@ -177,8 +180,13 @@ export default function ServiceProfilePage() {
     <PageLayout title="שירות" description={headerDescription}>
       <div className="space-y-sm sm:space-y-lg">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex-row items-center justify-between space-y-0">
             <CardTitle className="text-base">מידע בסיסי</CardTitle>
+            {service && canEditService ? (
+              <Button asChild size="sm" variant="outline">
+                <Link to={`/services?edit=${service.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /> עריכה</Link>
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent>
             {serviceState === REQUEST_STATE.loading ? (
@@ -229,7 +237,7 @@ export default function ServiceProfilePage() {
                 <CalendarClock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <div className="text-xs text-neutral-500">תבניות פעילות</div>
+                <div className="text-xs text-neutral-500">שיעורים קבועים פעילים</div>
                 <div className="text-xl font-semibold">{serviceTemplates.length}</div>
               </div>
             </CardContent>
@@ -240,7 +248,7 @@ export default function ServiceProfilePage() {
                 <Clock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <div className="text-xs text-neutral-500">תלמידים בתבניות</div>
+                <div className="text-xs text-neutral-500">תלמידים קבועים</div>
                 <div className="text-xl font-semibold">{activeStudentCount}</div>
               </div>
             </CardContent>
@@ -296,14 +304,14 @@ export default function ServiceProfilePage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">תבניות פעילות לשירות</CardTitle>
+              <CardTitle className="text-base">שיעורים קבועים פעילים לשירות</CardTitle>
             </CardHeader>
             <CardContent>
               {relatedLoading ? (
-                <div className="text-sm text-neutral-500">טוען תבניות...</div>
+                <div className="text-sm text-neutral-500">טוען שיעורים קבועים...</div>
               ) : serviceTemplates.length === 0 ? (
                 <div className="rounded-md border border-dashed border-neutral-200 p-4 text-sm text-neutral-500">
-                  אין כרגע תבניות פעילות שמשתמשות בשירות הזה.
+                  אין כרגע שיעורים קבועים פעילים שמשתמשים בשירות הזה.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -322,7 +330,7 @@ export default function ServiceProfilePage() {
                   ))}
                   {serviceTemplates.length > 8 ? (
                     <div className="text-xs text-neutral-500">
-                      מוצגות 8 תבניות מתוך {serviceTemplates.length}. לניהול מלא עברו לעמוד התבניות.
+                      מוצגים 8 שיעורים קבועים מתוך {serviceTemplates.length}. לניהול מלא עברו לעמוד השיעורים הקבועים.
                     </div>
                   ) : null}
                 </div>

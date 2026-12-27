@@ -38,3 +38,13 @@ test('empty choices are null, not empty text', () => {
   assert.equal(body.status, 'open');
   assert.deepEqual([body.seeks_regular_slot, body.accepts_one_off], [true, false]);
 });
+
+test('other days for single lessons are kept only beside a regular place', () => {
+  const form = { ...buildEntryForm(entry), acceptsOneOff: true, oneOffOwnTimes: true, oneOffDays: [3], oneOffTimesByDay: { 3: [{ start: '10:00', end: '12:00' }] } };
+  const body = entryFormToBody(form);
+  assert.deepEqual([body.one_off_days, body.one_off_times], [[3], [{ day: 3, ranges: [{ start: '10:00', end: '12:00' }] }]]);
+  for (const change of [{ oneOffOwnTimes: false }, { seeksRegularSlot: false }, { acceptsOneOff: false }]) {
+    const other = entryFormToBody({ ...form, ...change });
+    assert.deepEqual([other.one_off_days, other.one_off_times], [null, null]);
+  }
+});

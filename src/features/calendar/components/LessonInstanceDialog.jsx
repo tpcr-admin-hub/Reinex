@@ -31,6 +31,7 @@ import {
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
+  suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
 import { getParticipantDisplayName, participantsStillIn, removalDescription, resolveParticipantReminderContact } from '../utils/participantDisplay.js';
 import { useSessionModal } from '@/features/sessions/context/SessionModalContext.jsx';
@@ -55,6 +56,7 @@ import {
   resolveExcuseRequestField,
   absenceNeedsPayChoice,
   absenceCompensationChoice,
+  waiverPayDefault,
   INSTRUCTOR_PRESENCE_REQUIRED,
   readStoredAttendanceMark,
   resolveEditClockChangeNotice,
@@ -804,11 +806,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       if (prev.status === nextStatus) {
         return prev;
       }
+      const waiveFee = shouldShowGraceWaiver(billingPolicy, nextStatus) ? prev.waiveFee : false;
       return {
         ...prev,
         status: nextStatus,
-        waiveFee: shouldShowGraceWaiver(billingPolicy, nextStatus) ? prev.waiveFee : false,
-        instructorCompensationDecision: '',
+        waiveFee,
+        instructorCompensationDecision: waiveFee ? waiverPayDefault(lessonStarted) : '',
       };
     });
     setAbsenceFormError('');
@@ -837,7 +840,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     }
     const applyGraceWaiver = shouldShowGraceWaiver(billingPolicy, absenceForm.status) && absenceForm.waiveFee === true;
     if (absenceNeedsPayChoice(absenceRequirements, applyGraceWaiver) && !absenceForm.instructorCompensationDecision) {
-      setAbsenceFormError(applyGraceWaiver ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם שכר על המפגש.');
+      setAbsenceFormError(applyGraceWaiver && lessonStarted ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם שכר על המפגש.');
       return;
     }
     const currentParticipant = displayParticipants.find((entry) => entry.id === absenceForm.participantId);
@@ -1255,6 +1258,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     time: formData.time,
     durationMinutes: Number(formData.duration_minutes) || 0,
   }), [formData.date, formData.duration_minutes, formData.time, selectedInstructorCapability]);
+  const suggestedOverrideReason = suggestSchedulingOverrideReason({
+    availabilityWindows: selectedInstructorCapability?.availability_windows,
+    day: getDayTokenForDateString(formData.date),
+    startTime: formData.time,
+    durationMinutes: formData.duration_minutes,
+  });
   const activeServices = services?.filter(s => s.is_active) || [];
   const selectedEditService = useMemo(
     () => (services || []).find((service) => String(service.id) === String(formData.service_id || '')) || null,
@@ -1701,6 +1710,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             closeAbsenceForm();
             void openRestorePreview(participant);
           }}
+          onAcceptAbsence={(participant) => void handleMarkAttendance(participant.id, 'no_show')
+            .then((result) => { if (result?.error) setError(result.error); })}
           onRemove={(participant) => {
             closeAbsenceForm();
             cancelStatusStrip();
@@ -1819,7 +1830,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             <Checkbox
               id="lesson-scheduling-override"
               checked={useSchedulingOverride}
-              onCheckedChange={(checked) => setUseSchedulingOverride(checked === true)}
+              onCheckedChange={(checked) => {
+                setUseSchedulingOverride(checked === true);
+                if (checked === true && !selectedOverrideReasonCode) setSelectedOverrideReasonCode(suggestedOverrideReason);
+              }}
               disabled={schedulingAvailabilityState.status === 'missing_capability' || schedulingAvailabilityState.status === 'missing_availability'}
             />
             <div className="flex flex-col gap-0.5">

@@ -71,6 +71,11 @@ function normalizePreferredDays(value) {
   return Array.from(unique).sort((a, b) => a - b);
 }
 
+/** Null: the days of the regular place. An empty list is kept: own days were asked for, and none was given. */
+function normalizeOneOffDays(value) {
+  return Array.isArray(value) ? normalizePreferredDays(value) || [] : null;
+}
+
 function normalizePreferredTimes(value) {
   return normalizePreferredTimesToGrid(value);
 }
@@ -307,6 +312,8 @@ function buildWaitingListSelect() {
     'metadata',
     'seeks_regular_slot',
     'accepts_one_off',
+    'one_off_days',
+    'one_off_times',
     'student:students(id, client_profile_id)',
     'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags)',
     'service:Services(id, name)',
@@ -502,6 +509,8 @@ export default async function waitingList(context, req) {
       status,
       seeks_regular_slot: normalizeBoolean(body?.seeks_regular_slot, true),
       accepts_one_off: normalizeBoolean(body?.accepts_one_off, false),
+      one_off_days: normalizeOneOffDays(body?.one_off_days),
+      one_off_times: normalizePreferredTimes(body?.one_off_times),
     };
     if (asksForNothing(payload)) return respond(context, 400, { message: 'waiting_list_request_missing' });
 
@@ -598,6 +607,9 @@ export default async function waitingList(context, req) {
   for (const field of ['seeks_regular_slot', 'accepts_one_off']) {
     if (field in body) updates[field] = normalizeBoolean(body[field], false);
   }
+
+  if ('one_off_days' in body) updates.one_off_days = normalizeOneOffDays(body.one_off_days);
+  if ('one_off_times' in body) updates.one_off_times = normalizePreferredTimes(body.one_off_times);
 
   if ('notes' in body) {
     updates.notes = normalizeString(body?.notes) || null;

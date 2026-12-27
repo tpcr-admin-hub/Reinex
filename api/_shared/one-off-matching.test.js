@@ -53,6 +53,14 @@ test('a day without hours means any hour of it; nothing given is not any time', 
   assert.deepEqual(build({ entries: [entry('a', hours('11:00', '14:00'))] })[0].candidates[0].start_times, ['11:00', '11:15']);
 });
 
+test('days of their own for single lessons replace those of the regular place', () => {
+  const own = { one_off_days: [2], one_off_times: [{ day: 2, ranges: [{ start: '10:00', end: '12:00' }] }] };
+  assert.equal(oneOffPreference(entry('a', own), 'monday'), null);
+  assert.equal(oneOffPreference(entry('a', own), 'tuesday').match, 'exact');
+  assert.equal(oneOffPreference(entry('a', { one_off_days: [] }), 'monday'), null, 'own days asked for and none given');
+  assert.equal(oneOffPreference(entry('a', { one_off_days: null }), 'monday').match, 'flexible');
+});
+
 test('only who asked for offers, is not suspended, and has no lesson that day', () => {
   assert.deepEqual(build({ entries: [entry('a', { accepts_one_off: false }), entry('b', { status: 'closed' })] }), []);
   assert.deepEqual(shape(build({ entries: [entry('a', { status: 'matched' })] })), ['free 08:00-12:00 a']);

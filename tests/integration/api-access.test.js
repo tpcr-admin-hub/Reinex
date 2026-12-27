@@ -119,7 +119,7 @@ before(async () => {
   for (const [key, role] of [['owner', 'owner'], ['admin', 'admin'], ['office', 'office'], ['instructor', 'instructor'], ['colleague', 'instructor'], ['managing', 'admin']]) {
     await insertRow('org_memberships', { org_id: orgs.own.id, user_id: people[key].id, role });
   }
-  for (const key of ['instructor', 'colleague', 'managing']) {
+  for (const key of ['instructor', 'colleague', 'managing', 'owner']) {
     employees[key] = await insertRow('Employees', {
       org_id: orgs.own.id, user_id: people[key].id, first_name: key, employee_id: `${RUN_ID}-${key}`, is_active: true,
     });
@@ -232,11 +232,19 @@ describe('disabling an employee', () => {
     assert.equal(await roleOf('colleague'), 'instructor');
   });
 
-  it('never closes the access of an admin, and says so', async () => {
-    const kept = await setActive(employees.managing.id, false);
-    assert.equal(kept.body.account_access, 'admin_kept');
-    assert.equal(kept.body.is_active, false);
+  it('closes and opens the access of an admin only for an owner, and never closes an owner', async () => {
+    const asOwner = (id, isActive) => call(instructors, 'PUT', 'owner', { body: { id, is_active: isActive } });
+    for (const answer of [await setActive(employees.managing.id, false), await call(instructors, 'DELETE', 'admin', { body: { id: employees.managing.id } })]) {
+      assert.deepEqual([answer.status, answer.body.message], [403, 'admin_access_requires_owner']);
+    }
     assert.equal(await roleOf('managing'), 'admin');
+    assert.equal((await asOwner(employees.managing.id, false)).body.account_access, 'closed');
+    assert.equal(await roleOf('managing'), null);
+    assert.equal((await asOwner(employees.managing.id, true)).body.account_access, 'opened');
+    assert.equal(await roleOf('managing'), 'admin');
+    const kept = await asOwner(employees.owner.id, false);
+    assert.deepEqual([kept.body.account_access, kept.body.is_active], ['owner_kept', false]);
+    assert.equal(await roleOf('owner'), 'owner');
     assert.equal((await setActive(employees.other.id, false)).status, 404);
   });
 

@@ -56,7 +56,7 @@ export default function LeaveClientDialog({ open, onOpenChange, name, onLeave, o
               מהתאריך הזה והלאה:
               <ul className="mt-1 list-disc space-y-0.5 ps-5">
                 <li>מפגשים מתוכננים יוסרו מהיומן</li>
-                <li>המקום הקבוע בתבנית השבועית יתפנה</li>
+                <li>המקום הקבוע יתפנה</li>
               </ul>
               <p className="mt-2">רשומות ההמתנה ייסגרו עכשיו. מפגשים שהתקיימו, תשלומים ומסמכים נשארים.</p>
             </div>

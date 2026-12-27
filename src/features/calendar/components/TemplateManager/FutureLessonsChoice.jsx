@@ -20,7 +20,7 @@ export function FutureLessonsChoice({ choice, disabled, onChoose, onCancel }) {
     <Alert ref={ref}>
       <AlertCircle className="h-4 w-4" />
       <AlertDescription>
-        <div>{`מהתבנית כבר נוצרו ${countLessons(choice.affected)} שהשינוי נוגע להם. מה לעשות בהם?`}</div>
+        <div>{`מהשיעור הקבוע כבר נוצרו ${countLessons(choice.affected)} שהשינוי נוגע להם. מה לעשות בהם?`}</div>
         {choice.kept > 0 ? (
           <div className="text-xs text-muted-foreground">{`${countLessons(choice.kept)} עם נוכחות, תיעוד או שינוי ידני יישארו בכל מקרה.`}</div>
         ) : null}

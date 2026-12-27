@@ -89,6 +89,8 @@ export default function FormsListPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [newName, setNewName] = useState('');
+  // A free name the server offers when the wanted one is taken: { taken, free }.
+  const [nameOffer, setNameOffer] = useState(null);
   const [newDescription, setNewDescription] = useState('');
   const [newUsage, setNewUsage] = useState('general');
 
@@ -176,6 +178,10 @@ export default function FormsListPage() {
         navigate(`/forms/${payload.id}`);
       }
     } catch (err) {
+      if (err?.data?.suggested_name) {
+        setNameOffer({ taken: trimmedName, free: err.data.suggested_name });
+        return;
+      }
       console.error('Failed to create form', err);
       toast.apiError(err, { fallback: 'שגיאה ביצירת הטופס' });
     } finally {
@@ -433,6 +439,14 @@ export default function FormsListPage() {
                 placeholder="לדוגמה: שאלון בריאות ראשוני"
                 autoFocus
               />
+              {nameOffer && nameOffer.taken === newName.trim() ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-amber-800">
+                  <span>כבר קיים טופס בשם הזה.</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setNewName(nameOffer.free)}>
+                    {`שימוש בשם "${nameOffer.free}"`}
+                  </Button>
+                </div>
+              ) : null}
             </div>
             <div className="space-y-2">
               <Label htmlFor="form-description">תיאור (אופציונלי)</Label>

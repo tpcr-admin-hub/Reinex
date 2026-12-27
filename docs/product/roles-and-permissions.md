@@ -2,13 +2,17 @@
 
 Owner decisions of 2026-12-25. The server enforces each rule; the screens show only what it allows. A member with no other role is treated as an instructor. Someone who both teaches and works in the office has the office role.
 
+The rules follow the work of the first farm: a head secretary handles the clients, assigns them to instructors and collects payments; instructors report attendance and document lessons; the manager reports attendance, issues the pay and checks the collection. Permissions by type of farm come later ([issue 79](https://github.com/yosefshaked/Reinex/issues/79)).
+
 ## Rules
 
 | ID | Rule | Why | Status | Tests |
 |---|---|---|---|---|
-| ROLE-1 | **An instructor sees** the students assigned to them (an active template) and the students they have a single lesson with, and no one else's. A single lesson is a one-time lesson, or a colleague's lesson they were given. It opens the student from the moment it is scheduled until 30 days after it. | The instructor prepares and then documents the lesson; after that the student is not theirs. | built | [`roles`](../../tests/integration/roles.test.js), [`instructor-student-scope`](../../tests/instructor-student-scope.test.js) |
+| ROLE-1 | **An instructor sees** the students assigned to them (an active template) and the students they have a single lesson with, and no one else's. A single lesson is a one-time lesson, or a colleague's lesson they were given. It opens the student from the moment it is scheduled until 60 days after it (owner, 2026-12-27). | The instructor prepares and then documents the lesson, sometimes late; after that the student is not theirs. | built | [`roles`](../../tests/integration/roles.test.js), [`instructor-student-scope`](../../tests/instructor-student-scope.test.js) |
 | ROLE-2 | **An instructor marks** who came and who did not, in their own lessons, undoes their own mark, and documents the lesson. | They were there. | built | [`attendance-lesson-status`](../../tests/integration/attendance-lesson-status.test.js), [`instructor-marks`](../../api/_shared/instructor-marks.test.js) |
 | ROLE-3 | Cancelling a participant, waiving a charge, deciding whether the lesson is paid, and reminders to the family are the office's. A mark that already carries such a decision is changed only by the office. | Each of these decides a charge or pay, or speaks to the family. | built | same |
+| ROLE-3a | **"לא הגיע" that an instructor marks is handled by the office.** The instructor may add a note and cannot cancel. The office sees the absence in "דורש תשומת לב" in the calendar until it changes the mark or presses "טופל". | Owner decision, 2026-12-27: what an absence costs is the office's to decide. | built | [`roles`](../../tests/integration/roles.test.js) |
+| ROLE-8a | **Disabling an employee closes their account, an admin's too.** Only an owner disables or enables an admin. An owner's own access stays open. | Owner decision, 2026-12-27: whoever left keeps no access. The owner stays so that an org always has someone who manages it. | built | [`api-access`](../../tests/integration/api-access.test.js) |
 | ROLE-4 | **An instructor does not schedule**: no new lesson, no added participant, no move, cancellation, template or break. | The office runs the schedule. | built | [`roles`](../../tests/integration/roles.test.js) |
 | ROLE-5 | **An instructor does not see or touch money**: no prices, charges, fund approvals or pay, their own pay included. No answer of the server to an instructor carries these fields. | Owner decision. | built | [`roles`](../../tests/integration/roles.test.js) |
 | ROLE-2a | **Who wrote a session report corrects it; the office also voids it**, with a reason. A voided report stays in the student's file. | Owner decision, 2026-12-26: a mistake must be fixable, and what was written must not disappear. | built | [`session-reports`](../../tests/integration/session-reports.test.js) |
@@ -23,7 +27,6 @@ Owner decisions of 2026-12-25. The server enforces each rule; the screens show o
 
 Details chosen while building ROLE-1 to ROLE-9 that the owner has not stated:
 
-- the 30 days in ROLE-1;
 - that an instructor does not see their own pay (ROLE-5);
 - that an instructor may add a document (ROLE-6);
 - the list in ROLE-8;

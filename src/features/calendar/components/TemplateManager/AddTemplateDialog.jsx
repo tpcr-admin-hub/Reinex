@@ -420,7 +420,7 @@ export function AddTemplateDialog({
       return;
     }
     if (!selectedServiceHasValidDuration) {
-      setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת תבנית.');
+      setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת שיעור קבוע.');
       return;
     }
     if (formData.day_of_week === '' || formData.day_of_week === null) {
@@ -444,7 +444,7 @@ export function AddTemplateDialog({
     }
 
     if (occupiedTemplate) {
-      setError('למדריך/ה כבר קיימת תבנית שחופפת ליום ולשעה האלה. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.');
+      setError('למדריך/ה כבר קיים שיעור קבוע שחופף ליום ולשעה האלה. בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.');
       return;
     }
 
@@ -475,7 +475,7 @@ export function AddTemplateDialog({
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'כבר קיימת תבנית פעילה לאותם תלמיד/ה, מדריך/ה, יום ושעה.'
+          ? 'כבר קיים שיעור קבוע פעיל לאותם תלמיד/ה, מדריך/ה, יום ושעה.'
           : apiError === 'waiting_list_entry_not_found'
             ? 'רשומת ההמתנה כבר אינה זמינה. אפשר לחזור לרשימת ההמתנה ולרענן את הנתונים.'
           : apiError === 'waiting_list_entry_not_open'
@@ -489,30 +489,30 @@ export function AddTemplateDialog({
           : apiError === 'outside_instructor_service_availability'
             ? 'השיבוץ שנבחר נמצא מחוץ לחלונות הזמינות שהוגדרו עבור השירות הזה.'
           : apiError === 'invalid_service_duration'
-            ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת תבנית.'
+            ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני יצירת שיעור קבוע.'
           : apiError === 'instructor_template_time_conflict'
-            ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.'
+            ? 'למדריך/ה כבר קיים שיעור קבוע שחופף לשעה הזאת. בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.'
           : apiError === 'template_group_capacity_exceeded'
-            ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.'
+            ? 'למדריך/ה כבר קיים שיעור קבוע שחופף לשעה הזאת. בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.'
           : apiError === 'student_template_conflict'
-            ? 'אחד/ת מהתלמידים כבר משובץ/ת בתבנית אחרת באותו יום ושעה.'
+            ? 'אחד/ת מהתלמידים כבר משובץ/ת בשיעור קבוע אחר באותו יום ושעה.'
           : apiError === 'failed_to_activate_student_from_waiting_list'
-            ? 'התבנית לא נשמרה כי לא הצלחנו להפעיל את התלמיד/ה מתוך רשומת ההמתנה. אפשר לנסות שוב.'
+            ? 'השיעור הקבוע לא נשמר כי לא הצלחנו להפעיל את התלמיד/ה מתוך רשומת ההמתנה. אפשר לנסות שוב.'
           : apiError === 'failed_to_link_waiting_list_entry'
-            ? 'התבנית לא נשמרה כי לא הצלחנו לעדכן את רשומת ההמתנה. אפשר לנסות שוב.'
+            ? 'השיעור הקבוע לא נשמר כי לא הצלחנו לעדכן את רשומת ההמתנה. אפשר לנסות שוב.'
           : apiError === 'failed_to_finalize_waiting_list_match'
-            ? 'השיבוץ לא הושלם עד הסוף. התבנית לא נשמרה ואפשר לנסות שוב.'
-          : resolveUserErrorMessage(cause, 'יצירת התבנית נכשלה.'),
+            ? 'השיבוץ לא הושלם עד הסוף. השיעור הקבוע לא נשמר ואפשר לנסות שוב.'
+          : resolveUserErrorMessage(cause, 'יצירת השיעור הקבוע נכשלה.'),
       );
       return;
     }
 
     if (createdTemplate?.waiting_list_match?.student_created) {
-      toast.success('התבנית נשמרה ונוצר כרטיס תלמיד/ה מתוך רשומת הלקוח/ה.');
+      toast.success('השיעור הקבוע נשמר ונוצר כרטיס תלמיד/ה מתוך רשומת הלקוח/ה.');
     } else if (waitingListEntryId) {
-      toast.success('התבנית נשמרה ורשומת ההמתנה עודכנה לשיבוץ.');
+      toast.success('השיעור הקבוע נשמר ורשומת ההמתנה עודכנה לשיבוץ.');
     } else {
-      toast.success('התבנית נשמרה בהצלחה.');
+      toast.success('השיעור הקבוע נשמר בהצלחה.');
     }
 
     onSuccess?.();
@@ -536,8 +536,8 @@ export function AddTemplateDialog({
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>תבנית חדשה</DialogTitle>
-          <DialogDescription className="sr-only">יצירת תבנית שיעור שבועית קבועה.</DialogDescription>
+          <DialogTitle>שיעור קבוע חדש</DialogTitle>
+          <DialogDescription className="sr-only">יצירת שיעור שחוזר בכל שבוע.</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -555,8 +555,8 @@ export function AddTemplateDialog({
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>
                 {selectedStudents.length > 0
-                  ? 'שמירת התבנית תעדכן את רשומת ההמתנה לשיבוץ. אפשר עדיין לשנות את פרטי התבנית לפני השמירה.'
-                  : 'שמירת התבנית תיצור כרטיס תלמיד/ה מתוך רשומת הלקוח/ה ותעדכן את רשומת ההמתנה לשיבוץ.'}
+                  ? 'שמירת השיעור הקבוע תעדכן את רשומת ההמתנה לשיבוץ. אפשר עדיין לשנות את פרטי השיעור הקבוע לפני השמירה.'
+                  : 'שמירת השיעור הקבוע תיצור כרטיס תלמיד/ה מתוך רשומת הלקוח/ה ותעדכן את רשומת ההמתנה לשיבוץ.'}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -570,7 +570,7 @@ export function AddTemplateDialog({
                     ? 'למדריך/ה שנבחר/ה אין יכולת שירות מוגדרת עבור השירות הזה.'
                     : missingAvailability
                       ? 'לשירות הזה עדיין לא הוגדרה זמינות אצל המדריך/ה שנבחר/ה.'
-                      : 'יום/שעת התבנית נמצאים מחוץ לחלונות הזמינות שהוגדרו עבור השירות הזה.'}
+                      : 'יום/שעת השיעור הקבוע נמצאים מחוץ לחלונות הזמינות שהוגדרו עבור השירות הזה.'}
                 </div>
                 {typeof onFixAvailability === 'function' ? (
                   <Button
@@ -603,14 +603,14 @@ export function AddTemplateDialog({
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>
-                למדריך/ה כבר קיימת תבנית שחופפת ליום ולשעה האלה:
+                למדריך/ה כבר קיים שיעור קבוע שחופף ליום ולשעה האלה:
                 {' '}
                 {dayLabel(occupiedTemplate.day_of_week)}
                 {' '}
                 {formatTemplateTime(occupiedTemplate.time_of_day)}
                 {' · '}
                 {occupiedTemplate.service?.name || 'שירות'}
-                . בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.
+                . בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.
               </AlertDescription>
             </Alert>
           ) : null}
@@ -621,7 +621,7 @@ export function AddTemplateDialog({
               <Label className="mb-2 block">לקוח/ה להמרה</Label>
               <div className="text-sm font-medium">{personName(selectedClientProfile)}</div>
               <div className="mt-1 text-xs text-muted-foreground">
-                יצירת תבנית קבועה תהפוך את רשומת הלקוח/ה לתלמיד/ה כחלק מהאישור.
+                יצירת השיעור הקבוע תהפוך את רשומת הלקוח/ה לתלמיד/ה כחלק מהאישור.
               </div>
             </div>
           ) : (
@@ -654,17 +654,17 @@ export function AddTemplateDialog({
               {existingTemplatesLoading ? (
                 <div className="text-sm text-gray-500 flex items-center gap-2">
                   <Loader2 className="h-3 w-3 animate-spin" />
-                  בודקים תבניות קיימות...
+                  בודקים שיעורים קבועים קיימים...
                 </div>
               ) : existingTemplatesFailed ? (
-                <p role="alert" className="text-sm text-amber-800">אי אפשר היה לבדוק אם כבר קיימות תבניות לתלמידים שנבחרו.</p>
+                <p role="alert" className="text-sm text-amber-800">אי אפשר היה לבדוק אם כבר קיימים שיעורים קבועים לתלמידים שנבחרו.</p>
               ) : hasExistingTemplatesWarning ? (
                 <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
                   <p className="text-sm font-medium text-amber-900">
-                    לחלק מהתלמידים שנבחרו כבר קיימות תבניות פעילות.
+                    לחלק מהתלמידים שנבחרו כבר קיימים שיעורים קבועים פעילים.
                   </p>
                   <p className="text-xs text-amber-800 mt-1">
-                    ניתן להמשיך וליצור תבנית נוספת, אבל חשוב לוודא שאין כפילויות לא רצויות.
+                    ניתן להמשיך וליצור שיעור קבוע נוסף, אבל חשוב לוודא שאין כפילויות לא רצויות.
                   </p>
                   <div className="mt-2 space-y-2 max-h-40 overflow-y-auto pe-1">
                     {Object.entries(activeExistingTemplatesByStudentId).map(([sid, tpls]) => {
@@ -877,7 +877,7 @@ export function AddTemplateDialog({
                   : 'המשך ייקבע לפי השירות'}
               </div>
               {selectedService && !selectedServiceHasValidDuration ? (
-                <p className="mt-1 text-sm text-red-600">יש לעדכן את משך השירות לפני יצירת תבנית.</p>
+                <p className="mt-1 text-sm text-red-600">יש לעדכן את משך השירות לפני יצירת שיעור קבוע.</p>
               ) : null}
             </div>
           </div>
@@ -921,7 +921,7 @@ export function AddTemplateDialog({
                     );
                   })}
                 </ul>
-                <p className="text-sm">ניתן ליצור את התבנית בכל זאת ולשלוח את הטפסים לאחר מכן.</p>
+                <p className="text-sm">ניתן ליצור את השיעור הקבוע בכל זאת ולשלוח את הטפסים לאחר מכן.</p>
               </AlertDescription>
             </Alert>
           )}
@@ -956,7 +956,7 @@ export function AddTemplateDialog({
                   disabled={isSubmitting}
                 >
                   {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                  יצירת התבנית בכל זאת
+                  יצירת השיעור הקבוע בכל זאת
                 </Button>
               </>
             ) : (
@@ -974,7 +974,7 @@ export function AddTemplateDialog({
                 }
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                יצירת תבנית
+                יצירת שיעור קבוע
               </Button>
             )}
           </DialogFooter>

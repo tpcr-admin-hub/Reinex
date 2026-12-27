@@ -59,6 +59,8 @@ const NO_VISIBLE_CHANGE_LINE = 'השיעור עודכן בינתיים בפרט 
 // ---------------------------------------------------------------------------
 // Constants and status helpers
 // ---------------------------------------------------------------------------
+import { suggestSchedulingOverrideReason } from '../src/features/calendar/utils/schedulingOverride.js';
+
 describe('lessonDialogModel: constants and status helpers', () => {
   it('exposes the default billing and instructor earnings policies', () => {
     assert.deepEqual(DEFAULT_BILLING_POLICY, {
@@ -201,6 +203,14 @@ describe('lessonDialogModel: buildSchedulingOverrideMetadata', () => {
     });
     const createdTs = Date.parse(createdAt);
     assert.ok(createdTs >= before && createdTs <= after, `created_at ${createdAt} should be "now"`);
+  });
+
+  it('a time outside the hours opens with the reason that fits it', () => {
+    const suggest = (startTime, day = 'sunday') => suggestSchedulingOverrideReason({
+      availabilityWindows: [{ day: 'sunday', start: '09:00', end: '12:00' }, { day: 'sunday', start: '14:00', end: '18:00' }], day, startTime, durationMinutes: 45,
+    });
+    assert.deepEqual(['08:30', '17:30', '18:00', '12:30'].map((time) => suggest(time)), ['early_start', 'late_finish', 'late_finish', 'temporary_instructor_window']);
+    assert.equal(suggest('10:00', 'monday'), 'temporary_instructor_window');
   });
 
   it('uses the trimmed custom reason for the "custom" code', () => {
@@ -732,6 +742,8 @@ describe('hasAttendanceMarkChanged', () => {
     const waived = withAbsenceWaiver(form, true);
     assert.deepEqual(waived, { ...form, waiveFee: true, instructorCompensationDecision: '', compensationFromPolicy: false });
     assert.equal(absenceCompensationChoice(waived), null);
+    const early = withAbsenceWaiver(form, true, { lessonStarted: false });
+    assert.equal(absenceCompensationChoice(early), 'not_compensated', 'before the lesson nobody was there: no question to answer');
     assert.equal(withAbsenceWaiver({ ...waived, instructorCompensationDecision: 'compensated' }, false).instructorCompensationDecision, '');
   });
 

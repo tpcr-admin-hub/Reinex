@@ -29,6 +29,13 @@ describe('a form name', () => {
     assert.equal((await create('Health form', other)).status, 201);
   });
 
+  it('that is taken comes with the first free one', async () => {
+    assert.equal((await create('Health form')).body.suggested_name, 'Health form 2');
+    assert.equal((await create('Health form 2')).status, 201);
+    assert.equal((await create('health form')).body.suggested_name, 'health form 3');
+    assert.equal((await create('Health form 2')).body.suggested_name, 'Health form 3');
+  });
+
   it('cannot be taken by a rename, and a form keeps its own name', async () => {
     const second = await create('שאלון שני');
     taken(await rename(second.body.id, 'Health form'));

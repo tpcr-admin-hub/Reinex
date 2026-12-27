@@ -52,9 +52,15 @@ function subtractRanges(ranges, taken) {
   return left;
 }
 
-/** The hours a person gave for a day: `{ ranges, match }`, or null when that day was not given. */
+/**
+ * The hours a person gave for a day: `{ ranges, match }`, or null when that day was not given. Days of
+ * their own for single lessons (one_off_days) replace those of the regular place.
+ */
 export function oneOffPreference(entry, dayToken) {
-  const ranges = (normalizePreferredTimesToGrid(entry?.preferred_times) || [])
+  const [days, times] = Array.isArray(entry?.one_off_days)
+    ? [entry.one_off_days, entry.one_off_times]
+    : [entry?.preferred_days, entry?.preferred_times];
+  const ranges = (normalizePreferredTimesToGrid(times) || [])
     .filter((row) => normalizeDayToken(row?.day) === dayToken)
     .flatMap((row) => (Array.isArray(row?.ranges) ? row.ranges : []))
     .map((range) => ({
@@ -63,7 +69,7 @@ export function oneOffPreference(entry, dayToken) {
     }))
     .filter((range) => range.start != null && range.end != null && range.end > range.start);
   if (ranges.length > 0) return { ranges: mergeRanges(ranges), match: 'exact' };
-  const wholeDay = (Array.isArray(entry?.preferred_days) ? entry.preferred_days : []).some((day) => normalizeDayToken(day) === dayToken);
+  const wholeDay = (Array.isArray(days) ? days : []).some((day) => normalizeDayToken(day) === dayToken);
   return wholeDay ? { ranges: [{ start: 0, end: DAY_MINUTES }], match: 'flexible' } : null;
 }
 

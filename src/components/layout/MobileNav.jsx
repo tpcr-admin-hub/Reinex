@@ -50,7 +50,7 @@ export default function MobileNav({ confirmLeave, onOpenGuide, onOpenChangelog, 
   const role = activeOrg?.membership?.role || '';
   const sessionReportsEnabled = useSessionReportsEnabled();
   const items = useMemo(
-    () => visibleNavItems({ role, sessionReportsEnabled, phone: true }),
+    () => visibleNavItems({ role, sessionReportsEnabled }),
     [role, sessionReportsEnabled],
   );
   const primaryItems = items.filter((item) => PRIMARY_KEYS.includes(item.key)).slice(0, MAX_PRIMARY);

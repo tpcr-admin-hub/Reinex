@@ -57,7 +57,7 @@ const NOTE_LESSON_COMPLETED = 'בעקבות סימון השיעור כהושלם
 const NOTE_BULK_CANCEL = 'במסגרת ביטול מרוכז של שיעורי הלקוח';
 
 const CREATED_SOURCE_NOTES = Object.freeze({
-  weekly_generation: 'נוצר ביצירה שבועית מתבניות',
+  weekly_generation: 'נוצר במילוי היומן מהשיעורים הקבועים',
   manual_reschedule: 'נוצר במסגרת הזזת שיעור',
   migration: 'יובא ממערכת קודמת',
 });

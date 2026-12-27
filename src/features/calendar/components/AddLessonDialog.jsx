@@ -25,6 +25,7 @@ import {
   buildSchedulingOverrideReasonDetails,
   hasValidSchedulingOverrideReason,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
+  suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
 import { parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import { toAgorot } from '@/lib/currency.js';
@@ -191,6 +192,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     date: formData.date,
   });
   const [studentDetails, setStudentDetails] = useState(null); // Cache first student details
+  // True: the time is typed freely and every instructor of the service is listed, also outside their hours.
   const [useSchedulingOverride, setUseSchedulingOverride] = useState(false);
   const [selectedOverrideReasonCode, setSelectedOverrideReasonCode] = useState('');
   const [customOverrideReason, setCustomOverrideReason] = useState('');
@@ -355,14 +357,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   );
 
   const selectedTimeOutsideAvailability = useMemo(() => {
-    if (
-      useSchedulingOverride
-      || !selectedCapability
-      || !selectedDayToken
-      || !formData.time
-      || missingCapability
-      || missingAvailability
-    ) {
+    if (!selectedCapability || !selectedDayToken || !formData.time || (missingAvailability && !useSchedulingOverride)) {
       return false;
     }
 
@@ -376,18 +371,16 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     formData.duration_minutes,
     formData.time,
     missingAvailability,
-    missingCapability,
     selectedCapability,
     selectedDayToken,
     useSchedulingOverride,
   ]);
-  const showSchedulingOverrideCta = Boolean(
-    formData.instructor_employee_id
-    && formData.service_id
-    && formData.time
-    && !useSchedulingOverride
-    && selectedTimeOutsideAvailability,
-  );
+  const overrideReasonCode = selectedOverrideReasonCode || suggestSchedulingOverrideReason({
+    availabilityWindows: selectedCapability?.availability_windows,
+    day: selectedDayToken,
+    startTime: formData.time,
+    durationMinutes: formData.duration_minutes,
+  });
   const hasDirectClientParticipants = formData.client_profile_ids.length > 0;
   const priceSelection = [formData.service_id, formData.date, ...formData.client_profile_ids].join('|');
   const requiresDirectClientChargeAmount = Boolean(
@@ -637,6 +630,21 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
     onClose,
   });
 
+  const freeTimeToggle = (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="h-auto p-0 text-xs"
+      onClick={() => {
+        setUseSchedulingOverride((prev) => !prev);
+        setError(null);
+      }}
+    >
+      {useSchedulingOverride ? 'חזרה לשעות העבודה' : 'שעה מחוץ לשעות העבודה'}
+    </Button>
+  );
+
   async function handleSubmit(e) {
     e.preventDefault();
     if (!activeOrgId) {
@@ -665,7 +673,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות בהגדרות לפני יצירת שיעור.');
         return;
       }
-      if (!useSchedulingOverride && missingCapability) {
+      if (missingCapability) {
         setError('למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.');
         return;
       }
@@ -673,11 +681,11 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('לשירות הזה אין זמינות מוגדרת אצל המדריך/ה שנבחר/ה.');
         return;
       }
-      if (!useSchedulingOverride && !hasAvailableSlots) {
+      if (!selectedTimeOutsideAvailability && !useSchedulingOverride && !hasAvailableSlots) {
         setError('לא נמצאה שעה זמינה ביום שנבחר עבור השירות והמדריך/ה.');
         return;
       }
-      if (useSchedulingOverride && !hasValidSchedulingOverrideReason(selectedOverrideReasonCode, customOverrideReason)) {
+      if (selectedTimeOutsideAvailability && !hasValidSchedulingOverrideReason(overrideReasonCode, customOverrideReason)) {
         setError('יש למלא סיבת חריגה לפני יצירת שיעור חד-פעמי מחוץ לזמינות.');
         return;
       }
@@ -694,7 +702,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError('תאריך או שעה אינם תקינים.');
         return;
       }
-      const overrideReasonDetails = buildSchedulingOverrideReasonDetails(selectedOverrideReasonCode, customOverrideReason);
+      const overrideReasonDetails = buildSchedulingOverrideReasonDetails(overrideReasonCode, customOverrideReason);
 
       const lesson = {
         org_id: activeOrgId,
@@ -708,7 +716,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
           ? { direct_client_charge_amount: toAgorot(directClientChargeAmount) }
           : {}),
         created_source: 'one_time',
-        metadata: useSchedulingOverride
+        metadata: selectedTimeOutsideAvailability
           ? {
               scheduling_override: {
                 type: 'one_time_exception',
@@ -982,7 +990,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                 ) : null}
                 {!useSchedulingOverride && formData.service_id && selectedDayToken && instructorOptions.length === 0 ? (
                   <div className="text-sm text-amber-700">
-                    אין כרגע מדריכים זמינים עבור השירות והתאריך שנבחרו.
+                    אין מדריכים שעובדים ביום הזה בשירות שנבחר. {freeTimeToggle}
                   </div>
                 ) : null}
                 <Select
@@ -1020,9 +1028,10 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                   </div>
                 ) : !useSchedulingOverride && !hasAvailableSlots ? (
                   <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                    אין שעות פנויות התואמות את חלונות הזמינות עבור היום הזה.
+                    המדריך/ה לא עובד/ת ביום הזה בשירות הזה. {freeTimeToggle}
                   </div>
                 ) : !useSchedulingOverride ? (
+                  <>
                   <Select
                     value={formData.time || ''}
                     onValueChange={(value) => setFormData((prev) => ({ ...prev, time: value }))}
@@ -1038,7 +1047,10 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                       ))}
                     </SelectContent>
                   </Select>
+                  {freeTimeToggle}
+                  </>
                 ) : (
+                  <>
                   <Input
                     id="time"
                     type="time"
@@ -1046,6 +1058,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                     onChange={(e) => setFormData({ ...formData, time: e.target.value })}
                     required
                   />
+                  {freeTimeToggle}
+                  </>
                 )}
               </div>
             </div>
@@ -1053,7 +1067,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
 
           <ClockChangeNotice notice={clockChangeNotice} />
 
-          {formData.instructor_employee_id && formData.service_id && !useSchedulingOverride && missingCapability ? (
+          {formData.instructor_employee_id && formData.service_id && missingCapability ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.</AlertDescription>
@@ -1064,15 +1078,6 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>לשירות הזה עדיין לא הוגדרה זמינות אצל המדריך/ה שנבחר/ה.</AlertDescription>
-            </Alert>
-          ) : null}
-
-          {formData.instructor_employee_id && formData.service_id && !useSchedulingOverride && selectedTimeOutsideAvailability ? (
-            <Alert className="border-amber-300 bg-amber-50 text-amber-950">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>
-                השעה שנבחרה נמצאת מחוץ לזמינות המוגדרת של המדריך/ה עבור השירות הזה. אפשר לעבור ל"שיבוץ חד-פעמי חריג" כדי להמשיך עם סיבת חריגה.
-              </AlertDescription>
             </Alert>
           ) : null}
 
@@ -1121,64 +1126,35 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
             </div>
           ) : null}
 
-          {(showSchedulingOverrideCta || useSchedulingOverride) ? (
-            <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-amber-950">שיבוץ חד-פעמי חריג</p>
-                  <p className="text-xs text-amber-800">
-                    הפעילו את האפשרות הזו רק אם רוצים לקבוע שיעור מחוץ לחלונות הזמינות של המדריך/ה.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant={useSchedulingOverride ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    setUseSchedulingOverride((prev) => !prev);
-                    setSelectedOverrideReasonCode('');
-                    setCustomOverrideReason('');
-                    setError(null);
-                  }}
-                >
-                  {useSchedulingOverride ? 'ביטול השיבוץ החריג' : 'הפעלת שיבוץ חד-פעמי חריג'}
-                </Button>
+          {selectedTimeOutsideAvailability ? (
+            <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/70 p-4" data-outside-hours>
+              <p className="text-sm font-semibold text-amber-950">
+                {`מחוץ לשעות של ${selectedInstructor?.full_name || 'המדריך/ה'}. השיעור יישמר כחריגה לפעם הזאת, והשעות הקבועות לא ישתנו.`}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="override-reason-code">סיבה</Label>
+                <Select value={overrideReasonCode} onValueChange={setSelectedOverrideReasonCode}>
+                  <SelectTrigger id="override-reason-code" className="w-60 bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SCHEDULING_OVERRIDE_REASON_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              {useSchedulingOverride ? (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="override-reason-code">סיבת החריגה *</Label>
-                    <Select value={selectedOverrideReasonCode || ''} onValueChange={setSelectedOverrideReasonCode}>
-                      <SelectTrigger id="override-reason-code">
-                        <SelectValue placeholder="בחרו סיבה" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SCHEDULING_OVERRIDE_REASON_OPTIONS.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {selectedOverrideReasonCode === 'custom' ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="override-custom-reason">פירוט נוסף *</Label>
-                      <Textarea
-                        id="override-custom-reason"
-                        rows={3}
-                        value={customOverrideReason}
-                        onChange={(event) => setCustomOverrideReason(event.target.value)}
-                        placeholder="כתבו סיבה מותאמת אישית רק אם היא לא קיימת ברשימה."
-                      />
-                    </div>
-                  ) : null}
-                  <div>
-                    <p className="text-xs text-amber-800">
-                      בחרו את הסיבה הקרובה ביותר. השתמשו ב"אחר" רק כשאין התאמה ברשימה.
-                    </p>
-                  </div>
-                </>
+              {overrideReasonCode === 'custom' ? (
+                <Textarea
+                  id="override-custom-reason"
+                  aria-label="פירוט הסיבה"
+                  rows={2}
+                  value={customOverrideReason}
+                  onChange={(event) => setCustomOverrideReason(event.target.value)}
+                  placeholder="מה הסיבה?"
+                />
               ) : null}
             </div>
           ) : null}
@@ -1242,9 +1218,8 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
                 || (selectedService && !selectedServiceHasValidDuration)
                 || participantTokens.length === 0
                 || (requiresDirectClientChargeAmount && !hasValidDirectClientChargeAmount)
-                || (!useSchedulingOverride && selectedTimeOutsideAvailability)
-                || (useSchedulingOverride
-                  ? !hasValidSchedulingOverrideReason(selectedOverrideReasonCode, customOverrideReason)
+                || (selectedTimeOutsideAvailability
+                  ? !hasValidSchedulingOverrideReason(overrideReasonCode, customOverrideReason)
                   : (!hasAvailableSlots && !formData.time))
               }
             >

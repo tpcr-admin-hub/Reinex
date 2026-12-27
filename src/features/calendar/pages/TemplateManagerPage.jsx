@@ -643,7 +643,7 @@ function TemplateManager() {
 
   return (
     <PageLayout
-      title="ניהול תבניות"
+      title="שיעורים קבועים"
       headerClassName="pb-2 sm:pb-3"
       contentClassName="space-y-3"
       actions={
@@ -666,7 +666,7 @@ function TemplateManager() {
             className="gap-1"
           >
             <Plus className="h-4 w-4" />
-            תבנית חדשה
+            שיעור קבוע חדש
           </Button>
           <Button
             variant="outline"
@@ -688,7 +688,7 @@ function TemplateManager() {
     >
       {/* Loading */}
       {isLoading && (
-        <div role="status" aria-label="טוענים תבניות" className="flex items-center justify-center h-64">
+        <div role="status" aria-label="טוענים שיעורים קבועים" className="flex items-center justify-center h-64">
           <Loader2 className="w-8 h-8 animate-spin text-slate-500" />
         </div>
       )}
@@ -803,13 +803,13 @@ function TemplateManager() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuLabel>תצוגת תבניות</DropdownMenuLabel>
+                  <DropdownMenuLabel>מה להציג</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuCheckboxItem
                     checked={showInactive}
                     onCheckedChange={(checked) => setShowInactive(Boolean(checked))}
                   >
-                    תבניות לא פעילות
+                    שיעורים קבועים לא פעילים
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
                     checked={showUnavailable}
@@ -852,8 +852,8 @@ function TemplateManager() {
       {/* Empty state */}
       {!isLoading && !errorMsg && !templatesLoading && templates.length === 0 && instructors.length > 0 && (
         <div className="text-center text-gray-500 py-8">
-          <p className="text-lg mb-2">אין תבניות עדיין</p>
-          <p className="text-sm">לחצו על &quot;תבנית חדשה&quot; או על תא ריק בטבלה כדי להתחיל</p>
+          <p className="text-lg mb-2">אין עדיין שיעורים קבועים</p>
+          <p className="text-sm">לחצו על &quot;שיעור קבוע חדש&quot; או על תא ריק בטבלה כדי להתחיל</p>
         </div>
       )}
 
@@ -890,10 +890,10 @@ function TemplateManager() {
                 : 'הגדירו שירות וחלונות זמינות עבור המדריך/ה.')
             : availabilityContext.fixType === 'outside_instructor_service_availability'
               ? (availabilityContext.serviceName
-                  ? `עדכנו את חלונות הזמינות של ${availabilityContext.serviceName} או התאימו את שעת התבנית.`
-                  : 'עדכנו את חלונות הזמינות או התאימו את שעת התבנית.')
+                  ? `עדכנו את חלונות הזמינות של ${availabilityContext.serviceName} או התאימו את שעת השיעור הקבוע.`
+                  : 'עדכנו את חלונות הזמינות או התאימו את שעת השיעור הקבוע.')
             : availabilityContext.fixType === 'missing_instructor_availability_day'
-              ? 'עדכנו את חלונות הזמינות של המדריך/ה ליום שנבחר, או בחרו יום אחר בלוח התבניות.'
+              ? 'עדכנו את חלונות הזמינות של המדריך/ה ליום שנבחר, או בחרו יום אחר בלוח השיעורים הקבועים.'
               : availabilityContext.serviceName
                 ? `השלימו חלונות זמינות עבור השירות ${availabilityContext.serviceName}.`
                 : 'השלימו חלונות זמינות עבור השירות הנבחר.'
@@ -950,7 +950,7 @@ function TemplateManager() {
             <DialogDescription>
               {selectedMatchContext?.mode === 'capacity'
                 ? 'השיבוץ מוסיף ישירות לקבוצה הקיימת.'
-                : 'השיבוץ פותח תבנית חדשה עם הפרטים. בשמירה ייפתח כרטיס תלמיד/ה, אם עדיין אין.'}
+                : 'השיבוץ פותח שיעור קבוע חדש עם הפרטים. בשמירה ייפתח כרטיס תלמיד/ה, אם עדיין אין.'}
             </DialogDescription>
           </DialogHeader>
           {capacityAssignError && (

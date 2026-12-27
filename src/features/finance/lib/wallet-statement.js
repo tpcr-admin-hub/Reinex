@@ -83,7 +83,7 @@ export function describeMoneyLine(line) {
     return ['תשלום', line.reference ? `אסמכתא ${line.reference}` : ''].filter(Boolean).join(' · ');
   }
   if (line.source_type === 'opening_balance') return 'יתרת פתיחה';
-  return line.amount >= 0 ? 'התאמה ידנית (זיכוי)' : 'התאמה ידנית (חיוב)';
+  return line.amount >= 0 ? 'זיכוי' : 'חיוב נוסף';
 }
 
 /**

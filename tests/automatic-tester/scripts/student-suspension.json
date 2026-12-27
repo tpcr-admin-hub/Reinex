@@ -130,7 +130,7 @@
         { "id": "active", "description": "The badge says active", "action": "waitForSelector", "selector": "h1 + div:text-is('פעיל')" },
         { "id": "open-more-again", "description": "Open the menu again", "action": "click", "selector": "button:has-text('פעולות נוספות')" },
         { "id": "choose-leave", "description": "Choose 'עזיבה'", "action": "click", "selector": "[role='menuitem']:has-text('עזיבה')" },
-        { "id": "dialog", "description": "The dialog says what will happen", "action": "waitForSelector", "selector": "[role='alertdialog']:has-text('המקום הקבוע בתבנית השבועית יתפנה')" },
+        { "id": "dialog", "description": "The dialog says what will happen", "action": "waitForSelector", "selector": "[role='alertdialog']:has-text('המקום הקבוע יתפנה')" },
         { "id": "from-today", "description": "From today by default", "action": "assert", "type": "value", "selector": "#leave-from", "value": "{{TODAY}}" },
         { "id": "shot-leave", "description": "Capture the dialog", "action": "screenshot", "name": "04-leaving-dialog" },
         { "id": "confirm", "description": "Confirm", "action": "click", "selector": "[role='alertdialog'] button:has-text('רישום העזיבה')" },

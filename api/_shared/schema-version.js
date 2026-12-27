@@ -49,4 +49,5 @@ export const EXPECTED_MIGRATIONS = Object.freeze([
   '0044_template_place_end',
   '0045_client_safety_note',
   '0046_void_submission_reopens_rejection',
+  '0047_one_off_days',
 ]);

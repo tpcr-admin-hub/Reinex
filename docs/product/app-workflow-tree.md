@@ -84,7 +84,6 @@ Sidebar
 ├── [office, admin] כספים (Financials) → /financials
 ├── [office, admin] טפסים (Forms) → /forms
 ├── [session reports on] דיווחים ממתינים (Pending reports) → /pending-reports
-├── [admin, desktop only] ייבוא נתונים (Import) → /import-workspaces
 └── הגדרות (Settings) → /Settings
 ```
 
@@ -141,7 +140,7 @@ Template Manager `/calendar/templates`
 │   ├── A change that touches lessons already generated (end, move, a student leaves or joins, also
 │   │   from the waiting list) asks: keep the lessons, or change them too
 │   └── Waiting list candidates toggle (capacity / clear-space)
-├── [+ תבנית חדשה] → Add Template Dialog
+├── [+ שיעור קבוע חדש] → Add Template Dialog
 ├── [הסתרת/הצגת ממתינים] toggle (visible when candidates exist)
 ├── Display options panel (show/hide columns, density)
 └── Drag palette (drag service chip onto grid to create template)
@@ -182,7 +181,7 @@ Student Detail `/students/:id/:tab?`
 ├── Tab: מסמכים (Documents)
 │   └── Uploaded files per student
 ├── Tab: כספים (Financial) [admin, owner, office]
-│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "התאמה ידנית", and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or adjustment line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
+│   └── The client wallet (shared with the one-time customer page): the balance, "כולל ₪X משיעורים שלא סומנו" (opens the unmarked list, each with a link to the calendar), "רישום תשלום" and "הוספת חיוב" (an extra amount the client owes, with what it is for), and the statement by month: a lesson line ⋯ "לא לחייב על השיעור" (absence or advance cancellation with a reason, and whether the instructor was already there) or "פתיחה ביומן"; a payment or extra-charge line ⋯ "ביטול" (the line stays, marked cancelled). Below it, the HMO authorizations.
 └── Tab: טפסים (Forms)
     └── Submitted intake forms for this student
 ```
@@ -313,12 +312,13 @@ Forms
 ```
 Settings  (card-based hub)
 ├── [סיור מודרך] — restart guided tour
-└── Setting modules (11 cards):
+└── Setting modules (12 cards):
     ├── פרופיל הארגון (Org Profile)
     ├── חברי צוות (Team Members) — invite / manage roles
     ├── שירותים (Services) — shortcut to /services
-    ├── תבניות לוח שנה (Calendar Templates) — shortcut to /calendar/templates
+    ├── שיעורים קבועים (Calendar Templates) — shortcut to /calendar/templates
     ├── טפסים (Forms) — shortcut to /forms
+    ├── [admin, desktop only] ייבוא נתונים (Import) → /import-workspaces
     ├── ספקי אחסון (Storage) — document storage config
     ├── הגדרות חיוב (Billing Settings) — billing rules
     ├── הגדרות שכר (Payroll Settings) — payroll rules
@@ -334,7 +334,7 @@ Settings  (card-based hub)
 ```
 Guide
 ├── Search in the person's own words ("תשלום כפול", "ילד חולה")
-├── "ניהול" / "משרד" / "הדרכה" (an instructor sees only their own topics)
+├── Whose guide: a manager reads "ניהול", "משרד" and "הדרכה", office reads "משרד" and "הדרכה", an instructor only their own
 ├── [topic] → /guide/:topicId: steps with the numbers of the screenshot, good-to-know, [למסך עצמו], next topic
 └── [הדפסת המדריך] / [הדפסת הנושא]
 ```

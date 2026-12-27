@@ -4,7 +4,7 @@ import { selectInChunks } from './query-chunks.js';
 import { addDays, localDateRangeUtc, todayKey } from './local-time.js';
 
 /** How long after a single lesson its student stays visible: time to write the lesson up. */
-export const SINGLE_LESSON_VISIBLE_DAYS = 30;
+export const SINGLE_LESSON_VISIBLE_DAYS = 60;
 
 const PAGE_SIZE = 1000;
 

@@ -680,6 +680,14 @@ export default function FormBuilderPage() {
       await loadSharedBlocks();
       return true;
     } catch (saveError) {
+      const freeName = saveError?.data?.suggested_name;
+      if (freeName) {
+        toast.error('כבר קיים טופס בשם הזה.', {
+          duration: 15000,
+          action: { label: `שימוש בשם "${freeName}"`, onClick: () => setFormName(freeName) },
+        });
+        return false;
+      }
       console.error('Failed to persist form', saveError);
       toast.apiError(saveError, { fallback: publish ? 'פרסום הטופס נכשל' : 'שמירת הטיוטה נכשלה' });
       return false;

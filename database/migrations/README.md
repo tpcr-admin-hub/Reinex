@@ -203,3 +203,5 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   client. Run it before `setup-sql.js`, whose student functions write it.
 - `0046_void_submission_reopens_rejection.sql` - opens again the rejected fund lines whose second submission was
   taken back. `void_insurance_submission` in `setup-sql.js` does it from now on.
+- `0047_one_off_days.sql` - `waiting_list_entries.one_off_days` and `one_off_times`, the days and hours for offers of
+  single lessons when they differ from those of the regular place.

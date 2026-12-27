@@ -690,8 +690,8 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
           body: { org_id: orgId, instructor_id: employee.id },
         });
       }
-      if (saved?.account_access === 'admin_kept') {
-        toast.warning('העובד הושבת, אבל הגישה למערכת נשארה פתוחה כי זהו חשבון ניהול. לסגירת הגישה יש לשנות קודם את ההרשאה בארגון.');
+      if (saved?.account_access === 'owner_kept') {
+        toast.warning('כרטיס העובד הושבת. הגישה למערכת נשארה פתוחה, כי זהו חשבון של בעלי הארגון.');
       } else {
         toast.success(nextIsActive ? 'העובד הופעל מחדש.' : 'העובד הושבת.');
       }
@@ -1415,7 +1415,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         destructive={false}
         title="להשבית את העובד/ת?"
         description={pendingDeactivate
-          ? `${getEmployeeName(pendingDeactivate)} לא יופיע/תופיע בשיבוץ ובחיפוש. המפגשים, הנוכחות והשכר שכבר נרשמו נשארים, ואפשר להפעיל מחדש בכל רגע.`
+          ? `${getEmployeeName(pendingDeactivate)} לא יופיע/תופיע בשיבוץ ובחיפוש, והכניסה למערכת תיסגר. המפגשים, הנוכחות והשכר שכבר נרשמו נשארים, ואפשר להפעיל מחדש בכל רגע.`
           : ''}
       />
 

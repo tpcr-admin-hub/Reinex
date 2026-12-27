@@ -52,6 +52,7 @@ import {
   buildStudentOption,
   entryFormChanges,
   entryFormToBody,
+  hasOwnOneOffTimes,
   resolveEntryPerson,
 } from '@/features/waiting-list/lib/entry-form.js';
 
@@ -90,7 +91,7 @@ const STATUS_BADGE_VARIANTS = {
   closed: 'outline',
 };
 const SUGGESTION_MODE_OPTIONS = [
-  { value: 'capacity', label: 'מקום פנוי בתבניות' },
+  { value: 'capacity', label: 'מקום פנוי בשיעור קבוע' },
   { value: 'empty_slots', label: 'חלונות פנויים ביומן' },
 ];
 
@@ -166,6 +167,62 @@ function mapWaitingListInviteErrorMessage(code) {
     default:
       return 'שליחת טופס ההמתנה נכשלה. אפשר לנסות שוב בעוד כמה דקות.';
   }
+}
+
+const REGULAR_TIMES = { days: 'preferredDays', times: 'preferredTimesByDay' };
+const ONE_OFF_TIMES = { days: 'oneOffDays', times: 'oneOffTimesByDay' };
+
+function DayTimesPicker({ id, label, days, timesByDay, onToggleDay, onEditTimes }) {
+  return (
+    <div className="space-y-3">
+      <span id={`${id}-label`} className="block text-sm font-medium">{label}</span>
+      <div role="group" aria-labelledby={`${id}-label`} className="grid grid-cols-7 items-start gap-1 pb-2 sm:gap-2">
+        {DAYS_OF_WEEK.map((day) => {
+          const ranges = timesByDay?.[day.value] || [];
+          const isSelected = days.includes(day.value);
+          return (
+            <div key={day.value} className="flex min-w-0 flex-col items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`יום ${day.label}`}
+                onClick={() => onToggleDay(day.value)}
+                className={cn(
+                  'flex flex-col items-center justify-center w-full max-w-[4rem] h-[3rem] rounded-lg border-2 transition-colors',
+                  isSelected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-background hover:bg-muted border-muted-foreground/20'
+                )}
+              >
+                <span className="text-xs font-medium">{day.labelShort}</span>
+                <span className="text-[0.65rem] opacity-80">{day.label}</span>
+              </button>
+              {isSelected ? (
+                <button
+                  type="button"
+                  onClick={() => onEditTimes(day.value)}
+                  aria-label={`עריכת השעות ביום ${day.label}`}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1 rounded-md text-xs text-primary hover:bg-primary/10 sm:h-9"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">עריכה</span>
+                </button>
+              ) : null}
+              {ranges.length > 0 ? (
+                <span className="text-center text-[0.65rem] text-neutral-500">טווחים: {ranges.length}</span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-neutral-600">
+        {days.length === 0
+          ? 'לא נבחרו ימים.'
+          : `${days.length === 1 ? 'נבחר יום אחד' : `נבחרו ${days.length} ימים`}: ${formatPreferredDays(days)}`}
+      </p>
+      <p className="text-xs text-neutral-500">אפשר להוסיף כמה טווחים לכל יום (לדוגמה: 14:00-16:00, 17:00-18:00).</p>
+    </div>
+  );
 }
 
 function formatPreferredDays(days = []) {
@@ -383,6 +440,7 @@ export default function WaitingListPage() {
   const [formValues, setFormValues] = useState(() => buildEntryForm());
   const [touched, setTouched] = useState({});
   const [timeEditorDay, setTimeEditorDay] = useState(null);
+  const [timeEditorFields, setTimeEditorFields] = useState(REGULAR_TIMES);
   const [timeEditorOpen, setTimeEditorOpen] = useState(false);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteFormValues, setInviteFormValues] = useState(buildInitialInviteForm());
@@ -692,30 +750,20 @@ export default function WaitingListPage() {
     setFormValues((prev) => ({ ...prev, serviceId: value }));
   };
 
-  const togglePreferredDay = (dayValue) => {
+  const togglePreferredDay = (fields, dayValue) => {
+    const isSelected = formValues[fields.days].includes(dayValue);
     setFormValues((prev) => {
-      const isSelected = prev.preferredDays.includes(dayValue);
-      const nextDays = isSelected
-        ? prev.preferredDays.filter((day) => day !== dayValue)
-        : [...prev.preferredDays, dayValue].sort((a, b) => a - b);
-      const nextPreferredTimes = { ...prev.preferredTimesByDay };
-      if (isSelected) {
-        delete nextPreferredTimes[dayValue];
-      }
-      return { ...prev, preferredDays: nextDays, preferredTimesByDay: nextPreferredTimes };
+      const nextTimes = { ...prev[fields.times] };
+      delete nextTimes[dayValue];
+      return isSelected
+        ? { ...prev, [fields.days]: prev[fields.days].filter((day) => day !== dayValue), [fields.times]: nextTimes }
+        : { ...prev, [fields.days]: [...prev[fields.days], dayValue].sort((a, b) => a - b) };
     });
-
-    const currentlySelected = formValues.preferredDays.includes(dayValue);
-    if (!currentlySelected) {
-      const ranges = formValues.preferredTimesByDay?.[dayValue] || [];
-      if (ranges.length === 0) {
-        setTimeEditorDay(dayValue);
-        setTimeEditorOpen(true);
-      }
-    }
+    if (!isSelected && !(formValues[fields.times]?.[dayValue] || []).length) openTimeEditor(fields, dayValue);
   };
 
-  const openTimeEditor = (dayValue) => {
+  const openTimeEditor = (fields, dayValue) => {
+    setTimeEditorFields(fields);
     setTimeEditorDay(dayValue);
     setTimeEditorOpen(true);
   };
@@ -1008,12 +1056,12 @@ export default function WaitingListPage() {
 
   const addPreferredTime = (dayValue) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = [...currentRanges, { ...EMPTY_RANGE }];
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1022,14 +1070,14 @@ export default function WaitingListPage() {
 
   const updatePreferredTime = (dayValue, index, field, value) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.map((range, idx) => (
         idx === index ? { ...range, [field]: value } : range
       ));
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1038,9 +1086,9 @@ export default function WaitingListPage() {
 
   const removePreferredTime = (dayValue, index) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.filter((_, idx) => idx !== index);
-      const nextPreferredTimes = { ...prev.preferredTimesByDay };
+      const nextPreferredTimes = { ...prev[timeEditorFields.times] };
       if (nextRanges.length) {
         nextPreferredTimes[dayValue] = nextRanges;
       } else {
@@ -1048,7 +1096,7 @@ export default function WaitingListPage() {
       }
       return {
         ...prev,
-        preferredTimesByDay: nextPreferredTimes,
+        [timeEditorFields.times]: nextPreferredTimes,
       };
     });
   };
@@ -1110,14 +1158,14 @@ export default function WaitingListPage() {
 
   const snapPreferredTimeToGrid = (dayValue, index, field) => {
     setFormValues((prev) => {
-      const currentRanges = prev.preferredTimesByDay?.[dayValue] || [];
+      const currentRanges = prev[timeEditorFields.times]?.[dayValue] || [];
       const nextRanges = currentRanges.map((range, idx) => (
         idx === index ? { ...range, [field]: ceilClockTimeToGrid(range?.[field]) } : range
       ));
       return {
         ...prev,
-        preferredTimesByDay: {
-          ...prev.preferredTimesByDay,
+        [timeEditorFields.times]: {
+          ...prev[timeEditorFields.times],
           [dayValue]: nextRanges,
         },
       };
@@ -1564,6 +1612,9 @@ export default function WaitingListPage() {
                         <div className="space-y-2 text-sm text-muted-foreground">
                           <div>ימי זמינות: <span className="font-medium text-foreground">{selectedEntry.status === 'pending_form' ? 'טרם מולא' : formatPreferredDays(selectedEntry.preferred_days)}</span></div>
                           <div>טווחי זמן: <span className="font-medium text-foreground">{selectedEntry.status === 'pending_form' ? 'טרם מולא' : formatPreferredTimes(selectedEntry.preferred_times)}</span></div>
+                          {selectedEntry.accepts_one_off && Array.isArray(selectedEntry.one_off_days) ? (
+                            <div>למפגש מזדמן: <span className="font-medium text-foreground">{formatPreferredDays(selectedEntry.one_off_days)}{selectedEntry.one_off_times?.length ? ` · ${formatPreferredTimes(selectedEntry.one_off_times)}` : ''}</span></div>
+                          ) : null}
                           <div>נוצר: <span className="font-medium text-foreground">{formatEntryCreatedAt(selectedEntry.created_at)}</span></div>
                           <div>זמן המתנה: <span className={cn('rounded-full border px-2 py-0.5 text-xs font-medium', getWaitingAgeTone(getWaitingDays(selectedEntry.created_at)))}>{formatWaitingAge(selectedEntry.created_at)}</span></div>
                         </div>
@@ -1743,7 +1794,7 @@ export default function WaitingListPage() {
 
                   <Button type="button" className="w-full gap-2" onClick={() => handleOpenSuggestionInTemplateManager(suggestion)}>
                     <CalendarPlus2 className="h-4 w-4" />
-                    פתיחה בניהול התבניות
+                    פתיחה בשיעורים הקבועים
                   </Button>
                 </div>
               ))
@@ -2031,54 +2082,14 @@ export default function WaitingListPage() {
                 error={serviceError}
               />
 
-              <div className="space-y-3">
-                <span id="waiting-days-label" className="block text-sm font-medium">ימי זמינות</span>
-                <div role="group" aria-labelledby="waiting-days-label" className="grid grid-cols-7 items-start gap-1 pb-2 sm:gap-2">
-                  {DAYS_OF_WEEK.map((day) => {
-                    const ranges = formValues.preferredTimesByDay?.[day.value] || [];
-                    const isSelected = formValues.preferredDays.includes(day.value);
-                    return (
-                      <div key={day.value} className="flex min-w-0 flex-col items-center gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={isSelected}
-                          aria-label={`יום ${day.label}`}
-                          onClick={() => togglePreferredDay(day.value)}
-                          className={cn(
-                            'flex flex-col items-center justify-center w-full max-w-[4rem] h-[3rem] rounded-lg border-2 transition-colors',
-                            isSelected
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-background hover:bg-muted border-muted-foreground/20'
-                          )}
-                        >
-                          <span className="text-xs font-medium">{day.labelShort}</span>
-                          <span className="text-[0.65rem] opacity-80">{day.label}</span>
-                        </button>
-                        {isSelected ? (
-                          <button
-                            type="button"
-                            onClick={() => openTimeEditor(day.value)}
-                            aria-label={`עריכת השעות ביום ${day.label}`}
-                            className="inline-flex h-10 w-full items-center justify-center gap-1 rounded-md text-xs text-primary hover:bg-primary/10 sm:h-9"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span className="hidden sm:inline">עריכה</span>
-                          </button>
-                        ) : null}
-                        {ranges.length > 0 ? (
-                          <span className="text-center text-[0.65rem] text-neutral-500">טווחים: {ranges.length}</span>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-neutral-600">
-                  {formValues.preferredDays.length === 0
-                    ? 'לא נבחרו ימים.'
-                    : `${formValues.preferredDays.length === 1 ? 'נבחר יום אחד' : `נבחרו ${formValues.preferredDays.length} ימים`}: ${formatPreferredDays(formValues.preferredDays)}`}
-                </p>
-                <p className="text-xs text-neutral-500">אפשר להוסיף כמה טווחים לכל יום (לדוגמה: 14:00-16:00, 17:00-18:00).</p>
-              </div>
+              <DayTimesPicker
+                id="waiting-days"
+                label="ימי זמינות"
+                days={formValues.preferredDays}
+                timesByDay={formValues.preferredTimesByDay}
+                onToggleDay={(day) => togglePreferredDay(REGULAR_TIMES, day)}
+                onEditTimes={(day) => openTimeEditor(REGULAR_TIMES, day)}
+              />
 
               <div className="space-y-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
                 <div className="flex items-center justify-between gap-3">
@@ -2100,7 +2111,34 @@ export default function WaitingListPage() {
                     onCheckedChange={(checked) => setFormValues((prev) => ({ ...prev, acceptsOneOff: checked }))}
                   />
                 </div>
-                {formValues.acceptsOneOff && formValues.preferredDays.length === 0 ? (
+                {formValues.acceptsOneOff && formValues.seeksRegularSlot ? (
+                  <div role="radiogroup" aria-label="ימים ושעות למפגש מזדמן" className="flex flex-wrap gap-2">
+                    {[[false, 'אותם ימים ושעות'], [true, 'ימים ושעות אחרים']].map(([own, label]) => (
+                      <Button
+                        key={label}
+                        type="button"
+                        role="radio"
+                        size="sm"
+                        aria-checked={formValues.oneOffOwnTimes === own}
+                        variant={formValues.oneOffOwnTimes === own ? 'default' : 'outline'}
+                        onClick={() => setFormValues((prev) => ({ ...prev, oneOffOwnTimes: own }))}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+                {hasOwnOneOffTimes(formValues) ? (
+                  <DayTimesPicker
+                    id="waiting-one-off-days"
+                    label="ימים למפגש מזדמן"
+                    days={formValues.oneOffDays}
+                    timesByDay={formValues.oneOffTimesByDay}
+                    onToggleDay={(day) => togglePreferredDay(ONE_OFF_TIMES, day)}
+                    onEditTimes={(day) => openTimeEditor(ONE_OFF_TIMES, day)}
+                  />
+                ) : null}
+                {formValues.acceptsOneOff && (hasOwnOneOffTimes(formValues) ? formValues.oneOffDays : formValues.preferredDays).length === 0 ? (
                   <p className="text-xs text-amber-700">לא נבחרו ימים, ולכן לא יוצגו הצעות.</p>
                 ) : null}
               </div>
@@ -2187,11 +2225,11 @@ export default function WaitingListPage() {
                   הוספת טווח
                 </Button>
               </div>
-              {(formValues.preferredTimesByDay?.[timeEditorDay] || []).length === 0 ? (
+              {(formValues[timeEditorFields.times]?.[timeEditorDay] || []).length === 0 ? (
                 <p className="text-xs text-neutral-500">לא הוגדרו טווחים.</p>
               ) : (
                 <div className="space-y-2">
-                  {(formValues.preferredTimesByDay?.[timeEditorDay] || []).map((range, index) => (
+                  {(formValues[timeEditorFields.times]?.[timeEditorDay] || []).map((range, index) => (
                     <div key={`${timeEditorDay}-${index}`} className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-neutral-500">התחלה</span>
                       <input

@@ -86,14 +86,25 @@ export function buildEntryForm(entry, studentMap) {
     priorityFlag: Boolean(entry?.priority_flag),
     seeksRegularSlot: entry?.seeks_regular_slot !== false,
     acceptsOneOff: Boolean(entry?.accepts_one_off),
+    // Days and hours of their own for single lessons; without them, those of the regular place.
+    oneOffOwnTimes: Array.isArray(entry?.one_off_days),
+    oneOffDays: Array.isArray(entry?.one_off_days) ? entry.one_off_days : [],
+    oneOffTimesByDay: buildPreferredTimesMap(entry?.one_off_times),
     notes: entry?.notes || '',
     status: entry?.status || 'open',
   };
 }
 
+/** Whoever wants only single lessons has one set of days, so other days are asked only beside a regular place. */
+export function hasOwnOneOffTimes(form) {
+  return Boolean(form.seeksRegularSlot && form.acceptsOneOff && form.oneOffOwnTimes);
+}
+
 /** The form's values in the shape the API takes. */
 export function entryFormToBody(form) {
   const preferredTimes = serializePreferredTimes(form.preferredTimesByDay);
+  const ownTimes = hasOwnOneOffTimes(form);
+  const oneOffTimes = ownTimes ? serializePreferredTimes(form.oneOffTimesByDay) : [];
   return {
     client_profile_id: form.clientProfileId || null,
     student_id: form.studentId || null,
@@ -103,6 +114,8 @@ export function entryFormToBody(form) {
     priority_flag: form.priorityFlag,
     seeks_regular_slot: form.seeksRegularSlot,
     accepts_one_off: form.acceptsOneOff,
+    one_off_days: ownTimes ? form.oneOffDays : null,
+    one_off_times: oneOffTimes.length ? oneOffTimes : null,
     notes: form.notes.trim() || null,
     status: form.status,
   };

@@ -90,7 +90,7 @@
           "body": {
             "org_id": "{{TEST_ORG_ID}}",
             "first_name": "מדריך",
-            "last_name": "תבניות",
+            "last_name": "שיעורים קבועים",
             "employee_id": "TEST-TFL-{{RUN_NUMERIC_ID}}",
             "employee_type": "instructor"
           },
@@ -412,7 +412,7 @@
         {
           "id": "asked",
           "action": "waitForSelector",
-          "selector": "[role='dialog']:has-text('מהתבנית כבר נוצרו שיעור עתידי אחד')",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
           "description": "The dialog asks about the generated lesson, and nothing was saved yet"
         },
         {
@@ -509,7 +509,7 @@
         {
           "id": "asked",
           "action": "waitForSelector",
-          "selector": "[role='dialog']:has-text('מהתבנית כבר נוצרו שיעור עתידי אחד')",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
           "description": "The dialog asks about the generated lesson, and nothing was saved yet"
         },
         {
@@ -601,7 +601,7 @@
         {
           "id": "asked",
           "action": "waitForSelector",
-          "selector": "[role='dialog']:has-text('מהתבנית כבר נוצרו שיעור עתידי אחד')",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
           "description": "The dialog asks about the generated lesson, and nothing was saved yet"
         },
         {

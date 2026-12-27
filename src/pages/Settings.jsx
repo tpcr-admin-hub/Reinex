@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EnhancedDialogHeader } from '@/components/ui/DialogHeader';
-import { Sparkles, ShieldCheck, Tag, EyeOff, HardDrive, FileText, Briefcase, History, CalendarClock } from 'lucide-react';
+import { Sparkles, ShieldCheck, Tag, EyeOff, HardDrive, FileText, FolderInput, Briefcase, History, CalendarClock } from 'lucide-react';
 import LocalExportImportManager from '@/components/settings/LocalExportImportManager.jsx';
 import LogoManager from '@/components/settings/LogoManager.jsx';
 import TagsManager from '@/components/settings/TagsManager.jsx';
@@ -214,6 +215,28 @@ export default function Settings() {
                 variant={(!canManageSessionForm || !orgReady) ? 'secondary' : 'default'}
               >
                 <CalendarClock className="h-4 w-4" /> פתיחת הגדרות חופשה
+              </Button>
+            </CardContent>
+          </Card>
+
+          {/* Bringing in data: a page of its own, for a computer screen */}
+          <Card className="group relative hidden w-full flex-col overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] md:flex">
+            <CardHeader className="space-y-2 pb-3 flex-1">
+              <div className="flex items-start gap-2">
+                <div className="rounded-lg bg-amber-100 p-2 text-amber-700 transition-colors group-hover:bg-amber-600 group-hover:text-white">
+                  <FolderInput className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle className="text-lg font-bold text-slate-900">
+                  ייבוא נתונים
+                </CardTitle>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
+                הכנסת נתונים מקבצים של מערכת קודמת.
+              </p>
+            </CardHeader>
+            <CardContent className="pt-0 mt-auto">
+              <Button asChild size="sm" className="w-full gap-2">
+                <Link to="/import-workspaces"><FolderInput className="h-4 w-4" aria-hidden="true" /> פתיחת הייבוא</Link>
               </Button>
             </CardContent>
           </Card>

@@ -195,7 +195,7 @@ test('the lesson\'s insert row is its creation; a lesson from before the history
   const synthetic = build({ historyRows: [] });
   assert.equal(synthetic.length, 1);
   assert.equal(synthetic[0].id, `lesson-created:${LESSON_ID}`);
-  assert.equal(synthetic[0].note, 'נוצר ביצירה שבועית מתבניות');
+  assert.equal(synthetic[0].note, 'נוצר במילוי היומן מהשיעורים הקבועים');
   assert.equal(synthetic[0].actor, 'דנה כהן');
 });
 

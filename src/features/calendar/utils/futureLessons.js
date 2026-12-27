@@ -18,5 +18,5 @@ export function describeNotJoinedLessons(futureLessons) {
   const dates = lessons.map((lesson) => (
     `${formatInstant(lesson.datetime_start, { day: 'numeric', month: 'numeric' })} (${NOT_JOINED_REASONS[lesson.reason]})`
   ));
-  return `השיבוץ לתבנית נשמר. לשיעורים האלה לא הייתה אפשרות להוסיף: ${dates.join(', ')}.`;
+  return `השיבוץ לשיעור הקבוע נשמר. לשיעורים האלה לא הייתה אפשרות להוסיף: ${dates.join(', ')}.`;
 }

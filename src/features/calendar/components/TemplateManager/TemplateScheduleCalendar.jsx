@@ -395,7 +395,7 @@ function TemplateEventContent({ event }) {
     return (
       <div className="reinex-template-clear-space-card">
         <div className="reinex-template-clear-space-card__title">{event.title || 'שירות'}</div>
-        <div className="reinex-template-clear-space-card__meta">גרירה ליצירת תבנית</div>
+        <div className="reinex-template-clear-space-card__meta">גרירה ליצירת שיעור קבוע</div>
       </div>
     );
   }
@@ -531,7 +531,7 @@ export function TemplateScheduleCalendar({
     const timeOfDay = ceilClockTimeToGrid(formatDateObjectTime(startDate));
 
     if (!serviceId || !resourceId || !dayOfWeek || !timeOfDay || durationMinutes <= 0) {
-      toast.error('אי אפשר לפתוח יצירת תבנית מהשירות שנגרר.');
+      toast.error('אי אפשר לפתוח יצירת שיעור קבוע מהשירות שנגרר.');
       return;
     }
 
@@ -569,10 +569,10 @@ export function TemplateScheduleCalendar({
       durationMinutes,
     });
     if (occupiedTemplate) {
-      toast.error('כבר קיימת תבנית למדריך/ה בשעה הזו.', {
-        description: 'בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.',
+      toast.error('כבר קיים שיעור קבוע למדריך/ה בשעה הזו.', {
+        description: 'בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.',
         action: {
-          label: 'פתיחת התבנית',
+          label: 'פתיחת השיעור הקבוע',
           onClick: () => onTemplateClick?.(occupiedTemplate),
         },
       });
@@ -708,10 +708,10 @@ export function TemplateScheduleCalendar({
                 durationMinutes: 15,
               });
               if (occupiedTemplate) {
-                toast.error('כבר קיימת תבנית למדריך/ה בשעה הזו.', {
-                  description: 'בחרו שעה פנויה או ערכו את התבנית הקיימת.',
+                toast.error('כבר קיים שיעור קבוע למדריך/ה בשעה הזו.', {
+                  description: 'בחרו שעה פנויה או ערכו את השיעור הקבוע הקיים.',
                   action: {
-                    label: 'פתיחת התבנית',
+                    label: 'פתיחת השיעור הקבוע',
                     onClick: () => onTemplateClick?.(occupiedTemplate),
                   },
                 });

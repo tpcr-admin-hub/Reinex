@@ -80,7 +80,7 @@ function getIssueTypeLabel(type) {
     case 'capacity_exceeded':
       return 'חריגה מקיבולת';
     case 'invalid_template_data':
-      return 'נתוני תבנית לא תקינים';
+      return 'פרטי השיעור הקבוע אינם תקינים';
     case 'missing_client_profile_link':
       return 'חסר קישור לכרטיס לקוח';
     case 'invalid_datetime':
@@ -90,7 +90,7 @@ function getIssueTypeLabel(type) {
     case 'participant_insert_failed':
       return 'הוספת משתתף נכשלה';
     case 'plan_changed':
-      return 'התבנית או היומן השתנו';
+      return 'השיעור הקבוע או היומן השתנו';
     case 'break_insert_failed':
       return 'יצירת הפסקות נכשלה';
     case 'hmo_authorization_gap':
@@ -115,7 +115,7 @@ function getRepairTargetLabel(target) {
       if (target?.label === 'student_finance') return 'לכרטיס פיננסי';
       return 'לכרטיס תלמיד';
     case 'template_edit':
-      return 'לעריכת תבנית';
+      return 'לעריכת השיעור הקבוע';
     default:
       return 'לטיפול';
   }
@@ -132,7 +132,7 @@ function buildIssueDisplayMessage(issue) {
   return raw
     .replaceAll('client_profile_id', 'קישור לכרטיס לקוח')
     .replaceAll('student_profile', 'כרטיס תלמיד')
-    .replaceAll('template_edit', 'עריכת תבנית');
+    .replaceAll('template_edit', 'עריכת שיעור קבוע');
 }
 
 export function ManualGenerationDialog({ open, onClose, onApplied, onReviewStateChange }) {
@@ -376,7 +376,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen && !isPreviewLoading && !isApplyLoading) onClose(); }}>
       <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>יצירה ידנית מתבניות</DialogTitle>
+          <DialogTitle>מילוי היומן מהשיעורים הקבועים</DialogTitle>
           <DialogDescription>
             לפני כל יצירה צריך תצוגה מקדימה עדכנית.
           </DialogDescription>
@@ -467,7 +467,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             <Alert className="border-slate-200 bg-slate-50 text-slate-900">
               <AlertTriangle className="h-4 w-4 text-slate-600" />
               <AlertDescription>
-                מצב טווח מלא יריץ שוב את כל התבניות בטווח הנבחר. כדי להפעיל יצירה צריך קודם להריץ תצוגה מקדימה חדשה לטווח הזה.
+                מצב טווח מלא ימלא שוב את כל השיעורים הקבועים בטווח הנבחר. כדי להפעיל יצירה צריך קודם להריץ תצוגה מקדימה חדשה לטווח הזה.
               </AlertDescription>
             </Alert>
           )}
@@ -482,7 +482,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
           {result && (
             <div className="space-y-3 rounded-md border bg-gray-50/70 p-3">
               <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-5">
-                <div className="rounded border bg-white p-2">תבניות: <span className="font-medium">{result.summary?.templates_considered ?? 0}</span></div>
+                <div className="rounded border bg-white p-2">שיעורים קבועים: <span className="font-medium">{result.summary?.templates_considered ?? 0}</span></div>
                 <div className="rounded border bg-white p-2">מועדים: <span className="font-medium">{result.summary?.candidate_slots ?? 0}</span></div>
                 <div className="rounded border bg-white p-2">להוספה: <span className="font-medium">{result.summary?.to_insert_instances ?? 0}</span></div>
                 {(result.summary?.to_insert_breaks ?? 0) > 0 && (
@@ -492,7 +492,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                 {(result.summary?.skipped_inactive_students ?? 0) > 0 && (
                   <div
                     className="rounded border bg-white p-2"
-                    title="תלמידים מושהים או לא פעילים בתאריך השיעור נשארים בתבנית אבל לא נוצר להם שיעור."
+                    title="תלמידים מושהים או לא פעילים בתאריך השיעור נשארים בשיעור הקבוע אבל לא נוצר להם שיעור."
                   >
                     דולגו (תלמיד לא פעיל): <span className="font-medium">{result.summary.skipped_inactive_students}</span>
                   </div>
@@ -564,7 +564,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                             disabled={!warning.template_id}
                             onClick={() => handleJumpTo(warning.template_id ? `/calendar/templates?edit_template_id=${warning.template_id}` : '')}
                           >
-                            לתבנית
+                            לשיעור הקבוע
                           </Button>
                         </div>
                       </div>

@@ -116,7 +116,7 @@ export default function SuspendStudentDialog({
           <AlertDialogTitle>השהיית תלמיד</AlertDialogTitle>
           <AlertDialogDescription>
             שיעורים מתוכננים של <strong>{formatStudentName(student)}</strong> בתקופת ההשהיה יוסרו מהיומן.
-            שיעור שתועד נשאר. התלמיד נשאר בתבניות.
+            שיעור שתועד נשאר. התלמיד נשאר בשיעורים הקבועים.
           </AlertDialogDescription>
         </AlertDialogHeader>
 

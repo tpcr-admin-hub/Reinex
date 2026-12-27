@@ -316,7 +316,7 @@
           "id": "no-services-palette",
           "action": "assert",
           "type": "hidden",
-          "selector": "button:has-text('תבניות')",
+          "selector": "button:has-text('שיעורים קבועים')",
           "description": "No templates"
         },
         {
@@ -372,17 +372,17 @@
           "description": "Capture the screen"
         },
         {
-          "id": "escape-absence",
-          "action": "click",
-          "selector": "[role='dialog'] button:text-is('ביטול')",
-          "description": "Close the form",
-          "first": true
+          "id": "absence-note",
+          "action": "fill",
+          "selector": "[role='dialog'] textarea[id^='absence-note']",
+          "value": "חיכינו רבע שעה",
+          "description": "The instructor writes a note"
         },
         {
-          "id": "mark-attended",
+          "id": "absence-continue",
           "action": "click",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button[data-mark-attended]",
-          "description": "Mark attendance"
+          "selector": "[role='dialog'] button:has-text('המשך')",
+          "description": "Continue"
         },
         {
           "id": "strip",
@@ -410,10 +410,10 @@
           "description": "Confirm"
         },
         {
-          "id": "attended",
+          "id": "absent",
           "action": "waitForSelector",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') span:text-is('נכח/ה')",
-          "description": "The mark is saved"
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') >> text=לא הגיע/ה",
+          "description": "The absence is saved"
         },
         {
           "id": "students",
@@ -543,6 +543,50 @@
           "action": "waitForSelector",
           "selector": "[data-testid='calendar-add-break-trigger']",
           "description": "And adds breaks"
+        },
+        {
+          "id": "open-attention",
+          "action": "click",
+          "selector": "button:has-text('דורש תשומת לב')",
+          "description": "What waits for the office"
+        },
+        {
+          "id": "open-absence-item",
+          "action": "click",
+          "selector": "button:has-text('תפקיד {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "The absence the instructor marked opens the lesson"
+        },
+        {
+          "id": "absence-note-shown",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}'):has-text('חיכינו רבע שעה')",
+          "description": "The instructor's note is shown"
+        },
+        {
+          "id": "shot-absence-office",
+          "action": "screenshot",
+          "name": "06-office-absence",
+          "description": "Capture the screen"
+        },
+        {
+          "id": "absence-handled",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('טופל')",
+          "description": "The office accepts the absence"
+        },
+        {
+          "id": "absence-settled",
+          "action": "assert",
+          "type": "hidden",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('טופל')",
+          "description": "It no longer waits"
+        },
+        {
+          "id": "close-lesson",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Close the lesson"
         },
         {
           "id": "team",

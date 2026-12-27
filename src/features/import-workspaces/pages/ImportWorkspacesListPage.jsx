@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -112,8 +112,8 @@ export default function ImportWorkspacesListPage() {
 
   return (
     <PageLayout
-      title="סביבות ייבוא"
-      description="נהל ייבואי נתונים מאורגנות"
+      title="ייבוא נתונים"
+      description={<Link to="/Settings" className="text-primary hover:underline">חזרה להגדרות</Link>}
       actions={
         <Button onClick={() => setDialogOpen(true)} className="gap-2">
           <Plus className="h-4 w-4" />

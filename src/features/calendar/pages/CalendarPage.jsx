@@ -39,6 +39,7 @@ import { addLocalDays, getTodayLocalDateString, getWeekStartDate, parseLocalDate
 import { clearGenerationReview, readGenerationReview } from '../utils/generationReviewStorage.js';
 import { toast } from '@/lib/toast.jsx';
 import { formatDateKey } from '@/lib/date-key-format.js';
+import { localDateKey, localTime } from '@/lib/local-time.js';
 
 const CALENDAR_DATE_KEY = 'reinex_calendar_date';
 const CALENDAR_VIEW_KEY = 'reinex_calendar_view';
@@ -373,7 +374,7 @@ export default function CalendarPage() {
 
     toast.success('השיעורים נוצרו בהצלחה', {
       description: createdCount > 0
-        ? `נוצרו ${createdCount} שיעורים מהתבניות.`
+        ? `נוצרו ${createdCount} שיעורים ביומן.`
         : 'לא נמצאו שיעורים חדשים ליצירה בטווח שנבחר.',
     });
   };
@@ -530,22 +531,22 @@ export default function CalendarPage() {
                     {/* On a wide screen these two have buttons of their own */}
                     <DropdownMenuItem className="lg:hidden" onClick={() => setShowGenerationDialog(true)}>
                       <Wand2 className="me-2 h-4 w-4" />
-                      יצירה מתבניות
+                      מילוי היומן
                     </DropdownMenuItem>
                     <DropdownMenuItem className="lg:hidden" onClick={() => navigate('/calendar/templates')}>
                       <LayoutTemplate className="me-2 h-4 w-4" />
-                      תבניות
+                      שיעורים קבועים
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
               <Button variant="outline" onClick={() => setShowGenerationDialog(true)} className="hidden gap-2 lg:inline-flex">
                 <Wand2 className="h-4 w-4" />
-                יצירה מתבניות
+                מילוי היומן
               </Button>
               <Button variant="outline" onClick={() => navigate('/calendar/templates')} className="hidden gap-2 lg:inline-flex">
                 <LayoutTemplate className="h-4 w-4" />
-                תבניות
+                שיעורים קבועים
               </Button>
               {/* Dragging a service onto the grid needs a wide screen */}
               <CalendarServicePalette triggerClassName="hidden gap-2 lg:inline-flex" />
@@ -589,6 +590,11 @@ export default function CalendarPage() {
                           <span>
                             <span className="block font-medium text-slate-900">{queue.label}</span>
                             <span className="block text-xs text-slate-600">{queue.description}</span>
+                            {queue.id === 'absence' ? queue.items.map((item) => (
+                              <Button key={item.id} type="button" variant="link" size="sm" className="block h-auto p-0 py-1 text-start" onClick={() => handleInstanceClick(item.instance)}>
+                                {item.name} · {formatDateKey(localDateKey(item.instance.datetime_start))} {localTime(item.instance.datetime_start)}
+                              </Button>
+                            )) : null}
                           </span>
                           <span className="font-semibold tabular-nums">{queue.count}</span>
                         </li>
@@ -624,12 +630,12 @@ export default function CalendarPage() {
         <div className="mx-4 mt-3 flex-shrink-0">
           <Alert className="border-amber-300 bg-amber-50 text-amber-950">
             <AlertTitle className="flex items-center gap-2">
-              קיימת רשימת טיפול ליצירה מתבניות
+              יש שיעורים קבועים שלא נכנסו ליומן ומחכים לטיפול
               <Badge variant="outline">{savedGenerationReview.issues.length} פריטים</Badge>
             </AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-2">
               <span>
-                הרשימה נשמרה: אפשר לתקן תלמידים או תבניות ולחזור אליה.
+                הרשימה נשמרה: אפשר לתקן את התלמידים או את השיעורים הקבועים ולחזור אליה.
               </span>
               <Button size="sm" variant="outline" onClick={() => setShowGenerationDialog(true)}>
                 לסקירה

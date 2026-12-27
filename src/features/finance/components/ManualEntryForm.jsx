@@ -134,7 +134,7 @@ export default function ManualEntryForm({
     }
 
     if (form.mode === 'adjustment' && !form.notes.trim()) {
-      nextErrors.notes = 'יש להוסיף הערה לתנועת חיוב ידני.';
+      nextErrors.notes = 'יש לכתוב על מה החיוב.';
     }
 
     setErrors(nextErrors);
@@ -176,8 +176,8 @@ export default function ManualEntryForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="payment">תשלום ידני</SelectItem>
-              <SelectItem value="adjustment">התאמה ידנית</SelectItem>
+              <SelectItem value="payment">תשלום (מקטין את החוב)</SelectItem>
+              <SelectItem value="adjustment">חיוב נוסף (מגדיל את החוב)</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -219,20 +219,20 @@ export default function ManualEntryForm({
 
         <div className="space-y-2">
           <Label htmlFor="manual-entry-notes">
-            הערות
+            {form.mode === 'adjustment' ? 'על מה החיוב' : 'הערות'}
             {form.mode === 'adjustment' ? <span className="ms-1 text-red-600">*</span> : null}
           </Label>
           <Input
             id="manual-entry-notes"
             value={form.notes}
             onChange={(event) => updateField('notes', event.target.value)}
-            placeholder={form.mode === 'adjustment' ? 'חובה לציין סיבה לחיוב ידני' : ''}
+            placeholder={form.mode === 'adjustment' ? 'למשל: ציוד שנקנה, או השלמת מחיר' : ''}
             disabled={saving}
           />
           {errors.notes ? (
             <p className="text-xs text-red-600">{errors.notes}</p>
           ) : form.mode === 'adjustment' ? (
-            <p className="text-xs text-slate-500">הסבר להתאמה הוא חובה, כדי שיהיה ברור בארנק למה היתרה השתנתה.</p>
+            <p className="text-xs text-slate-500">יופיע ברשימת החיובים והתשלומים של הלקוח/ה.</p>
           ) : null}
         </div>
       </div>

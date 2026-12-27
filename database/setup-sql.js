@@ -2752,6 +2752,9 @@ CREATE TABLE IF NOT EXISTS public.waiting_list_entries (
   -- What the person asks for: a regular place, offers of single lessons when a place opens, or both.
   seeks_regular_slot boolean NOT NULL DEFAULT true,
   accepts_one_off boolean NOT NULL DEFAULT false,
+  -- Days and hours for the single lessons only. NULL: the same as preferred_days and preferred_times.
+  one_off_days int[] NULL,
+  one_off_times jsonb NULL,
   CONSTRAINT waiting_list_entries_client_profile_id_fkey FOREIGN KEY (client_profile_id) REFERENCES public.client_profiles(id),
   CONSTRAINT waiting_list_entries_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.students(id),
   CONSTRAINT waiting_list_entries_latest_submission_id_fkey FOREIGN KEY (latest_submission_id) REFERENCES public.form_submissions(id),
@@ -8678,9 +8681,10 @@ $function$;
 
 -- -----------------------------------------------------------------
 -- set_employee_active: enables or disables an employee together with the access of the linked account
--- (org_memberships.is_active), in one transaction (api/instructors). The access of an owner or an
--- admin is never changed here, so an org cannot lose its last manager; the result says so.
--- Returns 'not_found', 'no_account', 'admin_kept' (a disabled employee whose account keeps its
+-- (org_memberships.is_active), in one transaction (api/instructors). An owner's access is never
+-- changed here, so an org always keeps someone who manages it; the result says so. That only an owner
+-- closes or opens an admin's access is checked by the caller.
+-- Returns 'not_found', 'no_account', 'owner_kept' (a disabled employee whose account keeps its
 -- access), 'closed', 'opened' or 'unchanged'. Disabling fills end_date (the last day of work) with
 -- today unless an earlier one is recorded, and enabling clears it: a monthly salary is paid up to it.
 -- SECURITY INVOKER. Execute privileges: the "Function execute privileges" section at the end.
@@ -8717,8 +8721,8 @@ BEGIN
     RETURN 'no_account';
   END IF;
 
-  IF v_member.role IN ('owner', 'admin') THEN
-    RETURN CASE WHEN v_member.is_active AND NOT p_is_active THEN 'admin_kept' ELSE 'unchanged' END;
+  IF v_member.role = 'owner' THEN
+    RETURN CASE WHEN v_member.is_active AND NOT p_is_active THEN 'owner_kept' ELSE 'unchanged' END;
   END IF;
   IF v_member.is_active = p_is_active THEN
     RETURN 'unchanged';

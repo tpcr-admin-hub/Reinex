@@ -52,7 +52,7 @@ describe('the wallet statement on screen', () => {
 
   it('money lines read as a payment or an adjustment', () => {
     assert.equal(describeMoneyLine({ kind: 'payment', amount: 50000, reference: '1043' }), 'תשלום · אסמכתא 1043');
-    assert.equal(describeMoneyLine({ kind: 'adjustment', amount: -2000 }), 'התאמה ידנית (חיוב)');
+    assert.equal(describeMoneyLine({ kind: 'adjustment', amount: -2000 }), 'חיוב נוסף');
   });
 
   it('groups by month, newest first; a cancelled payment is not counted as paid', () => {

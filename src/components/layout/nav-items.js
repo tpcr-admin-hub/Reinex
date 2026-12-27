@@ -14,15 +14,13 @@ export const NAV_ITEMS = [
   { key: 'financials', label: 'כספים', to: '/financials', access: 'office' },
   { key: 'forms', label: 'טפסים', to: '/forms', access: 'office' },
   { key: 'pending-reports', label: 'דיווחים ממתינים', to: '/pending-reports', sessionReportsOnly: true },
-  { key: 'import', label: 'ייבוא נתונים', to: '/import-workspaces', access: 'admin', desktopOnly: true },
   { key: 'settings', label: 'הגדרות', to: '/Settings' },
 ];
 
-export function visibleNavItems({ role, sessionReportsEnabled, phone = false }) {
+export function visibleNavItems({ role, sessionReportsEnabled }) {
   const allowed = { admin: isAdminRole(role), office: isAdminOrOffice(role) };
   return NAV_ITEMS.filter((item) => (
     (!item.access || allowed[item.access])
     && (!item.sessionReportsOnly || sessionReportsEnabled)
-    && !(phone && item.desktopOnly)
   ));
 }

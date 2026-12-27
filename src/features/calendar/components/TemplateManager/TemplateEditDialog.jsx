@@ -311,7 +311,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     setFutureChoice(null);
     if (apiError) {
       setError(apiError === 'duplicate_template_conflict'
-        ? 'כבר קיימת תבנית חופפת עם התלמיד הזה ביום ובשעה האלה.'
+        ? 'כבר קיים שיעור קבוע חופף עם התלמיד הזה ביום ובשעה האלה.'
         : resolveUserErrorMessage(cause, 'הוספת המשתתף נכשלה.'));
       return;
     }
@@ -354,7 +354,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     }
 
     if (!selectedServiceHasValidDuration) {
-      setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני שמירת התבנית.');
+      setError('לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני שמירת השיעור הקבוע.');
       return;
     }
 
@@ -399,7 +399,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'לא ניתן לשמור תבנית זהה וחופפת (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיימת תבנית פעילה.'
+          ? 'לא ניתן לשמור שיעור קבוע זהה וחופף (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיים שיעור קבוע פעיל.'
           : apiError === 'missing_instructor_service_capability'
             ? 'לא ניתן לשמור בלי יכולת שירות פעילה למדריך/ה עבור השירות שנבחר.'
             : apiError === 'missing_instructor_service_availability'
@@ -407,10 +407,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               : apiError === 'outside_instructor_service_availability'
                 ? 'היום או השעה שנבחרו נמצאים מחוץ לחלונות הזמינות שהוגדרו למדריך/ה עבור השירות.'
               : apiError === 'invalid_service_duration'
-                ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני שמירת התבנית.'
+                ? 'לשירות שנבחר אין משך תקין. יש לעדכן את משך השירות לפני שמירת השיעור הקבוע.'
               : apiError === 'instructor_template_time_conflict'
-                ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו חלון פנוי אחר או ערכו את התבנית הקיימת.'
-          : resolveUserErrorMessage(cause, 'שמירת התבנית נכשלה.'),
+                ? 'למדריך/ה כבר קיים שיעור קבוע שחופף לשעה הזאת. בחרו חלון פנוי אחר או ערכו את השיעור הקבוע הקיים.'
+          : resolveUserErrorMessage(cause, 'שמירת השיעור הקבוע נכשלה.'),
       );
       return;
     }
@@ -418,7 +418,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     const unmoved = data?.future_lessons?.unmoved || [];
     if (unmoved.length > 0) {
       const dates = unmoved.map((lesson) => formatInstant(lesson.datetime_start, { day: 'numeric', month: 'numeric' }));
-      toast.warning(`התבנית נשמרה. המועד החדש תפוס או לא אפשרי, ולכן אלה נשארו במועד הקודם: ${dates.join(', ')}.`);
+      toast.warning(`השיעור הקבוע נשמר. המועד החדש תפוס או לא אפשרי, ולכן אלה נשארו במועד הקודם: ${dates.join(', ')}.`);
     }
     setIsEditing(false);
     onUpdate?.();
@@ -435,7 +435,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     setFutureChoice(null);
 
     if (apiError) {
-      setError(resolveUserErrorMessage(cause, 'ביטול התבנית נכשל.'));
+      setError(resolveUserErrorMessage(cause, 'ביטול השיעור הקבוע נכשל.'));
       return;
     }
 
@@ -471,12 +471,12 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     if (apiError) {
       setError(
         apiError === 'duplicate_template_conflict'
-          ? 'לא ניתן להפעיל תבנית זהה וחופפת (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיימת תבנית פעילה.'
+          ? 'לא ניתן להפעיל שיעור קבוע זהה וחופף (תלמיד/ה, מדריך/ה, יום ושעה) כאשר כבר קיים שיעור קבוע פעיל.'
           : apiError === 'instructor_template_time_conflict'
-            ? 'למדריך/ה כבר קיימת תבנית שחופפת לשעה הזאת. בחרו טווח תוקף אחר או ערכו את התבנית הקיימת.'
+            ? 'למדריך/ה כבר קיים שיעור קבוע שחופף לשעה הזאת. בחרו טווח תוקף אחר או ערכו את השיעור הקבוע הקיים.'
           : apiError === 'reactivation_requires_new_valid_range'
-            ? 'כדי להפעיל תבנית לא פעילה יש לבחור טווח תוקף חדש.'
-            : resolveUserErrorMessage(cause, 'הפעלת התבנית נכשלה.'),
+            ? 'כדי להפעיל שיעור קבוע לא פעיל יש לבחור טווח תוקף חדש.'
+            : resolveUserErrorMessage(cause, 'הפעלת השיעור הקבוע נכשלה.'),
       );
       return;
     }
@@ -505,7 +505,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
         apiError === 'template_override_already_exists'
           ? 'כבר קיימת חריגה לתאריך הזה.'
           : apiError === 'target_date_outside_template_range'
-            ? 'התאריך הנבחר מחוץ לטווח התוקף של התבנית.'
+            ? 'התאריך הנבחר מחוץ לטווח התוקף של השיעור הקבוע.'
             : resolveUserErrorMessage(cause, 'הוספת הביטול נכשלה.'),
       );
       return;
@@ -546,10 +546,10 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            {isEditing ? 'עריכת תבנית' : 'פרטי תבנית'}
+            {isEditing ? 'עריכת שיעור קבוע' : 'פרטי שיעור קבוע'}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {isEditing ? 'עריכת פרטי התבנית.' : 'צפייה בפרטי התבנית.'}
+            {isEditing ? 'עריכת פרטי השיעור הקבוע.' : 'צפייה בפרטי השיעור הקבוע.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -562,7 +562,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                 <p className="text-sm font-medium">משתתפים</p>
               </div>
               {participants.length === 0 && (
-                <p className="text-sm text-muted-foreground">אין משתתפים מוגדרים לתבנית זו.</p>
+                <p className="text-sm text-muted-foreground">אין משתתפים מוגדרים לשיעור הקבוע הזה.</p>
               )}
               {[...shownParticipants, ...(showInactiveParticipants ? hiddenParticipants : [])].map((p) => (
                 <div
@@ -583,7 +583,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                       onClick={() => setParticipantToRemove(p)}
                       disabled={isSubmitting}
                       className="ms-2 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
-                      aria-label={`הסרת ${getPersonName(p?.student)} מהתבנית`}
+                      aria-label={`הסרת ${getPersonName(p?.student)} מהשיעור הקבוע`}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -721,7 +721,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
 
               {!template.is_active && (
                 <p className="text-xs text-amber-700">
-                  לא ניתן להוסיף חריגות כאשר התבנית לא פעילה.
+                  לא ניתן להוסיף חריגות כאשר השיעור הקבוע לא פעיל.
                 </p>
               )}
 
@@ -740,7 +740,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               )}
 
               {!overridesLoading && !overridesError && overrides.length === 0 && (
-                <p className="text-sm text-gray-500">אין חריגות לתבנית זו.</p>
+                <p className="text-sm text-gray-500">אין חריגות לשיעור הקבוע הזה.</p>
               )}
 
               {!overridesLoading && !overridesError && overrides.length > 0 && (
@@ -779,7 +779,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription>
-                  <div className="mb-2">לבטל את התבנית? היא תסומן כלא פעילה.</div>
+                  <div className="mb-2">לבטל את השיעור הקבוע? הוא יסומן כלא פעיל.</div>
                   <div className="flex gap-2">
                     <Button size="sm" variant="destructive" onClick={() => handleDelete()} disabled={isSubmitting}>
                       {isSubmitting && <Loader2 className="h-3 w-3 animate-spin ms-1" />}
@@ -839,7 +839,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                       </Button>
                       <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700" onClick={() => { setFutureChoice(null); setShowDeleteConfirm(true); }}>
                         <Trash2 className="h-4 w-4 ms-1" />
-                        ביטול תבנית
+                        ביטול השיעור הקבוע
                       </Button>
                     </>
                   )}
@@ -864,7 +864,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
             <Alert>
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>
-                הפעלת תבנית מחייבת בחירת טווח תוקף חדש. שאר השדות יישארו ללא שינוי.
+                הפעלת השיעור הקבוע מחייבת בחירת טווח תוקף חדש. שאר השדות יישארו ללא שינוי.
               </AlertDescription>
             </Alert>
 
@@ -915,7 +915,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               </Button>
               <Button onClick={handleReactivate} disabled={isSubmitting}>
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
-                הפעלת התבנית
+                הפעלת השיעור הקבוע
               </Button>
             </DialogFooter>
           </div>
@@ -1054,7 +1054,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                     : 'המשך ייקבע לפי השירות'}
                 </div>
                 {selectedService && !selectedServiceHasValidDuration ? (
-                  <p className="mt-1 text-sm text-red-600">יש לעדכן את משך השירות לפני שמירת התבנית.</p>
+                  <p className="mt-1 text-sm text-red-600">יש לעדכן את משך השירות לפני שמירת השיעור הקבוע.</p>
                 ) : null}
               </div>
             </div>
@@ -1109,7 +1109,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
     <ConfirmDialog
       open={Boolean(participantToRemove)}
       onOpenChange={(isOpen) => { if (!isOpen) setParticipantToRemove(null); }}
-      title="להסיר את המשתתף מהתבנית?"
+      title="להסיר את המשתתף מהשיעור הקבוע?"
       description="ההסרה נשמרת מיד."
       confirmLabel="הסרה"
       onConfirm={() => handleRemoveParticipant(participantToRemove.student_id)}
@@ -1118,7 +1118,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
       open={Boolean(overrideToDelete)}
       onOpenChange={(isOpen) => { if (!isOpen) setOverrideToDelete(null); }}
       title="למחוק את החריגה?"
-      description="התבנית תחזור לחול בתאריך הזה כרגיל."
+      description="השיעור הקבוע יחזור לחול בתאריך הזה כרגיל."
       confirmLabel="מחיקה"
       onConfirm={() => handleDeleteOverride(overrideToDelete.id)}
     />

@@ -13,12 +13,16 @@ import {
   INSTRUCTOR_PRESENCE_ANSWERS,
   INSTRUCTOR_PRESENCE_QUESTION,
   INSTRUCTOR_PRESENCE_REQUIRED,
+  waiverPayDefault,
 } from '@/features/calendar/utils/lessonDialogModel.js';
 
 const ABSENCE_OPTIONS = [
   { value: 'no_show', label: 'היעדרות' },
   { value: 'cancelled_student', label: 'ביטול מראש' },
 ];
+
+const PAY_CHOICES = [{ value: 'compensated', label: 'לשלם' }, { value: 'not_compensated', label: 'לא לשלם' }];
+const hasStarted = (line) => !line?.datetime_start || new Date(line.datetime_start) <= new Date();
 
 /**
  * "לא לחייב על השיעור" (stage 7 S6): marks the lesson as an absence with a waiver and a reason.
@@ -38,7 +42,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
     if (!open || !line) return;
     setStatus(ABSENCE_OPTIONS.some((option) => option.value === line.participant_status) ? line.participant_status : 'no_show');
     setReason('');
-    setPayDecision('');
+    setPayDecision(waiverPayDefault(hasStarted(line)));
     setError('');
     setPayError('');
   }, [line, open]);
@@ -77,6 +81,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
     }
   }
 
+  const started = hasStarted(line);
   const amount = line ? -line.amount : 0;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
@@ -110,9 +115,9 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
           </div>
 
           <div className="space-y-2">
-            <div id="not-charge-presence" className="text-xs font-semibold text-slate-700">{INSTRUCTOR_PRESENCE_QUESTION}</div>
+            <div id="not-charge-presence" className="text-xs font-semibold text-slate-700">{started ? INSTRUCTOR_PRESENCE_QUESTION : 'שכר למדריך/ה על המפגש'}</div>
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="not-charge-presence">
-              {INSTRUCTOR_PRESENCE_ANSWERS.map((option) => (
+              {(started ? INSTRUCTOR_PRESENCE_ANSWERS : PAY_CHOICES).map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -123,7 +128,7 @@ export default function NotChargeLessonDialog({ open, onOpenChange, line, client
                     ? 'border-indigo-600 bg-indigo-50 font-semibold text-indigo-800'
                     : 'border-slate-300 bg-white text-slate-700'}`}
                 >
-                  {option.label} <span className="text-xs text-slate-500">· {option.hint}</span>
+                  {option.label}{option.hint ? <span className="text-xs text-slate-500"> · {option.hint}</span> : null}
                 </button>
               ))}
             </div>

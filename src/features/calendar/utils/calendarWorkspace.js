@@ -187,7 +187,18 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     })
     .filter(Boolean);
   const scheduledCount = visibleInstances.filter((instance) => instance?.status === 'scheduled').length;
+  const absencesForOffice = visibleInstances.flatMap((instance) => (instance?.participants || [])
+    .filter((participant) => participant?.absence_awaits_office)
+    .map((participant) => ({ id: participant.id, instance, name: participant.client_profile?.full_name || 'לקוח/ה' })));
   const attentionQueues = [
+    {
+      id: 'absence',
+      label: 'לא הגיעו, לטיפול המשרד',
+      description: 'המדריך/ה סימן/ה היעדרות. פותחים את השיעור, ומעדכנים או לוחצים "טופל".',
+      count: absencesForOffice.length,
+      items: absencesForOffice,
+      tone: 'warn',
+    },
     {
       id: 'attendance',
       label: 'נוכחות פתוחה',
@@ -299,7 +310,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       primaryAction: 'create_lesson',
       primaryLabel: 'שיעור חדש',
       secondaryAction: 'templates',
-      secondaryLabel: 'יצירה מתבניות',
+      secondaryLabel: 'מילוי היומן',
     };
   })();
 

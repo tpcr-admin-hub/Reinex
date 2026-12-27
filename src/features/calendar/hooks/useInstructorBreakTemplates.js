@@ -21,7 +21,7 @@ export function useInstructorBreakTemplates({ showInactive = false, instructorId
   const { rows, ...status } = useCalendarRows({
     loadKey: activeOrgId ? `${activeOrgId}:${showInactive}:${instructorId || ''}` : null,
     load,
-    fallback: 'טעינת תבניות ההפסקה נכשלה.',
+    fallback: 'טעינת ההפסקות הקבועות נכשלה.',
   });
   return { breakTemplates: rows, ...status };
 }

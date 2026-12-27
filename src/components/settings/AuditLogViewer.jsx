@@ -82,7 +82,7 @@ const RESOURCE_LABELS = {
   insurance_submission: 'שיעור שהוגש לקופה',
   hmo_month_closure: 'חודש של קופה',
   invitation: 'הזמנה',
-  lesson_template: 'תבנית שיעור',
+  lesson_template: 'שיעור קבוע',
   student: 'תלמיד',
   instructor: 'מדריך',
   org_settings: 'ארגון',

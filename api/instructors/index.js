@@ -190,9 +190,20 @@ async function enrichEmployees({ client, orgId, employees }) {
   });
 }
 
+/** Only an owner closes or opens an admin's access, as in api/org-memberships. True when that is refused. */
+async function isAdminForOwnerOnly(supabase, orgId, employeeId, actorRole) {
+  if (normalizeString(actorRole).toLowerCase() === 'owner') return false;
+  const employee = await withOrgScope(supabase, 'Employees', orgId).select('user_id').eq('id', employeeId).maybeSingle();
+  if (employee.error) throw employee.error;
+  if (!employee.data?.user_id) return false;
+  const member = await supabase.from('org_memberships').select('role').eq('org_id', orgId).eq('user_id', employee.data.user_id).maybeSingle();
+  if (member.error) throw member.error;
+  return normalizeString(member.data?.role).toLowerCase() === 'admin';
+}
+
 /**
  * Enables or disables an employee with the access of the linked account (set_employee_active). The
- * answer goes to the screen: 'admin_kept' means that an admin's or owner's access stays open.
+ * answer goes to the screen: 'owner_kept' means that an owner's access stays open.
  */
 async function setEmployeeActive(supabase, orgId, employeeId, isActive) {
   const { data, error } = await supabase.rpc('set_employee_active', {
@@ -828,6 +839,18 @@ export default async function (context, req) {
     // Enabling or disabling also changes the access of the linked account, so it has its own write.
     const { is_active: nextIsActive } = updates;
     delete updates.is_active;
+    // Before any write, so a refusal saves nothing.
+    if (changedFields.includes('is_active')) {
+      try {
+        if (await isAdminForOwnerOnly(supabase, orgId, instructorId, role)) {
+          return respond(context, 403, { message: 'admin_access_requires_owner' });
+        }
+      } catch (roleError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', roleError, {
+          action: 'check_admin_access', orgId, userId, instructorId,
+        });
+      }
+    }
 
     if (changedFields.includes('employee_id')) {
       try {
@@ -1017,6 +1040,9 @@ export default async function (context, req) {
     let data = null;
     let error = null;
     try {
+      if (await isAdminForOwnerOnly(supabase, orgId, instructorId, role)) {
+        return respond(context, 403, { message: 'admin_access_requires_owner' });
+      }
       accountAccess = await setEmployeeActive(supabase, orgId, instructorId, false);
       if (accountAccess !== 'not_found') {
         ({ data, error } = await withOrgScope(supabase, 'Employees', orgId)

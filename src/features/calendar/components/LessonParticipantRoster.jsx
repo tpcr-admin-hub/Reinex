@@ -225,6 +225,7 @@ const PAY_CHOICES = [
 
 function AbsenceForm({
   canManageAll,
+  lessonStarted,
   lessonDayReached,
   participant,
   absenceForm,
@@ -243,6 +244,7 @@ function AbsenceForm({
   const waived = waiverEligible && absenceForm.waiveFee === true;
   const needsCompensation = canManageAll && ABSENCE_STATUSES.includes(absenceForm.status)
     && absenceNeedsPayChoice(requirements, waived);
+  const asksPresence = waived && lessonStarted;
   const unchanged = !hasAttendanceMarkChanged(participant, {
     status: absenceForm.status,
     notes: absenceForm.notes,
@@ -287,14 +289,14 @@ function AbsenceForm({
         <div>
           <div className="mb-1.5 flex items-center gap-2 text-xs font-bold text-slate-600">
             <span id={`absence-pay-${participant.id}`}>
-              {waived ? INSTRUCTOR_PRESENCE_QUESTION : `שכר ל${instructorName || 'מדריך/ה'} על המפגש`}
+              {asksPresence ? INSTRUCTOR_PRESENCE_QUESTION : `שכר ל${instructorName || 'מדריך/ה'} על המפגש`}
             </span>
             {absenceForm.compensationFromPolicy ? (
               <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">לפי הגדרות השכר</span>
             ) : null}
           </div>
           <div className="flex gap-1.5" role="radiogroup" aria-labelledby={`absence-pay-${participant.id}`}>
-            {(waived ? INSTRUCTOR_PRESENCE_ANSWERS : PAY_CHOICES).map(({ value, label, hint }) => (
+            {(asksPresence ? INSTRUCTOR_PRESENCE_ANSWERS : PAY_CHOICES).map(({ value, label, hint }) => (
               <button
                 key={value}
                 type="button"
@@ -308,6 +310,9 @@ function AbsenceForm({
               </button>
             ))}
           </div>
+          {waived && !lessonStarted ? (
+            <p className="mt-1 text-xs text-slate-500">השיעור עוד לא התחיל. אם המדריך/ה כבר התכונן/ה, אפשר לשלם.</p>
+          ) : null}
         </div>
       ) : null}
 
@@ -318,7 +323,7 @@ function AbsenceForm({
             <Checkbox
               id={`waive-fee-${participant.id}`}
               checked={absenceForm.waiveFee === true}
-              onCheckedChange={(checked) => setAbsenceForm((prev) => withAbsenceWaiver(prev, checked === true))}
+              onCheckedChange={(checked) => setAbsenceForm((prev) => withAbsenceWaiver(prev, checked === true, { lessonStarted }))}
             />
             <Label htmlFor={`waive-fee-${participant.id}`} className="text-xs font-semibold">ויתור על החיוב</Label>
           </div>
@@ -344,7 +349,7 @@ function AbsenceForm({
           </span>
         ) : null}
         {!error && needsCompensation && !absenceForm.instructorCompensationDecision ? (
-          <span className="me-auto text-xs font-medium text-amber-800">{waived ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם על המפגש.'}</span>
+          <span className="me-auto text-xs font-medium text-amber-800">{asksPresence ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם על המפגש.'}</span>
         ) : null}
         <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={onClose} disabled={busy}>ביטול</Button>
         {/* The title sits on a wrapper: a disabled button takes no pointer events, so it shows no tooltip. */}
@@ -404,6 +409,8 @@ function ParticipantRow(props) {
   const isScheduled = status === 'scheduled';
   const name = getParticipantDisplayName(participant, 'לא ידוע');
   const safetyNote = participant.client_profile?.safety_note || '';
+  const markNote = typeof participant.metadata?.notes === 'string' ? participant.metadata.notes.trim() : '';
+  const awaitsOffice = canManageAll && participant.absence_awaits_office === true;
   const reminder = localReminderState[participant.id] || {};
   const hasSent = reminder.reminder_sent ?? participant.reminder_sent ?? false;
   const hasConfirmed = reminder.reminder_seen ?? participant.reminder_seen ?? false;
@@ -442,6 +449,17 @@ function ParticipantRow(props) {
             {(!isScheduled || lessonStarted) ? <span aria-hidden="true" className="text-slate-300">·</span> : null}
             <ContactText contact={contact} />
           </div>
+          {awaitsOffice || (status === 'no_show' && markNote) ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700" data-absence-review={awaitsOffice ? participant.id : undefined}>
+              {markNote ? <span className="min-w-0 whitespace-pre-line break-words">"{markNote}"</span> : null}
+              {awaitsOffice ? (
+                <>
+                  <span className="font-semibold text-amber-800">סומן על ידי המדריך/ה, לטיפול המשרד</span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => props.onAcceptAbsence(participant)} disabled={busy}>טופל</Button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {safetyNote ? (
             <div className="flex items-start gap-1.5 text-sm font-semibold text-red-800" data-safety-note>
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -538,6 +556,7 @@ function ParticipantRow(props) {
       {isAbsenceOpen ? (
         <AbsenceForm
           canManageAll={canManageAll}
+          lessonStarted={lessonStarted}
           lessonDayReached={lessonDayReached}
           participant={participant}
           absenceForm={absenceForm}

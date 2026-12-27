@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 
+import attendance from '../../api/calendar-attendance/index.js';
 import calendar from '../../api/calendar/index.js';
 import billing from '../../api/billing/index.js';
 import directory from '../../api/directory/index.js';
@@ -146,6 +147,26 @@ describe('what is important to know in a lesson', () => {
     assert.ok(forTeacher.includes('אלרגיה לדבורים') && !forTeacher.includes('משאף בתיק'));
     const forOffice = await notesIn(office);
     assert.ok(forOffice.includes('אלרגיה לדבורים') && forOffice.includes('משאף בתיק'));
+  });
+});
+
+describe('an absence that an instructor marks', () => {
+  it('keeps their note and waits for the office until someone there handles it', async () => {
+    const { lesson, participant } = await seedLesson(assigned, -1);
+    const mark = (as, extra = {}) => call(attendance, org, { as, body: { instance_id: lesson.id, participant_id: participant.id, participant_status: 'no_show', ...extra } });
+    const seen = async (as) => {
+      const day = addDays(todayKey(), -1);
+      const { body } = await call(calendar, org, { method: 'GET', as, query: { start_date: addDays(day, -1), end_date: todayKey() } });
+      return (Array.isArray(body) ? body : body.instances).find((row) => row.id === lesson.id).participants[0];
+    };
+    assertStatus(await mark(teacher, { participant_status: 'cancelled_student' }), 403);
+    assertStatus(await mark(teacher, { notes: 'חיכינו רבע שעה' }), 200);
+    const waiting = await seen(office);
+    assert.deepEqual([waiting.absence_awaits_office, waiting.metadata.notes], [true, 'חיכינו רבע שעה']);
+    assert.equal('absence_awaits_office' in await seen(teacher), false);
+    assertStatus(await mark(office), 200);
+    const handled = await seen(office);
+    assert.deepEqual([handled.absence_awaits_office, handled.participant_status, handled.metadata.notes], [false, 'no_show', 'חיכינו רבע שעה']);
   });
 });
 

@@ -268,9 +268,22 @@ export const INSTRUCTOR_PRESENCE_QUESTION = 'האם המדריך כבר נכח?'
 
 export const INSTRUCTOR_PRESENCE_REQUIRED = 'יש לענות אם המדריך כבר נכח.';
 
+/**
+ * The pay question of a waiver. Before the lesson nobody was there yet, so the answer starts as "לא לשלם",
+ * and stays open for an instructor who already prepared (payroll PD20).
+ */
+export function waiverPayDefault(lessonStarted) {
+  return lessonStarted ? '' : 'not_compensated';
+}
+
 /** The form after the waiver is ticked or cleared: the pay choice of the other state does not carry over. */
-export function withAbsenceWaiver(form, waived) {
-  return { ...form, waiveFee: waived === true, instructorCompensationDecision: '', compensationFromPolicy: false };
+export function withAbsenceWaiver(form, waived, { lessonStarted = true } = {}) {
+  return {
+    ...form,
+    waiveFee: waived === true,
+    instructorCompensationDecision: waived === true ? waiverPayDefault(lessonStarted) : '',
+    compensationFromPolicy: false,
+  };
 }
 
 /**

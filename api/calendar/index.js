@@ -601,6 +601,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
           reminder_sent,
           reminder_seen,
           attendance_confirmed_at,
+          attendance_confirmed_by,
           documented_at,
           metadata,
           charge_waived_at,
@@ -763,6 +764,15 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: documentationError });
   }
 
+  // An absence that an instructor marked waits for the office until someone there marks or approves it.
+  let officeUserIds = null;
+  if (canManageAll) {
+    const { data: officeMembers, error: officeError } = await client.from('org_memberships')
+      .select('user_id').eq('org_id', orgId).in('role', ['owner', 'admin', 'office']);
+    if (officeError) return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: officeError });
+    officeUserIds = new Set(officeMembers.map((member) => member.user_id));
+  }
+
   // Transform data for frontend consumption
   const transformedInstances = (instances || []).map(instance => {
     const participants = Array.isArray(instance.participants) 
@@ -782,6 +792,10 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             reminder_sent: p.reminder_sent,
             reminder_seen: p.reminder_seen,
             attendance_confirmed_at: p.attendance_confirmed_at,
+            ...(officeUserIds ? {
+              absence_awaits_office: p.participant_status === 'no_show'
+                && Boolean(p.attendance_confirmed_by) && !officeUserIds.has(p.attendance_confirmed_by),
+            } : {}),
             documented_at: p.documented_at,
             metadata: p.metadata && typeof p.metadata === 'object' ? p.metadata : {},
             client_profile: resolvedProfile ? {

@@ -271,7 +271,7 @@ function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap,
       capacity: maxStudents,
       source_template_id: anchor.id,
       source_template_ids: templates.map((template) => template.id).filter(Boolean),
-      match_reason: `${buildReasonPrefix(matchType)}. בתבנית הקיימת יש כרגע ${currentStudents} מתוך ${maxStudents} תלמידים, ונשארו ${availableSeats} מקומות פנויים.`,
+      match_reason: `${buildReasonPrefix(matchType)}. בשיעור הקבוע הקיים יש כרגע ${currentStudents} מתוך ${maxStudents} תלמידים, ונשארו ${availableSeats} מקומות פנויים.`,
     });
   }
 
@@ -369,7 +369,7 @@ function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMa
             capacity: Number(capability.max_students) || 1,
             source_template_id: null,
             source_template_ids: [],
-            match_reason: `${buildReasonPrefix(matchType)}. נמצא חלון פנוי בלוח התבניות של ${formatWaitingListPersonName(instructor)} בתוך חלון הזמינות שהוגדר לשירות.`,
+            match_reason: `${buildReasonPrefix(matchType)}. נמצא חלון פנוי בלוח השיעורים הקבועים של ${formatWaitingListPersonName(instructor)} בתוך חלון הזמינות שהוגדר לשירות.`,
           });
         }
       });

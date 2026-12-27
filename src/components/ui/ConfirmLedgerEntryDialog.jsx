@@ -68,7 +68,7 @@ export default function ConfirmLedgerEntryDialog({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>{isDebit ? 'אישור התאמה ידנית' : 'אישור רישום תשלום'}</AlertDialogTitle>
+          <AlertDialogTitle>{isDebit ? 'אישור חיוב נוסף' : 'אישור רישום תשלום'}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-3 text-start">
 
@@ -80,7 +80,7 @@ export default function ConfirmLedgerEntryDialog({
                       ? 'border-red-200 bg-red-50 text-red-800'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-800'}
                   >
-                    {isDebit ? 'התאמה ידנית' : 'תשלום'}
+                    {isDebit ? 'חיוב נוסף' : 'תשלום'}
                   </Badge>
                   <span className={`text-xl font-bold ${isDebit ? 'text-red-700' : 'text-emerald-700'}`}>
                     {isDebit ? '-' : '+'}{formatCurrency(entry.amount)}
@@ -111,14 +111,14 @@ export default function ConfirmLedgerEntryDialog({
 
               {entry.alreadySaved ? (
                 <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
-                  {isDebit ? 'כבר רשומה התאמה' : 'כבר רשום תשלום'} באותו סכום ובאותו תאריך. לשמור פעם נוספת?
+                  {isDebit ? 'כבר רשום חיוב נוסף' : 'כבר רשום תשלום'} באותו סכום ובאותו תאריך. לשמור פעם נוספת?
                 </p>
               ) : null}
 
               <p className="text-xs text-muted-foreground">
                 {isDebit
-                  ? 'לתיקון טעות: ״ביטול ההתאמה״ בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'
-                  : 'לתיקון טעות: ״ביטול התשלום״ בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'}
+                  ? 'לתיקון טעות: "ביטול החיוב" בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'
+                  : 'לתיקון טעות: "ביטול התשלום" בתפריט השורה. השורה נשארת ברשימה, מסומנת כמבוטלת.'}
               </p>
             </div>
           </AlertDialogDescription>
@@ -133,7 +133,7 @@ export default function ConfirmLedgerEntryDialog({
             disabled={saving}
           >
             {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-            {isDebit ? 'שמירת ההתאמה' : 'שמירת התשלום'}
+            {isDebit ? 'שמירת החיוב' : 'שמירת התשלום'}
           </Button>
           <Button
             type="button"

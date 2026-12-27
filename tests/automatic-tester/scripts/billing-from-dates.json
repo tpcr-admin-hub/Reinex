@@ -2,7 +2,7 @@
   "meta": {
     "id": "billing-from-dates",
     "name": "Billing from dates — a policy from a date, lessons generated for past dates",
-    "description": "Stage 7 S8, from start to end. A billing policy version from 2001-06-08 bills a no-show: a no-show on 2001-06-01 is free and one on 2001-06-08 is charged at the service price (₪100); a later version from 2001-06-15 that stops billing a no-show leaves the 06-08 charge as it was (a policy change never rewrites earlier lessons). Then a weekly template from the first of the previous month is generated through the calendar's \"יצירה מתבניות\" dialog for the first week of that month: the dialog warns that the range starts in the past, the preview counts one lesson, and the lesson is created unmarked; the wallet counts it as an unmarked lesson at its price (balance −₪100).",
+    "description": "Stage 7 S8, from start to end. A billing policy version from 2001-06-08 bills a no-show: a no-show on 2001-06-01 is free and one on 2001-06-08 is charged at the service price (₪100); a later version from 2001-06-15 that stops billing a no-show leaves the 06-08 charge as it was (a policy change never rewrites earlier lessons). Then a weekly template from the first of the previous month is generated through the calendar's \"מילוי היומן\" dialog for the first week of that month: the dialog warns that the range starts in the past, the preview counts one lesson, and the lesson is created unmarked; the wallet counts it as an unmarked lesson at its price (balance −₪100).",
     "version": "1.0.0",
     "last_validated_at": "2026-12-23T00:00:00Z",
     "author": "claude-ai",
@@ -431,13 +431,13 @@
         {
           "id": "open-generation",
           "action": "click",
-          "selector": "button:has-text('יצירה מתבניות')",
-          "description": "Open \"יצירה מתבניות\""
+          "selector": "button:has-text('מילוי היומן')",
+          "description": "Open \"מילוי היומן\""
         },
         {
           "id": "wait-dialog",
           "action": "waitForSelector",
-          "selector": "[role='dialog']:has-text('יצירה ידנית מתבניות')",
+          "selector": "[role='dialog']:has-text('מילוי היומן מהשיעורים הקבועים')",
           "description": "The dialog opens"
         },
         {
@@ -488,7 +488,7 @@
         {
           "id": "assert-created-toast",
           "action": "waitForSelector",
-          "selector": "text=נוצרו 1 שיעורים מהתבניות.",
+          "selector": "text=נוצרו 1 שיעורים ביומן.",
           "description": "One lesson was created"
         },
         {

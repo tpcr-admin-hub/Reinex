@@ -74,7 +74,7 @@ test('the organisation id is required', async () => {
   assert.deepEqual(result.studentIds, []);
 });
 
-test('a single lesson opens its student until 30 days after it, and a cancelled one does not', async () => {
+test('a single lesson opens its student until 60 days after it, and a cancelled one does not', async () => {
   const lesson = (id, change = {}) => ({
     id, org_id: ORG, instructor_employee_id: EMPLOYEE, template_id: null, status: 'scheduled', datetime_start: '2026-12-20T08:00:00.000Z', ...change,
   });
@@ -84,8 +84,8 @@ test('a single lesson opens its student until 30 days after it, and a cancelled 
     lesson('stand-in', { template_id: 't-colleague' }),
     lesson('cancelled', { status: 'cancelled' }),
     lesson('colleague', { instructor_employee_id: 'e-colleague' }),
-    lesson('last-day', { datetime_start: '2026-11-25T08:00:00.000Z' }),
-    lesson('too-old', { datetime_start: '2026-11-24T08:00:00.000Z' }),
+    lesson('last-day', { datetime_start: '2026-10-26T08:00:00.000Z' }),
+    lesson('too-old', { datetime_start: '2026-10-25T08:00:00.000Z' }),
   ];
   const client = createMockSupabaseClient({
     ...buildStore(),

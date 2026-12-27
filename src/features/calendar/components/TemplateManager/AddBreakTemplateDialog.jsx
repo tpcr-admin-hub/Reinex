@@ -92,11 +92,11 @@ export function AddBreakTemplateDialog({
         },
       });
 
-      toast.success('תבנית ההפסקה נוספה בהצלחה.');
+      toast.success('ההפסקה הקבועה נוספה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.apiError(err, { fallback: 'הוספת תבנית ההפסקה נכשלה.' });
+      toast.apiError(err, { fallback: 'הוספת ההפסקה הקבועה נכשלה.' });
     } finally {
       setIsSubmitting(false);
     }
@@ -115,9 +115,9 @@ export function AddBreakTemplateDialog({
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
-          <DialogTitle>הוספת תבנית הפסקה</DialogTitle>
+          <DialogTitle>הוספת הפסקה קבועה</DialogTitle>
           <DialogDescription>
-            ההפסקה תיווצר ביומן בכל יצירה מתבניות.
+            ההפסקה תיכנס ליומן בכל מילוי.
           </DialogDescription>
         </DialogHeader>
 
@@ -255,7 +255,7 @@ export function AddBreakTemplateDialog({
               ביטול
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'שמירה...' : 'הוספת תבנית'}
+              {isSubmitting ? 'שמירה...' : 'הוספת הפסקה'}
             </Button>
           </DialogFooter>
         </form>
