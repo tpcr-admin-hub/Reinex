@@ -289,6 +289,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/backup-restore.test.js`](../../api/_shared/backup-restore.test.js) | The restore knows every column that references a user or its own table. |
 | [`tests/integration/backup-restore.test.js`](../../tests/integration/backup-restore.test.js) | A purged org with rows in every table and over 1000 lessons comes back row for row; a restore over data is refused or replaces it after a copy; a failed one is reported. |
 | [`api/backup/org-backup-run.test.js`](../../api/backup/org-backup-run.test.js) | A failed org backup records no success and deletes no old file; a group of orgs stops at its time budget. |
+| [`tests/uptime-monitor.test.js`](../../tests/uptime-monitor.test.js) | The uptime monitor: an alert after two failures, its end, the daily email, who gets each, and words for every readiness code. |
 | [`scripts/nightly-backup.test.js`](../../scripts/nightly-backup.test.js) | The nightly job is red on anything but a real success and prints counts only. |
 | [`api/_shared/backup-history.test.js`](../../api/_shared/backup-history.test.js) | Which backup file is the latest completed one, that a history that cannot be read is not replaced, and which old files may be deleted. |
 | [`api/_shared/local-export-import.test.js`](../../api/_shared/local-export-import.test.js) | The local export's format and import rows, over 1000 rows a table too, and ids remapped in columns and JSON settings. |

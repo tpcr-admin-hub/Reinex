@@ -46,3 +46,5 @@ settings.json
 /tools/Amir-System-Migration/__pycache__
 /supabase/.temp
 /.cache
+# Wrangler's local build of the uptime monitor
+/tools/monitor/.wrangler

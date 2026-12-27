@@ -24,7 +24,7 @@ Do it when nobody works in the system: between step 6 and step 7 the deployed ve
 8. **Readiness.** Open `/api/health/ready` on the site. It must answer 200 and `ready`. `backup_overdue` is expected until step 9; any other code: [`outage.md`](outage.md).
 9. **Backup.** Actions, "Nightly Backup", Run workflow. It must be green. A minute later the readiness check answers `ready`.
 10. **Test restore.** Restore that backup into another project: [`restore.md`](restore.md) "Test restore".
-11. Point the external uptime monitor at `/api/health/ready`, every 5 minutes, with an alert on any answer that is not 200.
+11. The uptime monitor. The first time: set it up ([`../../tools/monitor/README.md`](../../tools/monitor/README.md)). After that: check that its last email says the system works.
 
 ## Without the workflow
 The same commands run from a computer, on a clean checkout of `main`, with the two `MIGRATION_*` variables set in the terminal:

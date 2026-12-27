@@ -15,6 +15,7 @@
 3. **Only some actions fail.** The message on the screen has a support code. Search it in the system admin console, under errors: it holds the route and the full error. Without a code, look by the hour of the failure.
 4. **Email does not arrive.** The email log in the system admin console, then the status page of Brevo.
 5. **Files do not open.** The storage provider's status page, then its keys.
+6. **The monitor's daily email did not arrive.** The monitor or Brevo stopped, not necessarily the system: [`../../tools/monitor/README.md`](../../tools/monitor/README.md), step 5 of the setup.
 
 ## The nightly backup is red
 1. The log says only counts and an HTTP status. 401: the GitHub secret and the Azure setting `BACKUP_SERVICE_KEY` differ. 500: search the errors in the system admin console.
