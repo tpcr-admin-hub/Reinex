@@ -264,6 +264,9 @@
 | 27.12 | המפתח ששומר רשומת כסף פעם אחת נקרא רק מהשדה שלו בבקשה | סקירה חיצונית | [`money-once`](../../../tests/integration/money-once.test.js) |
 | 27.12 | `main` ו־`staging` מקבלים שינוי רק אחרי שהבדיקות עברו, ופריסה ושינוי במסד הנתונים מחכים לאישור הבעלים | סקירה חיצונית | הגדרות GitHub |
 | 27.12 | ניטור ב־Cloudflare: מייל כשהמערכת לא תקינה וכשהיא חוזרת, ועדכון יומי שהניטור עובד. מחכה להתקנה אחרי הפריסה | החלטת הבעלים | [`uptime-monitor`](../../../tests/uptime-monitor.test.js), [הוראות](../../../tools/monitor/README.md) |
+| 27.12 | השהיה או עזיבה מהיום משאירות מפגש שכבר התחיל, וההודעה מבקשת לסמן בו נוכחות | [#104](https://github.com/yosefshaked/Reinex/issues/104) | [`client-status`](../../../tests/integration/client-status.test.js) |
+| 27.12 | לעובד הזמנה פתוחה אחת: הזמנה לכתובת אחרת או קישור לחשבון מבטלים את הקודמת. בכרטיס: הכתובת, התוקף ו"ביטול ההזמנה" | [#103](https://github.com/yosefshaked/Reinex/issues/103) | [`invitation-renew`](../../../tests/integration/invitation-renew.test.js), [`instructor-lifecycle`](../../../tests/automatic-tester/scripts/instructor-lifecycle.json) |
+| 27.12 | מילוי היומן לא יוצר שיעור למי שמושבת, לשירות מושבת או ביום היעדרות מלא, ומציג את הסיבה | [#100](https://github.com/yosefshaked/Reinex/issues/100), [#101](https://github.com/yosefshaked/Reinex/issues/101) | [`calendar-generation`](../../../tests/integration/calendar-generation.test.js) |
 
 ## מנהל שלא אוהב מחשבים: מה כדאי לחדד
 

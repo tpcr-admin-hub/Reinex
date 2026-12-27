@@ -54,6 +54,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - Service capabilities include `availability_windows`; scheduling rules depend on them.
 - A service capability carries no pay. Every rate (per service, hourly, monthly, leave day) is a dated `RateHistory` row written only by `api/employee-rates`; `Employees` has no rate or pay-model columns (removed in `database/migrations/0002_remove_legacy_rate_columns.sql`).
 - User linking and invitations are handled inside employee management, not a separate team-management system.
+- **One employee has one open invitation.** An invitation to another address, or a link to a member's account, revokes the one the employee file names (`revokeReplacedInvitation` in [`../../api/_shared/pending-invitation.js`](../../api/_shared/pending-invitation.js)); cancelling or declining it takes it off the file. The card shows the address, the last day it works and "ביטול ההזמנה". **Why:** a link sent to a wrong address must stop working once it is corrected.
 - Employee invite flows may rotate an existing pending invite instead of failing hard:
   - a fresh resend should keep the same pending `org_invitations` row and rotate its token/expiry in place
   - if the auth user is still unconfirmed, the resend should generate a fresh Auth invite link and deliver it through Brevo

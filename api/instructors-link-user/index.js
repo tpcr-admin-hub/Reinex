@@ -1,5 +1,5 @@
 /* eslint-env node */
-import { findPendingInvitation } from '../_shared/pending-invitation.js';
+import { findPendingInvitation, revokeReplacedInvitation, withoutPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -419,12 +419,21 @@ async function sendInvitationFlow({
     }
   }
 
+  // Before the file names the new one: until then a retry still finds the invitation to cancel.
+  await revokeReplacedInvitation(supabase, {
+    orgId,
+    employee,
+    keepId: invitationId,
+    actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
+  });
+
   const updatedMetadata = {
     ...(employee.metadata && typeof employee.metadata === 'object' ? employee.metadata : {}),
     invitation_pending: {
       email,
       invited_at: new Date().toISOString(),
       invited_by: userId,
+      expires_at: expiresAt,
       invitation_id: invitationId,
       invitation_token: invitationToken,
     },
@@ -547,10 +556,23 @@ async function directLinkFlow({
     return respond(context, 409, { message: 'member_already_linked' });
   }
 
-  const metadata = {
-    ...(employee.metadata && typeof employee.metadata === 'object' ? employee.metadata : {}),
-  };
-  delete metadata.invitation_pending;
+  try {
+    await revokeReplacedInvitation(supabase, {
+      orgId, employee, actor: { userId, userEmail: authResult.data.user.email || '', userRole: role },
+    });
+  } catch (revokeError) {
+    context.log?.error?.('instructors-link-user failed to revoke the open invitation', { message: revokeError?.message, orgId, employeeId });
+    return respondTrackedLinkError(context, 500, 'failed_to_link_member_to_employee', revokeError, {
+      action: 'revoke_replaced_invitation',
+      orgId,
+      userId,
+      employeeId,
+      memberUserId,
+      table: 'org_invitations',
+      operation: 'update',
+    });
+  }
+  const metadata = withoutPendingInvitation(employee.metadata);
 
   const { data: updatedEmployee, error: updateError } = await withOrgScope(supabase, 'Employees', orgId)
     .update({

@@ -142,6 +142,50 @@ it('a member who was removed is invited back from the employee file', async () =
   assert.equal((await file()).user_id, member.userId);
 });
 
+it('an invitation sent to a wrong address stops when the employee is invited to another, or when it is cancelled', async () => {
+  const wrong = await seedUser('invite-wrong');
+  const right = await seedUser('invite-right');
+  const address = (label) => `${label}-${RUN_ID}@test.local`;
+  const [employee] = await insertRows('Employees', [{ org_id: org.orgId, first_name: 'נגה', last_name: 'לוי', employee_id: 'inv-7', employee_type: 'instructor' }]);
+  const invite = async (label) => {
+    const answer = await call(linkUserHandler, org, 'POST', { env, body: { employee_id: employee.id, email: address(label) } });
+    assert.equal(answer.status, 200, explain(answer));
+    return answer.body.invitation_id;
+  };
+  const statusOf = async (id) => (await rowsOf('org_invitations', org.orgId, { id }))[0].status;
+  const pending = async () => (await rowsOf('Employees', org.orgId, { id: employee.id }))[0].metadata?.invitation_pending;
+
+  const first = await invite('invite-wrong');
+  const second = await invite('invite-right');
+  assert.deepEqual([await statusOf(first), await statusOf(second)], ['revoked', 'pending']);
+  assert.equal((await pending()).email, address('invite-right'));
+  assert.ok(new Date((await pending()).expires_at) > new Date());
+  const refused = await accept(wrong, first);
+  assert.deepEqual([refused.status, refused.body.message], [409, 'invitation_not_pending'], explain(refused));
+  assert.deepEqual(await roleOf(wrong.userId), []);
+
+  const cancel = (id, as = org) => call(invitationsHandler, { ...as, orgId: org.orgId }, 'DELETE', { env, params: { restOfPath: id } });
+  assert.equal((await cancel(second, right)).status, 403);
+  const cancelled = await cancel(second);
+  assert.equal(cancelled.status, 200, explain(cancelled));
+  assert.equal(await statusOf(second), 'revoked');
+  assert.equal(await pending(), undefined);
+  assert.equal((await accept(right, second)).status, 409);
+  assert.deepEqual(await roleOf(right.userId), []);
+
+  // Declined, and then linked to the account of a member instead of a waiting invitation.
+  const third = await invite('invite-right');
+  const declined = await call(invitationsHandler, { ...right, orgId: org.orgId }, 'POST', { env, params: { restOfPath: `${third}/decline` } });
+  assert.equal(declined.status, 200, explain(declined));
+  assert.equal(await pending(), undefined);
+  const fourth = await invite('invite-wrong');
+  const member = await seedMember(org, 'member', 'invite-linked');
+  const linked = await call(linkUserHandler, org, 'PUT', { env, body: { employee_id: employee.id, member_user_id: member.userId } });
+  assert.equal(linked.status, 200, explain(linked));
+  assert.deepEqual([await statusOf(fourth), await pending()], ['revoked', undefined]);
+  mails.length = 0;
+});
+
 it('an invitation opens nothing while the employee file is disabled, and works again when it is enabled', async () => {
   const user = await seedUser('accept-disabled');
   const email = `accept-disabled-${RUN_ID}@test.local`;
