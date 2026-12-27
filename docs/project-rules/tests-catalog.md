@@ -101,6 +101,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/lib/leave-prompt.test.js`](../../src/lib/leave-prompt.test.js) | The browser asks before leaving only while typing is unsaved. |
 | [`src/components/layout/guarded-link.test.js`](../../src/components/layout/guarded-link.test.js) | A menu link asks before it drops unsaved typing; a new tab does not ask. |
 | [`src/components/layout/nav-items.test.js`](../../src/components/layout/nav-items.test.js) | Each role gets only menu items it can use, the same on a phone. |
+| [`src/features/onboarding/components/TourSteps.test.js`](../../src/features/onboarding/components/TourSteps.test.js) | Every step of the welcome tour points at an item that the menu has. |
 | [`src/lib/listbox-keys.test.js`](../../src/lib/listbox-keys.test.js) | The arrow keys in the pickers with a list. |
 | [`src/lib/latest-only.test.js`](../../src/lib/latest-only.test.js) | Of several overlapping requests only the newest one counts. |
 | [`src/lib/unsaved-changes.test.js`](../../src/lib/unsaved-changes.test.js) | The app knows whether any open form holds unsaved typing. |
@@ -244,6 +245,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/student-billing.test.js`](../../api/_shared/student-billing.test.js) | The intake funding notice on the student's finance tab. |
 | [`tests/hmo-pipeline.test.js`](../../tests/hmo-pipeline.test.js) | The HMO month: stages, balances, open months. |
 | [`tests/hmo-pipeline-view.test.js`](../../tests/hmo-pipeline-view.test.js) | The HMO screen's rows, notes and export. |
+| [`tests/scroll-to-first-event.test.js`](../../tests/scroll-to-first-event.test.js) | A week of the calendar opens on its earliest lesson, so none hides above it. |
 | [`tests/hmo-open-months.test.js`](../../tests/hmo-open-months.test.js) | Which of a fund's months are listed as open. |
 | [`tests/hmo-post-coverage.test.js`](../../tests/hmo-post-coverage.test.js) | An authorization after its quota, by the lesson date. |
 | [`tests/hmo-authorization-amounts.test.js`](../../tests/hmo-authorization-amounts.test.js) | An authorization's amounts on screen. |

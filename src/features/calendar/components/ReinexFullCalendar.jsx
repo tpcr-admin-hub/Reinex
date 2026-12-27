@@ -979,8 +979,8 @@ export default function ReinexFullCalendar({
     api?.updateSize?.();
   }, [hasVisibleResources, currentDate, viewMode]);
 
-  // The calendar scrolls in its own box, so it opens on the first lesson and not on empty hours; a week
-  // that includes today opens on today. From day to day the same instructors stay in view.
+  // The calendar scrolls in its own box, so it opens on the earliest lesson and not on empty hours; a week
+  // that includes today opens on today's column. From day to day the same instructors stay in view.
   const gridRef = useRef(null);
   const handleEventDragStart = useDragEdgeScroll(gridRef);
   const scrolledRangeRef = useRef('');
