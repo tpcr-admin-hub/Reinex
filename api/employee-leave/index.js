@@ -28,6 +28,7 @@ import {
   resolveEmployeeRecord,
 } from '../_shared/employee-finance.js';
 import { todayKey } from '../_shared/local-time.js';
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import { cancelEmployeeSettingVersion, listEmployeeSettingVersions, saveEmployeeSettingVersion } from '../_shared/dated-settings.js';
 import { hasPositiveLeaveDayRate, loadRateHistoryRows, PAY_BASIS } from '../_shared/rate-history.js';
 import { leavePayMethodVersionView, validateLeavePayMethodVersion } from '../_shared/leave-pay-method-version.js';
@@ -322,7 +323,7 @@ export default async function (context, req) {
 
     if (method === 'DELETE') {
       if (isLeavePayMethodVersionRequest(body)) {
-        return await handleLeavePayMethodVersionCancel(context, req, supabase, orgId, body);
+        return await handleLeavePayMethodVersionCancel(context, req, supabase, orgId, body, userId);
       }
       if (isBalanceEventRequest(body)) {
         return await handleBalanceEventDelete(context, supabase, orgId, body, userId);
@@ -575,8 +576,16 @@ async function handleUpsert(context, client, orgId, body, userId, method) {
   }
 
   const savedEntry = await fetchLeaveEntry(client, orgId, leaveEntryId);
+  await audit(client, orgId, userId, existingEntry ? 'updated' : 'added', employeeId, {
+    leave_type: leaveType, status, start_date: startDate, end_date: endDate,
+  });
   return respond(context, existingEntry ? 200 : 201, savedEntry);
 }
+
+/** Who changed an employee's leave (90, "The audit log"), under the employee; never the reason or the note. */
+const audit = (client, orgId, userId, action, employeeId, details) => logTenantAuditEvent(client, {
+  orgId, actorUserId: userId, eventType: `leave.${action}`, actionCategory: 'instructors', resourceType: 'instructor', resourceId: employeeId, details,
+});
 
 async function handleDelete(context, client, orgId, body, userId) {
   const leaveEntryId = normalizeString(body?.id);
@@ -599,6 +608,7 @@ async function handleDelete(context, client, orgId, body, userId) {
     if (cancelError) {
       throw cancelError;
     }
+    await audit(client, orgId, userId, 'cancelled', existingEntry.employee_id, { start_date: existingEntry.start_date, end_date: existingEntry.end_date });
     const data = await fetchLeaveEntry(client, orgId, leaveEntryId);
     return respond(context, 200, data);
   } catch (error) {
@@ -643,11 +653,12 @@ async function handleLeavePayMethodVersionSave(context, client, orgId, body, use
   if (error) {
     return respondTrackedLeaveError(context, 500, 'failed_to_save_leave_pay_method', error, { action: 'save_leave_pay_method_version', orgId, userId, employeeId });
   }
+  await audit(client, orgId, userId, 'pay_method_saved', employeeId, { effective_date: checked.value.effectiveDate });
   return respond(context, 200, { employee_id: employeeId, method: checked.value.method, effective_date: checked.value.effectiveDate });
 }
 
 /** DELETE { entity_type: 'leave_pay_method_version', org_id, employee_id, effective_date }: a future version only. */
-async function handleLeavePayMethodVersionCancel(context, req, client, orgId, body) {
+async function handleLeavePayMethodVersionCancel(context, req, client, orgId, body, userId) {
   const employeeId = normalizeString(body?.employee_id);
   if (!employeeId) return respond(context, 400, { message: 'missing_employee_id' });
   const result = await cancelEmployeeSettingVersion(client, orgId, {
@@ -657,6 +668,7 @@ async function handleLeavePayMethodVersionCancel(context, req, client, orgId, bo
     today: todayKey(),
   });
   if (result.error) return respondWithTracking(context, req, client, result.status || 400, { message: result.error }, { error: result.error, orgId });
+  await audit(client, orgId, userId, 'pay_method_cancelled', employeeId, null);
   return respond(context, 200, result);
 }
 
@@ -733,6 +745,7 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
         idempotencyKey: normalizeString(body?.idempotency_key) || null,
         columns: 'id, employee_id, leave_entry_id, leave_day_id, event_type, leave_type, quantity_days, effective_date, notes, created_by, created_at, metadata',
       });
+      if (!duplicate) await audit(client, orgId, userId, 'balance_added', employeeId, { quantity_days: quantityDays, effective_date: effectiveDate });
       return respond(context, duplicate ? 200 : 201, row);
     }
 
@@ -749,6 +762,7 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
       return respond(context, 404, { message: 'balance_event_not_found' });
     }
 
+    await audit(client, orgId, userId, 'balance_changed', employeeId, { quantity_days: quantityDays, effective_date: effectiveDate });
     return respond(context, 200, data);
   } catch (error) {
     context.log?.error?.('employee-leave failed to persist balance event', {
@@ -795,6 +809,7 @@ async function handleBalanceEventDelete(context, client, orgId, body, userId) {
       return respond(context, 404, { message: 'balance_event_not_found' });
     }
 
+    await audit(client, orgId, userId, 'balance_removed', existingEvent.employee_id, { quantity_days: Number(existingEvent.quantity_days), effective_date: existingEvent.effective_date });
     return respond(context, 200, { id: balanceEventId, deleted: true });
   } catch (error) {
     context.log?.error?.('employee-leave failed to delete balance event', {

@@ -24,6 +24,7 @@ import {
 import { todayKey } from '../_shared/local-time.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
 
 const MAX_BODY_BYTES = 48 * 1024;
 
@@ -149,6 +150,11 @@ export default async function (context, req) {
   const entity = normalizeString(body?.entity).toLowerCase() || 'provider';
 
   try {
+    // Who changed a fund or a track, under the fund (90, "The audit log").
+    const audit = (eventType, providerId, details) => logMoneyAudit(supabase, {
+      orgId, userId: authResult.data.user.id, eventType, resourceType: 'hmo_provider', resourceId: providerId, details,
+    });
+
     if (method === 'POST' && entity === 'provider') {
       const name = normalizeString(body?.name);
       if (!name) {
@@ -180,6 +186,7 @@ export default async function (context, req) {
         throw error;
       }
 
+      await audit('money.hmo_provider_added', data.id, { is_active: data.is_active });
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 201, { providers, created: data });
     }
@@ -235,6 +242,7 @@ export default async function (context, req) {
         throw priceError;
       }
 
+      await audit('money.hmo_track_added', data.provider_id, { track_id: data.id, service_id: data.service_id });
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 201, { providers, created: data });
     }
@@ -272,6 +280,7 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'provider_not_found' });
       }
 
+      await audit('money.hmo_provider_changed', data.id, { is_active: data.is_active });
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 200, { providers, updated: data });
     }
@@ -324,6 +333,7 @@ export default async function (context, req) {
       // A version is written only when the amounts differ from the ones in force on its date.
       // Nothing is re-priced on save: each lesson takes the amounts of its own date.
       let authorizationsNotFollowing = [];
+      let newPriceDate = '';
       if (priceVersion.value) {
         const current = (await loadHmoTrackMap(supabase, [id], orgId)).get(id);
         if (!isSameAsTrackPriceOnDate(current?.price_versions || [], priceVersion.value)) {
@@ -335,6 +345,7 @@ export default async function (context, req) {
           if (priceError) {
             throw priceError;
           }
+          newPriceDate = priceVersion.value.effectiveDate;
           const notReached = authorizationsWithOwnAmounts(
             await loadHmoAuthorizations(supabase, { orgId, activeOnly: true }),
             id,
@@ -366,6 +377,9 @@ export default async function (context, req) {
         }
       }
 
+      await audit('money.hmo_track_changed', data.provider_id, {
+        track_id: data.id, service_id: data.service_id, is_active: data.is_active, ...(newPriceDate ? { effective_date: newPriceDate } : {}),
+      });
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 200, { providers, updated: data, authorizations_not_following: authorizationsNotFollowing });
     }
@@ -398,6 +412,7 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'provider_not_found' });
       }
 
+      await audit('money.hmo_provider_removed', id, null);
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 200, { providers, deleted: { id } });
     }
@@ -420,7 +435,7 @@ export default async function (context, req) {
       const { data, error } = await withOrgScope(supabase, 'hmo_provider_tracks', orgId)
         .delete()
         .eq('id', id)
-        .select('id')
+        .select('id, provider_id')
         .maybeSingle();
 
       if (error) throw error;
@@ -428,6 +443,7 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'track_not_found' });
       }
 
+      await audit('money.hmo_track_removed', data.provider_id, { track_id: id });
       const providers = await loadHmoProviders(supabase, { orgId });
       return respond(context, 200, { providers, deleted: { id } });
     }

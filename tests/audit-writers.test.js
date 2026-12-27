@@ -159,3 +159,33 @@ test('the check finds each kind of value', () => {
   }
   assert.equal(found("logAuditEvent(c, { details: { client_profile_id: id, status: 'active', notes: Boolean(notes), updated_fields: Object.keys(updates) } })"), 0);
 });
+
+/** Endpoints that write and leave no audit entry of their own, and why. */
+const NOT_AUDITED = {
+  'contact-request': 'a public request, before there is an organization',
+  'documents-check': 'checks a file before its upload, which is audited',
+  'org-documents-check': 'checks a file before its upload, which is audited',
+  'import-candidates': 'prepares rows; writing them to the farm is audited',
+  'import-dry-run': 'prepares rows; writing them to the farm is audited',
+  'import-workspaces-analyze-chunk': 'prepares rows; writing them to the farm is audited',
+  'import-workspaces-rows-bulk': 'prepares rows; writing them to the farm is audited',
+  'one-off-offers': 'each call is itself a dated row with who made it',
+  organizations: 'fills in default permissions and changes none',
+  'storage-test-connection': 'tries a connection and saves its result',
+  'system-admin-global-settings': 'the console, not a farm',
+  'system-admin-impersonation-list': 'ends sessions that ran out',
+  'system-admin-store': 'the console, not a farm',
+};
+
+test('every endpoint that writes leaves an audit entry, or says why not', () => {
+  const missing = readdirSync(join(ROOT, 'api'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && entry.name !== 'node_modules')
+    .filter((entry) => {
+      let source = '';
+      try { source = readFileSync(join(ROOT, 'api', entry.name, 'index.js'), 'utf8'); } catch { return false; }
+      return /\.(insert|update|upsert|delete)\(|\.rpc\(/.test(source) && !/audit/i.test(source);
+    })
+    .map((entry) => entry.name)
+    .sort();
+  assert.deepEqual(missing, Object.keys(NOT_AUDITED).sort());
+});

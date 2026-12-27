@@ -21,6 +21,7 @@ import {
 import { withoutServiceMoney } from '../_shared/member-view.js';
 import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
 import { todayKey } from '../_shared/local-time.js';
+import { changedFieldNames, logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import {
   SINCE_THE_BEGINNING,
   listServicePriceVersions,
@@ -318,6 +319,11 @@ export default async function services(context, req) {
     }
   }
 
+  // Who changed a service or its price (90, "The audit log").
+  const audit = (eventType, serviceId, details) => logTenantAuditEvent(supabase, {
+    orgId, actorUserId: authResult.data.user.id, eventType, actionCategory: 'settings', resourceType: 'service', resourceId: serviceId, details,
+  });
+
   if (method === 'POST') {
     const name = normalizeServiceName(body?.name);
     if (!name) {
@@ -446,6 +452,10 @@ export default async function services(context, req) {
       }
     }
 
+    await audit('service.created', data.id, {
+      is_active: data.is_active,
+      ...(createPrice ? { amount: createPrice.value.amount, effective_date: createPrice.value.effectiveDate } : {}),
+    });
     // A new service has only the price that was just saved.
     return respond(context, 201, withPrice(data, createPrice ? [{
       service_id: data.id, effective_date: createPrice.value.effectiveDate, amount: createPrice.value.amount, notes: null, created_at: data.created_at ?? new Date().toISOString(),
@@ -660,6 +670,15 @@ export default async function services(context, req) {
       } catch (priceError) {
         return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_service', error: priceError, orgId });
       }
+    }
+
+    const updatedFields = changedFieldNames(current, data);
+    if (updatedFields.length > 0 || priceVersion) {
+      await audit('service.updated', serviceId, {
+        updated_fields: updatedFields,
+        is_active: data.is_active,
+        ...(priceVersion ? { amount: priceVersion.amount, effective_date: priceVersion.effectiveDate } : {}),
+      });
     }
 
     return respond(context, 200, withPrice(data, priceRows));

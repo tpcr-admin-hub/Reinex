@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -118,6 +119,12 @@ export default async function instructorBreaksHandler(context, req) {
   // ---------------------------------------------------------------
   // POST — create a break (admin, owner and office)
   // ---------------------------------------------------------------
+  // Who changed an instructor's breaks (90, "The audit log").
+  const audit = (action, row) => logTenantAuditEvent(client, {
+    orgId, actorUserId: user.id, eventType: `calendar.break.${action}`, actionCategory: 'calendar', resourceType: 'instructor', resourceId: row.instructor_employee_id,
+    details: { datetime_start: row.datetime_start, duration_minutes: row.duration_minutes },
+  });
+
   if (method === 'POST') {
     if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
@@ -178,6 +185,7 @@ export default async function instructorBreaksHandler(context, req) {
       });
     }
 
+    await audit('created', data);
     return respond(context, 201, data);
   }
 
@@ -246,6 +254,7 @@ export default async function instructorBreaksHandler(context, req) {
       return respond(context, 404, { message: 'break_not_found' });
     }
 
+    await audit('updated', data);
     return respond(context, 200, data);
   }
 
@@ -262,9 +271,11 @@ export default async function instructorBreaksHandler(context, req) {
       return respond(context, 400, { message: 'invalid_break_id' });
     }
 
-    const { error } = await withOrgScope(client, 'instructor_breaks', orgId)
+    const { data, error } = await withOrgScope(client, 'instructor_breaks', orgId)
       .delete()
-      .eq('id', breakId);
+      .eq('id', breakId)
+      .select('instructor_employee_id, datetime_start, duration_minutes')
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {
@@ -277,6 +288,7 @@ export default async function instructorBreaksHandler(context, req) {
       });
     }
 
+    if (data) await audit('removed', data);
     return respond(context, 204, null);
   }
 

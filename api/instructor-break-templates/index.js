@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -128,6 +129,12 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // ---------------------------------------------------------------
   // POST — create a break template (admin/owner only)
   // ---------------------------------------------------------------
+  // Who changed an instructor's breaks (90, "The audit log").
+  const audit = (action, row) => logTenantAuditEvent(client, {
+    orgId, actorUserId: user.id, eventType: `calendar.break_template.${action}`, actionCategory: 'calendar', resourceType: 'instructor', resourceId: row.instructor_employee_id,
+    details: { day_of_week: row.day_of_week, time_of_day: row.time_of_day, duration_minutes: row.duration_minutes },
+  });
+
   if (method === 'POST') {
     if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
@@ -201,6 +208,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       });
     }
 
+    await audit('created', data);
     return respond(context, 201, data);
   }
 
@@ -287,6 +295,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 404, { message: 'break_template_not_found' });
     }
 
+    await audit('updated', data);
     return respond(context, 200, data);
   }
 
@@ -303,9 +312,11 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 400, { message: 'invalid_template_id' });
     }
 
-    const { error } = await withOrgScope(client, 'instructor_break_templates', orgId)
+    const { data, error } = await withOrgScope(client, 'instructor_break_templates', orgId)
       .update({ is_active: false, updated_at: new Date().toISOString() })
-      .eq('id', templateId);
+      .eq('id', templateId)
+      .select('instructor_employee_id, day_of_week, time_of_day, duration_minutes')
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {
@@ -318,6 +329,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       });
     }
 
+    if (data) await audit('removed', data);
     return respond(context, 204, null);
   }
 

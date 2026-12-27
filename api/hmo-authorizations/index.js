@@ -24,8 +24,11 @@ import { isRecordDateKey, localDateKey, todayKey } from '../_shared/local-time.j
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
+import { logMoneyAudit } from '../_shared/money-audit.js';
+import { changedFieldNames } from '../_shared/tenant-audit.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const AUDITED_COLUMNS = 'student_id, provider_track_id, authorization_reference, authorized_lessons, valid_from, expires_at, reminder_date, covered_customer_charge_amount, covered_insurer_claim_amount, post_coverage_policy, post_coverage_customer_charge_amount, status, notes';
 
 /** Used and reserved lessons per authorization of the student, from the live charges (billing-facts.js). */
 async function loadAuthorizationLessonCounts(supabase, orgId, studentId, authorizations) {
@@ -157,6 +160,11 @@ export default async function (context, req) {
     }
   }
 
+  // Who added, changed or cancelled it, under the student (90, "The audit log").
+  const audit = (eventType, studentId, details) => logMoneyAudit(supabase, {
+    orgId, userId, eventType, resourceType: 'student', resourceId: studentId, details,
+  });
+
   try {
     if (method === 'POST' || method === 'PUT') {
       const studentId = normalizeNullableId(body?.student_id);
@@ -277,6 +285,7 @@ export default async function (context, req) {
       };
 
       let savedId = '';
+      let updatedFields = [];
       if (method === 'POST') {
         const { data, error } = await withOrgScope(supabase, 'hmo_authorizations', orgId)
           .insert(payload)
@@ -287,6 +296,12 @@ export default async function (context, req) {
         }
         savedId = data.id;
       } else {
+        const { data: before, error: beforeError } = await withOrgScope(supabase, 'hmo_authorizations', orgId)
+          .select(AUDITED_COLUMNS)
+          .eq('id', authorizationId)
+          .maybeSingle();
+        if (beforeError) throw beforeError;
+        updatedFields = changedFieldNames(before, Object.fromEntries(AUDITED_COLUMNS.split(', ').map((name) => [name, payload[name]])));
         const { data, error } = await withOrgScope(supabase, 'hmo_authorizations', orgId)
           .update(payload)
           .eq('id', authorizationId)
@@ -299,6 +314,16 @@ export default async function (context, req) {
           return respond(context, 404, { message: 'authorization_not_found' });
         }
         savedId = data.id;
+      }
+      if (method === 'POST' || updatedFields.length > 0) {
+        await audit(method === 'POST' ? 'money.hmo_authorization_added' : 'money.hmo_authorization_changed', studentId, {
+          authorization_id: savedId,
+          status,
+          authorized_lessons: authorizedLessons,
+          valid_from: payload.valid_from,
+          expires_at: payload.expires_at,
+          ...(method === 'PUT' ? { updated_fields: updatedFields } : {}),
+        });
       }
 
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [savedId] });
@@ -321,7 +346,7 @@ export default async function (context, req) {
           updated_at: new Date().toISOString(),
         })
         .eq('id', id)
-        .select('id')
+        .select('id, student_id')
         .maybeSingle();
 
       if (error) {
@@ -331,6 +356,7 @@ export default async function (context, req) {
         return respond(context, 404, { message: 'authorization_not_found' });
       }
 
+      await audit('money.hmo_authorization_cancelled', data.student_id, { authorization_id: id });
       const [authorizationRow] = await loadHmoAuthorizations(supabase, { orgId, authorizationIds: [id] });
       return respond(context, 200, { authorization: authorizationRow, deleted: true });
     }

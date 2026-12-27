@@ -13,6 +13,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 
 const SETTINGS_KEY = 'student_tags';
 
@@ -181,6 +182,11 @@ export default async function (context, req) {
     return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_save_tag', error: changeError, orgId });
   }
 
+  await logTenantAuditEvent(supabase, {
+    orgId, actorUserId: authResult.data.user.id, eventType: `settings.student_tag_${CHANGE_BY_METHOD[method].action}`, actionCategory: 'settings',
+    resourceType: 'student_tag', resourceId: result.tag?.id || tagId || null,
+    details: method === 'DELETE' ? { student_count: Number(result.students_updated) || 0 } : null,
+  });
   return respond(context, 200, {
     tags: normalizeTagEntries(result.tags),
     [CHANGE_BY_METHOD[method].resultKey]: result.tag,

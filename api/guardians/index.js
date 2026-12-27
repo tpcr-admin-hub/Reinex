@@ -1,3 +1,4 @@
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
 import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -138,7 +139,7 @@ export default async function handler(context, req) {
     } else if (method === 'PUT' && guardianId) {
       return await handlePut(context, body, supabase, orgId, guardianId, userId);
     } else if (method === 'DELETE' && guardianId) {
-      return await handleDelete(context, supabase, orgId, guardianId);
+      return await handleDelete(context, supabase, orgId, guardianId, userId);
     } else {
       return respond(context, 405, { error: 'method_not_allowed' });
     }
@@ -252,6 +253,11 @@ async function handleGet(context, client, orgId) {
 /**
  * POST /api/guardians - Create new guardian
  */
+/** Who changed a guardian (90, "The audit log"): the changed fields, never their values. */
+const audit = (client, orgId, userId, action, guardianId, details = null) => logTenantAuditEvent(client, {
+  orgId, actorUserId: userId, eventType: `guardian.${action}`, actionCategory: 'students', resourceType: 'guardian', resourceId: guardianId, details,
+});
+
 async function handlePost(context, body, client, orgId, userId) {
 
   // Required fields
@@ -323,6 +329,7 @@ async function handlePost(context, body, client, orgId, userId) {
   }
 
   context.log.info('[guardians/POST] Guardian created:', data.id);
+  await audit(client, orgId, userId, 'created', data.id);
   return respond(context, 201, { guardian: toGuardianResponse(data) });
 }
 
@@ -383,7 +390,7 @@ async function handlePut(context, body, client, orgId, guardianId, userId) {
 
   // Fetch existing metadata to preserve created_by/created_at
   const { data: existing, error: fetchError } = await withOrgScope(client, 'guardians', orgId)
-    .select('metadata')
+    .select('first_name, middle_name, last_name, phone, email, metadata')
     .eq('id', guardianId)
     .maybeSingle();
 
@@ -426,13 +433,15 @@ async function handlePut(context, body, client, orgId, guardianId, userId) {
   }
 
   context.log.info('[guardians/PUT] Guardian updated:', guardianId);
+  const updatedFields = Object.keys(updates).filter((key) => key !== 'metadata' && (existing[key] ?? null) !== (updates[key] ?? null));
+  if (updatedFields.length > 0) await audit(client, orgId, userId, 'updated', guardianId, { updated_fields: updatedFields });
   return respond(context, 200, { guardian: toGuardianResponse(data) });
 }
 
 /**
  * DELETE /api/guardians/:id - Delete guardian
  */
-async function handleDelete(context, client, orgId, guardianId) {
+async function handleDelete(context, client, orgId, guardianId, userId) {
   // Check if guardian has linked client profiles
   const { data: links, error: checkError } = await withOrgScope(client, 'client_guardians', orgId)
     .select('id')
@@ -474,5 +483,6 @@ async function handleDelete(context, client, orgId, guardianId) {
   }
 
   context.log.info('[guardians/DELETE] Guardian deleted:', guardianId);
+  await audit(client, orgId, userId, 'deleted', guardianId);
   return respond(context, 200, { success: true });
 }

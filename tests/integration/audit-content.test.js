@@ -14,8 +14,15 @@ import calendarAttendance from '../../api/calendar-attendance/index.js';
 import clientProfiles from '../../api/client-profiles/index.js';
 import documents from '../../api/documents/index.js';
 import documentsDownload from '../../api/documents-download/index.js';
+import employeeLeave from '../../api/employee-leave/index.js';
 import formBlocks from '../../api/form-blocks/index.js';
+import guardians from '../../api/guardians/index.js';
+import hmoAuthorizations from '../../api/hmo-authorizations/index.js';
+import instructorBreaks from '../../api/instructor-breaks/index.js';
 import instructors from '../../api/instructors/index.js';
+import medicalProviders from '../../api/settings-medical-providers/index.js';
+import services from '../../api/services/index.js';
+import studentTags from '../../api/settings-student-tags/index.js';
 import maintenanceExport from '../../api/students-maintenance-export/index.js';
 import studentsList from '../../api/students-list/index.js';
 import waitingList from '../../api/waiting-list/index.js';
@@ -242,4 +249,59 @@ it('a shared form block is audited without its text', async () => {
   assert.equal(updated.status, 200, explain(updated));
   const rows = await auditOf(['shared_form_block']);
   assert.ok(rows.some((row) => row.details.updated_fields?.includes('name')), JSON.stringify(rows));
+});
+
+it('a change to a fund, an authorization, a service, a guardian, a leave, a break or a tag names who made it and the fields', async () => {
+  const entries = async (type) => (await rowsOf('audit_log', org.orgId)).filter((row) => row.event_type.startsWith(type));
+  const saved = async (handler, method, options, status) => {
+    const answer = await call(handler, org, method, options);
+    assert.equal(answer.status, status, explain(answer));
+    return answer.body;
+  };
+  const events = (rows) => rows.map((row) => row.event_type).sort();
+
+  const provider = (await saved(medicalProviders, 'POST', { body: { entity: 'provider', name: 'קופה' } }, 201)).created;
+  const track = (await saved(medicalProviders, 'POST', { body: {
+    entity: 'track', provider_id: provider.id, service_id: service.id, name: 'מסלול', payment_mode: 'partially_paid_by_hmo',
+    default_customer_charge_amount: 1000, default_insurer_claim_amount: 5000, default_post_coverage_policy: 'service_default',
+  } }, 201)).created;
+  const approval = {
+    student_id: student.id, provider_id: provider.id, provider_track_id: track.id, authorized_lessons: 10, status: 'active', valid_from: todayKey(), notes: NOTE,
+  };
+  const { authorization } = await saved(hmoAuthorizations, 'POST', { body: approval }, 201);
+  await saved(hmoAuthorizations, 'PUT', { body: { ...approval, id: authorization.id, authorized_lessons: 12, notes: NEW_NOTE } }, 200);
+  await saved(hmoAuthorizations, 'PUT', { body: { ...approval, id: authorization.id, authorized_lessons: 12, notes: NEW_NOTE } }, 200);
+  await saved(hmoAuthorizations, 'DELETE', { body: { id: authorization.id } }, 200);
+  const approvals = await entries('money.hmo_authorization');
+  assert.deepEqual(events(approvals), ['money.hmo_authorization_added', 'money.hmo_authorization_cancelled', 'money.hmo_authorization_changed'],
+    'saving again without a change adds nothing');
+  for (const row of approvals) assert.deepEqual([row.actor_user_id, row.resource_type, row.resource_id], [org.userId, 'student', student.id]);
+  assert.deepEqual(approvals.find((row) => row.event_type.endsWith('changed')).details.updated_fields, ['authorized_lessons', 'notes']);
+  assert.deepEqual(events(await entries('money.hmo_')).filter((type) => /provider|track/.test(type)), ['money.hmo_provider_added', 'money.hmo_track_added']);
+
+  await saved(services, 'PUT', { body: { id: service.id, name: 'רכיבה טיפולית' } }, 200);
+  assert.deepEqual((await entries('service.')).map((row) => [row.event_type, row.details.updated_fields]), [['service.updated', ['name']]]);
+
+  const { guardian } = await saved(guardians, 'POST', { body: { first_name: 'פלונית', phone: PHONE } }, 201);
+  await saved(guardians, 'PUT', { params: { id: guardian.id }, body: { first_name: 'פלונית', email: EMAIL } }, 200);
+  await saved(guardians, 'DELETE', { params: { id: guardian.id } }, 200);
+  assert.deepEqual(events((await entries('guardian.')).filter((row) => row.resource_id === guardian.id)), ['guardian.created', 'guardian.deleted', 'guardian.updated']);
+  assert.deepEqual((await entries('guardian.updated'))[0].details.updated_fields, ['email']);
+
+  const [employee] = await insertRows('Employees', [{ org_id: org.orgId, employee_id: 'audit-3', first_name: 'עובד', last_name: 'בדיקה', is_active: true }]);
+  const leave = await saved(employeeLeave, 'POST', { body: {
+    employee_id: employee.id, leave_type: 'employee_paid', duration_mode: 'full_day', start_date: addDays(todayKey(), 7), end_date: addDays(todayKey(), 7), status: 'approved', notes: NOTE,
+  } }, 201);
+  await saved(employeeLeave, 'DELETE', { body: { id: leave.id } }, 200);
+  assert.deepEqual(events(await entries('leave.')), ['leave.added', 'leave.cancelled']);
+
+  const pause = await saved(instructorBreaks, 'POST', { body: {
+    instructor_employee_id: employee.id, datetime_start: `${addDays(todayKey(), 8)}T10:00:00Z`, duration_minutes: 15, break_type: 'break', note: NOTE,
+  } }, 201);
+  await saved(instructorBreaks, 'DELETE', { query: { id: pause.id } }, 204);
+  assert.deepEqual(events(await entries('calendar.break.')), ['calendar.break.created', 'calendar.break.removed']);
+
+  await saved(studentTags, 'POST', { body: { name: 'תגית' } }, 200);
+  assert.deepEqual(events(await entries('settings.student_tag')), ['settings.student_tag_create']);
+  await auditOf(['student', 'hmo_provider', 'service', 'guardian', 'instructor', 'student_tag']);
 });

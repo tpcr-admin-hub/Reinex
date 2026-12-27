@@ -11,6 +11,8 @@ const SOURCES = {
     table: 'lesson_participants', columns: 'id, client_profiles(first_name, last_name)', name: (row) => personName(row.client_profiles),
   },
   instructor: { table: 'Employees', columns: 'id, first_name, last_name', name: personName },
+  service: { table: 'Services', columns: 'id, name', name: (row) => String(row.name || '').trim() },
+  guardian: { table: 'guardians', columns: 'id, first_name, last_name', name: personName },
   hmo_provider: { table: 'hmo_providers', columns: 'id, name', name: (row) => String(row.name || '').trim() },
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
