@@ -941,6 +941,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       עריכת עובד
                     </Button>
                     ) : null}
+                    {canManageCurrentEmployeeRole ? (
+                      <Button size="sm" variant="outline" onClick={() => setShowRoleDialog(true)}>
+                        <Shield className="me-2 h-4 w-4" />
+                        שינוי הרשאה
+                      </Button>
+                    ) : null}
                     {currentEmployee.phone ? (
                       <Button size="sm" variant="outline" onClick={() => window.open(getWhatsAppLink(currentEmployee), '_blank', 'noopener,noreferrer')}>
                         <MessageCircle className="me-2 h-4 w-4" />
@@ -1047,12 +1053,6 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       description="זהות, קישור משתמש ופרטי העסקה בסיסיים"
                       action={(
                         <div className="flex flex-wrap gap-2">
-                          {canManageCurrentEmployeeRole ? (
-                            <Button size="sm" variant="outline" onClick={() => setShowRoleDialog(true)}>
-                              <Shield className="me-2 h-4 w-4" />
-                              שינוי הרשאה
-                            </Button>
-                          ) : null}
                           {canManage ? (
                           <Button size="sm" variant="outline" onClick={() => openEmployeeEditor(currentEmployee)}>
                             <Settings className="me-2 h-4 w-4" />

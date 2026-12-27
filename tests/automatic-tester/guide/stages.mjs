@@ -299,7 +299,7 @@ async function pay({ person }) {
 
 /** Rachel and Shira join through the message they got. */
 async function join({ person }, farm) {
-  const { randomBytes } = await import('node:crypto');
+  const { password } = farm.saved();
   for (const [name, email, first, last, number, phone] of [['rachel', farm.OFFICE, 'רחל', 'אדלר', '050-1110002', false], ['shira', farm.INSTRUCTOR, 'שירה', 'מזרחי', '050-1110003', true]]) {
     const who = await person(name, { phone });
     const { page } = who;
@@ -308,7 +308,6 @@ async function join({ person }, farm) {
     await page.goto(link);
     await who.settle();
     if (phone) await who.picture('join-password', { marks: [page.locator('#invite-password'), page.locator('#invite-password-confirm'), page.locator('button[type=submit]')] });
-    const password = `Farm-${randomBytes(6).toString('hex')}`;
     await page.fill('#invite-password', password);
     await page.fill('#invite-password-confirm', password);
     await page.click('button[type=submit]');
@@ -327,6 +326,19 @@ async function join({ person }, farm) {
     await closeTour(who);
     await who.keep();
   }
+  await rolePicture(await person('gil'));
+}
+
+/** Gil: where an employee's role is changed; nothing is saved. */
+export async function rolePicture(gil) {
+  await gil.go('/employees');
+  await gil.button('רחל אדלר').click();
+  await gil.settle();
+  await gil.button('שינוי הרשאה').click();
+  const manager = gil.dialog().getByRole('button', { name: /^ניהול/ });
+  await manager.click();
+  await gil.picture('employee-role', { area: gil.dialog(), marks: [manager, gil.button('שמירת ההרשאה')] });
+  await gil.dialog().getByRole('button', { name: 'ביטול', exact: true }).click();
 }
 
 /** Rachel: a new client, what is important to know, a special price. */
