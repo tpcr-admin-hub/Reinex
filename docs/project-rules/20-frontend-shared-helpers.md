@@ -13,7 +13,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../src/features/settings/api/settings.js`](../../src/features/settings/api/settings.js)
 - [`../../src/features/settings/api/storage.js`](../../src/features/settings/api/storage.js)
 - [`../../src/lib/currency.js`](../../src/lib/currency.js)
-- [`../../src/lib/date.js`](../../src/lib/date.js)
 - [`../../src/lib/local-time.js`](../../src/lib/local-time.js)
 - [`../../src/lib/day-of-week.js`](../../src/lib/day-of-week.js)
 - [`../../src/lib/format-name.js`](../../src/lib/format-name.js)
@@ -97,7 +96,6 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - **Mobile: closing a `Select` can close its `Dialog`.** On real touch devices the `Select` closes before the dialog's `onInteractOutside` runs. Use the delayed-decrement guard (an open-select counter plus an `isClosingSelectRef` flag cleared after 100 ms, checked in `onInteractOutside`), as in [`../../src/features/admin/components/EditStudentModal.jsx`](../../src/features/admin/components/EditStudentModal.jsx). Desktop emulation does not reproduce it; test on a device.
 - Do not hand-build repeated WhatsApp wording in page components. Reuse the shared WhatsApp message helpers so organization signatures and invite wording stay consistent across send/resend flows.
 - Treat account names as derived values. Use `formatUserAccountName` or the `displayName` returned by `useAccount()` / `fetchMyAccount()`; do not assume `profiles.full_name` exists on the frontend data model.
-- [`../../src/lib/selectors.js`](../../src/lib/selectors.js) is deprecated; do not reuse or extend it.
 - `createDataClient` is deprecated/removed in the single-DB model; do not reintroduce tenant client creation on the frontend.
 
 ## A failed load is not an empty one
