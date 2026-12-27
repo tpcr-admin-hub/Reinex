@@ -41,11 +41,12 @@ export default async function passwordReset(context, req) {
     return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
+  // A public, unauthenticated endpoint: the size is a real limit, not only a log line.
   let body = {};
   try {
-    body = await parseJsonBodyWithLimit(req, { maxBytes: 16 * 1024 });
-  } catch {
-    return respond(context, 400, { message: 'invalid_json_body' });
+    body = parseJsonBodyWithLimit(req, 16 * 1024, { mode: 'enforce', context, endpoint: 'password-reset' });
+  } catch (error) {
+    return respond(context, error?.status === 413 ? 413 : 400, { message: error?.status === 413 ? 'payload_too_large' : 'invalid_json_body' });
   }
 
   const email = normalizeEmail(body?.email);

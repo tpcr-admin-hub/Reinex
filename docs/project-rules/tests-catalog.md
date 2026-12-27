@@ -38,6 +38,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/record-dates.test.js`](../../tests/integration/record-dates.test.js) | Every request that saves a typed date refuses the year 0026 and 31 February, and nothing is written; a break that was already deleted is not found; a service lasts whole minutes, up to a day. |
 | [`api/_shared/history-actor.test.js`](../../api/_shared/history-actor.test.js) | The actor headers every history-writing client sends. |
 | [`api/_shared/error-events.test.js`](../../api/_shared/error-events.test.js) | A 5xx is saved with its support code, with no NUL character; the system-admin error list. |
+| [`api/_shared/validation.test.js`](../../api/_shared/validation.test.js) | Reading a JSON body: it parses, and the enforced size limit throws a 413 while the soft one only warns. |
 | [`api/_shared/public-answers.test.js`](../../api/_shared/public-answers.test.js) | A public form keeps only answers to its own questions, needs a shown required one, takes a drawn signature, drops the NUL character, and caps the size. |
 | [`api/_shared/session-form-metadata.test.js`](../../api/_shared/session-form-metadata.test.js) | Saving the report questions keeps the stored metadata, cleans and caps the ready answers, and refuses when what is stored cannot be read. |
 | [`api/_shared/tenant-audit.test.js`](../../api/_shared/tenant-audit.test.js) | Record-access audit events; a refused attempt of a user outside the org stays out of that org's log and is limited per hour. |
