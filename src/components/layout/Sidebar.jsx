@@ -9,6 +9,17 @@ import { NAV_ICONS } from './nav-icons.js';
 import { guardedLinkClick } from './guarded-link.js';
 import { visibleNavItems } from './nav-items.js';
 
+const PINNED_KEY = 'app:sidebarPinned';
+
+// A browser that blocks storage only forgets the choice.
+function readFlag(key) {
+  try { return window.localStorage.getItem(key) === 'true'; } catch { return false; }
+}
+
+function writeFlag(key, value) {
+  try { window.localStorage.setItem(key, String(value)); } catch { /* not kept */ }
+}
+
 function isStudentsRoute(pathname) {
   return Boolean(matchPath('/students-list/*', pathname) || matchPath('/students/:id', pathname));
 }
@@ -16,7 +27,7 @@ function isStudentsRoute(pathname) {
 export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }) {
   const navigate = useNavigate();
   const [hovered, setHovered] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(() => readFlag(PINNED_KEY));
   const expanded = pinned || hovered;
   const location = useLocation();
   const { activeOrg } = useOrg();
@@ -47,6 +58,7 @@ export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }
               to={item.to}
               onClick={guardedLinkClick(() => navigate(item.to), confirmLeave)}
               aria-label={item.label}
+              data-tour={item.key}
               className={({ isActive }) => {
                 const active =
                   isActive || (item.key === 'students' && isStudentsRoute(location.pathname));
@@ -71,11 +83,11 @@ export default function Sidebar({ hidden = false, onToggleHidden, confirmLeave }
           type="button"
           variant="ghost"
           className={cn('w-full justify-center', expanded ? 'gap-sm' : '')}
-          onClick={() => setPinned((prev) => !prev)}
-          aria-label={pinned ? 'ביטול נעילת סרגל צד' : 'נעילת סרגל צד'}
+          onClick={() => { writeFlag(PINNED_KEY, !pinned); setPinned(!pinned); }}
+          aria-label={pinned ? 'צמצום התפריט' : 'השארת התפריט פתוח'}
         >
           {pinned ? <PinOff className="h-4 w-4" aria-hidden="true" /> : <Pin className="h-4 w-4" aria-hidden="true" />}
-          {expanded ? <span className="whitespace-nowrap">{pinned ? 'ביטול נעילה' : 'נעילה'}</span> : null}
+          {expanded ? <span className="whitespace-nowrap">{pinned ? 'צמצום' : 'להשאיר פתוח'}</span> : null}
         </Button>
 
         <Button

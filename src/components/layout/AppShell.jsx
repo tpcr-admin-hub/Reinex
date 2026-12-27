@@ -281,11 +281,14 @@ export default function AppShell({ children }) {
                 <button
                   type="button"
                   onClick={() => setIsSidebarHidden((prev) => !prev)}
-                  className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100"
+                  className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-border bg-surface p-2 text-neutral-600 transition hover:bg-neutral-100"
                   aria-label={isSidebarHidden ? 'הצגת סרגל הצד' : 'הסתרת סרגל הצד'}
                 >
                   {isSidebarHidden ? (
-                    <PanelRightOpen className="h-5 w-5" aria-hidden="true" />
+                    <>
+                      <PanelRightOpen className="h-5 w-5" aria-hidden="true" />
+                      <span className="text-sm">תפריט</span>
+                    </>
                   ) : (
                     <PanelRightClose className="h-5 w-5" aria-hidden="true" />
                   )}

@@ -21,12 +21,13 @@ const PRIMARY_KEYS = ['calendar', 'students', 'financials', 'pending-reports'];
 const MAX_PRIMARY = 3;
 const DRAWER_ITEM = 'flex min-h-[48px] w-full items-center gap-sm rounded-xl px-sm py-xs text-sm font-medium transition';
 
-function NavItem({ to, label, icon: Icon, onClick }) {
+function NavItem({ to, label, icon: Icon, onClick, tour }) {
   return (
     <NavLink
       to={to}
       onClick={onClick}
       aria-label={label}
+      data-tour={tour}
       className={({ isActive }) =>
         cn(
           'flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 px-1 text-xs font-medium',
@@ -80,6 +81,7 @@ export default function MobileNav({ confirmLeave, onOpenGuide, onOpenChangelog, 
         {primaryItems.map((item) => (
           <NavItem
             key={item.key}
+            tour={item.key}
             to={item.to}
             label={item.label}
             icon={NAV_ICONS[item.key]}

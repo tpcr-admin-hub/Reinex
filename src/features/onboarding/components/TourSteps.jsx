@@ -48,10 +48,19 @@ export const adminTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="admin-students"]'),
+    element: selectVisible('[data-tour="students"]'),
     popover: {
       title: 'ניהול תלמידים',
-      description: 'לחצו על פריט התפריט הזה כדי לנהל את רשימת התלמידים, להוסיף תלמידים חדשים ולצפות בפרטיהם.',
+      description: 'ב"תלמידים" מוסיפים תלמידים חדשים, ורואים לכל אחד את הפרטים, השיעורים והכספים.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  {
+    element: selectVisible('[data-tour="services"]'),
+    popover: {
+      title: 'מאיפה מתחילים',
+      description: 'חווה חדשה מתחילה ב"שירותים": אילו שיעורים יש, כמה זמן ובאיזה מחיר. אחר כך ב"עובדים": מי מדריך ובאילו שעות. ואז תלמידים ושיעורים.',
       side: 'top',
       align: 'center',
     },
@@ -96,10 +105,10 @@ export const memberTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="my-students"]'),
+    element: selectVisible('[data-tour="students"]'),
     popover: {
       title: 'התלמידים שלי',
-      description: 'לחצו על פריט התפריט הזה כדי לצפות ברשימת התלמידים שלכם ולעקוב אחר ההתקדמות שלהם.',
+      description: 'ב"תלמידים" רואים את רשימת התלמידים שלכם ואת ההתקדמות שלהם.',
       side: 'top',
       align: 'center',
     },
