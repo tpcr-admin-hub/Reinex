@@ -8,7 +8,9 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -22,6 +24,7 @@ import {
   buildFormFromAuthorization,
   isAuthorizationFormEdited,
   restoreAuthorizationDraft,
+  splitTracksByProvider,
 } from '@/features/students/utils/hmo-authorization-form.js';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -141,6 +144,7 @@ function buildPreview(form, track) {
  */
 export default function HmoAuthorizationManager({
   studentId,
+  medicalProvider = '',
   services,
   canMutateBilling,
   onChanged = null,
@@ -177,6 +181,14 @@ export default function HmoAuthorizationManager({
     )),
     [providers, form.providerTrackId],
   );
+
+  const trackGroups = useMemo(() => {
+    const { own, others } = splitTracksByProvider(availableTracks, medicalProvider);
+    return [
+      { label: 'הקופה של התלמיד/ה', tracks: own },
+      { label: own.length ? 'קופות אחרות' : '', tracks: others },
+    ].filter((group) => group.tracks.length);
+  }, [availableTracks, medicalProvider]);
 
   const selectedTrack = useMemo(
     () => availableTracks.find((track) => track.id === form.providerTrackId) || null,
@@ -552,10 +564,15 @@ export default function HmoAuthorizationManager({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">בחירת מסלול</SelectItem>
-                      {availableTracks.map((track) => (
-                        <SelectItem key={track.id} value={track.id}>
-                          {track.provider?.name || 'גורם מממן'} • {track.name}
-                        </SelectItem>
+                      {trackGroups.map((group) => (
+                        <SelectGroup key={group.label || 'all'}>
+                          {group.label ? <SelectLabel className="ps-2">{group.label}</SelectLabel> : null}
+                          {group.tracks.map((track) => (
+                            <SelectItem key={track.id} value={track.id}>
+                              {track.provider?.name || 'גורם מממן'} • {track.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
                       ))}
                     </SelectContent>
                   </Select>

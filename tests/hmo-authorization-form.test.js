@@ -6,6 +6,7 @@ import {
   buildFormFromAuthorization,
   isAuthorizationFormEdited,
   restoreAuthorizationDraft,
+  splitTracksByProvider,
 } from '../src/features/students/utils/hmo-authorization-form.js';
 
 const row = {
@@ -42,5 +43,24 @@ describe('the draft of an HMO authorization form', () => {
     assert.equal(restoreAuthorizationDraft(null, opened, row.updated_at), null);
     assert.equal(restoreAuthorizationDraft({ ...opened, notes: 'x' }, opened, row.updated_at), null);
     assert.equal(isAuthorizationFormEdited({ ...opened, notes: 'x' }, opened), true);
+  });
+});
+
+describe('the tracks offered for a new authorization', () => {
+  const tracks = [['a', 'p1', 'כללית'], ['b', 'p2', 'מכבי'], ['c', 'p1', 'כללית']]
+    .map(([id, providerId, name]) => ({ id, provider: { id: providerId, name } }));
+  const ids = (medicalProvider) => {
+    const { own, others } = splitTracksByProvider(tracks, medicalProvider);
+    return [own, others].map((list) => list.map((track) => track.id).join(''));
+  };
+
+  it('puts the tracks of the provider on the student card apart, by id or by name', () => {
+    assert.deepEqual(ids('p1'), ['ac', 'b']);
+    assert.deepEqual(ids('מכבי'), ['b', 'ac']);
+  });
+
+  it('offers every track when the card has no provider, or one without tracks', () => {
+    assert.deepEqual(ids(''), ['', 'abc']);
+    assert.deepEqual(ids('p9'), ['', 'abc']);
   });
 });

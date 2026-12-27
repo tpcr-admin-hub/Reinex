@@ -65,7 +65,7 @@ function IntakeFinanceNotice({ notice, onDismiss }) {
  * The student's "כספים" tab: the client's wallet (stage 7 S6), with the student's HMO
  * authorizations under it.
  */
-export default function StudentBillingWorkspace({ studentId, onDataChanged = null }) {
+export default function StudentBillingWorkspace({ studentId, medicalProvider = '', onDataChanged = null }) {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const { services } = useServices({ enabled: Boolean(activeOrgId), orgId: activeOrgId, session });
@@ -121,6 +121,7 @@ export default function StudentBillingWorkspace({ studentId, onDataChanged = nul
       <section className="overflow-hidden rounded-2xl border border-border bg-white p-5 shadow-sm">
         <HmoAuthorizationManager
           studentId={studentId}
+          medicalProvider={medicalProvider}
           services={services}
           canMutateBilling={canMutateBilling}
           onChanged={handleAuthorizationsChanged}

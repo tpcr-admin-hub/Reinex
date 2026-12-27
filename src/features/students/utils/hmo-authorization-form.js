@@ -64,3 +64,12 @@ export function restoreAuthorizationDraft(draft, openedForm, version) {
   restored.id = openedForm.id;
   return isAuthorizationFormEdited(restored, openedForm) ? restored : null;
 }
+
+/**
+ * The tracks of the provider on the student's card, and all the others. The card keeps the provider's
+ * id, or its name when it was typed before the provider was set up.
+ */
+export function splitTracksByProvider(tracks, medicalProvider) {
+  const isOwn = ({ provider }) => Boolean(medicalProvider) && (provider?.id === medicalProvider || provider?.name === medicalProvider);
+  return { own: tracks.filter(isOwn), others: tracks.filter((track) => !isOwn(track)) };
+}
