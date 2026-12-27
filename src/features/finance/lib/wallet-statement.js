@@ -14,7 +14,7 @@ export const WALLET_CHANGED_EVENT = 'reinex:wallet-changed';
 const STATUS_LABELS = {
   attended: 'נוכחות',
   no_show: 'היעדרות',
-  cancelled_student: 'ביטול מראש',
+  cancelled_student: 'ביטול ע"י הלקוח',
   cancelled_clinic: 'ביטול על ידי הארגון',
 };
 

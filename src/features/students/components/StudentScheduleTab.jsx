@@ -84,7 +84,7 @@ function getInstanceStatusConfig(status) {
   switch (status) {
     case 'completed': return { label: 'הושלם', className: 'bg-green-100 text-green-800 border-green-200' };
     case 'cancelled': return { label: 'בוטל', className: 'bg-red-100 text-red-800 border-red-200' };
-    case 'cancelled_student': return { label: 'בוטל ע"י תלמיד', className: 'bg-orange-100 text-orange-800 border-orange-200' };
+    case 'cancelled_student': return { label: 'ביטול ע"י הלקוח', className: 'bg-orange-100 text-orange-800 border-orange-200' };
     case 'cancelled_clinic': return { label: 'בוטל ע"י המכון', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'no_show': return { label: 'אי הגעה', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'scheduled': return { label: 'מתוכנן', className: 'bg-blue-100 text-blue-800 border-blue-200' };
@@ -96,7 +96,7 @@ function getParticipantStatusConfig(status) {
   switch (status) {
     case 'attended': return { label: '✓ נוכחות', className: 'bg-green-100 text-green-800 border-green-200' };
     case 'no_show': return { label: '✗ אי הגעה', className: 'bg-red-100 text-red-800 border-red-200' };
-    case 'cancelled_student': return { label: 'בוטל ע"י תלמיד', className: 'bg-orange-100 text-orange-800 border-orange-200' };
+    case 'cancelled_student': return { label: 'ביטול ע"י הלקוח', className: 'bg-orange-100 text-orange-800 border-orange-200' };
     case 'cancelled_clinic': return { label: 'בוטל ע"י המכון', className: 'bg-red-100 text-red-800 border-red-200' };
     case 'scheduled': return { label: 'מתוכנן', className: 'bg-blue-100 text-blue-800 border-blue-200' };
     default: return { label: status || '—', className: 'bg-gray-100 text-gray-700 border-gray-200' };

@@ -58,7 +58,7 @@ const SELECT_FIELD_OPTIONS = {
     { value: 'scheduled', label: 'מתוכנן' },
     { value: 'attended', label: 'השתתף/ה' },
     { value: 'no_show', label: 'לא הגיע/ה' },
-    { value: 'cancelled_student', label: 'בוטל על ידי הלקוח/ה' },
+    { value: 'cancelled_student', label: 'ביטול ע"י הלקוח' },
     { value: 'cancelled_clinic', label: 'בוטל על ידי הארגון' },
   ],
 };

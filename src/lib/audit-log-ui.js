@@ -391,7 +391,7 @@ const VALUE_LABELS_BY_KEY = {
     scheduled: 'מתוכנן',
     completed: 'הושלם',
     cancelled: 'בוטל',
-    cancelled_student: 'בוטל על ידי תלמיד',
+    cancelled_student: 'ביטול ע"י הלקוח',
     cancelled_clinic: 'בוטל על ידי קליניקה',
     no_show: 'לא הגיע',
     active: 'פעיל',

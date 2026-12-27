@@ -348,7 +348,7 @@ export function getParticipantStatusLabel(status) {
   if (status === 'attended') return 'נכח';
   if (status === 'no_show') return 'לא הגיע';
   if (status === 'cancelled') return 'בוטל';
-  if (status === 'cancelled_student') return 'בוטל ע"י תלמיד';
+  if (status === 'cancelled_student') return 'ביטול ע"י הלקוח';
   if (status === 'cancelled_clinic') return 'בוטל ע"י המכון';
   if (status === 'completed') return 'הושלם';
   return 'מתוכנן';

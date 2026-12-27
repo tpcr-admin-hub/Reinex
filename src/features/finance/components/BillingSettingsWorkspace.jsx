@@ -30,7 +30,7 @@ const BILLING_POLICY_FIELDS = [
   },
   {
     key: 'cancelled_student',
-    label: 'בוטל על ידי תלמיד',
+    label: 'ביטול ע"י הלקוח',
     description: 'האם לחייב את התלמיד כשביטל את השיעור.',
   },
   {

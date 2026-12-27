@@ -18,7 +18,7 @@ import {
 
 const ABSENCE_OPTIONS = [
   { value: 'no_show', label: 'היעדרות' },
-  { value: 'cancelled_student', label: 'ביטול מראש' },
+  { value: 'cancelled_student', label: 'ביטול ע"י הלקוח' },
 ];
 
 const PAY_CHOICES = [{ value: 'compensated', label: 'לשלם' }, { value: 'not_compensated', label: 'לא לשלם' }];

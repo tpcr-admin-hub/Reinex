@@ -99,7 +99,7 @@ describe('lessonDialogModel: constants and status helpers', () => {
     assert.equal(getParticipantStatusLabel('attended'), 'נכח');
     assert.equal(getParticipantStatusLabel('no_show'), 'לא הגיע');
     assert.equal(getParticipantStatusLabel('cancelled'), 'בוטל');
-    assert.equal(getParticipantStatusLabel('cancelled_student'), 'בוטל ע"י תלמיד');
+    assert.equal(getParticipantStatusLabel('cancelled_student'), 'ביטול ע"י הלקוח');
     assert.equal(getParticipantStatusLabel('cancelled_clinic'), 'בוטל ע"י המכון');
     assert.equal(getParticipantStatusLabel('completed'), 'הושלם');
     assert.equal(getParticipantStatusLabel('scheduled'), 'מתוכנן');
