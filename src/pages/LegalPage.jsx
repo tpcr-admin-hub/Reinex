@@ -107,7 +107,7 @@ function LegalLayout({ title, summary, children }) {
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-1 h-5 w-5 flex-shrink-0" />
             <p className="leading-7">
-              מסמכים אלה הם טיוטות MVP לצורך שקיפות והכנה תפעולית. הם אינם ייעוץ משפטי, אינם מאושרים על ידי עורך דין,
+              מסמכים אלה הם טיוטות MVP לצורך שקיפות והכנה תפעולית. הם אינם ייעוץ משפטי
               ואינם טוענים לעמידה מלאה בדרישות חוק, תקן או רגולציה.
             </p>
           </div>

@@ -11,8 +11,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 - [`../../api/_shared/http.js`](../../api/_shared/http.js)
 - [`../../api/instructors/index.js`](../../api/instructors/index.js)
 - [`../../api/services/index.js`](../../api/services/index.js)
-- [`../../src/components/settings/employee-management/DirectoryView.jsx`](../../src/components/settings/employee-management/DirectoryView.jsx)
-- [`../../src/components/settings/employee-management/InviteUserDialog.jsx`](../../src/components/settings/employee-management/InviteUserDialog.jsx)
+- [`../../src/components/settings/employee-management/UnifiedEmployeeList.jsx`](../../src/components/settings/employee-management/UnifiedEmployeeList.jsx)
 
 ## Architecture: Single-Database Multi-Tenant
 - All tenant tables live in one Supabase project. Every tenant table has `org_id uuid NOT NULL REFERENCES organizations(id)`.
@@ -35,7 +34,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
   - [`instructor_profiles`](../../api/instructors/index.js): `break_time_minutes`, `metadata`
   - [`instructor_service_capabilities`](../../api/instructors/index.js): `service_id`, `max_students`, `availability_windows`, `metadata` (no pay: rates live in `RateHistory`)
 - `GET /api/instructors` manually loads those tables and returns merged rows with `instructor_profile` and `service_capabilities`.
-- Invitation UI lives in Employees management via [`DirectoryView.jsx`](../../src/components/settings/employee-management/DirectoryView.jsx) + [`InviteUserDialog.jsx`](../../src/components/settings/employee-management/InviteUserDialog.jsx); do not move new invitation work back into Settings.
+- Invitation UI lives in Employees management in [`UnifiedEmployeeList.jsx`](../../src/components/settings/employee-management/UnifiedEmployeeList.jsx); do not move new invitation work back into Settings.
 - Azure Functions must return through `respond(context, ...)` (5xx rules in [`30-backend-shared-helpers.md`](30-backend-shared-helpers.md)), must read auth with `resolveBearerAuthorization(req)`, and must use `supabase.auth.getUser(token)`, which returns `{ data, error }`; the user is `result.data.user`.
 - A new Azure Function needs a `function.json` next to its `index.js`; without it the host does not load the endpoint.
 - Services use `is_active` for enable/disable; do not introduce delete-driven disablement.

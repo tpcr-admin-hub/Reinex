@@ -60,7 +60,6 @@ The first farm works in Reinex every day: up to 500 students and 30 employees, w
 ## Open questions
 - Imported lessons and the switch date: see the research document above.
 - The details chosen while building the roles ("Needs confirmation" in the roles document).
-- The legal wording of the privacy documents: a lawyer checks it before it is used.
 
 ## Progress log
 - 2026-12-25: branch opened; five read-only reviews done (screens, usability, money and reliability, operations, privacy law); implementation split into packages with separate files.
