@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, FileText, ShieldAlert } from 'lucide-react';
 import { legalPageMap, legalPages } from '@/legal/legalContent.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 
 function LegalTable({ table }) {
   return (
@@ -86,7 +87,7 @@ function LegalIndex() {
   );
 }
 
-function LegalLayout({ title, summary, children }) {
+function LegalLayout({ title, summary, updated, children }) {
   return (
     <div dir="rtl" className="min-h-screen bg-slate-50 text-slate-950">
       <header className="border-b border-slate-200 bg-white">
@@ -112,7 +113,7 @@ function LegalLayout({ title, summary, children }) {
           </div>
         </div>
         <div className="mb-8">
-          <p className="text-sm font-semibold text-blue-700">עודכן: 03/05/2026</p>
+          {updated ? <p className="text-sm font-semibold text-blue-700">עודכן: {formatDateKey(updated)}</p> : null}
           <h1 className="mt-2 text-4xl font-bold tracking-tight text-slate-950">{title}</h1>
           <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600">{summary}</p>
         </div>
@@ -135,7 +136,7 @@ export default function LegalPage() {
   }
 
   return (
-    <LegalLayout title={page.title} summary={page.summary}>
+    <LegalLayout title={page.title} summary={page.summary} updated={page.updated}>
       <div className="space-y-5">
         {page.sections.map((section) => (
           <LegalSection key={section.title} section={section} />

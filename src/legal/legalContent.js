@@ -20,7 +20,7 @@ export const legalPages = [
   {
     slug: 'terms',
     title: 'תנאי שימוש',
-    updated: '2026-05-04',
+    updated: '2026-12-27',
     summary: 'כללי שימוש בסיסיים למערכת Reinex בשלב MVP / הערכה תפעולית.',
     sections: [
       {
@@ -83,7 +83,7 @@ export const legalPages = [
   {
     slug: 'privacy',
     title: 'מדיניות פרטיות',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'הסבר על סוגי מידע, מטרות עיבוד, ספקי משנה, שמירה, זכויות וסיכוני MVP ידועים.',
     sections: [
       {
@@ -145,7 +145,7 @@ export const legalPages = [
   {
     slug: 'cookies',
     title: 'הודעת Cookies ואחסון בדפדפן',
-    updated: '2026-12-24',
+    updated: '2026-12-27',
     summary: 'פירוט cookies, localStorage ו-sessionStorage לפי המימוש הנוכחי.',
     sections: [
       {
@@ -185,7 +185,7 @@ export const legalPages = [
   {
     slug: 'security',
     title: 'מדיניות אבטחת מידע',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'בקרות האבטחה במערכת, המגבלות הידועות ואחריות הלקוח.',
     sections: [
       {
@@ -232,7 +232,7 @@ export const legalPages = [
   {
     slug: 'subprocessors',
     title: 'ספקי משנה',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'רשימת ספקי משנה ידועים ותוכניות עתידיות לפי התשתית הנוכחית.',
     sections: [
       {
@@ -260,7 +260,7 @@ export const legalPages = [
   {
     slug: 'data-retention',
     title: 'שמירת מידע ומחיקה',
-    updated: '2026-12-25',
+    updated: '2026-12-27',
     summary: 'טיוטת תקופות השמירה לשלב MVP.',
     sections: [
       {
@@ -331,7 +331,7 @@ export const legalPages = [
   {
     slug: 'accessibility',
     title: 'הצהרת נגישות',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'ההתאמות הקיימות והמצב הנוכחי.',
     sections: [
       {
@@ -354,7 +354,7 @@ export const legalPages = [
   {
     slug: 'support',
     title: 'מדיניות תמיכה ו-SLA',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'תמיכת best effort ללא התחייבות SLA בשלב MVP.',
     sections: [
       {
@@ -369,7 +369,7 @@ export const legalPages = [
   {
     slug: 'ip',
     title: 'זכויות יוצרים וקניין רוחני',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'בעלות בקוד, מוצר ומותג לצד בעלות הלקוח בנתוני הלקוח.',
     sections: [
       {
@@ -384,7 +384,7 @@ export const legalPages = [
   {
     slug: 'responsible-disclosure',
     title: 'דיווח אחראי על חולשות',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'כללי דיווח בטוח על חולשות אבטחה ללא bounty מובטח.',
     sections: [
       {
@@ -405,7 +405,7 @@ export const legalPages = [
   {
     slug: 'dpa',
     title: 'טיוטת הסכם עיבוד מידע',
-    updated: '2026-05-03',
+    updated: '2026-12-27',
     summary: 'טיוטה עתידית ללקוחות B2B; אינה מסמך מחייב ללא חוזה חתום.',
     sections: [
       {
