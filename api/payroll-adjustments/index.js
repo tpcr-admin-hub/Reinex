@@ -22,7 +22,7 @@ import {
 } from '../_shared/employee-finance.js';
 import { logMoneyAudit } from '../_shared/money-audit.js';
 import { assertAgorot, FINANCE_LIMITS } from '../_shared/currency.js';
-import { insertOnceByKey } from '../_shared/insert-once.js';
+import { insertOnceByKey, metadataOf } from '../_shared/insert-once.js';
 import { withUserMessage } from '../_shared/user-message.js';
 
 const MAX_BODY_BYTES = 48 * 1024;
@@ -157,7 +157,7 @@ export default async function (context, req) {
       notes: normalizeString(body?.notes) || null,
       updated_by: userId,
       updated_at: new Date().toISOString(),
-      metadata: body?.metadata && typeof body.metadata === 'object' ? body.metadata : {},
+      metadata: metadataOf(body?.metadata),
     };
 
     if (method === 'POST') {

@@ -42,7 +42,7 @@ import {
 import { loadWorkedDates } from '../_shared/pay-calculation.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
 import { getAuthUsersByIds } from '../_shared/auth-users.js';
-import { insertOnceByKey } from '../_shared/insert-once.js';
+import { insertOnceByKey, metadataOf } from '../_shared/insert-once.js';
 import { OFFERED_BALANCE_EVENT_TYPES, readBalanceReason } from '../_shared/leave-balance-reason.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -731,7 +731,7 @@ async function handleBalanceEventUpsert(context, client, orgId, body, userId, me
     effective_date: effectiveDate,
     notes,
     metadata: {
-      ...(body?.metadata && typeof body.metadata === 'object' ? body.metadata : {}),
+      ...metadataOf(body?.metadata),
       reason: reasonResult.reason,
     },
   };
