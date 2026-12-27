@@ -1861,7 +1861,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       ) : null}
 
       <p className="px-1 text-xs text-slate-500">
-        סטטוס השיעור לא נערך כאן: השלמה דרך "סימון כהושלם", וביטול דרך תפריט הפעולות.
+        {instance?.template_id ? 'השינוי הוא רק בשיעור הזה. השיעורים הבאים נשארים במועד הקבוע.' : 'סימון שהשיעור הושלם או בוטל הוא בחלון השיעור, לא כאן.'}
       </p>
     </div>
   );
@@ -1929,7 +1929,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
               className="min-w-32 gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {editPreviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {editPreviewLoading ? 'בודקים...' : 'בדיקת השפעה'}
+              {editPreviewLoading ? 'בודקים...' : 'המשך'}
             </Button>
           )}
         </div>

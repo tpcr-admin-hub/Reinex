@@ -117,7 +117,8 @@ function createEmptyForm(payBasis, today) {
 }
 
 /** The fields of a rate: amount, date, how a lesson is counted, and a note. Shared by the card and the dialog. */
-function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, saving, unitBasis }) {
+function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, saving, unitBasis, lessonMinutes }) {
+  const lessonPay = lessonMinutes && form.amount !== '' ? Math.round((toAgorot(form.amount) * lessonMinutes) / 60) : null;
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -167,7 +168,10 @@ function RateFields({ idPrefix, form, setForm, allowBasisChoice, warnings, savin
             <p className="text-[11px] text-slate-500">
               {form.basis === 'lesson_flat'
                 ? 'אותו סכום על כל מפגש, גם אם המפגש יתקצר או יתארך.'
-                : 'הסכום מוכפל באורך המפגש — מפגש ארוך משלם יותר.'}
+                : 'הסכום הוא לשעה שלמה, ומחושב לפי אורך המפגש.'}
+              {form.basis !== 'lesson_flat' && lessonPay != null
+                ? <strong className="font-bold text-slate-700"> מפגש של {lessonMinutes} דק׳: {formatCurrency(lessonPay)}.</strong>
+                : null}
             </p>
           ) : null}
         </div>
@@ -396,6 +400,7 @@ function RateCard({ card, rates, today, onSave, onSaveScheduling, onCancelRate, 
             unitBasis={isLessonBasis(card.payBasis) ? form.basis : card.payBasis}
             warnings={warnings}
             saving={saving}
+            lessonMinutes={card.minutes}
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -607,6 +612,7 @@ function AddRateDialog({
             unitBasis={isLessonKind ? form.basis : kind.payBasis}
             warnings={warnings}
             saving={saving}
+            lessonMinutes={isLessonKind ? services.find((service) => service.id === serviceId)?.duration_minutes : null}
           />
 
         </div>
@@ -787,6 +793,7 @@ export default function EmployeeRatesPanel({ employee, orgId, session, services 
         capability,
         availabilitySummary: capability ? getAvailabilitySummary(capability.availability_windows) : '',
         paymentModel: services.find((service) => service.id === serviceId)?.payment_model,
+        minutes: services.find((service) => service.id === serviceId)?.duration_minutes,
         unassigned: !capability,
       };
     });

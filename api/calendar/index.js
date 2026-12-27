@@ -263,7 +263,7 @@ function buildUpdateInstancePreview({
       type: 'financial_resync',
       severity: 'info',
       label: 'חיוב ושכר',
-      message: 'לאחר השמירה המערכת תריץ מחדש סנכרון חיובים, שכר מדריך וסגירת שיעור.',
+      message: 'אחרי השמירה החיוב והשכר של השיעור יחושבו לפי הפרטים החדשים.',
     });
   }
 

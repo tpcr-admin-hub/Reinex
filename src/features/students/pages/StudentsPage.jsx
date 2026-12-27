@@ -630,7 +630,9 @@ export default function StudentsPage() {
               </div>
             ) : hasNoResults ? (
               <div className="p-lg text-center text-neutral-600">
-                לא נמצאו תלמידים התואמים את הסינון.
+                {appliedSearch || tagFilter || dayFilter != null || (canManage && statusFilter !== 'active')
+                  ? 'לא נמצאו תלמידים שמתאימים לחיפוש או לסינון.'
+                  : 'אין כאן תלמידים פעילים.'}
               </div>
             ) : (
               <div className={cn('transition-opacity', loadingStudents && 'opacity-50')} aria-busy={loadingStudents}>

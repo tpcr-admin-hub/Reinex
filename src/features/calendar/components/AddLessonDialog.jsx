@@ -28,6 +28,8 @@ import {
 } from '../utils/schedulingOverride.js';
 import { parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import { toAgorot } from '@/lib/currency.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
+import { toast } from '@/lib/toast.jsx';
 import { readMissingLessonRate } from '../utils/lessonDialogModel.js';
 import {
   CONFLICT_CHECK_FAILED,
@@ -119,13 +121,19 @@ function extractCreatedClientProfile(payload) {
   return null;
 }
 
+/** 09:00, and today from the next full hour: a lesson is rarely set for an hour that passed. */
+function firstOfferedTime(date, now = new Date()) {
+  if (date !== toLocalDateString(now) || now.getHours() < 9 || now.getHours() >= 22) return '09:00';
+  return `${String(now.getHours() + 1).padStart(2, '0')}:00`;
+}
+
 function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '', defaultParticipant = null) {
   const baseDate = defaultSelection?.start instanceof Date
     ? toLocalDateString(defaultSelection.start)
     : (defaultDate || toLocalDateString(new Date()));
   const baseTime = defaultSelection?.start instanceof Date
     ? toLocalTimeString(defaultSelection.start)
-    : '09:00';
+    : firstOfferedTime(baseDate);
   const durationMinutes = defaultSelection?.start instanceof Date && defaultSelection?.end instanceof Date
     ? Math.max(15, Math.round((defaultSelection.end.getTime() - defaultSelection.start.getTime()) / 60000))
     : 60;
@@ -721,6 +729,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         },
       });
 
+      toast.success(`השיעור נקבע: ${formatDateKey(formData.date)} בשעה ${formData.time}.`);
       onSuccess?.();
       onClose();
     } catch (err) {

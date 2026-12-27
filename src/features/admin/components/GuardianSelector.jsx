@@ -96,7 +96,7 @@ export default function GuardianSelector({
             }}
             required={false}
             disabled={disabled || isLoading}
-            description={isLoading ? 'טוענים אפוטרופוסים...' : 'לפי הטלפון נמצא אפוטרופוס קיים.'}
+            description={isLoading ? 'טוענים אפוטרופוסים...' : (matchingGuardian ? 'לפי הטלפון נמצא אפוטרופוס קיים.' : 'אם ההורה כבר במערכת, הפרטים יופיעו לפי הטלפון.')}
           />
         </div>
 

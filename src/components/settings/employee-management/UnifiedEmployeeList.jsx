@@ -101,6 +101,13 @@ function addMonths(date, delta) {
   return new Date(date.getFullYear(), date.getMonth() + delta, 1);
 }
 
+/** Someone who was invited and has not signed in yet; empty when no invitation waits. */
+function invitedLabel(employee) {
+  const pending = employee?.metadata?.invitation_pending;
+  if (!pending) return '';
+  return pending.invited_at ? `הוזמן/ה ב-${formatDate(pending.invited_at, { day: 'numeric', month: 'numeric' })}, עוד לא נכנס/ה` : 'הוזמן/ה, עוד לא נכנס/ה';
+}
+
 function formatDate(dateString, options = { day: 'numeric', month: 'numeric', year: 'numeric' }) {
   if (!dateString) return '—';
   const date = new Date(dateString);
@@ -834,7 +841,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     </div>
                     {!employee.user_id ? (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-700">
-                        ללא משתמש
+                        {employee.metadata?.invitation_pending ? 'הוזמן/ה' : 'ללא משתמש'}
                       </span>
                     ) : null}
                   </div>
@@ -908,7 +915,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         <Badge variant={currentEmployee.is_active ? 'default' : 'secondary'}>
                           {currentEmployee.is_active ? 'פעיל' : 'מושבת'}
                         </Badge>
-                        {currentEmployee.user_id ? <Badge variant="outline">משתמש מחובר</Badge> : <Badge variant="outline">ללא משתמש</Badge>}
+                        {currentEmployee.user_id ? <Badge variant="outline">משתמש מחובר</Badge> : <Badge variant="outline">{invitedLabel(currentEmployee) || 'ללא משתמש'}</Badge>}
                       </div>
                       <h2 className="text-2xl font-bold leading-tight text-slate-950">{getEmployeeName(currentEmployee)}</h2>
                       <div className="mt-1 flex flex-wrap gap-2 text-xs text-slate-500">
@@ -949,7 +956,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     {canManageAccounts && !currentEmployee.user_id ? (
                       <Button size="sm" variant="outline" onClick={() => handleLinkUser(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailPlus className="me-2 h-4 w-4" />
-                        הזמנת משתמש
+                        {currentEmployee.metadata?.invitation_pending ? 'שליחת ההזמנה שוב' : 'הזמנת משתמש'}
                       </Button>
                     ) : null}
                     {!canManageAccounts ? null : currentEmployee.is_active ? (

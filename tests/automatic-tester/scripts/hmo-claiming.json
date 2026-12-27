@@ -522,7 +522,7 @@
           "action": "assert",
           "type": "text",
           "selector": "[data-testid='hmo-next-step']",
-          "value": "הצעד הבא: לסמן שורה אחת כהוגשו",
+          "value": "ואז לסמן שורה אחת כהוגשו",
           "description": "The next step is to mark the ready line submitted"
         },
         {

@@ -201,10 +201,7 @@ export default function ServiceProfilePage() {
                 <div className="flex items-center gap-2">
                   <span>צבע:</span>
                   {service.color ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
-                      {service.color}
-                    </span>
+                    <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
                   ) : (
                     'לא הוגדר'
                   )}

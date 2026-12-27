@@ -210,7 +210,7 @@ export function describeStepDetail(key, month) {
   const totals = month?.totals || {};
   const payment = month?.payment || {};
   if (key === 'prepare') {
-    return totals.unmarked > 0 ? `${plural(totals.unmarked, 'שיעור אחד לא סומן', 'שיעורים לא סומנו')}` : 'כל השיעורים סומנו';
+    return totals.unmarked > 0 ? `${plural(totals.unmarked, 'שיעור אחד לא סומן', 'שיעורים לא סומנו')}` : (monthIsOver(month) ? 'כל השיעורים סומנו' : 'סומן כל מה שכבר היה');
   }
   if (key === 'submit') {
     const parts = [`${totals.submitted?.count || 0} הוגשו`];
@@ -253,7 +253,7 @@ export function describeNextStep(month) {
       return { lead: 'הצעד הבא:', text: `לסמן ביומן ${plural(next.count, 'שיעור אחד שעבר', 'שיעורים שעברו')}.${exceptions}`, action: 'show_attention', label: 'הצגת השיעורים' };
     case 'submit_ready':
       return {
-        lead: 'הצעד הבא:', text: `לסמן ${plural(next.count, 'שורה אחת', 'שורות')} כהוגשו (${formatCurrency(next.amount || 0)}).${exceptions}`,
+        lead: 'הצעד הבא:', text: `להוריד את הקובץ ("ייצוא לאקסל"), לשלוח לקופה, ואז לסמן ${plural(next.count, 'שורה אחת', 'שורות')} כהוגשו (${formatCurrency(next.amount || 0)}).${monthIsOver(month) ? '' : ' החודש עוד לא הסתיים.'}${exceptions}`,
         action: 'submit',
         label: `סימון ${next.count} כהוגשו`,
       };

@@ -150,7 +150,7 @@ test('the steps and the next step of a month', () => {
   assert.equal(describeStepDetail('closed', month), 'אחרי תשלום מלא, או סגירה עם הפרש');
   assert.deepEqual(describeNextStep(month), {
     lead: 'הצעד הבא:',
-    text: `לסמן 3 שורות כהוגשו (${ils(84000)}). חריג אחד מחכה לטיפול: חסר מספר זהות.`,
+    text: `להוריד את הקובץ ("ייצוא לאקסל"), לשלוח לקופה, ואז לסמן 3 שורות כהוגשו (${ils(84000)}). חריג אחד מחכה לטיפול: חסר מספר זהות.`,
     action: 'submit',
     label: 'סימון 3 כהוגשו',
   });
@@ -158,6 +158,12 @@ test('the steps and the next step of a month', () => {
   assert.equal(gap.action, 'payment');
   assert.equal(gap.label, 'רישום תשלום');
   assert.equal(gap.secondary, 'close_with_gap');
+});
+
+test('a month with days ahead does not say that all its lessons are marked', () => {
+  const month = { month: '2999-01', totals: { unmarked: 0 }, payment: {}, lines: [], progress: { next: { action: 'submit_ready', count: 1, amount: 100, exceptions: 0 } } };
+  assert.equal(describeStepDetail('prepare', month), 'סומן כל מה שכבר היה');
+  assert.match(describeNextStep(month).text, /החודש עוד לא הסתיים\./);
 });
 
 test('a month that is not over is not called closed when nothing in it waits', () => {

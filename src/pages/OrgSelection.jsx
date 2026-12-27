@@ -13,6 +13,8 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import { mapSupabaseError } from '@/org/errors.js';
 import { buildInvitationSearch } from '@/lib/invite-tokens.js';
 
+const ROLE_LABELS = { owner: 'בעלים', admin: 'ניהול', office: 'משרד', member: 'הדרכה' };
+
 function LoadingState() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -112,11 +114,7 @@ function OrganizationList({ organizations, onSelect }) {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="font-semibold text-slate-900">{organization.name}</p>
-                {organization.membership?.role === 'admin' ? (
-                  <p className="text-xs text-blue-600 mt-1">מנהל ארגון</p>
-                ) : (
-                  <p className="text-xs text-slate-500 mt-1">חבר צוות</p>
-                )}
+                <p className="mt-1 text-xs text-slate-500">{ROLE_LABELS[organization.membership?.role] || 'צוות'}</p>
               </div>
             </div>
           </button>
@@ -173,7 +171,7 @@ function CreateOrgDialog({ open, onClose, onCreate }) {
               id="org-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="למשל: מרכז הספורט העירוני"
+              placeholder="למשל: חוות האורנים"
               autoFocus
             />
             {error ? <ErrorMessageText error={error} className="text-xs text-red-600" supportClassName="text-red-600" /> : null}

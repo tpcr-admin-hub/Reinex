@@ -15,6 +15,7 @@ import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { formatCurrency, toAgorot } from '@/lib/currency.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
 import { toast } from '@/lib/toast.jsx';
 import { rebaseForm, sameValue } from '@/lib/changed-fields.js';
@@ -537,13 +538,13 @@ export default function ServicesPage() {
                       <TableCell className="hidden sm:table-cell">{paymentModelLabel(service.payment_model)}</TableCell>
                       <TableCell>
                         {service.default_customer_charge_amount == null ? '—' : formatCurrency(service.default_customer_charge_amount)}
+                        {service.price_next_on ? (
+                          <div className="text-xs text-muted-foreground">{formatCurrency(service.price_next)} מ-{formatDateKey(service.price_next_on)}</div>
+                        ) : null}
                       </TableCell>
                       <TableCell className="hidden sm:table-cell">
                         {service.color ? (
-                          <span className="inline-flex items-center gap-2">
-                            <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
-                            <span>{service.color}</span>
-                          </span>
+                          <span className="block h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
                         ) : (
                           '—'
                         )}

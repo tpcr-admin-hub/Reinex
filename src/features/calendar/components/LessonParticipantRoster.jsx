@@ -37,6 +37,7 @@ import {
   absenceCompensationChoice,
   INSTRUCTOR_PRESENCE_ANSWERS,
   INSTRUCTOR_PRESENCE_QUESTION,
+  INSTRUCTOR_PRESENCE_REQUIRED,
   withAbsenceWaiver,
   getParticipantCardHref,
   getParticipantStatusDisplay,
@@ -269,7 +270,7 @@ function AbsenceForm({
             >
               {getParticipantStatusDisplay(status).label}
               <span className={`text-[11px] font-semibold ${absenceForm.status === status ? 'text-primary' : 'text-slate-400'}`}>
-                {describeStatusCharge(billingPolicy, status)}
+                {waived && absenceForm.status === status ? 'ללא חיוב' : describeStatusCharge(billingPolicy, status)}
               </span>
             </button>
           ))}
@@ -341,6 +342,9 @@ function AbsenceForm({
           <span className="me-auto inline-flex items-center gap-1.5 text-xs font-medium text-red-700">
             <AlertTriangle className="h-3.5 w-3.5" /> {error}
           </span>
+        ) : null}
+        {!error && needsCompensation && !absenceForm.instructorCompensationDecision ? (
+          <span className="me-auto text-xs font-medium text-amber-800">{waived ? INSTRUCTOR_PRESENCE_REQUIRED : 'יש לבחור אם לשלם על המפגש.'}</span>
         ) : null}
         <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={onClose} disabled={busy}>ביטול</Button>
         {/* The title sits on a wrapper: a disabled button takes no pointer events, so it shows no tooltip. */}

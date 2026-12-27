@@ -283,8 +283,8 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     if (!hasAvailabilityInSelectedRange) {
       return {
         kind: 'no_availability_in_range',
-        title: 'אין חלונות זמינות בטווח שנבחר',
-        description: 'הוגדרו שירותים, אבל אין זמינות שמתאימה ליום או לשבוע הזה. בדקו את חלונות הזמינות של המדריכים.',
+        title: 'אין מדריכים עם שעות עבודה בתאריכים האלה',
+        description: 'שעות העבודה נקבעות לכל מדריך/ה בכרטיס העובד. אפשר להוסיף שם את היום הזה, או לקבוע שיעור חריג.',
         primaryAction: 'employees',
         primaryLabel: 'זמינות מדריכים',
         secondaryAction: 'create_lesson',

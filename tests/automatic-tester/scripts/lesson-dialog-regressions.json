@@ -492,7 +492,7 @@
           "description": "The replacement note explaining where status is changed is visible",
           "action": "assert",
           "type": "visible",
-          "selector": "[role='dialog'] p:has-text('סטטוס השיעור לא נערך כאן')"
+          "selector": "[role='dialog'] p:has-text('סימון שהשיעור הושלם או בוטל הוא בחלון השיעור')"
         },
         {
           "id": "screenshot-edit-mode",
