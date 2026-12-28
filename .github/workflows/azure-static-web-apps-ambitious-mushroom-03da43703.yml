@@ -96,7 +96,7 @@ jobs:
           version: 2.101.0
       - name: Install age
         if: steps.list.outputs.work == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+        uses: ./.github/actions/install-age
       - name: Encrypted backup of the whole database
         if: steps.list.outputs.work == 'true'
         env:

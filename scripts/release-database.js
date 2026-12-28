@@ -134,9 +134,12 @@ export async function uploadDump(env, file, { fetchImpl = fetch } = {}) {
   return { size, deleted };
 }
 
+/** An age recipient: the short one, or the long post-quantum one, the default since age 1.4. Never a private key. */
+export const isPublicKey = (text) => /^age1([0-9a-z]{58}|pq1[0-9a-z]{1900,2000})$/.test(text);
+
 async function backup(env, log) {
   need(env, 'APP_API_BASE_URL', 'BACKUP_SERVICE_KEY', 'MIGRATION_DATABASE_URL', 'BACKUP_PUBLIC_KEY');
-  if (!/^age1[0-9a-z]{58}$/.test(env.BACKUP_PUBLIC_KEY.trim())) throw new ReleaseError('BACKUP_PUBLIC_KEY is not an age public key ("age1...")');
+  if (!isPublicKey(env.BACKUP_PUBLIC_KEY.trim())) throw new ReleaseError('BACKUP_PUBLIC_KEY is not an age public key ("age1...")');
   // The same checks as a migration: the session pooler, and a certificate unless the server is on this machine.
   const { connectionString, ssl } = connectionConfig(env);
   const directory = mkdtempSync(path.join(tmpdir(), 'reinex-release-'));

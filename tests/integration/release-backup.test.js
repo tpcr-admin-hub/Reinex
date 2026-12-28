@@ -39,7 +39,8 @@ it('the whole database is dumped, encrypted and uploaded', { skip: process.platf
   await new Promise((resolve) => { api.listen(0, '127.0.0.1', resolve); });
   try {
     const identity = path.join(directory, 'key.txt');
-    execFileSync('age-keygen', ['-o', identity], { stdio: 'ignore' });
+    // The longer, post-quantum kind: it needs a recent age, on both sides.
+    execFileSync('age-keygen', ['-pq', '-o', identity], { stdio: 'ignore' });
     const recipient = execFileSync('age-keygen', ['-y', identity], { encoding: 'utf8' }).trim();
     const url = process.env.DB_URL || 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
     const { code, output } = await new Promise((resolve) => {

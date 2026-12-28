@@ -11,6 +11,7 @@ const DIRECTORY = new URL('../.github/workflows/', import.meta.url);
 const workflows = readdirSync(DIRECTORY).filter((name) => name.endsWith('.yml'))
   .map((name) => ({ name, workflow: yaml.load(readFileSync(new URL(name, DIRECTORY), 'utf8')) }));
 const action = yaml.load(readFileSync(new URL('../actions/run-integrity-checks/action.yml', DIRECTORY), 'utf8'));
+const installAge = readFileSync(new URL('../actions/install-age/action.yml', DIRECTORY), 'utf8');
 const byName = (prefix) => workflows.find(({ name }) => name.startsWith(prefix)).workflow;
 // YAML 1.1 reads the key `on` as true.
 const triggers = (workflow) => workflow.on ?? workflow[true];
@@ -24,6 +25,11 @@ describe('GitHub workflows', () => {
     const uses = allSteps.filter(({ step }) => step.uses && !step.uses.startsWith('./'));
     assert.ok(uses.length > 10);
     for (const { name, step } of uses) assert.match(step.uses, /@[0-9a-f]{40}$/, `${name}: ${step.uses}`);
+  });
+
+  it('the downloaded encryption tool is checked before it is installed', () => {
+    assert.match(installAge, /AGE_SHA256: [0-9a-f]{64}\n/);
+    assert.ok(installAge.indexOf('sha256sum --check') > 0 && installAge.indexOf('sha256sum --check') < installAge.indexOf('sudo tar'));
   });
 
   it('every job has explicit permissions, and only the report jobs may write', () => {

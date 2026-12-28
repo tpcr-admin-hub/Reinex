@@ -8,7 +8,7 @@ import { createReleaseBackup } from '../api/release-backup/handler.js';
 import { expiredDumps, isDumpKey, outdatedDumps } from '../api/_shared/database-dumps.js';
 import { getStorageDriver } from '../api/cross-platform/storage-drivers/index.js';
 import { startLocalS3Server } from '../tests/support/local-s3-server.js';
-import { checkDump, describePlan, uploadDump, waitUntilReady } from './release-database.js';
+import { checkDump, describePlan, isPublicKey, uploadDump, waitUntilReady } from './release-database.js';
 
 const env = { APP_API_BASE_URL: 'https://app.example/', BACKUP_SERVICE_KEY: 'k'.repeat(32) };
 const files = [{ version: '0001_a', checksum: 'a' }, { version: '0002_b', checksum: 'b' }];
@@ -93,6 +93,12 @@ describe('the upload', () => {
     assert.equal((await api({ action: 'finish', key: 'backups/x.enc', size: 1, md5: 'a'.repeat(32) })).status, 400);
     assert.equal((await api({ action: 'other' })).status, 400);
   });
+});
+
+it('takes both kinds of public key, and refuses a private one', () => {
+  assert.ok(isPublicKey(`age1${'q'.repeat(58)}`));
+  assert.ok(isPublicKey(`age1pq1${'q'.repeat(1952)}`));
+  for (const other of ['', 'age1', `AGE-SECRET-KEY-1${'Q'.repeat(58)}`, `age1${'q'.repeat(58)} x`]) assert.equal(isPublicKey(other), false, other);
 });
 
 it('the last three dumps stay, and an older one stays for a week', () => {

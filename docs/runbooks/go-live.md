@@ -18,7 +18,7 @@ When nothing changes in the database, the backup and the migrations are skipped.
 6. A FullCalendar Premium licence, and its key in the repository variable `FULLCALENDAR_LICENSE_KEY` (Settings, Secrets and variables, Actions, Variables). **Why:** the calendar's instructor columns are a Premium feature. Without a key it runs under the GPL option, which does not fit this project's [licence](../../LICENSE).
 7. The key pair of the release backups. On the owner's computer: `winget install FiloSottile.age`, and then `age-keygen`.
    - The line `AGE-SECRET-KEY-...` goes in the password manager, and nowhere else: not in Azure and not in GitHub. **Why:** whoever has it and the file reads the whole database; without it the backups cannot be opened.
-   - The public key (`age1...`) goes in the repository variable `BACKUP_PUBLIC_KEY`. It only locks.
+   - The public key (`age1...`) goes in the repository variable `BACKUP_PUBLIC_KEY`. It only locks. A long key that starts with `age1pq` is the usual one since `age` 1.4; the short kind works too.
 
 **The first release with this workflow** has work to do, but the site cannot give an upload link yet. While that run waits for its approval, do "By hand" steps 1 and 2 below, and then approve it: it finds nothing left to change, and deploys.
 
