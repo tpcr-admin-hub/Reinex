@@ -242,7 +242,7 @@ function Row({ label, value, muted = false }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-2 last:border-b-0">
       <div className="shrink-0 text-[12px] font-medium text-slate-500">{label}</div>
-      <div className={cn('min-w-0 flex-1 text-[13px] text-slate-900', muted && 'text-slate-500')}>{value || '—'}</div>
+      <div className={cn('min-w-0 flex-1 text-[13px] text-slate-900 [overflow-wrap:anywhere]', muted && 'text-slate-500')}>{value || '—'}</div>
     </div>
   );
 }
@@ -1085,7 +1085,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       </div>
                     </SectionCard>
                   ) : null}
-                  <div className="grid gap-3 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)]">
+                  <div className="grid grid-cols-[minmax(0,1fr)] gap-3 min-[1440px]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)]">
                     <SectionCard
                       title="כרטיס עובד"
                       description="זהות, קישור משתמש ופרטי העסקה בסיסיים"
@@ -1137,7 +1137,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                           ) : null}
                         >
                           <div className="space-y-3">
-                            <div className="grid gap-x-4 gap-y-0 md:grid-cols-2">
+                            <div>
                               <Row label="שם בחשבון" value={getLinkedProfileName(currentEmployeeLinkedProfile)} />
                               <Row label="טלפון בחשבון" value={currentEmployeeLinkedProfile.phone} />
                               <Row label="דוא״ל בחשבון" value={currentEmployeeLinkedProfile.email} />
@@ -1166,9 +1166,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       ) : null}
 
                       <SectionCard title="תקשורת" description="פעולות מיידיות מול העובד">
-                        <div className="grid gap-2">
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                           {hasEmployeePhone ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">
                                   {phoneValuesMatch && hasLinkedProfilePhone ? 'טלפון' : 'טלפון בכרטיס העובד'}
@@ -1181,7 +1181,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasLinkedProfilePhone && (!hasEmployeePhone || !phoneValuesMatch) ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">WhatsApp של המשתמש המקושר</div>
                                 <div className="text-xs text-slate-500">{currentEmployeeLinkedProfile.phone}</div>
@@ -1197,12 +1197,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasEmployeeEmail ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">
                                   {emailValuesMatch && hasLinkedProfileEmail ? 'דוא״ל' : 'דוא״ל בכרטיס העובד'}
                                 </div>
-                                <div className="text-xs text-slate-500">{currentEmployee.email}</div>
+                                <div className="text-xs text-slate-500 [overflow-wrap:anywhere]">{currentEmployee.email}</div>
                               </div>
                               <Button size="sm" variant="outline" asChild>
                                 <a href={`mailto:${currentEmployee.email}`}>שליחת דוא״ל</a>
@@ -1210,10 +1210,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasLinkedProfileEmail && (!hasEmployeeEmail || !emailValuesMatch) ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">דוא״ל של המשתמש המקושר</div>
-                                <div className="text-xs text-slate-500">{currentEmployeeLinkedProfile.email}</div>
+                                <div className="text-xs text-slate-500 [overflow-wrap:anywhere]">{currentEmployeeLinkedProfile.email}</div>
                               </div>
                               <Button size="sm" variant="outline" asChild>
                                 <a href={`mailto:${currentEmployeeLinkedProfile.email}`}>שליחת דוא״ל</a>
@@ -1235,50 +1235,32 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 xl:grid-cols-2">
+                  {/* An instructor's hours belong to a service, so both are one card and one dialog. */}
+                  {getEmployeeType(currentEmployee) !== 'instructor' ? (
                     <SectionCard
                       title="זמינות"
-                      description={getEmployeeType(currentEmployee) === 'instructor' ? 'חלונות זמינות לפי שירות' : 'ימי עבודה שבועיים של העובד'}
-                      action={!canManage ? null : getEmployeeType(currentEmployee) === 'instructor' ? (
-                        <Button size="sm" variant="outline" onClick={() => setShowCapabilitiesDialog(true)}>
-                          <Clock className="me-2 h-4 w-4" />
-                          ניהול זמינות
-                        </Button>
-                      ) : (
+                      description="ימי עבודה שבועיים של העובד"
+                      action={!canManage ? null : (
                         <Button size="sm" variant="outline" onClick={() => openEmployeeEditor(currentEmployee)}>
                           <Clock className="me-2 h-4 w-4" />
                           עריכת זמינות
                         </Button>
                       )}
                     >
-                      {getEmployeeType(currentEmployee) === 'instructor' ? (
-                        <div className="space-y-2">
-                          {currentEmployeeServices.length > 0 ? currentEmployeeServices.map((capability) => (
-                            <div key={capability.service_id} className="rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-3">
-                              <div className="text-sm font-bold text-slate-900">{capability.name}</div>
-                              <div className="mt-1 text-xs text-slate-500">
-                                {capability.setup_incomplete ? 'נדרשת הגדרת זמינות' : `ימי זמינות ${capability.availabilitySummary || '—'}`}
-                              </div>
-                            </div>
-                          )) : (
-                            <EmptyState title="אין שירותים מוגדרים" body="אחרי הוספת שירות אפשר להגדיר לו זמינות." />
-                          )}
-                        </div>
-                      ) : null}
                       {availabilityFacts(currentEmployee).length > 0 ? (
                         <div className="space-y-0" data-employee-availability-facts>
                           {availabilityFacts(currentEmployee).map((fact) => <Row key={fact.key} label={fact.label} value={fact.value} />)}
                         </div>
                       ) : null}
                     </SectionCard>
-
+                  ) : (
                     <SectionCard
-                      title="שירותים ויכולות"
-                      description="שירותים זמינים, קיבולת ואופן תשלום. התעריפים עצמם וההיסטוריה שלהם נמצאים בלשונית פיננסים"
-                      action={canManage && getEmployeeType(currentEmployee) === 'instructor' ? (
+                      title="שירותים וזמינות"
+                      description={canManage ? 'השעות, הקיבולת ואופן התשלום של כל שירות. התעריפים נמצאים בלשונית פיננסים' : 'השעות והקיבולת של כל שירות'}
+                      action={canManage ? (
                         <Button size="sm" variant="outline" onClick={() => setShowCapabilitiesDialog(true)}>
                           <Briefcase className="me-2 h-4 w-4" />
-                          ניהול שירותים
+                          ניהול שירותים וזמינות
                         </Button>
                       ) : null}
                     >
@@ -1296,8 +1278,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       ) : (
                         <EmptyState title="אין שירותים מוגדרים" body="אחרי הוספת שירות אפשר להגדיר לו קיבולת וזמינות." />
                       )}
+                      {availabilityFacts(currentEmployee).length > 0 ? (
+                        <div className="space-y-0" data-employee-availability-facts>
+                          {availabilityFacts(currentEmployee).map((fact) => <Row key={fact.key} label={fact.label} value={fact.value} />)}
+                        </div>
+                      ) : null}
                     </SectionCard>
-                  </div>
+                  )}
                 </TabsContent>
 
                 <TabsContent value={TAB_KEYS.schedule} className="space-y-3">
@@ -1398,6 +1385,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     <InstructorDocumentsSection
                       key={currentEmployee.id}
                       instructor={currentEmployee}
+                      canDelete={canManage}
                       session={session}
                       orgId={orgId}
                       onRefresh={async () => {

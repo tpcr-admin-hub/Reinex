@@ -12,7 +12,6 @@ import TagsManager from '@/components/settings/TagsManager.jsx';
 import StudentVisibilitySettings from '@/components/settings/StudentVisibilitySettings.jsx';
 import StorageSettingsCard from '@/components/settings/StorageSettingsCard.jsx';
 import DocumentRulesManager from '@/components/settings/DocumentRulesManager.jsx';
-import MyInstructorDocuments from '@/components/settings/MyInstructorDocuments.jsx';
 import OrgDocumentsManager from '@/components/settings/OrgDocumentsManager.jsx';
 import AuditLogViewer from '@/components/settings/AuditLogViewer.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
@@ -20,7 +19,6 @@ import LeaveDefaultSettings from '@/features/finance/components/LeaveDefaultSett
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
 import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import { OnboardingCard } from '@/features/onboarding/components/OnboardingCard.jsx';
-import { useInstructors } from '@/hooks/useOrgData.js';
 import { useLeaveGuard } from '@/hooks/useLeaveGuard.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
@@ -33,7 +31,7 @@ export default function Settings() {
   const membershipRole = activeOrg?.membership?.role ?? null;
   const normalizedRole = typeof membershipRole === 'string' ? membershipRole.trim().toLowerCase() : '';
   const canManageSessionForm = normalizedRole === 'admin' || normalizedRole === 'owner';
-  const [selectedModule, setSelectedModule] = useState(null); // 'localExport' | 'logo' | 'tags' | 'studentVisibility' | 'storage' | 'documents' | 'orgDocuments' | 'myDocuments' | 'auditLogs' | 'billingSettings' | 'leaveDefault'
+  const [selectedModule, setSelectedModule] = useState(null); // 'localExport' | 'logo' | 'tags' | 'studentVisibility' | 'storage' | 'documents' | 'orgDocuments' | 'auditLogs' | 'billingSettings' | 'leaveDefault'
   const [orgDocsVisibility, setOrgDocsVisibility] = useState(false);
   // Dated settings: read and saved as versions from a date (dated-settings.js on the server).
   const billingPolicies = useBillingPolicies({
@@ -41,10 +39,6 @@ export default function Settings() {
     orgId: activeOrgId,
     enabled: canManageSessionForm,
   });
-
-  // The employee record linked to the signed-in user: their own documents open from here.
-  const { instructors: employees } = useInstructors({ orgId: activeOrgId, session, enabled: Boolean(session && orgReady) });
-  const isEmployee = Boolean(user?.id) && employees.some((employee) => employee.user_id === user.id);
 
   const { confirmLeave, leaveDialog } = useLeaveGuard();
 
@@ -129,10 +123,8 @@ export default function Settings() {
       contentClassName="space-y-md md:space-y-lg"
     >
 
-        {/* Onboarding Tour Card - Available to all users */}
-        <div className="settings-tiles w-full">
-          <OnboardingCard />
-        </div>
+        {/* The guided tour, for everyone */}
+        <OnboardingCard />
 
         {/* Selector grid - only visible to admin/owner */}
         {canManageSessionForm && (
@@ -469,42 +461,6 @@ export default function Settings() {
         </div>
         )}
 
-        {/* The signed-in employee's own documents (outside the admin-only section) */}
-        {isEmployee && orgReady && (
-          <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02]">
-            <CardHeader className="space-y-2 pb-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="rounded-lg bg-blue-100 p-2 text-blue-600 transition-colors group-hover:bg-blue-600 group-hover:text-white">
-                    <FileText className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg font-bold text-slate-900">המסמכים שלי</CardTitle>
-                    <p className="text-sm text-slate-600 mt-1">
-                      צפייה והעלאת מסמכים אישיים
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-sm text-slate-600 leading-relaxed">
-                צפייה והעלאה של מסמכים נדרשים ומסמכים נוספים.
-              </p>
-              <Button
-                size="sm"
-                className="w-full gap-2"
-                onClick={() => setSelectedModule('myDocuments')}
-                disabled={!orgReady}
-                variant={(!orgReady) ? 'secondary' : 'default'}
-              >
-                <FileText className="h-4 w-4" />
-                ניהול המסמכים שלי
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
         {/* Floating dialog for the selected module */}
         <Dialog open={Boolean(selectedModule)} onOpenChange={(open) => { if (!open) requestCloseModule(); }}>
           <DialogContent hideDefaultClose className="max-w-5xl max-h-[90vh] p-0 gap-0 overflow-hidden bg-white border border-slate-200 shadow-2xl">
@@ -519,7 +475,6 @@ export default function Settings() {
                 selectedModule === 'leaveDefault' ? <CalendarClock /> :
                 selectedModule === 'documents' ? <FileText /> :
                 selectedModule === 'orgDocuments' ? <Briefcase /> :
-                selectedModule === 'myDocuments' ? <FileText /> :
                 selectedModule === 'auditLogs' ? <History /> :
                 null
               }
@@ -533,7 +488,6 @@ export default function Settings() {
                 selectedModule === 'leaveDefault' ? 'חופשה' :
                 selectedModule === 'documents' ? 'ניהול מסמכים' :
                 selectedModule === 'orgDocuments' ? 'מסמכי הארגון' :
-                selectedModule === 'myDocuments' ? 'המסמכים שלי' :
                 selectedModule === 'auditLogs' ? 'יומן ביקורת' :
                 ''
               }
@@ -585,9 +539,6 @@ export default function Settings() {
                 )}
                 {selectedModule === 'orgDocuments' && (
                   <OrgDocumentsManager session={session} orgId={activeOrgId} membershipRole={membershipRole} />
-                )}
-                {selectedModule === 'myDocuments' && (
-                  <MyInstructorDocuments session={session} orgId={activeOrgId} userId={user?.id} />
                 )}
                 {selectedModule === 'auditLogs' && (
                   <AuditLogViewer session={session} orgId={activeOrgId} />
