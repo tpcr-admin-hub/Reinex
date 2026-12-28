@@ -113,7 +113,8 @@ Calendar
 │   │   ├── Cancel lesson
 │   │   └── Lesson summary info
 │   ├── Tab: משתתפים (Participants)
-│   │   ├── Per-student attendance toggle
+│   │   ├── Per-student attendance: marked once the lesson started; a cancellation (office) can be marked ahead
+│   │   ├── [office] An absence that an instructor marked → בדיקה ואישור: what is charged and paid, then "אישור ההיעדרות" or a change; the instructor can no longer change it
 │   │   ├── ⋯ → הסרה מהשיעור (office; a participant who was not marked, when there is another one)
 │   │   ├── [session reports on] Report icon → write a report, or open the saved one (תיקון; office: נשמר בטעות → void with a reason)
 │   │   └── [WhatsApp icon] per student → message student/guardian
@@ -125,7 +126,7 @@ Calendar
 │   ├── Select instructor, service, time, students
 │   └── Save → lesson appears on calendar
 ├── [יצירה ידנית] → Manual Generation Dialog
-│   ├── Bulk-generate lessons from template for a date range
+│   ├── Bulk-generate lessons from template: this week, next week, or chosen dates
 │   ├── Warning when the range starts in the past
 │   └── Students inactive on a date are skipped (count shown in the result)
 └── Workspace dock (bottom)
@@ -231,13 +232,13 @@ One-Time Customers
 Employees  (master-detail layout)
 ├── Left panel: instructor list with search
 └── Right panel: selected instructor detail
-    ├── [עריכת עובד], [שינוי הרשאה] (admin or owner, an employee with a user), [WhatsApp], [הזמנת משתמש], [ביטול ההזמנה] (a waiting invitation), [השבתה]
+    ├── [עריכת עובד], [שינוי הרשאה] (admin or owner, an employee with a user), [WhatsApp], [הזמנת משתמש], [ביטול ההזמנה] (a waiting invitation; the office for instructors only), [השבתה] (admin or owner)
     ├── Tab: פרטים (Details) — personal info, contact
     ├── Tab: לוח שנה (Schedule) — weekly availability
     ├── Tab: שירותים (Services) — assigned services
     ├── Tab: היסטוריה (History) — lesson history
     ├── Tab: כספים (Financial) — payroll / earnings
-    ├── Tab: מסמכים (Documents) — uploaded files
+    ├── Tab: מסמכים (Documents) — uploaded files; an instructor adds and edits their own here, and only the office deletes
     └── Tab: הגדרות (Settings) — permissions
 ```
 
@@ -312,7 +313,7 @@ Forms
 
 ```
 Settings  (card-based hub)
-├── [סיור מודרך] — restart guided tour
+├── [סיור מודרך] — restart the guided tour (management, office and instructors each have their own)
 └── Setting modules (12 cards):
     ├── פרופיל הארגון (Org Profile)
     ├── חברי צוות (Team Members) — invite / manage roles

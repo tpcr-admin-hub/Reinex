@@ -511,7 +511,7 @@ export default function CalendarPage() {
       {/* Compact top bar: page title + action buttons + date navigator + view toggle */}
       <div className="flex-shrink-0 border-b border-slate-100 bg-background px-2 py-1.5 lg:px-4 lg:py-3">
         <div className="mx-auto lg:max-w-[min(1680px,calc(100vw-1.5rem))]">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 lg:gap-3 2xl:flex-nowrap">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 lg:gap-3 min-[1660px]:flex-nowrap">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="sr-only shrink-0 text-lg lg:not-sr-only font-semibold text-neutral-900">יומן</h1>
               {canManageSchedule ? <>
@@ -557,8 +557,9 @@ export default function CalendarPage() {
               </> : null}
             </div>
 
-            {/* Below 2xl the date takes a row of its own: beside the buttons it wraps over several lines. */}
-            <div className="order-first flex basis-full justify-center lg:order-last 2xl:order-none 2xl:flex-1 2xl:basis-auto">
+            {/* The date shares the row only when all fits beside the open side menu (256px); a narrower screen
+                gives it a row of its own, so opening the menu never moves the buttons. */}
+            <div className="order-first flex basis-full justify-center lg:order-last min-[1660px]:order-none min-[1660px]:flex-1 min-[1660px]:basis-auto">
               <DateNavigator currentDate={currentDate} onDateChange={setCurrentDate} onNavigate={handleCalendarNavigate} viewMode={viewMode} />
             </div>
 

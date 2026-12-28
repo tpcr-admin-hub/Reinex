@@ -55,6 +55,7 @@ export const API_ERROR_MESSAGES = {
   invalid_valid_from: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_valid_until: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_date_range: 'טווח התאריכים אינו תקין.',
+  invalid_identity_number: 'תעודת הזהות אינה תקינה. יש להזין ספרות בלבד.',
   invalid_email: 'כתובת האימייל אינה תקינה.',
   invalid_json_body: 'הבקשה אינה תקינה.',
   invalid_org_id: 'הארגון שנבחר אינו תקין.',

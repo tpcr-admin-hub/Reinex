@@ -24,6 +24,13 @@ export function employmentScopeText(scope) {
   return value ? (EMPLOYMENT_SCOPE_LABELS[value] || value) : '';
 }
 
+/** Whether the account has an identity number that the card misses or writes differently. Leading zeros do not count. */
+export function accountIdentityDiffers(employee) {
+  const digits = (value) => String(value ?? '').trim().replace(/^0+/, '');
+  const account = digits(employee?.account_identity_number);
+  return account !== '' && account !== digits(employee?.identity_number);
+}
+
 /** The rows of the availability section: [{ key, label, value }], empty when neither is set. */
 export function availabilityFacts(employee) {
   const facts = [];

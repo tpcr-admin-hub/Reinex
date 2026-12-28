@@ -97,13 +97,16 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/lib/keyed-load.test.js`](../../src/lib/keyed-load.test.js) | A failed load is a failure and not an empty answer, and only the newest key's answer is shown. |
+| [`src/features/calendar/utils/localDate.test.js`](../../src/features/calendar/utils/localDate.test.js) | The weeks offered when the calendar is filled (from today to Saturday, or the next week), and how a range is written on a button. |
+| [`src/lib/same-if-equal.test.js`](../../src/lib/same-if-equal.test.js) | Parameters with the same content keep the same object, so a list is not loaded again and again. |
+| [`src/lib/audit-log-ui.test.js`](../../src/lib/audit-log-ui.test.js) | Every recorded action, and every field of an employee card, is shown with a Hebrew name. |
 | [`src/lib/changed-fields.test.js`](../../src/lib/changed-fields.test.js) | A form sends only the fields that changed, and a refreshed record keeps what was typed. |
 | [`src/lib/chunk-reload.test.js`](../../src/lib/chunk-reload.test.js) | A page file missing after a deploy reloads the tab once, never with unsaved typing or offline. |
 | [`src/lib/crash-report.test.js`](../../src/lib/crash-report.test.js) | A crash report holds no text of the error and no id from the address. |
 | [`src/lib/leave-prompt.test.js`](../../src/lib/leave-prompt.test.js) | The browser asks before leaving only while typing is unsaved. |
 | [`src/components/layout/guarded-link.test.js`](../../src/components/layout/guarded-link.test.js) | A menu link asks before it drops unsaved typing; a new tab does not ask. |
 | [`src/components/layout/nav-items.test.js`](../../src/components/layout/nav-items.test.js) | Each role gets only menu items it can use, the same on a phone. |
-| [`src/features/onboarding/components/TourSteps.test.js`](../../src/features/onboarding/components/TourSteps.test.js) | Every step of the welcome tour points at an item that the menu has. |
+| [`src/features/onboarding/components/TourSteps.test.js`](../../src/features/onboarding/components/TourSteps.test.js) | Every step of the welcome tours (management, office, instructors) points at an item that the menu has, and each role gets its own tour. |
 | [`src/lib/listbox-keys.test.js`](../../src/lib/listbox-keys.test.js) | The arrow keys in the pickers with a list. |
 | [`src/lib/latest-only.test.js`](../../src/lib/latest-only.test.js) | Of several overlapping requests only the newest one counts. |
 | [`src/lib/unsaved-changes.test.js`](../../src/lib/unsaved-changes.test.js) | The app knows whether any open form holds unsaved typing. |

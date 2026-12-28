@@ -267,9 +267,9 @@ describe('attendance moves the lesson status (local stack)', () => {
     await admin.from('Services').update({ report_form_id: null }).eq('id', org.serviceId);
   });
 
-  it('who came is marked only from the day of the lesson; a cancellation can be marked ahead', async () => {
+  it('who came is marked only once the lesson started; a cancellation can be marked ahead', async () => {
     const { lesson, participants } = await seedPastLesson(org, 1);
-    await admin.from('lesson_instances').update({ datetime_start: new Date(Date.now() + 3 * 86400000).toISOString() }).eq('id', lesson.id);
+    await admin.from('lesson_instances').update({ datetime_start: new Date(Date.now() + 10 * 60000).toISOString() }).eq('id', lesson.id);
     const ids = { instance_id: lesson.id, participant_id: participants[0].id };
     const send = async (body) => {
       const result = await callAttendance(org, { ...ids, ...body });
@@ -278,9 +278,11 @@ describe('attendance moves the lesson status (local stack)', () => {
     for (const body of [
       { participant_status: 'attended' }, { participant_status: 'no_show' }, { attended: true },
       { action: 'preview-participant-status-change', target_participant_status: 'no_show' },
-    ]) assert.deepEqual(await send(body), [409, 'lesson_day_not_reached'], JSON.stringify(body));
+    ]) assert.deepEqual(await send(body), [409, 'mark_before_lesson_start'], JSON.stringify(body));
     assert.equal((await readLesson(lesson.id)).status, 'scheduled');
     assert.equal((await send({ participant_status: 'cancelled_student' }))[0], 200);
+    await admin.from('lesson_instances').update({ datetime_start: new Date(Date.now() - 60000).toISOString() }).eq('id', lesson.id);
+    assert.equal((await send({ participant_status: 'attended' }))[0], 200, 'from the minute it starts');
   });
 
   it('an instructor marks who came in their own lessons, and nothing the office decides', async () => {

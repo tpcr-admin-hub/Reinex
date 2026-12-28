@@ -12,23 +12,11 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { formatLocalDateTime } from '../_shared/local-time.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 
 const DEFAULT_LIMIT = 120;
 const MAX_LIMIT = 250;
-
-const ACTION_TITLES = {
-  'calendar.instance_created': 'נוצר שיעור לעובד',
-  'calendar.instance_updated': 'עודכן שיעור',
-  'calendar.instance_cancelled': 'שיעור בוטל',
-  'instructor.updated': 'כרטיס העובד עודכן',
-  'instructor.created': 'נוצר כרטיס עובד',
-  'member.invited': 'נשלחה הזמנה למשתמש',
-  'member.linked_to_employee': 'חבר ארגון שויך לעובד',
-  'file.uploaded': 'הועלה מסמך',
-  'document.updated': 'עודכן מסמך',
-  'file.deleted': 'נמחק מסמך',
-};
 
 function normalizeLimit(value) {
   const parsed = Number(value);
@@ -83,17 +71,12 @@ function buildSubtitle(entry) {
   const actionType = normalizeString(entry?.event_type).toLowerCase();
 
   if (actionType === 'calendar.instance_created' || actionType === 'calendar.instance_updated' || actionType === 'calendar.instance_cancelled') {
-    const dateTime = normalizeString(details?.datetime_start);
+    const dateTime = details.datetime_start ? formatLocalDateTime(details.datetime_start) : '';
     return [normalizeString(details?.action_label_he), dateTime].filter(Boolean).join(' • ');
   }
 
   if (actionType === 'file.uploaded' || actionType === 'document.updated' || actionType === 'file.deleted') {
     return 'מסמך עובד';
-  }
-
-  const fields = Array.isArray(details?.updated_fields) ? details.updated_fields : [];
-  if (actionType === 'instructor.updated' && fields.length > 0) {
-    return `שדות: ${fields.join(', ')}`;
   }
 
   return normalizeString(details?.action_label_he);
@@ -206,7 +189,6 @@ export default async function (context, req) {
       event_family: mapFamily(entry),
       event_type: entry.event_type,
       occurred_at: entry.created_at,
-      title: ACTION_TITLES[entry.event_type] || entry.event_type,
       subtitle: buildSubtitle(entry),
       actor: getActor(entry, names),
       metadata: {

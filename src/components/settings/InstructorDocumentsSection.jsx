@@ -406,7 +406,7 @@ function PreUploadDialog({ file, definitionName, onConfirm, onCancel }) {
   );
 }
 
-export default function InstructorDocumentsSection({ instructor, session, orgId, onRefresh }) {
+export default function InstructorDocumentsSection({ instructor, session, orgId, onRefresh, canDelete = false }) {
   const effectiveInstructorId = React.useMemo(() => instructor.id, [instructor.id]);
   
   // Use polymorphic Documents table hook for fetching documents
@@ -1135,16 +1135,18 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
                             >
                               <Edit className="h-4 w-4" />
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => requestDeleteFile(file)}
-                              disabled={deleteState === REQUEST_STATE.loading}
-                              className="text-destructive hover:text-destructive"
-                              title="מחיקה"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            {canDelete ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => requestDeleteFile(file)}
+                                disabled={deleteState === REQUEST_STATE.loading}
+                                className="text-destructive hover:text-destructive"
+                                title="מחיקה"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            ) : null}
                           </div>
                         </div>
                       ))}
@@ -1306,16 +1308,18 @@ export default function InstructorDocumentsSection({ instructor, session, orgId,
                       >
                         <Edit className="h-4 w-4" />
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => requestDeleteFile(file)}
-                        disabled={deleteState === REQUEST_STATE.loading}
-                        className="text-destructive hover:text-destructive"
-                        title="מחיקה"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {canDelete ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => requestDeleteFile(file)}
+                          disabled={deleteState === REQUEST_STATE.loading}
+                          className="text-destructive hover:text-destructive"
+                          title="מחיקה"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 );

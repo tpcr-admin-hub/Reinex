@@ -87,6 +87,20 @@ export function getWeekRangeDateStrings(value, weekStartsOn = CALENDAR_WEEK_STAR
   };
 }
 
+/** From the given day to the end of its week: filling the current week does not add lessons to days that passed. */
+export function getRestOfWeekRangeDateStrings(value = new Date(), weekStartsOn = CALENDAR_WEEK_START) {
+  return { start: toLocalDateString(coerceToLocalDate(value)), end: getWeekRangeDateStrings(value, weekStartsOn).end };
+}
+
+/** "27.12–2.1": the range as it is written on a button. */
+export function formatShortDateRange(start, end) {
+  const short = (value) => {
+    const date = parseLocalDateString(value);
+    return date ? `${date.getDate()}.${date.getMonth() + 1}` : '';
+  };
+  return start === end ? short(start) : [short(start), short(end)].filter(Boolean).join('–');
+}
+
 export function getNextWeekRangeDateStrings(value = new Date(), weekStartsOn = CALENDAR_WEEK_START) {
   const currentWeekStart = getWeekStartDate(value, weekStartsOn);
   const nextWeekStart = addLocalDays(currentWeekStart, 7);

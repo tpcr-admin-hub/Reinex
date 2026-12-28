@@ -86,7 +86,7 @@
   },
   "employee-new": {
     "width": 468,
-    "height": 716,
+    "height": 692,
     "marks": 5
   },
   "employee-pay": {
@@ -147,7 +147,7 @@
   "generate": {
     "width": 1044,
     "height": 746,
-    "marks": 3
+    "marks": 4
   },
   "join-accept": {
     "width": 390,
@@ -210,8 +210,8 @@
     "marks": 4
   },
   "pay-rate": {
-    "width": 826,
-    "height": 347,
+    "width": 634,
+    "height": 363,
     "marks": 4
   },
   "payment": {

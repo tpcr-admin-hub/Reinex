@@ -51,6 +51,7 @@ import { createActorClient } from '../_shared/history-actor.js';
 import { countSubmittedParticipantsOfLesson } from '../_shared/hmo-pipeline.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { withUserMessage } from '../_shared/user-message.js';
+import { isMarkedByOffice, loadOfficeUserIds } from '../_shared/instructor-marks.js';
 import { clientPriceOnDate, loadClientPriceRows } from '../_shared/client-price.js';
 import {
   checkLessonTemplate,
@@ -770,12 +771,13 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
   }
 
   // An absence that an instructor marked waits for the office until someone there marks or approves it.
-  let officeUserIds = null;
-  if (canManageAll) {
-    const { data: officeMembers, error: officeError } = await client.from('org_memberships')
-      .select('user_id').eq('org_id', orgId).in('role', ['owner', 'admin', 'office']);
-    if (officeError) return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: officeError });
-    officeUserIds = new Set(officeMembers.map((member) => member.user_id));
+  // An instructor learns which marks the office already closed (instructorMarkRefusal).
+  let officeUserIds;
+  try {
+    officeUserIds = await loadOfficeUserIds(client, orgId);
+  } catch (officeError) {
+    context.log?.error?.('calendar/instances failed to load the office accounts', { message: officeError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: officeError });
   }
 
   // Transform data for frontend consumption
@@ -797,10 +799,10 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             reminder_sent: p.reminder_sent,
             reminder_seen: p.reminder_seen,
             attendance_confirmed_at: p.attendance_confirmed_at,
-            ...(officeUserIds ? {
+            ...(canManageAll ? {
               absence_awaits_office: p.participant_status === 'no_show'
                 && Boolean(p.attendance_confirmed_by) && !officeUserIds.has(p.attendance_confirmed_by),
-            } : {}),
+            } : { mark_closed_by_office: isMarkedByOffice(p, officeUserIds) }),
             documented_at: p.documented_at,
             metadata: p.metadata && typeof p.metadata === 'object' ? p.metadata : {},
             client_profile: resolvedProfile ? {

@@ -209,7 +209,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     {
       id: 'absence',
       label: 'לא הגיעו, לטיפול המשרד',
-      description: 'המדריך/ה סימן/ה היעדרות. פותחים את השיעור, ומעדכנים או לוחצים "טופל".',
+      description: 'המדריך/ה סימן/ה היעדרות. פותחים את השיעור ולוחצים "בדיקה ואישור".',
       count: absencesForOffice.length,
       items: absencesForOffice,
       tone: 'warn',

@@ -60,6 +60,30 @@ export function AccountProvider({ children }) {
     };
   }, [authStatus, sessionUserId, refreshAccount]);
 
+  // The details may have been completed in another tab. Read again quietly when this one is back in
+  // front: no loading state, so a form that is open here keeps what was typed.
+  const needsSetup = Boolean(account?.needsSetup);
+  useEffect(() => {
+    if (!needsSetup) return undefined;
+    let active = true;
+    const recheck = async () => {
+      if (document.visibilityState !== 'visible' || !sessionRef.current) return;
+      try {
+        const nextAccount = await fetchMyAccount({ session: sessionRef.current });
+        if (active && nextAccount && !nextAccount.needsSetup) setAccount(nextAccount);
+      } catch (recheckError) {
+        console.warn('Failed to check whether the account setup was completed', recheckError);
+      }
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [needsSetup, sessionUserId]);
+
   const saveAccount = useCallback(async (payload) => {
     const nextAccount = await updateMyAccount(payload, { session: sessionRef.current });
     setAccount(nextAccount);
@@ -92,9 +116,9 @@ export function AccountProvider({ children }) {
     saveAccount,
     deactivateAccount,
     reactivateAccount,
-    needsSetup: Boolean(account?.needsSetup),
+    needsSetup,
     isDisabled: account?.accountStatus === 'disabled',
-  }), [status, account, error, refreshAccount, saveAccount, deactivateAccount, reactivateAccount]);
+  }), [status, account, needsSetup, error, refreshAccount, saveAccount, deactivateAccount, reactivateAccount]);
 
   return (
     <AccountContext.Provider value={value}>

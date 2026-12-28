@@ -5,7 +5,7 @@ Do it when nobody works in the system: between step 6 and step 7 the deployed ve
 ## Once, before the first time
 1. GitHub, Settings, Environments: create `production-db`.
    - Required reviewers: the owner. Deployment branches: `main` only.
-   - Secret `MIGRATION_DATABASE_URL`: the Supabase connection string, direct or session pooler (port 5432). Port 6543 is refused.
+   - Secret `MIGRATION_DATABASE_URL`: the Supabase connection string of the **session pooler** (port 5432, host `...pooler.supabase.com`, user `postgres.<project ref>`). **Why:** the direct address (`db.<project ref>.supabase.co`) has only IPv6, which GitHub's machines cannot reach (`ENETUNREACH`). Port 6543 is refused.
    - Secret `MIGRATION_DATABASE_CA`: the text of the server certificate, downloaded from the database settings in Supabase.
 2. In the same place create `production`, with the owner as required reviewer. **Why:** a merge to `main` starts a deploy; with the reviewer it waits for an approval, so the database can be migrated first. Without the reviewer it deploys as soon as the tests pass.
 3. Protect `main` with a ruleset: a pull request, no force push, no deletion, and the required checks "Tests / Unit tests", "Tests / Integration tests (local Supabase)", "Tests / Migrations (upgrade an older database)", "Integrity Checks", "API And SQL Integrity", "Error tracking", "Doc links" and "Plan registry". `staging` requires the same tests. A renamed check is renamed in the ruleset too, or every pull request waits for it.

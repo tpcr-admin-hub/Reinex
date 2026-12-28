@@ -52,7 +52,7 @@ import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
-import { availabilityFacts } from './employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts } from './employee-overview.js';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const REQUEST = { idle: 'idle', loading: 'loading' };
@@ -68,7 +68,7 @@ const TAB_KEYS = {
 // What an admin can give (docs/product/roles-and-permissions.md); an invitation takes it from the employee type.
 const ORG_ROLES = [
   { value: 'member', label: 'הדרכה', description: 'צפייה בתלמידים ובמפגשים האישיים, סימון נוכחות ותיעוד. ללא כספים וללא שיבוץ.' },
-  { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים. ללא הגדרות, מחירון והזמנות.' },
+  { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים, והזמנת מדריכים. ללא הגדרות ומחירון.' },
   { value: 'admin', label: 'ניהול', description: 'כל הפעולות, כולל הגדרות, מחירון, הזמנות והרשאות.' },
 ];
 
@@ -242,7 +242,7 @@ function Row({ label, value, muted = false }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-2 last:border-b-0">
       <div className="shrink-0 text-[12px] font-medium text-slate-500">{label}</div>
-      <div className={cn('min-w-0 flex-1 text-[13px] text-slate-900', muted && 'text-slate-500')}>{value || '—'}</div>
+      <div className={cn('min-w-0 flex-1 text-[13px] text-slate-900 [overflow-wrap:anywhere]', muted && 'text-slate-500')}>{value || '—'}</div>
     </div>
   );
 }
@@ -346,8 +346,8 @@ function MonthGroup({ groups, services, emptyTitle, emptyBody }) {
 
 export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const { activeOrg, members, updateMemberRole, enableDirectory, disableDirectory } = useOrg();
-  // The office manages the employees; an instructor reads their own card. What opens or closes an
-  // account (linking, inviting, enabling, disabling, the role in the org) is for an admin.
+  // The office manages the employees and invites instructors; an instructor reads their own card. What else
+  // opens or closes an account (linking, enabling, disabling, office staff, the role in the org) is for an admin.
   const canManage = isAdminOrOffice(activeOrg?.membership?.role);
   const canManageAccounts = isAdminRole(activeOrg?.membership?.role);
   const sessionAccessToken = session?.access_token || null;
@@ -403,7 +403,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         return true;
       });
     return findWithLayoutFix(searchTerm.trim().toLowerCase(), (query) => shown.filter((employee) => (
-      [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id]
+      [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id, employee.identity_number]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -596,7 +596,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     if (!currentEmployee.phone) items.push('טלפון');
     if (!currentEmployee.email) items.push('דוא״ל');
     if (!currentEmployee.start_date) items.push('תאריך התחלה');
-    if (!currentEmployee.employee_id) items.push('מספר עובד');
+    if (!currentEmployee.identity_number) items.push('תעודת זהות');
     if (currentEmployee.setup_incomplete) items.push('שירותים ושעות עבודה');
     return items;
   }, [currentEmployee]);
@@ -604,6 +604,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const currentEmployeeMissingCount = useMemo(() => currentEmployeeMissingItems.length, [currentEmployeeMissingItems]);
 
   const invitation = invitationDetails(currentEmployee);
+  const canInviteCurrent = canManageAccounts || Boolean(canManage && currentEmployee?.is_active && getEmployeeType(currentEmployee) === 'instructor');
   const currentEmployeeSetupIncomplete = Boolean(currentEmployee?.setup_incomplete);
 
   const handleLinkUser = useCallback((employee) => {
@@ -669,6 +670,24 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     }
   };
 
+  const handleCopyAccountIdentity = async (employee) => {
+    setActionState(REQUEST.loading);
+    try {
+      await authenticatedFetch('instructors', {
+        session,
+        method: 'PUT',
+        body: { org_id: orgId, instructor_id: employee.id, identity_number: employee.account_identity_number },
+      });
+      toast.success('תעודת הזהות נשמרה בכרטיס העובד.');
+      await refetchInstructors();
+    } catch (error) {
+      console.error('Failed to copy the identity number of the account', error);
+      toast.apiError(error, { fallback: 'שמירת תעודת הזהות נכשלה.' });
+    } finally {
+      setActionState(REQUEST.idle);
+    }
+  };
+
   const handleCreateEmployeeForMember = async (member) => {
     setActionState(REQUEST.loading);
     try {
@@ -680,7 +699,6 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         body: {
           org_id: orgId,
           user_id: member.user_id,
-          employee_id: member.user_id,
           employee_type: 'office',
           first_name: parts[0] || member?.profile?.email || 'משתמש',
           last_name: parts.length > 1 ? parts.slice(1).join(' ') : '',
@@ -991,13 +1009,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         קישור לחבר ארגון
                       </Button>
                     ) : null}
-                    {canManageAccounts && !currentEmployee.user_id ? (
+                    {canInviteCurrent && !currentEmployee.user_id ? (
                       <Button size="sm" variant="outline" onClick={() => handleLinkUser(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailPlus className="me-2 h-4 w-4" />
                         {currentEmployee.metadata?.invitation_pending ? 'שליחת ההזמנה שוב' : 'הזמנת משתמש'}
                       </Button>
                     ) : null}
-                    {canManageAccounts && invitation ? (
+                    {canInviteCurrent && invitation ? (
                       <Button size="sm" variant="outline" onClick={() => setPendingInvitationCancel(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailX className="me-2 h-4 w-4" />
                         ביטול ההזמנה
@@ -1085,7 +1103,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       </div>
                     </SectionCard>
                   ) : null}
-                  <div className="grid gap-3 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)]">
+                  <div className="grid grid-cols-[minmax(0,1fr)] gap-3 min-[1440px]:grid-cols-[minmax(0,1.3fr)_minmax(0,0.9fr)]">
                     <SectionCard
                       title="כרטיס עובד"
                       description="זהות, קישור משתמש ופרטי העסקה בסיסיים"
@@ -1115,8 +1133,20 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         <Row label="תאריך התחלה" value={formatDate(currentEmployee.start_date)} />
                         {currentEmployee.end_date ? <Row label="יום עבודה אחרון" value={formatDate(currentEmployee.end_date)} /> : null}
                         <Row label="מספר עובד" value={currentEmployee.employee_id} />
+                        <Row label="תעודת זהות" value={currentEmployee.identity_number} />
                         <Row label="סוג עובד" value={getEmployeeTypeLabel(currentEmployee)} />
                       </div>
+                      {canManage && accountIdentityDiffers(currentEmployee) ? (
+                        <div data-identity-differs className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                          <span>
+                            {currentEmployee.identity_number ? 'בחשבון האישי רשומה תעודת זהות אחרת: ' : 'בחשבון האישי רשומה תעודת זהות: '}
+                            <bdi dir="ltr">{currentEmployee.account_identity_number}</bdi>
+                          </span>
+                          <Button size="sm" variant="outline" onClick={() => handleCopyAccountIdentity(currentEmployee)} disabled={actionState === REQUEST.loading}>
+                            העתקה לכרטיס
+                          </Button>
+                        </div>
+                      ) : null}
                     </SectionCard>
 
                     <div className="space-y-3">
@@ -1137,7 +1167,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                           ) : null}
                         >
                           <div className="space-y-3">
-                            <div className="grid gap-x-4 gap-y-0 md:grid-cols-2">
+                            <div>
                               <Row label="שם בחשבון" value={getLinkedProfileName(currentEmployeeLinkedProfile)} />
                               <Row label="טלפון בחשבון" value={currentEmployeeLinkedProfile.phone} />
                               <Row label="דוא״ל בחשבון" value={currentEmployeeLinkedProfile.email} />
@@ -1166,9 +1196,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       ) : null}
 
                       <SectionCard title="תקשורת" description="פעולות מיידיות מול העובד">
-                        <div className="grid gap-2">
+                        <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                           {hasEmployeePhone ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">
                                   {phoneValuesMatch && hasLinkedProfilePhone ? 'טלפון' : 'טלפון בכרטיס העובד'}
@@ -1181,7 +1211,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasLinkedProfilePhone && (!hasEmployeePhone || !phoneValuesMatch) ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">WhatsApp של המשתמש המקושר</div>
                                 <div className="text-xs text-slate-500">{currentEmployeeLinkedProfile.phone}</div>
@@ -1197,12 +1227,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasEmployeeEmail ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">
                                   {emailValuesMatch && hasLinkedProfileEmail ? 'דוא״ל' : 'דוא״ל בכרטיס העובד'}
                                 </div>
-                                <div className="text-xs text-slate-500">{currentEmployee.email}</div>
+                                <div className="text-xs text-slate-500 [overflow-wrap:anywhere]">{currentEmployee.email}</div>
                               </div>
                               <Button size="sm" variant="outline" asChild>
                                 <a href={`mailto:${currentEmployee.email}`}>שליחת דוא״ל</a>
@@ -1210,10 +1240,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                             </div>
                           ) : null}
                           {hasLinkedProfileEmail && (!hasEmployeeEmail || !emailValuesMatch) ? (
-                            <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                               <div className="min-w-0">
                                 <div className="text-sm font-bold text-slate-900">דוא״ל של המשתמש המקושר</div>
-                                <div className="text-xs text-slate-500">{currentEmployeeLinkedProfile.email}</div>
+                                <div className="text-xs text-slate-500 [overflow-wrap:anywhere]">{currentEmployeeLinkedProfile.email}</div>
                               </div>
                               <Button size="sm" variant="outline" asChild>
                                 <a href={`mailto:${currentEmployeeLinkedProfile.email}`}>שליחת דוא״ל</a>
@@ -1235,50 +1265,32 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 xl:grid-cols-2">
+                  {/* An instructor's hours belong to a service, so both are one card and one dialog. */}
+                  {getEmployeeType(currentEmployee) !== 'instructor' ? (
                     <SectionCard
                       title="זמינות"
-                      description={getEmployeeType(currentEmployee) === 'instructor' ? 'חלונות זמינות לפי שירות' : 'ימי עבודה שבועיים של העובד'}
-                      action={!canManage ? null : getEmployeeType(currentEmployee) === 'instructor' ? (
-                        <Button size="sm" variant="outline" onClick={() => setShowCapabilitiesDialog(true)}>
-                          <Clock className="me-2 h-4 w-4" />
-                          ניהול זמינות
-                        </Button>
-                      ) : (
+                      description="ימי עבודה שבועיים של העובד"
+                      action={!canManage ? null : (
                         <Button size="sm" variant="outline" onClick={() => openEmployeeEditor(currentEmployee)}>
                           <Clock className="me-2 h-4 w-4" />
                           עריכת זמינות
                         </Button>
                       )}
                     >
-                      {getEmployeeType(currentEmployee) === 'instructor' ? (
-                        <div className="space-y-2">
-                          {currentEmployeeServices.length > 0 ? currentEmployeeServices.map((capability) => (
-                            <div key={capability.service_id} className="rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-3">
-                              <div className="text-sm font-bold text-slate-900">{capability.name}</div>
-                              <div className="mt-1 text-xs text-slate-500">
-                                {capability.setup_incomplete ? 'נדרשת הגדרת זמינות' : `ימי זמינות ${capability.availabilitySummary || '—'}`}
-                              </div>
-                            </div>
-                          )) : (
-                            <EmptyState title="אין שירותים מוגדרים" body="אחרי הוספת שירות אפשר להגדיר לו זמינות." />
-                          )}
-                        </div>
-                      ) : null}
                       {availabilityFacts(currentEmployee).length > 0 ? (
                         <div className="space-y-0" data-employee-availability-facts>
                           {availabilityFacts(currentEmployee).map((fact) => <Row key={fact.key} label={fact.label} value={fact.value} />)}
                         </div>
                       ) : null}
                     </SectionCard>
-
+                  ) : (
                     <SectionCard
-                      title="שירותים ויכולות"
-                      description="שירותים זמינים, קיבולת ואופן תשלום. התעריפים עצמם וההיסטוריה שלהם נמצאים בלשונית פיננסים"
-                      action={canManage && getEmployeeType(currentEmployee) === 'instructor' ? (
+                      title="שירותים וזמינות"
+                      description={canManage ? 'השעות, הקיבולת ואופן התשלום של כל שירות. התעריפים נמצאים בלשונית פיננסים' : 'השעות והקיבולת של כל שירות'}
+                      action={canManage ? (
                         <Button size="sm" variant="outline" onClick={() => setShowCapabilitiesDialog(true)}>
                           <Briefcase className="me-2 h-4 w-4" />
-                          ניהול שירותים
+                          ניהול שירותים וזמינות
                         </Button>
                       ) : null}
                     >
@@ -1296,8 +1308,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                       ) : (
                         <EmptyState title="אין שירותים מוגדרים" body="אחרי הוספת שירות אפשר להגדיר לו קיבולת וזמינות." />
                       )}
+                      {availabilityFacts(currentEmployee).length > 0 ? (
+                        <div className="space-y-0" data-employee-availability-facts>
+                          {availabilityFacts(currentEmployee).map((fact) => <Row key={fact.key} label={fact.label} value={fact.value} />)}
+                        </div>
+                      ) : null}
                     </SectionCard>
-                  </div>
+                  )}
                 </TabsContent>
 
                 <TabsContent value={TAB_KEYS.schedule} className="space-y-3">
@@ -1398,6 +1415,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     <InstructorDocumentsSection
                       key={currentEmployee.id}
                       instructor={currentEmployee}
+                      canDelete={canManage}
                       session={session}
                       orgId={orgId}
                       onRefresh={async () => {
@@ -1428,7 +1446,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       <EmployeeWizardDialog
         open={showWizard}
         onOpenChange={setShowWizard}
-        canInvite={canManageAccounts}
+        canAddOffice={canManageAccounts}
         orgId={orgId}
         session={session}
         onSuccess={async (newId) => {
@@ -1476,6 +1494,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         open={showEditDialog}
         onOpenChange={setShowEditDialog}
         employee={selectedEmployee}
+        canSetOffice={canManageAccounts}
         orgId={orgId}
         session={session}
         availableServices={services}

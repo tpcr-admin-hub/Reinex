@@ -209,6 +209,54 @@ describe('the role in the org', () => {
     }
   });
 
+  it('the office adds and invites an instructor; office staff, a closed account and a wider invitation are for an admin', async () => {
+    const mailServer = createServer((req, res) => {
+      req.resume().on('end', () => res.writeHead(201, { 'Content-Type': 'application/json' }).end('{"messageId":"test"}'));
+    });
+    await new Promise((resolve) => { mailServer.listen(0, '127.0.0.1', resolve); });
+    const env = {
+      APP_PUBLIC_APP_URL: 'https://app.example.com', BREVO_API_KEY: 'test', BREVO_SENDER_EMAIL: 'sender@test.local',
+      BREVO_BASE_URL: `http://127.0.0.1:${mailServer.address().port}`,
+    };
+    await createPerson('officeWorker');
+    await insertRow('org_memberships', { org_id: orgs.own.id, user_id: people.officeWorker.id, role: 'office' });
+    const add = (person, type, number) => call(instructors, 'POST', {
+      person, body: { org_id: orgs.own.id, employee_id: `${RUN_ID}-${number}`, first_name: 'א', last_name: 'ב', employee_type: type },
+    });
+    const change = (person, id, body) => call(instructors, 'PUT', { person, body: { org_id: orgs.own.id, instructor_id: id, ...body } });
+    const invite = (person, id, email, extra = {}) => call(instructorsLinkUser, 'POST', {
+      person, env, body: { org_id: orgs.own.id, employee_id: id, email, ...extra },
+    });
+    const refused = (answer, code) => assert.deepEqual([answer.status, answer.body.code], [403, code], JSON.stringify(answer.body));
+    try {
+      refused(await add(people.officeWorker, 'office', 'o1'), 'office_type_requires_admin');
+      const teacher = (await add(people.officeWorker, 'instructor', 'o2')).body;
+      const clerk = (await add(people.admin, 'office', 'o3')).body;
+      refused(await change(people.officeWorker, teacher.id, { employee_type: 'office' }), 'office_type_requires_admin');
+      assert.equal((await change(people.officeWorker, clerk.id, { employee_type: 'office', phone: '0501234567' })).status, 200);
+
+      refused(await invite(people.officeWorker, clerk.id, `${RUN_ID}-clerk@test.local`), 'invitation_requires_admin');
+      const wide = await invite(people.admin, clerk.id, `${RUN_ID}-clerk@test.local`);
+      assert.equal(wide.status, 200, JSON.stringify(wide.body));
+      refused(await invite(people.officeWorker, teacher.id, `${RUN_ID}-clerk@test.local`, { resend_pending: true }), 'invitation_requires_admin');
+      assert.equal((await call(invitations, 'DELETE', { person: people.officeWorker, path: wide.body.invitation_id })).status, 403);
+      refused(await invite(people.officeWorker, teacher.id, people.formerAdmin.email), 'invitation_requires_admin');
+
+      const own = await invite(people.officeWorker, teacher.id, `${RUN_ID}-teacher@test.local`);
+      assert.equal(own.status, 200, JSON.stringify(own.body));
+      const { data: row } = await db.from('org_invitations').select('role').eq('id', own.body.invitation_id).single();
+      assert.equal(row.role, 'member');
+      assert.equal((await call(invitations, 'DELETE', { person: people.member, path: own.body.invitation_id })).status, 403);
+      assert.equal((await call(invitations, 'DELETE', { person: people.officeWorker, path: own.body.invitation_id })).status, 200);
+      const link = await call(instructorsLinkUser, 'PUT', {
+        person: people.officeWorker, body: { org_id: orgs.own.id, employee_id: teacher.id, member_user_id: people.member.id },
+      });
+      assert.equal(link.status, 403);
+    } finally {
+      mailServer.close();
+    }
+  });
+
   it('an address without a domain is not invited, and an employee number belongs to one employee', async () => {
     const add = (number) => call(instructors, 'POST', {
       person: people.admin, body: { org_id: orgs.own.id, employee_id: number, first_name: 'ג', last_name: 'ד', employee_type: 'office' },
@@ -221,6 +269,39 @@ describe('the role in the org', () => {
       person: people.admin, body: { org_id: orgs.own.id, employee_id: first.body.id, email: 'someone@example' },
     });
     assert.deepEqual([invited.status, invited.body.code], [400, 'invalid_email'], JSON.stringify(invited.body));
+  });
+
+  it('an employee without a number gets the next one, and the identity number is a field of its own', async () => {
+    const add = (body, person = people.admin) => call(instructors, 'POST', {
+      person, org: orgs.numbers, body: { org_id: orgs.numbers.id, first_name: 'א', employee_type: 'instructor', ...body },
+    });
+    await createPerson('numbered');
+    orgs.numbers = await insertRow('organizations', { name: `${RUN_ID} numbers`, slug: `${RUN_ID}-numbers`, created_by: people.owner.id });
+    await insertRow('org_memberships', { org_id: orgs.numbers.id, user_id: people.admin.id, role: 'admin' });
+    await insertRow('org_memberships', { org_id: orgs.numbers.id, user_id: people.numbered.id, role: 'member' });
+
+    assert.equal((await add({})).body.employee_id, '1');
+    assert.equal((await add({ employee_id: '40' })).body.employee_id, '40');
+    await add({ employee_id: '000000018' });
+    const together = await Promise.all([1, 2, 3].map(() => add({})));
+    assert.deepEqual(together.map((answer) => answer.body.employee_id).sort(), ['41', '42', '43']);
+
+    const linked = (await add({ user_id: people.numbered.id, identity_number: '10004' })).body;
+    assert.equal(linked.identity_number, '10004');
+    const taken = await add({ identity_number: '0010004' });
+    assert.deepEqual([taken.status, taken.body.code], [409, 'duplicate_employee_identity'], JSON.stringify(taken.body));
+    assert.deepEqual([(await add({ identity_number: 'abc' })).status], [400]);
+
+    const change = (body) => call(instructors, 'PUT', { person: people.admin, org: orgs.numbers, body: { org_id: orgs.numbers.id, instructor_id: linked.id, ...body } });
+    assert.equal((await change({ employee_id: 'S-7' })).body.employee_id, 'S-7');
+    assert.equal((await change({ employee_id: '', identity_number: '10005' })).body.employee_id, '44');
+
+    // Only whoever manages the team sees what the person wrote in their own account.
+    const { error } = await db.from('profiles').update({ identity_number: '10006' }).eq('id', people.numbered.id);
+    if (error) throw error;
+    const cardFor = async (person) => (await call(instructors, 'GET', { person, org: orgs.numbers })).body.find((row) => row.id === linked.id);
+    assert.deepEqual([(await cardFor(people.admin)).identity_number, (await cardFor(people.admin)).account_identity_number], ['10005', '10006']);
+    assert.equal('account_identity_number' in await cardFor(people.numbered), false);
   });
 
   it('two first requests of a new account at the same moment both answer', async () => {

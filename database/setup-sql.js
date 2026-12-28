@@ -1216,12 +1216,48 @@ CREATE TABLE IF NOT EXISTS public."Employees" (
   "instructor_types" uuid[],
   "metadata" jsonb,
   "end_date" date, -- the last day of work: a monthly salary is paid up to it
+  "identity_number" text, -- apart from employee_id, the farm's own number of the employee
   CONSTRAINT "Employees_pkey" PRIMARY KEY ("id")
 );
 
 
 CREATE INDEX IF NOT EXISTS "Employees_name_idx" ON public."Employees" ("org_id", "first_name", "last_name");
 CREATE INDEX IF NOT EXISTS "Employees_user_id_idx" ON public."Employees" ("org_id", "user_id");
+
+-- An employee saved without a number gets the next free one of the org. Numbers of up to six digits count,
+-- so an identity number used as a number does not push the next one. The lock keeps two employees who are
+-- added at the same moment from getting the same number.
+CREATE OR REPLACE FUNCTION public.assign_employee_number()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+DECLARE
+  v_number bigint;
+BEGIN
+  IF btrim(COALESCE(NEW.employee_id, '')) <> '' THEN
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('employee_number:' || NEW.org_id, 0));
+  SELECT COALESCE(max(e.employee_id::bigint), 0) + 1 INTO v_number
+  FROM public."Employees" AS e
+  WHERE e.org_id = NEW.org_id AND e.id <> NEW.id AND e.employee_id ~ '^[0-9]{1,6}$';
+  WHILE EXISTS (
+    SELECT 1 FROM public."Employees" AS e WHERE e.org_id = NEW.org_id AND e.employee_id = v_number::text
+  ) LOOP
+    v_number := v_number + 1;
+  END LOOP;
+  NEW.employee_id := v_number::text;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS assign_employee_number_trg ON public."Employees";
+CREATE TRIGGER assign_employee_number_trg
+BEFORE INSERT OR UPDATE OF employee_id
+ON public."Employees"
+FOR EACH ROW
+EXECUTE FUNCTION public.assign_employee_number();
 
 -- -----------------------------------------------------------------
 -- public.Services (service catalog)
