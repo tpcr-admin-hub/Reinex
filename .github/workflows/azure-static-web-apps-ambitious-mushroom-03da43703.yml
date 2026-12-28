@@ -1,5 +1,9 @@
 name: Azure Static Web Apps CI/CD
 
+# A push to main is a release: tests, the list of database changes, one approval (environment
+# production-db), an encrypted backup, the migrations, the deploy, and a check that the site is ready.
+# Each step runs only after the one before it passed (docs/runbooks/go-live.md). This log is public.
+
 on:
   push:
     branches:
@@ -40,11 +44,86 @@ jobs:
       - name: Run integrity checks
         uses: ./.github/actions/run-integrity-checks
 
-  build_and_deploy_job:
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
+  # Shown on the page of the run, for whoever approves the next job. Reads through the live site.
+  plan_job:
+    name: What will change in the database
+    if: github.event_name == 'push'
     needs: [integrity_checks, tests]
     runs-on: ubuntu-latest
-    # With a required reviewer on "production", the deploy waits until the migrations ran (docs/runbooks/go-live.md).
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: List the pending migrations
+        env:
+          APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
+          BACKUP_SERVICE_KEY: ${{ secrets.BACKUP_SERVICE_KEY }}
+        run: |
+          set -o pipefail
+          node scripts/release-database.js plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  database_job:
+    name: Approve, back up and update the database
+    if: github.event_name == 'push'
+    needs: plan_job
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production-db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Is there anything to do
+        id: list
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
+        run: node scripts/migrate.js --list
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        if: steps.list.outputs.work == 'true'
+        with:
+          version: 2.101.0
+      - name: Install age
+        if: steps.list.outputs.work == 'true'
+        uses: ./.github/actions/install-age
+      - name: Encrypted backup of the whole database
+        if: steps.list.outputs.work == 'true'
+        env:
+          APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
+          BACKUP_SERVICE_KEY: ${{ secrets.BACKUP_SERVICE_KEY }}
+          BACKUP_PUBLIC_KEY: ${{ vars.BACKUP_PUBLIC_KEY }}
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
+        run: |
+          set -o pipefail
+          node scripts/release-database.js backup 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Migrations and snapshot
+        if: steps.list.outputs.work == 'true'
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
+        run: |
+          set -o pipefail
+          node scripts/migrate.js --apply 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build_and_deploy_job:
+    # On a pull request the database job is skipped, so the results are checked by name.
+    if: >-
+      !cancelled() && needs.integrity_checks.result == 'success' && needs.tests.result == 'success'
+      && (needs.database_job.result == 'success' || (github.event_name == 'pull_request' && github.event.action != 'closed'))
+    needs: [integrity_checks, tests, database_job]
+    runs-on: ubuntu-latest
     environment: ${{ github.event_name == 'push' && 'production' || 'preview' }}
     permissions:
       contents: read
@@ -213,6 +292,26 @@ jobs:
         run: |
           echo "Azure deployment failed."
           exit 1
+
+  ready_job:
+    name: The site is ready
+    if: "!cancelled() && github.event_name == 'push' && needs.build_and_deploy_job.result == 'success'"
+    needs: build_and_deploy_job
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Wait for the readiness check
+        env:
+          APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
+        run: node scripts/release-database.js ready
 
   close_pull_request_job:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'

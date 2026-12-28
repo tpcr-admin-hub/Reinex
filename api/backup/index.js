@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { createSingleClient, isValidOrgId, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
 import { getSupabaseAdminClient } from '../_shared/supabase-admin.js';
 import { BACKUP_FILE_PREFIX, selectExpiredPurgedOrgBackups } from '../_shared/backup-history.js';
+import { DUMP_PREFIX, outdatedDumps } from '../_shared/database-dumps.js';
 import { selectInChunks } from '../_shared/query-chunks.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
@@ -35,7 +36,7 @@ async function deletePurgedOrgBackups(supabase, storageDriver) {
 /**
  * Backs up a group of orgs, as many as fit the time budget, in id order. `{ after }` continues after
  * that org; the answer's `next` is the `after` of the next request, or null when every org is done.
- * The request that reaches the end also runs the retention: purged orgs, clients, audit_log and email_log.
+ * The request that reaches the end also runs the retention: purged orgs, dumps of releases, clients, audit_log and email_log.
  */
 export default async function backupRun(context, req) {
   const env = readEnv(context);
@@ -89,6 +90,16 @@ export default async function backupRun(context, req) {
       } catch (cleanupError) {
         results.failed += 1;
         results.errors.push({ stage: 'retention', message: cleanupError?.message || 'retention_cleanup_failed' });
+      }
+
+      try {
+        const dumps = outdatedDumps(await storageDriver.listByPrefix(DUMP_PREFIX), Date.now());
+        const errors = await deleteBackupFiles(storageDriver, dumps);
+        results.failed += errors.length;
+        results.errors.push(...errors);
+      } catch (dumpsError) {
+        results.failed += 1;
+        results.errors.push({ stage: 'dump_retention', message: dumpsError?.message || 'dump_retention_failed' });
       }
 
       // audit_log retention: each row's expiry (at least 24 months, set_audit_log_expiry) has passed.

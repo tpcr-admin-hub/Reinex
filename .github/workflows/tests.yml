@@ -69,6 +69,9 @@ jobs:
           psql "$DB_URL" -q -c "NOTIFY pgrst, 'reload schema';"
           rm setup.sql
 
+      # The backup of a release is encrypted with it (tests/integration/release-backup.test.js).
+      - uses: ./.github/actions/install-age
+
       - run: npm run test:integration
 
   migrations:

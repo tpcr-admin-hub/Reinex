@@ -11,7 +11,7 @@ A Cloudflare Worker that asks `/api/health/ready` every five minutes and sends e
 **A day without the daily update means that the monitor itself stopped.** Nothing else reports that. An outage of Brevo stops all the emails too.
 
 ## Setup
-Do it after the site answers `ready` ([`go-live.md`](../../docs/runbooks/go-live.md), step 11). Run the commands from the main folder of the repository, on a clean checkout, with Node 22.19 or newer.
+Do it after the site answers `ready` ([`go-live.md`](../../docs/runbooks/go-live.md)). Run the commands from the main folder of the repository, on a clean checkout, with Node 22.19 or newer.
 
 1. In Brevo, create an API key for the monitor only. **Why:** it can be replaced without touching the system. If Brevo limits keys to known IP addresses, that limit blocks the monitor: Cloudflare has no fixed address.
 2. Sign in to Cloudflare: `npx wrangler@4 login`

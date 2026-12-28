@@ -7,7 +7,8 @@
 | `STUDENT_PII_ENCRYPTION_KEY` | Opening the sealed details of a client | **Yes**, for everything sealed with it |
 | `BACKUP_ENCRYPTION_KEY` | Opening every earlier backup | **Yes**, for those backups |
 | `SECURITY_ENCRYPTION_SECRET` | Links of forms already sent; an organisation's own storage credentials | No: send the forms again, enter the credentials again |
-| `BACKUP_SERVICE_KEY` | The nightly backup | No |
+| `BACKUP_SERVICE_KEY` | The nightly backup, and the backup of a release | No |
+| The private key of the release backups (`AGE-SECRET-KEY-...`; only in the password manager) | Opening the earlier backups of releases | **Yes**, for those backups |
 | `ORG_PURGE_CHALLENGE_SECRET` | An organisation purge that has started | No: start it again |
 | `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY` | Everything | No: Supabase issues new ones |
 | `SYSTEM_R2_ACCESS_KEY`, `SYSTEM_R2_SECRET_KEY` | Files and backups | No: the storage provider issues new ones |
@@ -28,6 +29,9 @@ Put the present value in `SECURITY_ENCRYPTION_SECRET_OLD` and the new one in `SE
 
 ## `BACKUP_SERVICE_KEY`
 Set the same new value in the Azure settings and in the GitHub secret, and run "Nightly Backup".
+
+## The private key of the release backups
+Make a new pair and set its public key in GitHub ([`go-live.md`](go-live.md) "Once, before the first time", step 7). Lost: the next release has a backup that opens again. Leaked: also delete the files under `database-dumps/` in R2.
 
 ## Keys of Supabase, the storage and Brevo
 1. Create a new key at the provider, without cancelling the old one.

@@ -15,7 +15,7 @@ Into another project, never into production. Once after go-live, after a change 
 
 ## Restoring an organisation in production
 1. Stop the work of that organisation in the system.
-2. Take a full database dump ([`go-live.md`](go-live.md), step 2).
+2. Take a full database dump ([`go-live.md`](go-live.md) "By hand", step 1).
 3. Choose the backup: the last one before the damage. Check that it opens: `node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>`.
 4. Restore from the system admin console, or, for a large organisation, with `tools/backup/restore-backup.js` as above and the production settings. Into an organisation that has data it asks for a second confirmation (`--replace-existing` in the tool): it stores a copy of the present data, deletes it and writes the backup. Everything written after the backup is lost.
 5. **`restore_incomplete`:** the organisation holds part of the data. Run the same restore again with replacement. The copy of the data from before is in the backup history, with the ending `-before-restore`.

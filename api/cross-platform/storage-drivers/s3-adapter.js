@@ -33,6 +33,8 @@ export function createS3Driver(config) {
   // Configure S3 client
   const clientConfig = {
     region: region || 'auto',
+    // By default the SDK signs the checksum of an empty body into an upload link, before there is a file.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     credentials: {
       accessKeyId,
       secretAccessKey,
@@ -158,7 +160,7 @@ export function createS3Driver(config) {
      * Check whether a file exists without downloading it.
      *
      * @param {string} path - File path within bucket
-     * @returns {Promise<{ exists: boolean, size?: number, lastModified?: string|null }>}
+     * @returns {Promise<{ exists: boolean, size?: number, etag?: string, lastModified?: string|null }>}
      */
     async exists(path) {
       const command = new HeadObjectCommand({
@@ -171,6 +173,8 @@ export function createS3Driver(config) {
         return {
           exists: true,
           size: response.ContentLength || 0,
+          // The MD5 of a file that was uploaded in one part.
+          etag: String(response.ETag || '').replaceAll('"', ''),
           lastModified: response.LastModified ? new Date(response.LastModified).toISOString() : null,
         };
       } catch (error) {

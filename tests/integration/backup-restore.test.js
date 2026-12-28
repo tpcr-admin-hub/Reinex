@@ -347,10 +347,11 @@ describe('the backup and restore endpoints (local stack)', () => {
     assert.equal(state.s3.files.size, 0);
   });
 
-  it('backup-run stores the org\'s file, records it, and deletes the old files of a purged org only', async () => {
+  it('backup-run stores the org\'s file, records it, and deletes the old files of a purged org and an old dump of a release', async () => {
     const oldFile = `backups/${state.orgId}/2020-01-01.enc`;
     state.s3.files.set(`backups/${state.purgedOrgId}/2025-12-31.enc`, Buffer.from('old'));
     state.s3.files.set(oldFile, Buffer.from('old'));
+    state.s3.files.set('database-dumps/2026-01-01-10-00-00-0a1b2c3d.tar.gz.age', Buffer.from('old'));
     const { status, body } = await runBackup();
     assert.equal(status, 200);
     assert.deepEqual([body.succeeded, body.failed, body.errors, body.next], [1, 0, [], null]);
