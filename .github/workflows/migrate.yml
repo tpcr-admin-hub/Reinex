@@ -55,10 +55,10 @@ jobs:
     timeout-minutes: 10
     environment: production-db
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -80,10 +80,10 @@ jobs:
     timeout-minutes: 45
     environment: production-db
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -94,8 +94,12 @@ jobs:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
         run: |
+          set -o pipefail
+          # Also after a failure: the summary then shows where it stopped.
+          trap '{ echo "\`\`\`"; cat result.txt; echo "\`\`\`"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          touch result.txt
           case "$MODE" in
-            only-0030) node scripts/migrate.js --ahead 0030 ;;
-            apply) node scripts/migrate.js --apply ;;
+            only-0030) node scripts/migrate.js --ahead 0030 2>&1 | tee result.txt ;;
+            apply) node scripts/migrate.js --apply 2>&1 | tee result.txt ;;
             *) echo "::error::Unknown mode."; exit 1 ;;
           esac
