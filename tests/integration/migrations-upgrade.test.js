@@ -6,13 +6,18 @@
  *   - the first schema: before 0001, with rows of every kind the migrations change;
  *   - the same with only 0001 to 0003 applied;
  *   - the same with 0030 (browser access) run ahead of the others;
- *   - the schema of the change that added 0001 to 0005, with those five applied.
+ *   - the schema of the change that added 0001 to 0005, with those five applied;
+ *   - 0001 to 0006 applied, with and without the snapshot of that time, and 0030 ahead or in its turn.
  * Needs a local Supabase Postgres server (throwaway-database.js).
  */
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { applyMigrations, applyAhead, baselineMigrations, readMigrations } from '../../scripts/migrate.js';
 import { SETUP_SQL_SCRIPT } from '../../database/setup-sql.js';
@@ -22,11 +27,26 @@ import { SEED_SQL, ids } from './old-schema-rows.js';
 
 const FIRST_SCHEMA = '41c2897c1ffffa6eab41e2ab649689e39e2e2cb2';
 const SCHEMA_WITH_FIVE = 'dce8f2e790e939b7f0805803d7d44e71a23346ba';
+const SCHEMA_WITH_SIX = '04b5ab2275ec81ad87188fce0e6a5e61026a92e5';
 
 async function snapshotAt(commit) {
   const source = execFileSync('git', ['show', `${commit}:src/lib/setup-sql.js`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const module = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
   return module.SETUP_SQL_SCRIPT;
+}
+
+/** The snapshot after it moved to database/, where it imports the files beside it. */
+async function databaseSnapshotAt(commit) {
+  const directory = mkdtempSync(path.join(tmpdir(), 'reinex-snapshot-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const names = git('ls-tree', '--name-only', commit, 'database/').split('\n').filter((name) => name.endsWith('.js'));
+    writeFileSync(path.join(directory, 'package.json'), '{"type":"module"}');
+    for (const name of names) writeFileSync(path.join(directory, path.basename(name)), git('show', `${commit}:${name}`));
+    return (await import(pathToFileURL(path.join(directory, 'setup-sql.js')).href)).SETUP_SQL_SCRIPT;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 const files = readMigrations();
@@ -159,6 +179,24 @@ describe('upgrading an older database', () => {
       await assertRowsKept(client);
     });
   });
+
+  for (const withSnapshot of [true, false]) {
+    for (const ahead of [true, false]) {
+      it(`from 0001 to 0006 ${withSnapshot ? 'and their snapshot' : 'without their snapshot'}, 0030 ${ahead ? 'ahead' : 'in its turn'}`, async () => {
+        const snapshot = withSnapshot ? await databaseSnapshotAt(SCHEMA_WITH_SIX) : null;
+        await withThrowawayDatabase(async ({ connect }) => {
+          const client = await openWith(connect, firstSchema, { seed: true });
+          await runByHand(client, files.slice(0, 6));
+          if (snapshot) await client.query(snapshot);
+          await client.query("SELECT set_config('reinex.actor', '', false)");
+          if (ahead) await applyAhead(client, '0030', { files });
+          assert.equal((await applyMigrations(client, { files })).length, files.length - (ahead ? 7 : 6));
+          await assertUpToDate(client);
+          await assertRowsKept(client);
+        });
+      });
+    }
+  }
 });
 
 it('the schema comparison sees a changed column, a grant to a browser role and a policy', async () => {
