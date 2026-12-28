@@ -626,11 +626,17 @@
           "description": "Disabling is an admin's"
         },
         {
-          "id": "no-invite",
+          "id": "invites-instructor",
+          "action": "waitForSelector",
+          "selector": "button:has-text('הזמנת משתמש')",
+          "description": "The office invites an instructor"
+        },
+        {
+          "id": "no-role-change",
           "action": "assert",
           "type": "hidden",
-          "selector": "button:has-text('הזמנת משתמש')",
-          "description": "Inviting is an admin's"
+          "selector": "button:has-text('שינוי הרשאה')",
+          "description": "Changing a role is an admin's"
         },
         {
           "id": "shot-team",
