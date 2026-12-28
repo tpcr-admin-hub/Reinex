@@ -36,6 +36,7 @@ The uptime monitor is set up once: [`../../tools/monitor/README.md`](../../tools
 ## The backup of a release
 - It is in the managed storage (R2) under `database-dumps/`. How to open it: [`../../tools/backup/README.md`](../../tools/backup/README.md) "A backup from a release".
 - The last three stay. An older one is deleted only after a new one was uploaded and verified, and only when it is more than 7 days old. **Why:** otherwise a few false uploads could push out the good ones.
+- The nightly backup deletes every one that is more than 45 days old, the last three included. **Why:** it also holds what was deleted from the system since (owner decision 2026-12-28).
 - GitHub never has the storage keys: `POST /api/release-backup` (service key) gives it a link that uploads one new file for 15 minutes.
 - It is for a return right after a release. It does not replace the nightly backups of the organisations.
 

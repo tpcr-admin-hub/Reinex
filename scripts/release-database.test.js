@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createReleaseBackup } from '../api/release-backup/handler.js';
-import { expiredDumps, isDumpKey } from '../api/release-backup/dump-files.js';
+import { expiredDumps, isDumpKey, outdatedDumps } from '../api/_shared/database-dumps.js';
 import { getStorageDriver } from '../api/cross-platform/storage-drivers/index.js';
 import { startLocalS3Server } from '../tests/support/local-s3-server.js';
 import { checkDump, describePlan, uploadDump, waitUntilReady } from './release-database.js';
@@ -101,6 +101,14 @@ it('the last three dumps stay, and an older one stays for a week', () => {
   const list = [...['2027-01-01', '2027-01-18', '2027-01-15', '2027-01-19', '2027-01-20'].map(key), { key: 'database-dumps/notes.txt' }];
   assert.deepEqual(expiredDumps(list, key('2027-01-20').key, now), [key('2027-01-01').key]);
   assert.deepEqual(expiredDumps(['2027-01-01', '2027-01-02', '2027-01-03'].map(key), key('2027-01-03').key, now), []);
+});
+
+it('the nightly run deletes a dump after 45 days, the last one too, and no other file', () => {
+  const key = (date) => ({ key: `database-dumps/${date}-10-00-00-0a1b2c3d.tar.gz.age` });
+  const now = Date.parse('2027-03-01T12:00:00Z');
+  const list = [key('2027-01-14'), key('2027-01-16'), { key: 'database-dumps/notes.txt' }];
+  assert.deepEqual(outdatedDumps(list, now), [key('2027-01-14').key]);
+  assert.deepEqual(outdatedDumps([key('2027-01-14')], now), [key('2027-01-14').key]);
 });
 
 it('the site is ready when it says so, and an overdue nightly backup does not fail a release', async () => {

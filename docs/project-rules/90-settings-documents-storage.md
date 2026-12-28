@@ -82,6 +82,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
 
 **The backup of a release** is a dump of the whole database, taken by [`../../scripts/release-database.js`](../../scripts/release-database.js) before migrations run ([`../runbooks/go-live.md`](../runbooks/go-live.md) "The backup of a release").
 - `POST /api/release-backup` (service key) gives the workflow an upload link for one new file, checks the size and the MD5 of what arrived, and only then deletes expired dumps (`expiredDumps`). The server chooses the name. **Why:** the storage keys stay in Azure, and an upload cannot replace a file.
+- The nightly run deletes every dump after 45 days, the last ones included (`outdatedDumps`).
 - The file is encrypted before it leaves the runner, with a public key. The system cannot open it.
 
 **The restore** is run by a system admin; the farm has no backup screen (`restoreOrgBackup`, used by `api/restore`, `api/system-admin-backups` and `tools/backup/restore-backup.js`)

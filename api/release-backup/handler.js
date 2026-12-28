@@ -5,7 +5,7 @@ import { getSupabaseAdminClient } from '../_shared/supabase-admin.js';
 import { checkServiceKey } from '../_shared/service-key.js';
 import { respondTrackedError } from '../_shared/error-events.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
-import { DUMP_PREFIX, expiredDumps, isDumpKey, newDumpKey } from './dump-files.js';
+import { DUMP_PREFIX, expiredDumps, isDumpKey, newDumpKey } from '../_shared/database-dumps.js';
 
 const UPLOAD_SECONDS = 15 * 60;
 const CONTENT_TYPE = 'application/octet-stream';
