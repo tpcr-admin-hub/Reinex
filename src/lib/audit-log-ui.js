@@ -294,6 +294,10 @@ const DETAIL_LABELS_HE = {
   grace_ends_at: 'סיום תקופת חסד',
   storage_mode: 'מצב אחסון',
   role: 'תפקיד',
+  old_role: 'הרשאה קודמת',
+  new_role: 'הרשאה חדשה',
+  removed_role: 'ההרשאה שהוסרה',
+  teaches: 'העברת שיעורים',
   status: 'סטטוס',
   participant_status: 'סטטוס השתתפות',
   lesson_status: 'סטטוס שיעור',
@@ -445,6 +449,8 @@ const VALUE_LABELS_BY_KEY = {
     submitted_to_fund: 'השיעור כבר הוגש לקופה',
     instructor_compensation_decision: 'החלטת פיצוי למדריך',
   },
+  // As the employees screen names them where the change is made.
+  permission: { owner: 'בעלים', admin: 'ניהול', office: 'משרד', member: 'הדרכה' },
   role: {
     owner: 'בעלים',
     admin: 'מנהל',
@@ -530,7 +536,7 @@ function translateEnumValue(rawValue, key) {
   const normalizedValue = String(rawValue || '').trim().toLowerCase();
   if (!normalizedValue) return '';
 
-  const byKey = VALUE_LABELS_BY_KEY[normalizedKey];
+  const byKey = VALUE_LABELS_BY_KEY[/^(old|new|removed)_role$/.test(normalizedKey) ? 'permission' : normalizedKey];
   if (byKey && byKey[normalizedValue]) {
     return byKey[normalizedValue];
   }
@@ -631,6 +637,14 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
   }
 
   return String(value);
+}
+
+/** "ההרשאה: משרד (לפני כן: הדרכה)" for a change of role, and whether the person gives lessons; else ''. */
+export function describeRoleChange(details) {
+  const parts = [];
+  if (details?.new_role) parts.push(`ההרשאה: ${translateEnumValue(details.new_role, 'permission')} (לפני כן: ${translateEnumValue(details.old_role, 'permission')})`);
+  if (typeof details?.teaches === 'boolean') parts.push(`העברת שיעורים: ${details.teaches ? 'כן' : 'לא'}`);
+  return parts.join(' · ');
 }
 
 export function getAuditActionLabel(actionType) {

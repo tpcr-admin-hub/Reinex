@@ -28,13 +28,13 @@ export async function refuseWhileTeaching(client, orgId, employeeId) {
 
 /**
  * Sets whether the employee of this account gives lessons. No card, or nothing to change: nothing happens.
- * Returns { refusal } when the employee still teaches, else { changed }.
+ * Returns { refusal } when the employee still teaches, else { changed, employeeId }.
  */
 export async function setAccountTeaches(client, orgId, userId, teaches) {
   const { data: employee, error } = await withOrgScope(client, 'Employees', orgId)
     .select('id, employee_type').eq('user_id', userId).limit(1).maybeSingle();
   if (error) throw error;
-  if (!employee || employee.employee_type === typeFor(teaches)) return { changed: false };
+  if (!employee || employee.employee_type === typeFor(teaches)) return { changed: false, employeeId: employee?.id ?? null };
   if (!teaches) {
     const refusal = await refuseWhileTeaching(client, orgId, employee.id);
     if (refusal) return { refusal };
@@ -42,5 +42,5 @@ export async function setAccountTeaches(client, orgId, userId, teaches) {
   const { error: writeError } = await withOrgScope(client, 'Employees', orgId)
     .update({ employee_type: typeFor(teaches) }).eq('id', employee.id);
   if (writeError) throw writeError;
-  return { changed: true };
+  return { changed: true, employeeId: employee.id };
 }
