@@ -234,6 +234,7 @@ async function sendInvitationFlow({
   employee,
   employeeId,
   email,
+  requestedRole = '',
   resendPending = false,
 }) {
   const { error: existingMemberError, userId: existingMemberUserId, isClosed } = await findExistingMemberByEmail(supabase, orgId, email);
@@ -283,7 +284,8 @@ async function sendInvitationFlow({
   const organizationName = await fetchOrganizationName(supabase, orgId);
   const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
   const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
-  const invitedRole = roleForEmployeeType(employee.employee_type);
+  // A renewed invitation keeps its role unless another one was chosen.
+  const invitedRole = (requestedRole || pendingInvitation?.role) === 'office' ? 'office' : roleForEmployeeType(employee.employee_type);
   const invitationPayload = {
     id: invitationId,
     org_id: orgId,
@@ -443,6 +445,7 @@ async function sendInvitationFlow({
     ...(employee.metadata && typeof employee.metadata === 'object' ? employee.metadata : {}),
     invitation_pending: {
       email,
+      role: invitedRole,
       invited_at: new Date().toISOString(),
       invited_by: userId,
       expires_at: expiresAt,
@@ -590,6 +593,8 @@ async function directLinkFlow({
     .update({
       user_id: memberUserId,
       metadata,
+      // Whoever works as an instructor gives lessons (ROLE-10a).
+      ...(isAdminOrOffice(membership.role) ? {} : { employee_type: 'instructor' }),
     })
     .eq('id', employeeId)
     .select('id, user_id, first_name, last_name, email')
@@ -792,6 +797,15 @@ export default async function (context, req) {
     return respond(context, 400, { message: 'missing_email' });
   }
 
+  // Someone who gives lessons may also work in the office: an admin says so in the invitation.
+  const requestedRole = normalizeString(body?.role).toLowerCase();
+  if (requestedRole && !['member', 'office'].includes(requestedRole)) {
+    return respond(context, 400, { message: 'invalid_role' });
+  }
+  if (requestedRole === 'office' && !isAdminRole(role)) {
+    return refuseOfficeInvitation(context);
+  }
+
   try {
     return await sendInvitationFlow({
       context,
@@ -805,6 +819,7 @@ export default async function (context, req) {
       employee,
       employeeId,
       email,
+      requestedRole,
       resendPending,
     });
   } catch (error) {

@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import {
@@ -52,7 +53,8 @@ import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
-import { accountIdentityDiffers, availabilityFacts } from './employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, employeeWorkLabel } from './employee-overview.js';
+import TeachesChoice from './TeachesChoice.jsx';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const REQUEST = { idle: 'idle', loading: 'loading' };
@@ -65,7 +67,7 @@ const TAB_KEYS = {
   activity: 'activity',
 };
 
-// What an admin can give (docs/product/roles-and-permissions.md); an invitation takes it from the employee type.
+// What an admin can give (docs/product/roles-and-permissions.md); an invitation gives the first two.
 const ORG_ROLES = [
   { value: 'member', label: 'הדרכה', description: 'צפייה בתלמידים ובמפגשים האישיים, סימון נוכחות ותיעוד. ללא כספים וללא שיבוץ.' },
   { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים, והזמנת מדריכים. ללא הגדרות ומחירון.' },
@@ -180,10 +182,6 @@ function getEmployeeType(employee) {
   if (employee?.employee_type) return employee.employee_type;
   if (employee?.instructor_profile || (employee?.service_capabilities || []).length > 0) return 'instructor';
   return 'office';
-}
-
-function getEmployeeTypeLabel(employee) {
-  return getEmployeeType(employee) === 'instructor' ? 'מדריך/ה' : 'עובד/ת משרד';
 }
 
 function getWhatsAppLink(employee) {
@@ -362,6 +360,8 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const [inviteUserEmail, setInviteUserEmail] = useState('');
   const [inviteUserPendingConflict, setInviteUserPendingConflict] = useState(null);
   const [showRoleDialog, setShowRoleDialog] = useState(false);
+  const [targetTeaches, setTargetTeaches] = useState(null);
+  const [inviteUserRole, setInviteUserRole] = useState('member');
   const [targetOrgRole, setTargetOrgRole] = useState('member');
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const detail = useListDetail('employee', NARROW_SCREEN_QUERY);
@@ -393,12 +393,28 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     };
   }, [canLoad, canManageAccounts, disableDirectory, enableDirectory]);
 
+  const membersByUserId = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(members) ? members : []).forEach((member) => {
+      if (member?.user_id) {
+        map.set(member.user_id, member);
+      }
+    });
+    return map;
+  }, [members]);
+
+  // The role of the account, or of the waiting invitation. Only an admin loads the members, so it may be unknown.
+  const employeeRole = useCallback((employee) => (
+    employee?.user_id ? membersByUserId.get(employee.user_id)?.role : employee?.metadata?.invitation_pending?.role
+  ), [membersByUserId]);
+  const workLabel = (employee) => employeeWorkLabel(getEmployeeType(employee) === 'instructor', employeeRole(employee));
+
   const filteredEmployees = useMemo(() => {
     const shown = instructors
       .filter((employee) => showInactive || employee.is_active)
       .filter((employee) => {
         if (filterKey === FILTER_INSTRUCTORS) return getEmployeeType(employee) === 'instructor';
-        if (filterKey === FILTER_OFFICE) return getEmployeeType(employee) === 'office';
+        if (filterKey === FILTER_OFFICE) return getEmployeeType(employee) === 'office' || employeeRole(employee) === 'office';
         if (filterKey === FILTER_NO_USER) return !employee.user_id;
         return true;
       });
@@ -409,22 +425,12 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         .toLowerCase()
         .includes(query)
     )));
-  }, [filterKey, instructors, searchTerm, showInactive]);
+  }, [employeeRole, filterKey, instructors, searchTerm, showInactive]);
 
   const currentEmployee = useMemo(() => {
     if (!filteredEmployees.length) return null;
     return filteredEmployees.find((employee) => employee.id === selectedEmployeeId) || filteredEmployees[0];
   }, [filteredEmployees, selectedEmployeeId]);
-
-  const membersByUserId = useMemo(() => {
-    const map = new Map();
-    (Array.isArray(members) ? members : []).forEach((member) => {
-      if (member?.user_id) {
-        map.set(member.user_id, member);
-      }
-    });
-    return map;
-  }, [members]);
 
   const currentEmployeeMembership = useMemo(() => {
     if (!currentEmployee?.user_id) return null;
@@ -447,6 +453,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const currentEmployeeRoleLabel = currentEmployeeOrgRole === 'owner'
     ? 'בעלים'
     : orgRoleOption(currentEmployeeOrgRole).label;
+  const currentEmployeeTeaches = getEmployeeType(currentEmployee) === 'instructor';
   const canManageCurrentEmployeeRole = Boolean(canManageAccounts && currentEmployeeMembership?.id && currentEmployeeOrgRole !== 'owner');
 
   useEffect(() => {
@@ -458,7 +465,11 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   useEffect(() => {
     if (!showRoleDialog) return;
     setTargetOrgRole(orgRoleOption(currentEmployeeOrgRole).value);
-  }, [currentEmployeeOrgRole, showRoleDialog]);
+    // From instructor to the office or management the question is open; otherwise it shows today's answer.
+    setTargetTeaches(currentEmployeeOrgRole === 'member' ? null : currentEmployeeTeaches);
+  }, [currentEmployeeOrgRole, currentEmployeeTeaches, showRoleDialog]);
+  const roleHasQuestion = targetOrgRole !== 'member';
+  const roleChanged = targetOrgRole !== currentEmployeeOrgRole || (roleHasQuestion && targetTeaches !== currentEmployeeTeaches);
 
   const openEmployeeEditor = useCallback((employee) => {
     setSelectedEmployee(employee);
@@ -611,8 +622,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     setInviteUserEmployee(employee);
     setInviteUserEmail(employee?.email || '');
     setInviteUserPendingConflict(null);
+    setInviteUserRole(getEmployeeType(employee) === 'office' ? 'office' : employeeRole(employee) || 'member');
     setInviteUserDialogOpen(true);
-  }, []);
+  }, [employeeRole]);
 
   const handleInviteUserSubmit = useCallback(async ({ resendPending = false } = {}) => {
     if (!inviteUserEmployee?.id || !inviteUserEmail.trim()) return;
@@ -625,6 +637,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
           org_id: orgId,
           instructor_id: inviteUserEmployee.id,
           email: inviteUserEmail.trim(),
+          role: inviteUserRole,
           resend_pending: resendPending,
         },
       });
@@ -653,7 +666,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     } finally {
       setActionState(REQUEST.idle);
     }
-  }, [inviteUserEmail, inviteUserEmployee, orgId, refetchInstructors, session]);
+  }, [inviteUserEmail, inviteUserEmployee, inviteUserRole, orgId, refetchInstructors, session]);
 
   const handleCancelInvitation = async (employee) => {
     setActionState(REQUEST.loading);
@@ -699,7 +712,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         body: {
           org_id: orgId,
           user_id: member.user_id,
-          employee_type: 'office',
+          employee_type: String(member.role || 'member').toLowerCase() === 'member' ? 'instructor' : 'office',
           first_name: parts[0] || member?.profile?.email || 'משתמש',
           last_name: parts.length > 1 ? parts.slice(1).join(' ') : '',
           email: member?.profile?.email || undefined,
@@ -752,14 +765,15 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
   const handleSaveOrgRole = useCallback(async () => {
     if (!currentEmployeeMembership?.id) return;
-    if (targetOrgRole === currentEmployeeOrgRole) {
+    if (!roleChanged) {
       setShowRoleDialog(false);
       return;
     }
 
     setActionState(REQUEST.loading);
     try {
-      await updateMemberRole(currentEmployeeMembership.id, targetOrgRole);
+      await updateMemberRole(currentEmployeeMembership.id, targetOrgRole, roleHasQuestion ? { teaches: targetTeaches } : {});
+      await refetchInstructors();
       toast.success(`ההרשאה עודכנה: ${orgRoleOption(targetOrgRole).label}.`);
       setShowRoleDialog(false);
     } catch (error) {
@@ -768,7 +782,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     } finally {
       setActionState(REQUEST.idle);
     }
-  }, [currentEmployeeMembership, currentEmployeeOrgRole, targetOrgRole, updateMemberRole]);
+  }, [currentEmployeeMembership, refetchInstructors, roleChanged, roleHasQuestion, targetOrgRole, targetTeaches, updateMemberRole]);
 
   if (!canLoad) {
     return <div className="rounded-3xl border border-slate-200 bg-white p-6 text-sm text-slate-600">אין חיבור לשרת. יש לרענן את הדף ולנסות שוב.</div>;
@@ -882,7 +896,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-bold text-slate-900">{getEmployeeName(employee)}</div>
                       <div className="mt-0.5 text-xs text-slate-500">
-                        {getEmployeeTypeLabel(employee)} • {employee.is_active ? 'פעיל' : 'מושבת'}
+                        {workLabel(employee)} • {employee.is_active ? 'פעיל' : 'מושבת'}
                       </div>
                     </div>
                     {!employee.user_id ? (
@@ -957,7 +971,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                     </Avatar>
                     <div className="min-w-0">
                       <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                        <Badge>{getEmployeeTypeLabel(currentEmployee)}</Badge>
+                        <Badge>{workLabel(currentEmployee)}</Badge>
                         <Badge variant={currentEmployee.is_active ? 'default' : 'secondary'}>
                           {currentEmployee.is_active ? 'פעיל' : 'מושבת'}
                         </Badge>
@@ -1134,7 +1148,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         {currentEmployee.end_date ? <Row label="יום עבודה אחרון" value={formatDate(currentEmployee.end_date)} /> : null}
                         <Row label="מספר עובד" value={currentEmployee.employee_id} />
                         <Row label="תעודת זהות" value={currentEmployee.identity_number} />
-                        <Row label="סוג עובד" value={getEmployeeTypeLabel(currentEmployee)} />
+                        <Row label="מעביר/ה שיעורים" value={currentEmployeeTeaches ? 'כן' : 'לא'} />
                       </div>
                       {canManage && accountIdentityDiffers(currentEmployee) ? (
                         <div data-identity-differs className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
@@ -1495,6 +1509,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         onOpenChange={setShowEditDialog}
         employee={selectedEmployee}
         canSetOffice={canManageAccounts}
+        accountRole={employeeRole(selectedEmployee) || ''}
         orgId={orgId}
         session={session}
         availableServices={services}
@@ -1536,7 +1551,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
           <DialogHeader>
             <DialogTitle>הרשאה במערכת</DialogTitle>
             <DialogDescription>
-              פעולה זו משנה את הרשאת המשתמש בארגון, לא את סוג העובד שלו. היא נשמרת בנפרד מכרטיס העובד.
+              מה רואים ומה אפשר לעשות במערכת.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1571,6 +1586,11 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                 })}
               </div>
             </div>
+            {roleHasQuestion ? (
+              <div className="pb-3">
+                <TeachesChoice value={targetTeaches} onChange={setTargetTeaches} disabled={actionState === REQUEST.loading} />
+              </div>
+            ) : null}
           </div>
           <DialogFooter>
             <Button
@@ -1584,7 +1604,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
             <Button
               type="button"
               onClick={handleSaveOrgRole}
-              disabled={actionState === REQUEST.loading || !canManageCurrentEmployeeRole || targetOrgRole === currentEmployeeOrgRole}
+              disabled={actionState === REQUEST.loading || !canManageCurrentEmployeeRole || !roleChanged || (roleHasQuestion && targetTeaches === null)}
             >
               {actionState === REQUEST.loading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Shield className="me-2 h-4 w-4" />}
               שמירת ההרשאה
@@ -1624,9 +1644,19 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
               }}
               placeholder="user@example.com"
             />
-            <p className="text-xs text-slate-500">
-              הרשאה במערכת: {orgRoleOption(inviteUserEmployee?.employee_type).label}
-            </p>
+            {canManageAccounts && getEmployeeType(inviteUserEmployee) === 'instructor' ? (
+              <div className="space-y-2 pb-3 pt-1">
+                <Label htmlFor="invite-user-role">הרשאה במערכת</Label>
+                <Select value={inviteUserRole} onValueChange={setInviteUserRole}>
+                  <SelectTrigger id="invite-user-role"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ORG_ROLES.slice(0, 2).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">הרשאה במערכת: {orgRoleOption(inviteUserRole).label}</p>
+            )}
           </div>
           {inviteUserPendingConflict ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 text-end">
