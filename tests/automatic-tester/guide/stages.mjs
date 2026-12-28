@@ -205,7 +205,7 @@ async function team({ person }, farm) {
     if (one.email) await page.fill('#email', one.email);
     await page.fill('#phone', one.phone);
     await page.fill('#startDate', '2026-12-01');
-    if (one.number === '101') await gil.picture('employee-new', { area: gil.dialog(), marks: [page.locator('#employeeId'), gil.dialog().getByRole('combobox'), page.locator('#email'), page.locator('#startDate'), gil.button('הבא')] });
+    if (one.number === '101') await gil.picture('employee-new', { area: gil.dialog(), marks: [gil.dialog().getByRole('combobox'), page.locator('#employeeId'), page.locator('#email'), page.locator('#startDate'), gil.button('הבא')] });
     await gil.button('הבא').click();
     if (one.email) {
       await gil.button(/שליחת הזמנה למשתמש/).click();

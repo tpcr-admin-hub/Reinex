@@ -114,6 +114,14 @@ describe('upgrading an older database', () => {
       { key: 'price', client_profile_id: ids.client1, value: { amount: 15000 } },
       { key: 'status', client_profile_id: ids.client2, value: 'inactive' },
     ]);
+    // 0048: a valid identity number is copied, and an account id becomes the next number.
+    const { rows: numbers } = await client.query('SELECT first_name, employee_id, identity_number FROM public."Employees" ORDER BY first_name');
+    assert.deepEqual(numbers, [
+      { first_name: 'Account id', employee_id: '101', identity_number: null },
+      { first_name: 'Identity', employee_id: '000000018', identity_number: '000000018' },
+      { first_name: 'Instructor', employee_id: '100', identity_number: null },
+      { first_name: 'Nine digits', employee_id: '000000019', identity_number: null },
+    ]);
     const waived = await one(client, 'SELECT charge_waived_at IS NOT NULL AS waived, charge_waiver_reason AS reason FROM public.lesson_participants WHERE id = $1', [ids.participantWaived]);
     assert.deepEqual(waived, { waived: true, reason: 'sick' });
     const authorization = await one(client, 'SELECT valid_from IS NOT NULL AS dated, status, expires_at FROM public.hmo_authorizations WHERE id = $1', [ids.authorization]);

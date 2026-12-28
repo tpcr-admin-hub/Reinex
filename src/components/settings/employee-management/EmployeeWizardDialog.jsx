@@ -17,7 +17,7 @@ const STEPS = {
   EMAIL: 'email',
 };
 
-const EMPTY_FORM = { employeeId: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' };
+const EMPTY_FORM = { employeeId: '', identityNumber: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' };
 
 export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
@@ -54,10 +54,6 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
   };
 
   const handleCreateEmployee = async () => {
-    if (!formData.employeeId.trim()) {
-      toast.error('מספר מזהה (ת"ז / מספר עובד) הוא שדה חובה.');
-      return;
-    }
     if (!formData.firstName.trim()) {
       toast.error('שם פרטי הוא שדה חובה.');
       return;
@@ -70,7 +66,8 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
         method: 'POST',
         body: {
           org_id: orgId,
-          employee_id: formData.employeeId.trim(),
+          employee_id: formData.employeeId.trim() || undefined,
+          identity_number: formData.identityNumber.trim() || undefined,
           employee_type: formData.employeeType,
           first_name: formData.firstName.trim(),
           last_name: formData.lastName.trim() || undefined,
@@ -153,15 +150,6 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={(e) => { e.preventDefault(); handleCreateEmployee(); }} className="space-y-4 py-2">
-              <TextField
-                id="employeeId"
-                label='מספר מזהה (ת"ז / מספר עובד)'
-                value={formData.employeeId}
-                onChange={handleChange('employeeId')}
-                required
-                disabled={isSubmitting}
-                description='תעודת זהות או מספר עובד'
-              />
 
               {/* Office staff are added by an admin; for the office every new employee is an instructor. */}
               {canAddOffice ? (
@@ -200,6 +188,26 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                 />
               </div>
               
+              <div className="grid grid-cols-2 gap-4">
+                <TextField
+                  id="identityNumber"
+                  label="תעודת זהות (אופציונלי)"
+                  value={formData.identityNumber}
+                  onChange={handleChange('identityNumber')}
+                  disabled={isSubmitting}
+                  inputMode="numeric"
+                  dir="ltr"
+                />
+                <TextField
+                  id="employeeId"
+                  label="מספר עובד (אופציונלי)"
+                  value={formData.employeeId}
+                  onChange={handleChange('employeeId')}
+                  placeholder="אוטומטי"
+                  disabled={isSubmitting}
+                />
+              </div>
+
               <TextField
                 id="email"
                 label='דוא"ל (אופציונלי)'

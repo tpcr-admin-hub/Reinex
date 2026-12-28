@@ -312,7 +312,7 @@ const DETAIL_LABELS_HE = {
   first_name: 'שם פרטי',
   last_name: 'שם משפחה',
   middle_name: 'שם אמצעי',
-  identity_number: 'מספר זהות',
+  identity_number: 'תעודת זהות',
   employee_id: 'מספר עובד',
   employee_type: 'סוג עובד',
   employment_scope: 'היקף משרה',

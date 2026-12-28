@@ -52,7 +52,7 @@ import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
-import { availabilityFacts } from './employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts } from './employee-overview.js';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const REQUEST = { idle: 'idle', loading: 'loading' };
@@ -403,7 +403,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         return true;
       });
     return findWithLayoutFix(searchTerm.trim().toLowerCase(), (query) => shown.filter((employee) => (
-      [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id]
+      [getEmployeeName(employee), employee.email, employee.phone, employee.employee_id, employee.identity_number]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -596,7 +596,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     if (!currentEmployee.phone) items.push('טלפון');
     if (!currentEmployee.email) items.push('דוא״ל');
     if (!currentEmployee.start_date) items.push('תאריך התחלה');
-    if (!currentEmployee.employee_id) items.push('מספר עובד');
+    if (!currentEmployee.identity_number) items.push('תעודת זהות');
     if (currentEmployee.setup_incomplete) items.push('שירותים ושעות עבודה');
     return items;
   }, [currentEmployee]);
@@ -670,6 +670,24 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
     }
   };
 
+  const handleCopyAccountIdentity = async (employee) => {
+    setActionState(REQUEST.loading);
+    try {
+      await authenticatedFetch('instructors', {
+        session,
+        method: 'PUT',
+        body: { org_id: orgId, instructor_id: employee.id, identity_number: employee.account_identity_number },
+      });
+      toast.success('תעודת הזהות נשמרה בכרטיס העובד.');
+      await refetchInstructors();
+    } catch (error) {
+      console.error('Failed to copy the identity number of the account', error);
+      toast.apiError(error, { fallback: 'שמירת תעודת הזהות נכשלה.' });
+    } finally {
+      setActionState(REQUEST.idle);
+    }
+  };
+
   const handleCreateEmployeeForMember = async (member) => {
     setActionState(REQUEST.loading);
     try {
@@ -681,7 +699,6 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         body: {
           org_id: orgId,
           user_id: member.user_id,
-          employee_id: member.user_id,
           employee_type: 'office',
           first_name: parts[0] || member?.profile?.email || 'משתמש',
           last_name: parts.length > 1 ? parts.slice(1).join(' ') : '',
@@ -1116,8 +1133,20 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         <Row label="תאריך התחלה" value={formatDate(currentEmployee.start_date)} />
                         {currentEmployee.end_date ? <Row label="יום עבודה אחרון" value={formatDate(currentEmployee.end_date)} /> : null}
                         <Row label="מספר עובד" value={currentEmployee.employee_id} />
+                        <Row label="תעודת זהות" value={currentEmployee.identity_number} />
                         <Row label="סוג עובד" value={getEmployeeTypeLabel(currentEmployee)} />
                       </div>
+                      {canManage && accountIdentityDiffers(currentEmployee) ? (
+                        <div data-identity-differs className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                          <span>
+                            {currentEmployee.identity_number ? 'בחשבון האישי רשומה תעודת זהות אחרת: ' : 'בחשבון האישי רשומה תעודת זהות: '}
+                            <bdi dir="ltr">{currentEmployee.account_identity_number}</bdi>
+                          </span>
+                          <Button size="sm" variant="outline" onClick={() => handleCopyAccountIdentity(currentEmployee)} disabled={actionState === REQUEST.loading}>
+                            העתקה לכרטיס
+                          </Button>
+                        </div>
+                      ) : null}
                     </SectionCard>
 
                     <div className="space-y-3">

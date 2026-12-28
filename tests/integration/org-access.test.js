@@ -271,6 +271,39 @@ describe('the role in the org', () => {
     assert.deepEqual([invited.status, invited.body.code], [400, 'invalid_email'], JSON.stringify(invited.body));
   });
 
+  it('an employee without a number gets the next one, and the identity number is a field of its own', async () => {
+    const add = (body, person = people.admin) => call(instructors, 'POST', {
+      person, org: orgs.numbers, body: { org_id: orgs.numbers.id, first_name: 'א', employee_type: 'instructor', ...body },
+    });
+    await createPerson('numbered');
+    orgs.numbers = await insertRow('organizations', { name: `${RUN_ID} numbers`, slug: `${RUN_ID}-numbers`, created_by: people.owner.id });
+    await insertRow('org_memberships', { org_id: orgs.numbers.id, user_id: people.admin.id, role: 'admin' });
+    await insertRow('org_memberships', { org_id: orgs.numbers.id, user_id: people.numbered.id, role: 'member' });
+
+    assert.equal((await add({})).body.employee_id, '1');
+    assert.equal((await add({ employee_id: '40' })).body.employee_id, '40');
+    await add({ employee_id: '000000018' });
+    const together = await Promise.all([1, 2, 3].map(() => add({})));
+    assert.deepEqual(together.map((answer) => answer.body.employee_id).sort(), ['41', '42', '43']);
+
+    const linked = (await add({ user_id: people.numbered.id, identity_number: '10004' })).body;
+    assert.equal(linked.identity_number, '10004');
+    const taken = await add({ identity_number: '0010004' });
+    assert.deepEqual([taken.status, taken.body.code], [409, 'duplicate_employee_identity'], JSON.stringify(taken.body));
+    assert.deepEqual([(await add({ identity_number: 'abc' })).status], [400]);
+
+    const change = (body) => call(instructors, 'PUT', { person: people.admin, org: orgs.numbers, body: { org_id: orgs.numbers.id, instructor_id: linked.id, ...body } });
+    assert.equal((await change({ employee_id: 'S-7' })).body.employee_id, 'S-7');
+    assert.equal((await change({ employee_id: '', identity_number: '10005' })).body.employee_id, '44');
+
+    // Only whoever manages the team sees what the person wrote in their own account.
+    const { error } = await db.from('profiles').update({ identity_number: '10006' }).eq('id', people.numbered.id);
+    if (error) throw error;
+    const cardFor = async (person) => (await call(instructors, 'GET', { person, org: orgs.numbers })).body.find((row) => row.id === linked.id);
+    assert.deepEqual([(await cardFor(people.admin)).identity_number, (await cardFor(people.admin)).account_identity_number], ['10005', '10006']);
+    assert.equal('account_identity_number' in await cardFor(people.numbered), false);
+  });
+
   it('two first requests of a new account at the same moment both answer', async () => {
     await createPerson('fresh');
     await db.from('profiles').delete().eq('id', people.fresh.id);

@@ -21,9 +21,10 @@ import { normalizeAvailabilityWindows, hasConfiguredAvailability } from '../_sha
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
+import { identitySpellings } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
-const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, end_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
+const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, identity_number, employee_type, phone, email, start_date, end_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
 
 /** ROLE-7a: the office adds and edits instructors; whoever becomes office staff is decided by an admin. */
 const refuseOfficeEmployeeType = (context) => respond(context, 403, withUserMessage({
@@ -31,22 +32,42 @@ const refuseOfficeEmployeeType = (context) => respond(context, 403, withUserMess
   code: 'office_type_requires_admin',
 }));
 
-/** The refusal when another employee of the org, active or not, already has this number; else null. */
-async function refuseTakenEmployeeNumber(client, orgId, employeeNumber, exceptEmployeeId = null) {
-  if (!employeeNumber) return null;
-  const { data, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id, first_name, last_name, is_active')
-    .eq('employee_id', employeeNumber)
-    .order('id', { ascending: true })
-    .limit(2);
+/** The refusal when another employee of the org, active or not, already has this number or identity number; else null. */
+async function refuseTakenNumbers(client, orgId, { employeeNumber, identityNumber }, exceptEmployeeId = null) {
+  const checks = [
+    { column: 'employee_id', values: employeeNumber ? [employeeNumber] : [], taken: 'מספר העובד כבר רשום', code: 'duplicate_employee_id' },
+    { column: 'identity_number', values: identityNumber ? identitySpellings(identityNumber) : [], taken: 'תעודת הזהות כבר רשומה', code: 'duplicate_employee_identity' },
+  ];
+  for (const { column, values, taken, code } of checks) {
+    if (values.length === 0) continue;
+    const { data, error } = await withOrgScope(client, 'Employees', orgId)
+      .select('id, first_name, last_name, is_active')
+      .in(column, values)
+      .order('id', { ascending: true })
+      .limit(2);
+    if (error) throw error;
+    const other = (data || []).find((row) => row.id !== exceptEmployeeId);
+    if (!other) continue;
+    const name = [other.first_name, other.last_name].filter(Boolean).join(' ');
+    return withUserMessage({
+      message: `${taken} בכרטיס של ${name}${other.is_active === false ? ' (מושבת)' : ''}.`,
+      code,
+    });
+  }
+  return null;
+}
+
+/**
+ * For whoever manages the team: the identity number that the linked person wrote in their own account, so
+ * the screen can show that it is missing on the card or differs from it.
+ */
+async function withAccountIdentityNumbers(client, employees) {
+  const userIds = employees.map((employee) => employee.user_id).filter(Boolean);
+  if (userIds.length === 0) return employees;
+  const { data, error } = await selectInChunks(() => client.from('profiles').select('id, identity_number'), 'id', userIds);
   if (error) throw error;
-  const other = (data || []).find((row) => row.id !== exceptEmployeeId);
-  if (!other) return null;
-  const name = [other.first_name, other.last_name].filter(Boolean).join(' ');
-  return withUserMessage({
-    message: `המספר הזה כבר רשום בכרטיס של ${name}${other.is_active === false ? ' (מושבת)' : ''}.`,
-    code: 'duplicate_employee_id',
-  });
+  const byUser = new Map((data || []).map((profile) => [profile.id, profile.identity_number || null]));
+  return employees.map((employee) => ({ ...employee, account_identity_number: byUser.get(employee.user_id) ?? null }));
 }
 
 async function respondTrackedInstructorError(context, status, message, error, metadata = {}) {
@@ -469,7 +490,16 @@ export default async function (context, req) {
     }
 
     const employees = Array.isArray(rosterResult.data) ? rosterResult.data : [];
-    const enrichedEmployees = await enrichEmployees({ client: supabase, orgId, employees });
+    let enrichedEmployees = await enrichEmployees({ client: supabase, orgId, employees });
+    if (canManage) {
+      try {
+        enrichedEmployees = await withAccountIdentityNumbers(supabase, enrichedEmployees);
+      } catch (profilesError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_load_instructors', profilesError, {
+          action: 'load_account_identity_numbers', orgId, userId, table: 'profiles', operation: 'select',
+        });
+      }
+    }
 
     if (includeUnlinkedMembers) {
       if (!isAdmin) {
@@ -588,7 +618,8 @@ export default async function (context, req) {
       first_name: validation.firstName || fallbackFirst,
       middle_name: validation.middleName || (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : null),
       last_name: validation.lastName || fallbackLast || (validation.isManual ? '' : validation.userId),
-      employee_id: validation.employeeId,
+      employee_id: validation.employeeId || null,
+      identity_number: validation.identityNumber,
       employee_type: employeeType,
       email: validation.email || profileEmail || null,
       phone: validation.phone || null,
@@ -603,7 +634,7 @@ export default async function (context, req) {
     }
 
     try {
-      const refusal = await refuseTakenEmployeeNumber(supabase, orgId, validation.employeeId);
+      const refusal = await refuseTakenNumbers(supabase, orgId, { employeeNumber: validation.employeeId, identityNumber: validation.identityNumber });
       if (refusal) return respond(context, 409, refusal);
     } catch (numberError) {
       return respondTrackedInstructorError(context, 500, 'failed_to_save_instructor', numberError, {
@@ -864,9 +895,12 @@ export default async function (context, req) {
       }
     }
 
-    if (changedFields.includes('employee_id')) {
+    if (changedFields.includes('employee_id') || changedFields.includes('identity_number')) {
       try {
-        const refusal = await refuseTakenEmployeeNumber(supabase, orgId, updates.employee_id, instructorId);
+        const refusal = await refuseTakenNumbers(supabase, orgId, {
+          employeeNumber: changedFields.includes('employee_id') ? updates.employee_id : null,
+          identityNumber: changedFields.includes('identity_number') ? updates.identity_number : null,
+        }, instructorId);
         if (refusal) return respond(context, 409, refusal);
       } catch (numberError) {
         return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', numberError, {
