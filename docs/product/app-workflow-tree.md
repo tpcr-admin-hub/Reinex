@@ -113,7 +113,8 @@ Calendar
 │   │   ├── Cancel lesson
 │   │   └── Lesson summary info
 │   ├── Tab: משתתפים (Participants)
-│   │   ├── Per-student attendance toggle
+│   │   ├── Per-student attendance: marked once the lesson started; a cancellation (office) can be marked ahead
+│   │   ├── [office] An absence that an instructor marked → בדיקה ואישור: what is charged and paid, then "אישור ההיעדרות" or a change; the instructor can no longer change it
 │   │   ├── ⋯ → הסרה מהשיעור (office; a participant who was not marked, when there is another one)
 │   │   ├── [session reports on] Report icon → write a report, or open the saved one (תיקון; office: נשמר בטעות → void with a reason)
 │   │   └── [WhatsApp icon] per student → message student/guardian
@@ -237,7 +238,7 @@ Employees  (master-detail layout)
     ├── Tab: שירותים (Services) — assigned services
     ├── Tab: היסטוריה (History) — lesson history
     ├── Tab: כספים (Financial) — payroll / earnings
-    ├── Tab: מסמכים (Documents) — uploaded files
+    ├── Tab: מסמכים (Documents) — uploaded files; an instructor adds and edits their own here, and only the office deletes
     └── Tab: הגדרות (Settings) — permissions
 ```
 
@@ -312,7 +313,7 @@ Forms
 
 ```
 Settings  (card-based hub)
-├── [סיור מודרך] — restart guided tour
+├── [סיור מודרך] — restart the guided tour (management, office and instructors each have their own)
 └── Setting modules (12 cards):
     ├── פרופיל הארגון (Org Profile)
     ├── חברי צוות (Team Members) — invite / manage roles
