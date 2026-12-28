@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { authenticatedFetch } from '@/lib/api-client';
+import { formatAuditDetailValue, getAuditActionLabel } from '@/lib/audit-log-ui.js';
 import { cn } from '@/lib/utils';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
@@ -148,21 +148,19 @@ export default function EmployeeActivityTimeline({ employeeId, orgId, session, e
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <div className="text-sm font-bold text-slate-900">{item.title}</div>
+                          <div className="text-sm font-bold text-slate-900">{getAuditActionLabel(item.event_type)}</div>
                           <Badge variant={familyVariant(item.event_family)}>
                             {item.event_family === 'operational' ? 'תפעולי' : item.event_family === 'documents' ? 'מסמכים' : 'מערכת'}
                           </Badge>
                         </div>
                         {item.subtitle ? <div className="mt-1 text-xs text-slate-500">{item.subtitle}</div> : null}
+                        {item.event_type === 'instructor.updated' && item.metadata?.details?.updated_fields?.length ? (
+                          <div className="mt-1 text-xs text-slate-500">עודכנו: {formatAuditDetailValue(item.metadata.details.updated_fields, 'updated_fields')}</div>
+                        ) : null}
                         <div className="mt-2 text-[11px] text-slate-400">
                           {formatTimestamp(item.occurred_at)} • {item.actor || 'מערכת'}
                         </div>
                       </div>
-                      {item.metadata?.details?.updated_fields?.length ? (
-                        <Button size="sm" variant="ghost" disabled className="text-xs text-slate-500">
-                          {item.metadata.details.updated_fields.length} שדות
-                        </Button>
-                      ) : null}
                     </div>
                   </div>
                 ))}

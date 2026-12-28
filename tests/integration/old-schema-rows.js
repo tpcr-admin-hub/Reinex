@@ -33,6 +33,8 @@ INSERT INTO public.client_guardians (org_id, client_profile_id, guardian_id, rel
 
 INSERT INTO public."Employees" (id, org_id, user_id, first_name, employee_id, payroll_model, current_rate, annual_leave_days)
   VALUES (${v.employee}, ${v.org}, ${v.instructorUser}, 'Instructor', '100', 'hourly', 4500, 12);
+INSERT INTO public."Employees" (org_id, first_name, employee_id) VALUES
+  (${v.org}, 'Identity', '000000018'), (${v.org}, 'Nine digits', '000000019'), (${v.org}, 'Account id', ${v.owner});
 INSERT INTO public."Services" (id, org_id, name, duration_minutes, default_customer_charge_amount)
   VALUES (${v.service}, ${v.org}, 'Riding', 45, 18000);
 INSERT INTO public.instructor_profiles (org_id, employee_id) VALUES (${v.org}, ${v.employee});

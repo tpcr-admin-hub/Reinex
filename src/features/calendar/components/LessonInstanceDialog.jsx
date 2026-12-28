@@ -64,7 +64,8 @@ import {
 import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
 import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
-import { localDateKey, todayKey } from '@/lib/local-time.js';
+import { localDateKey } from '@/lib/local-time.js';
+import { useHasStarted } from '../hooks/useHasStarted.js';
 import {
   useAbsenceRequirements,
   useLessonFinancePolicies,
@@ -785,10 +786,12 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
       ? requestedStatus
       : (['no_show', 'cancelled_student', 'cancelled_clinic'].includes(existingStatus)
       ? existingStatus
-      : (lessonDayReached ? 'no_show' : 'cancelled_student'));
+      : (lessonStarted ? 'no_show' : 'cancelled_student'));
 
     setAbsenceForm({
       participantId,
+      // An absence that an instructor marked is shown with what it costs before the office approves it.
+      reviewing: options?.reviewing === true,
       status: nextStatus,
       notes: existingNotes,
       // Start from what is stored, so an untouched form compares as unchanged.
@@ -1281,11 +1284,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   // A lesson has no closed or locked state (stage 7 decisions): it stays editable.
   const canEdit = canManageAll;
   const canQuickReport = isReportable;
-  const lessonStarted = displayInstance?.datetime_start
-    ? new Date(displayInstance.datetime_start).getTime() <= Date.now()
-    : false;
-  // Who came can be marked from the day of the lesson (api/calendar-attendance checks it too).
-  const lessonDayReached = Boolean(displayInstance?.datetime_start) && localDateKey(displayInstance.datetime_start) <= todayKey();
+  // Who came can be marked once the lesson started (api/calendar-attendance checks it too).
+  const lessonStarted = useHasStarted(displayInstance?.datetime_start);
 
   const scheduledParticipantsCount = displayParticipants.filter(
     (p) => p.participant_status === 'scheduled'
@@ -1688,7 +1688,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           participants={displayParticipants}
           localReminderState={localReminderState}
           lessonStarted={lessonStarted}
-          lessonDayReached={lessonDayReached}
+          startTime={displayInstance.datetime_start}
           canManageAll={canManageAll}
           isMarkingAttendance={isMarkingAttendance}
           reminderUpdating={reminderUpdating}
@@ -1714,7 +1714,10 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
             void openRestorePreview(participant);
           }}
           onAcceptAbsence={(participant) => void handleMarkAttendance(participant.id, 'no_show')
-            .then((result) => { if (result?.error) setError(result.error); })}
+            .then((result) => {
+              if (result?.ok) closeAbsenceForm();
+              else if (result?.error) setAbsenceFormError(result.error);
+            })}
           onRemove={(participant) => {
             closeAbsenceForm();
             cancelStatusStrip();
@@ -1730,6 +1733,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           absenceRequirements={absenceRequirements}
           absenceRequirementsLoading={absenceRequirementsLoading}
           billingPolicy={billingPolicy}
+          earningsPolicy={instructorEarningsPolicy}
           instructorName={displayInstance.instructor?.full_name}
           onAbsenceStatusChange={handleAbsenceStatusChange}
           onCloseAbsence={closeAbsenceForm}

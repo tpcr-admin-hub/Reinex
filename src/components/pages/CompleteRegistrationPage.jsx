@@ -28,13 +28,13 @@ export default function CompleteRegistrationPage() {
 
   useEffect(() => {
     if (!tokenHash) {
-      setInviteError('קישור ההזמנה שחצת אינו מכיל אסימון אימות תקין. בקש הזמנה חדשה ממנהל הארגון.');
+      setInviteError('הקישור להזמנה לא שלם. יש לפתוח אותו שוב מהמייל, או לבקש מהנהלת הארגון הזמנה חדשה.');
       setInviteStatus('error');
       return;
     }
 
     if (!invitationTokenValue) {
-      setInviteError('קישור זה חסר מזהה הזמנה ארגוני ולכן לא ניתן להשלים את התהליך. בקש הזמנה חדשה ממנהל הארגון.');
+      setInviteError('הקישור להזמנה לא שלם. יש לפתוח אותו שוב מהמייל, או לבקש מהנהלת הארגון הזמנה חדשה.');
       setInviteStatus('error');
       return;
     }
@@ -54,15 +54,15 @@ export default function CompleteRegistrationPage() {
           return;
         }
         if (record.status && record.status !== 'pending') {
-          let statusMessage = 'ההזמנה הזו כבר אינה זמינה. בקש מהמנהל לשלוח קישור חדש.';
+          let statusMessage = 'ההזמנה הזו כבר לא זמינה. אפשר לבקש מהנהלת הארגון קישור חדש.';
           if (record.status === 'accepted') {
-            statusMessage = 'ההזמנה כבר אושרה והחשבון פעיל. היכנס למערכת עם הסיסמה שלך.';
+            statusMessage = 'ההזמנה כבר אושרה והחשבון פעיל. אפשר להיכנס למערכת עם הסיסמה.';
           } else if (record.status === 'revoked') {
-            statusMessage = 'הקישור הזה בוטל כי נשלחה הזמנה חדשה יותר. יש להשתמש במייל ההזמנה האחרון שנשלח אליך.';
+            statusMessage = 'ההזמנה הזו בוטלה. אם נשלחה הזמנה חדשה יותר, יש להיכנס מהמייל האחרון. אחרת אפשר לפנות להנהלת הארגון.';
           } else if (record.status === 'expired') {
-            statusMessage = 'תוקף ההזמנה פג. בקש מהמנהל לשלוח קישור חדש.';
+            statusMessage = 'תוקף ההזמנה פג. אפשר לבקש מהנהלת הארגון קישור חדש.';
           } else if (record.status === 'declined') {
-            statusMessage = 'ההזמנה הזו כבר נדחתה. אם מדובר בטעות, בקש מהמנהל לשלוח הזמנה חדשה.';
+            statusMessage = 'ההזמנה הזו נדחתה. אם זו טעות, אפשר לבקש מהנהלת הארגון הזמנה חדשה.';
           }
           setInviteError(statusMessage);
           setInviteStatus('error');
@@ -97,7 +97,7 @@ export default function CompleteRegistrationPage() {
       return;
     }
     if (!tokenHash) {
-      setVerifyError('אסימון ההרשמה חסר או פגום. בקש הזמנה חדשה מהמנהל.');
+      setVerifyError('הקישור להזמנה לא שלם. אפשר לבקש מהנהלת הארגון הזמנה חדשה.');
       return;
     }
     if (isSubmitting) {
@@ -162,12 +162,12 @@ export default function CompleteRegistrationPage() {
     if (inviteStatus === 'loading') {
       return (
         <div className="p-8 space-y-6">
-          <div className="flex items-center justify-end gap-3 text-blue-600">
+          <div className="flex items-center gap-3 text-blue-600">
             <div className="w-10 h-10 rounded-full border-2 border-blue-200 flex items-center justify-center">
               <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
             </div>
             <div>
-              <p className="text-sm text-blue-400">מאחזר פרטי הזמנה</p>
+              <p className="text-sm text-blue-400">טוענים את פרטי ההזמנה</p>
               <p className="text-lg font-semibold text-blue-900">בודקים את הקישור המאובטח...</p>
             </div>
           </div>
@@ -184,9 +184,6 @@ export default function CompleteRegistrationPage() {
           <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl px-4 py-3" role="alert">
             {inviteError}
           </div>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            אם ההזמנה אינה זמינה, יש לפנות להנהלת הארגון לקבלת קישור חדש.
-          </p>
           <button
             type="button"
             onClick={() => navigate('/login')}
@@ -218,13 +215,13 @@ export default function CompleteRegistrationPage() {
         </div>
 
         <p className="text-sm text-slate-600 leading-relaxed">
-          יש להזין סיסמה חדשה כדי לאשר את הבעלות על הכתובת <span className="font-semibold">{invitationEmail}</span> ולהשלים את ההצטרפות לארגון.
+          יש להזין סיסמה חדשה כדי לאשר את הבעלות על הכתובת <bdi className="break-all font-semibold">{invitationEmail}</bdi> ולהשלים את ההצטרפות לארגון.
         </p>
 
         {verifyError ? (
           <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl px-4 py-3 space-y-2" role="alert">
             <p>{verifyError}</p>
-            {verifyError.includes('שומש') ? (
+            {verifyError.includes('לאפס סיסמה') ? (
               <button
                 type="button"
                 onClick={() => navigate('/forgot-password')}
@@ -285,7 +282,7 @@ export default function CompleteRegistrationPage() {
           disabled={isSubmitting || !authClient || inviteStatus !== 'ready'}
         >
           {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <ShieldCheck className="w-5 h-5" aria-hidden="true" />}
-          <span>{isSubmitting ? 'שומר...' : 'אישור, אימות וסיום'}</span>
+          <span>{isSubmitting ? 'שומרים...' : 'אישור, אימות וסיום'}</span>
         </button>
       </form>
     );

@@ -10,7 +10,7 @@ import { Loader2, AlertTriangle } from 'lucide-react';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
-import { getNextWeekRangeDateStrings, getTodayLocalDateString } from '../utils/localDate.js';
+import { formatShortDateRange, getNextWeekRangeDateStrings, getRestOfWeekRangeDateStrings, getTodayLocalDateString } from '../utils/localDate.js';
 import {
   buildGenerationReview,
   clearGenerationReview,
@@ -147,6 +147,8 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [result, setResult] = useState(null);
+  // Nothing is chosen when the window opens, so the lessons cannot land in a week nobody looked at.
+  const [rangeChoice, setRangeChoice] = useState('');
   const [savedReview, setSavedReview] = useState(null);
   const [error, setError] = useState('');
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
@@ -158,11 +160,11 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
     if (!open) return;
 
     const persistedReview = activeOrgId ? readGenerationReview(activeOrgId) : null;
-    const week = getNextWeekRangeDateStrings(getTodayLocalDateString());
 
     setSavedReview(persistedReview);
-    setStartDate(week.start);
-    setEndDate(week.end);
+    setRangeChoice('');
+    setStartDate('');
+    setEndDate('');
     setResult(null);
     setError('');
     setIsPreviewLoading(false);
@@ -221,6 +223,22 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
     && (result?.dry_run === true)
     && ((result?.summary?.to_insert_instances ?? 0) + (result?.summary?.to_insert_breaks ?? 0) > 0),
   );
+
+  const weeks = {
+    this_week: getRestOfWeekRangeDateStrings(getTodayLocalDateString()),
+    next_week: getNextWeekRangeDateStrings(getTodayLocalDateString()),
+  };
+
+  function chooseRange(choice) {
+    setRangeChoice(choice);
+    if (weeks[choice]) {
+      setStartDate(weeks[choice].start);
+      setEndDate(weeks[choice].end);
+    }
+    setResult(null);
+    setError('');
+    setLastPreviewRequestKey('');
+  }
 
   function switchMode(nextMode) {
     setActiveMode(nextMode);
@@ -428,6 +446,29 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             </Alert>
           )}
 
+          {activeMode === 'full_range' ? (
+            <div role="group" aria-label="לאילו תאריכים" className="grid gap-2 sm:grid-cols-3">
+              {[
+                { key: 'this_week', label: 'השבוע', dates: formatShortDateRange(weeks.this_week.start, weeks.this_week.end) },
+                { key: 'next_week', label: 'השבוע הבא', dates: formatShortDateRange(weeks.next_week.start, weeks.next_week.end) },
+                { key: 'dates', label: 'בחירת תאריכים' },
+              ].map((option) => (
+                <Button
+                  key={option.key}
+                  type="button"
+                  variant={rangeChoice === option.key ? 'default' : 'outline'}
+                  aria-pressed={rangeChoice === option.key}
+                  disabled={isPreviewLoading || isApplyLoading}
+                  onClick={() => chooseRange(option.key)}
+                >
+                  {option.label}
+                  {option.dates ? <bdi className="ms-2 font-normal opacity-80">{option.dates}</bdi> : null}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+
+          {activeMode === 'retry_failed' || rangeChoice === 'dates' ? (
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="generation-start-date">מתאריך</Label>
@@ -450,6 +491,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
               />
             </div>
           </div>
+          ) : null}
 
           {activeMode === 'full_range' && startDate && startDate < getTodayLocalDateString() && (
             <Alert className="border-amber-200 bg-amber-50 text-amber-950">
@@ -652,6 +694,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
           <Button type="button" onClick={() => handleApply(activeMode)} disabled={!canApply || isPreviewLoading || isApplyLoading}>
             {isApplyLoading && <Loader2 className="ms-2 h-4 w-4 animate-spin" />}
             {activeMode === 'retry_failed' ? 'ניסיון חוזר לפריטים לטיפול' : 'ביצוע היצירה'}
+            {activeMode === 'full_range' && canApply ? <bdi className="me-1 font-normal opacity-80">{formatShortDateRange(startDate, endDate)}</bdi> : null}
           </Button>
         </DialogFooter>
       </DialogContent>

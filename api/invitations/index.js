@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { readEnv, respond as _respond, ensureMembership, isAdminRole } from '../_shared/org-bff.js';
+import { readEnv, respond as _respond, ensureMembership, isAdminOrOffice, isAdminRole } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { findAuthUserByEmail } from '../_shared/auth-users.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
@@ -270,7 +270,7 @@ async function getAuthenticatedUser(context, req, supabase) {
   };
 }
 
-async function requireAdminForOrg(context, supabase, orgId, userId) {
+async function requireAdminForOrg(context, supabase, orgId, userId, { allowOffice = false } = {}) {
   let role;
   try {
     role = await ensureMembership(supabase, orgId, userId);
@@ -286,7 +286,7 @@ async function requireAdminForOrg(context, supabase, orgId, userId) {
     return null;
   }
 
-  if (!isAdminRole(role)) {
+  if (!isAdminRole(role) && !(allowOffice && isAdminOrOffice(role))) {
     respond(context, 403, { message: 'forbidden' });
     return null;
   }
@@ -1249,7 +1249,8 @@ async function revokeInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  const role = await requireAdminForOrg(context, supabase, invitation.org_id, authUser.id);
+  // The office cancels what it may send: the invitation of an instructor.
+  const role = await requireAdminForOrg(context, supabase, invitation.org_id, authUser.id, { allowOffice: invitation.role === 'member' });
   if (!role) {
     return;
   }

@@ -1,6 +1,7 @@
 /* eslint-env node */
 import { Buffer } from 'node:buffer';
 import { isRecordDateKey } from './local-time.js';
+import { coerceIdentityNumber } from './student-validation.js';
 import { UUID_PATTERN, normalizeNullableId, normalizeString } from './org-bff.js';
 
 // Utility: estimate bytes of a JS value by JSON stringification
@@ -304,10 +305,11 @@ export function validateInstructorCreate(body) {
   const employeeType = normalizeString(body?.employee_type ?? body?.employeeType).toLowerCase() || '';
   const employmentScope = normalizeString(body?.employment_scope ?? body?.employmentScope) || '';
 
-  // employee_id is required (national ID or worker number)
+  // The farm's own number of the employee. Left empty, the database gives the next free one.
   const employeeId = normalizeString(body?.employee_id || body?.employeeId);
-  if (!employeeId) {
-    return { error: 'employee_id_required' };
+  const identityResult = coerceIdentityNumber(body?.identity_number);
+  if (!identityResult.valid) {
+    return { error: 'invalid_identity_number' };
   }
 
   return {
@@ -321,6 +323,7 @@ export function validateInstructorCreate(body) {
     phone,
     notes: notesResult.value,
     employeeId,
+    identityNumber: identityResult.value,
     employeeType,
     startDate: startDateResult.value,
     annualLeaveDays: annualLeaveDaysResult.value,
@@ -403,6 +406,14 @@ export function validateInstructorUpdate(body, orgPermissions = {}) {
       Object.prototype.hasOwnProperty.call(body, 'employee_id') ? body.employee_id : body.employeeId
     );
     updates.employee_id = v || null;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'identity_number')) {
+    const identityResult = coerceIdentityNumber(body.identity_number);
+    if (!identityResult.valid) {
+      return { error: 'invalid_identity_number' };
+    }
+    updates.identity_number = identityResult.value;
   }
 
   if (Object.prototype.hasOwnProperty.call(body, 'employee_type') || Object.prototype.hasOwnProperty.call(body, 'employeeType')) {

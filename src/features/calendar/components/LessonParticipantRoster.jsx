@@ -30,6 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
+import { localDateKey, localTime, todayKey } from '@/lib/local-time.js';
 import { getParticipantDisplayName } from '../utils/participantDisplay.js';
 import {
   ATTENDANCE_MARK_UNCHANGED_REASON,
@@ -43,6 +44,7 @@ import {
   getParticipantStatusDisplay,
   hasAttendanceMarkChanged,
   describeStatusCharge,
+  describeStatusPay,
   shouldShowGraceWaiver,
 } from '../utils/lessonDialogModel.js';
 import { DetailHint } from './DetailHint.jsx';
@@ -226,7 +228,6 @@ const PAY_CHOICES = [
 function AbsenceForm({
   canManageAll,
   lessonStarted,
-  lessonDayReached,
   participant,
   absenceForm,
   setAbsenceForm,
@@ -234,11 +235,13 @@ function AbsenceForm({
   requirements,
   requirementsLoading,
   billingPolicy,
+  earningsPolicy,
   instructorName,
   busy,
   onStatusChange,
   onClose,
   onContinue,
+  onAccept,
 }) {
   const waiverEligible = canManageAll && shouldShowGraceWaiver(billingPolicy, absenceForm.status);
   const waived = waiverEligible && absenceForm.waiveFee === true;
@@ -251,6 +254,8 @@ function AbsenceForm({
     instructorCompensationDecision: absenceCompensationChoice(absenceForm),
     isExcused: waived,
   });
+  // The office approves an instructor's absence as it is, or changes something and goes on as usual.
+  const approving = absenceForm.reviewing === true && unchanged;
   const unchangedHintId = `absence-unchanged-${participant.id}`;
   const chip = (selected) => `inline-flex flex-col items-start rounded-lg border px-3 py-1.5 text-start text-xs font-bold transition ${
     selected ? 'border-primary bg-primary/10 text-slate-900' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
@@ -261,7 +266,7 @@ function AbsenceForm({
       {canManageAll ? <div className="sm:col-span-2">
         <div className="mb-1.5 text-xs font-bold text-slate-600">מה קרה?</div>
         <div className="flex flex-wrap gap-1.5" role="radiogroup">
-          {ABSENCE_STATUSES.filter((status) => lessonDayReached || status !== 'no_show').map((status) => (
+          {ABSENCE_STATUSES.filter((status) => lessonStarted || status !== 'no_show').map((status) => (
             <button
               key={status}
               type="button"
@@ -342,6 +347,12 @@ function AbsenceForm({
         />
       </div>
 
+      {approving ? (
+        <p className="text-xs text-slate-700 sm:col-span-2" data-absence-meaning>
+          אישור בלי שינוי: {describeStatusCharge(billingPolicy, absenceForm.status)} · {describeStatusPay(earningsPolicy, absenceForm.status)}. אחרי האישור רק המשרד יכול לשנות את הסימון.
+        </p>
+      ) : null}
+
       <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
         {error ? (
           <span className="me-auto inline-flex items-center gap-1.5 text-xs font-medium text-red-700">
@@ -353,19 +364,19 @@ function AbsenceForm({
         ) : null}
         <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={onClose} disabled={busy}>ביטול</Button>
         {/* The title sits on a wrapper: a disabled button takes no pointer events, so it shows no tooltip. */}
-        <span title={unchanged ? ATTENDANCE_MARK_UNCHANGED_REASON : undefined}>
+        <span title={unchanged && !approving ? ATTENDANCE_MARK_UNCHANGED_REASON : undefined}>
           <Button
             type="button"
             size="sm"
             className="h-8 bg-primary text-xs text-primary-foreground hover:bg-primary/90"
-            onClick={() => onContinue()}
-            disabled={unchanged || busy || requirementsLoading || (canManageAll && !requirements) || (needsCompensation && !absenceForm.instructorCompensationDecision)}
-            aria-describedby={unchanged ? unchangedHintId : undefined}
+            onClick={() => (approving ? onAccept(participant) : onContinue())}
+            disabled={(unchanged && !approving) || busy || requirementsLoading || (canManageAll && !requirements) || (needsCompensation && !absenceForm.instructorCompensationDecision)}
+            aria-describedby={unchanged && !approving ? unchangedHintId : undefined}
           >
-            המשך
+            {approving ? 'אישור ההיעדרות' : 'המשך'}
           </Button>
         </span>
-        {unchanged ? <span id={unchangedHintId} className="sr-only">{ATTENDANCE_MARK_UNCHANGED_REASON}</span> : null}
+        {unchanged && !approving ? <span id={unchangedHintId} className="sr-only">{ATTENDANCE_MARK_UNCHANGED_REASON}</span> : null}
       </div>
     </div>
   );
@@ -381,7 +392,7 @@ function ParticipantRow(props) {
     participant,
     localReminderState,
     lessonStarted,
-    lessonDayReached,
+    startTime,
     canManageAll,
     isMarkingAttendance,
     reminderUpdating,
@@ -421,10 +432,11 @@ function ParticipantRow(props) {
   const busy = isAbsenceOpen || isStripOpen || isMarkingAttendance;
   const cardHref = getParticipantCardHref(participant);
 
-  // A cancellation, and any change of one, is the office's.
-  const canChangeMark = !isScheduled && (canManageAll || !status.startsWith('cancelled'));
-  // Before the lesson's day only the office has something to mark: a cancellation.
-  const canOpenAbsence = lessonDayReached || canManageAll;
+  // A cancellation, any change of one, and a mark that the office already handled are the office's.
+  const canChangeMark = !isScheduled && (canManageAll || (!status.startsWith('cancelled') && !participant.mark_closed_by_office));
+  // Before the lesson only the office has something to mark: a cancellation.
+  const canOpenAbsence = lessonStarted || canManageAll;
+  const marksFrom = isScheduled && !lessonStarted && localDateKey(startTime) === todayKey() ? localTime(startTime) : '';
   // Someone added by mistake is taken out; a lesson is never left with nobody in it.
   const canRemove = canManageAll && isScheduled && props.participantCount > 1;
   const showBell = canManageAll && isScheduled;
@@ -448,6 +460,7 @@ function ParticipantRow(props) {
             {isScheduled && lessonStarted ? <ParticipantStatusPill label="טרם סומן" tone="open" /> : null}
             {(!isScheduled || lessonStarted) ? <span aria-hidden="true" className="text-slate-300">·</span> : null}
             <ContactText contact={contact} />
+            {marksFrom ? <span>· סימון נוכחות מ־{marksFrom}</span> : null}
           </div>
           {awaitsOffice || (status === 'no_show' && markNote) ? (
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700" data-absence-review={awaitsOffice ? participant.id : undefined}>
@@ -455,7 +468,7 @@ function ParticipantRow(props) {
               {awaitsOffice ? (
                 <>
                   <span className="font-semibold text-amber-800">סומן על ידי המדריך/ה, לטיפול המשרד</span>
-                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => props.onAcceptAbsence(participant)} disabled={busy}>טופל</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onOpenAbsence(participant.id, { status, reviewing: true })} disabled={busy}>בדיקה ואישור</Button>
                 </>
               ) : null}
             </div>
@@ -498,13 +511,13 @@ function ParticipantRow(props) {
 
           {isScheduled ? (
             <>
-              {lessonDayReached ? (
+              {lessonStarted ? (
                 <IconButton label="סימון נוכחות" className="text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" onClick={() => onMarkAttended(participant)} disabled={busy} data-mark-attended={participant.id}>
                   <Check className="h-4 w-4" />
                 </IconButton>
               ) : null}
               {canOpenAbsence ? (
-                <IconButton label={!lessonDayReached ? 'ביטול' : canManageAll ? 'היעדרות או ביטול' : 'סימון היעדרות'} className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
+                <IconButton label={!lessonStarted ? 'ביטול' : canManageAll ? 'היעדרות או ביטול' : 'סימון היעדרות'} className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => onOpenAbsence(participant.id)} disabled={busy}>
                   <XCircle className="h-4 w-4" />
                 </IconButton>
               ) : null}
@@ -519,7 +532,7 @@ function ParticipantRow(props) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              {canChangeMark && lessonDayReached && status !== 'attended' ? (
+              {canChangeMark && lessonStarted && status !== 'attended' ? (
                 <DropdownMenuItem onSelect={() => onMarkAttended(participant)} className="gap-2"><Check className="h-3.5 w-3.5" /> סימון נוכחות</DropdownMenuItem>
               ) : null}
               {canChangeMark ? (
@@ -557,7 +570,6 @@ function ParticipantRow(props) {
         <AbsenceForm
           canManageAll={canManageAll}
           lessonStarted={lessonStarted}
-          lessonDayReached={lessonDayReached}
           participant={participant}
           absenceForm={absenceForm}
           setAbsenceForm={props.setAbsenceForm}
@@ -565,11 +577,13 @@ function ParticipantRow(props) {
           requirements={props.absenceRequirements}
           requirementsLoading={props.absenceRequirementsLoading}
           billingPolicy={props.billingPolicy}
+          earningsPolicy={props.earningsPolicy}
           instructorName={props.instructorName}
           busy={isMarkingAttendance}
           onStatusChange={props.onAbsenceStatusChange}
           onClose={props.onCloseAbsence}
           onContinue={props.onContinueAbsence}
+          onAccept={props.onAcceptAbsence}
         />
       ) : null}
 

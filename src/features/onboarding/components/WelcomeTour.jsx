@@ -9,10 +9,10 @@ import { getTourSteps } from './TourSteps.jsx';
  * Automatically shows on first login, adapts to user role
  */
 export function WelcomeTour() {
-  const { isAdmin } = useUserRole();
+  const { role } = useUserRole();
   const { completed, loading, markCompleted } = useOnboardingStatus();
 
-  const steps = useMemo(() => getTourSteps(isAdmin), [isAdmin]);
+  const steps = useMemo(() => getTourSteps(role), [role]);
 
   useEffect(() => {
     if (loading || completed) return undefined;

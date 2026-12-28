@@ -41,6 +41,7 @@ function buildInitialState(employee) {
   const employeeType = deriveEmployeeType(employee);
   return {
     employeeId: employee?.employee_id || '',
+    identityNumber: employee?.identity_number || '',
     employeeType,
     sourceType: employeeType,
     firstName: employee?.first_name || '',
@@ -141,6 +142,7 @@ export default function EditEmployeeDialog({
   orgId,
   session,
   availableServices = [],
+  canSetOffice = false,
   onSaved,
 }) {
   const [form, setForm] = useState(() => buildInitialState(employee));
@@ -252,7 +254,8 @@ export default function EditEmployeeDialog({
         org_id: orgId,
         instructor_id: employee.id,
         employee_id: form.employeeId,
-        employee_type: form.employeeType,
+        identity_number: form.identityNumber || null,
+        ...(canSetOffice || form.employeeType !== form.sourceType ? { employee_type: form.employeeType } : {}),
         first_name: form.firstName,
         middle_name: form.middleName || null,
         last_name: form.lastName || null,
@@ -313,8 +316,8 @@ export default function EditEmployeeDialog({
           >
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
-                <Label htmlFor="employee_id" className="text-xs text-slate-600">מספר עובד / תעודה</Label>
-                <Input id="employee_id" value={form.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} disabled={isSaving} />
+                <Label htmlFor="employee_id" className="text-xs text-slate-600">מספר עובד</Label>
+                <Input id="employee_id" placeholder="ריק: מספר אוטומטי" value={form.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} disabled={isSaving} />
               </div>
               <div className="space-y-2">
                 <Label className="text-xs text-slate-600">סוג עובד</Label>
@@ -327,7 +330,7 @@ export default function EditEmployeeDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="instructor">מדריך/ה</SelectItem>
-                    <SelectItem value="office">עובד/ת משרד</SelectItem>
+                    {canSetOffice || form.sourceType === 'office' ? <SelectItem value="office">עובד/ת משרד</SelectItem> : null}
                   </SelectContent>
                 </Select>
               </div>
@@ -367,7 +370,11 @@ export default function EditEmployeeDialog({
               </div>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="space-y-2">
+                <Label htmlFor="identity_number" className="text-xs text-slate-600">תעודת זהות</Label>
+                <Input id="identity_number" dir="ltr" inputMode="numeric" value={form.identityNumber} onChange={(e) => updateField('identityNumber', e.target.value)} disabled={isSaving} />
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-xs text-slate-600">דוא״ל</Label>
                 <Input id="email" dir="ltr" value={form.email} onChange={(e) => updateField('email', e.target.value)} disabled={isSaving} />

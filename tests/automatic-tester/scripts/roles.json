@@ -473,21 +473,21 @@
           "description": "Capture the screen"
         },
         {
-          "id": "own-settings",
+          "id": "own-card",
           "action": "navigate",
-          "url": "{{BASE_URL}}/#/Settings",
-          "description": "Open the settings"
+          "url": "{{BASE_URL}}/#/employees",
+          "description": "Open the instructor's own employee card"
         },
         {
           "id": "own-documents",
           "action": "click",
-          "selector": "button:has-text('ניהול המסמכים שלי')",
-          "description": "The instructor's own documents open from the settings"
+          "selector": "[role='tab']:has-text('מסמכים')",
+          "description": "The instructor's own documents are in their card"
         },
         {
           "id": "own-documents-open",
           "action": "waitForSelector",
-          "selector": "[role='dialog'] :text('מסמכים נוספים') >> nth=0",
+          "selector": "[role='tabpanel'] :text('קבצים נוספים') >> nth=0",
           "description": "Their documents are listed"
         },
         {
@@ -495,12 +495,6 @@
           "action": "screenshot",
           "name": "06-instructor-documents",
           "description": "Capture the screen"
-        },
-        {
-          "id": "close-own-documents",
-          "action": "pressKey",
-          "key": "Escape",
-          "description": "Close the window"
         },
         {
           "id": "no-finance-menu",
@@ -570,16 +564,28 @@
           "description": "Capture the screen"
         },
         {
+          "id": "absence-review",
+          "action": "click",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('בדיקה ואישור')",
+          "description": "The office opens the absence"
+        },
+        {
+          "id": "absence-meaning",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] [data-absence-meaning]:has-text('אישור בלי שינוי')",
+          "description": "What the approval does to the charge and the pay is shown first"
+        },
+        {
           "id": "absence-handled",
           "action": "click",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('טופל')",
+          "selector": "[role='dialog'] button:text-is('אישור ההיעדרות')",
           "description": "The office accepts the absence"
         },
         {
           "id": "absence-settled",
           "action": "assert",
           "type": "hidden",
-          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('טופל')",
+          "selector": "[role='dialog'] [data-participant-row]:has-text('תפקיד {{RUN_NUMERIC_ID}}') button:text-is('בדיקה ואישור')",
           "description": "It no longer waits"
         },
         {
@@ -620,11 +626,17 @@
           "description": "Disabling is an admin's"
         },
         {
-          "id": "no-invite",
+          "id": "invites-instructor",
+          "action": "waitForSelector",
+          "selector": "button:has-text('הזמנת משתמש')",
+          "description": "The office invites an instructor"
+        },
+        {
+          "id": "no-role-change",
           "action": "assert",
           "type": "hidden",
-          "selector": "button:has-text('הזמנת משתמש')",
-          "description": "Inviting is an admin's"
+          "selector": "button:has-text('שינוי הרשאה')",
+          "description": "Changing a role is an admin's"
         },
         {
           "id": "shot-team",

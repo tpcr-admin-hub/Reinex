@@ -100,6 +100,12 @@ export function describeStatusCharge(policy, status) {
   return policy[status] ? 'יחויב לפי המדיניות' : 'ללא חיוב';
 }
 
+/** What a status means for the instructor's pay, in the same way as `describeStatusCharge`. */
+export function describeStatusPay(policy, status) {
+  if (!policy) return 'שכר לפי המדיניות';
+  return policy[status] ? 'ישולם שכר לפי המדיניות' : 'ללא שכר על המפגש';
+}
+
 export function shouldShowGraceWaiver(policy, status) {
   const normalizedStatus = String(status || '').trim().toLowerCase();
   return isGraceEligibleStatus(normalizedStatus) && Boolean(policy?.[normalizedStatus]);

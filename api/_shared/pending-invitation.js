@@ -9,7 +9,7 @@ import { withOrgScope } from './org-bff.js';
 export async function findPendingInvitation(supabase, orgId, email) {
   const { data, error } = await supabase
     .from('org_invitations')
-    .select('id, status, expires_at')
+    .select('id, role, status, expires_at')
     .eq('org_id', orgId)
     .eq('email', email)
     .eq('status', 'pending')

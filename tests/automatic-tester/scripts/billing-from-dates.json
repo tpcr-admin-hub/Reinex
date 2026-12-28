@@ -441,6 +441,32 @@
           "description": "The dialog opens"
         },
         {
+          "id": "assert-nothing-chosen",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[role='dialog'] button:disabled:has-text('תצוגה מקדימה')",
+          "description": "No dates are chosen when the window opens, so nothing can be previewed"
+        },
+        {
+          "id": "choose-this-week",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('השבוע'):not(:has-text('הבא'))",
+          "description": "Choose this week"
+        },
+        {
+          "id": "assert-this-week-chosen",
+          "action": "assert",
+          "type": "visible",
+          "selector": "[role='dialog'] button:enabled:has-text('תצוגה מקדימה')",
+          "description": "A chosen week can be previewed"
+        },
+        {
+          "id": "choose-dates",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('בחירת תאריכים')",
+          "description": "Choose other dates"
+        },
+        {
           "id": "fill-start",
           "action": "fill",
           "selector": "#generation-start-date",

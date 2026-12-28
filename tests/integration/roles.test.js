@@ -163,10 +163,20 @@ describe('an absence that an instructor marks', () => {
     assertStatus(await mark(teacher, { notes: 'חיכינו רבע שעה' }), 200);
     const waiting = await seen(office);
     assert.deepEqual([waiting.absence_awaits_office, waiting.metadata.notes], [true, 'חיכינו רבע שעה']);
-    assert.equal('absence_awaits_office' in await seen(teacher), false);
+    const own = await seen(teacher);
+    assert.deepEqual(['absence_awaits_office' in own, own.mark_closed_by_office], [false, false]);
     assertStatus(await mark(office), 200);
     const handled = await seen(office);
     assert.deepEqual([handled.absence_awaits_office, handled.participant_status, handled.metadata.notes], [false, 'no_show', 'חיכינו רבע שעה']);
+
+    // Handled: the instructor no longer changes it, until the office sends it back to unmarked.
+    assert.equal((await seen(teacher)).mark_closed_by_office, true);
+    for (const participant_status of ['attended', 'scheduled', 'no_show']) {
+      const refused = await mark(teacher, { participant_status });
+      assert.deepEqual([refused.status, refused.body.code], [403, 'mark_handled_by_the_office'], participant_status);
+    }
+    assertStatus(await mark(office, { participant_status: 'scheduled' }), 200);
+    assertStatus(await mark(teacher, { participant_status: 'attended' }), 200);
   });
 });
 

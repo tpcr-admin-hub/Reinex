@@ -39,7 +39,7 @@ import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-pri
 import { auditImpacts, buildAttendanceTransitionAuditChanges } from '../_shared/attendance-audit.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
-import { instructorMarkRefusal } from '../_shared/instructor-marks.js';
+import { instructorMarkRefusal, isMarkedByOffice, loadOfficeUserIds } from '../_shared/instructor-marks.js';
 import { createActorClient } from '../_shared/history-actor.js';
 
 
@@ -857,7 +857,16 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
       return respond(context, 403, { message: 'forbidden_can_only_mark_attendance_for_your_own_lessons' });
     }
 
+    let officeUserIds;
+    try {
+      officeUserIds = await loadOfficeUserIds(client, orgId);
+    } catch (officeError) {
+      context.log?.error?.('calendar/attendance failed to load the office accounts', { message: officeError?.message });
+      return respondTracked(context, 500, { message: 'failed_to_load_attendance_state' }, undefined, { error: officeError });
+    }
+
     const refusal = instructorMarkRefusal({
+      markedByOffice: isMarkedByOffice(participant, officeUserIds),
       requestedStatus: hasAttendedFlag ? (body.attended ? 'attended' : 'no_show') : requestedParticipantStatus,
       participant,
       sendsDecision: readExcuseField(body) !== undefined
@@ -867,15 +876,15 @@ async function handleMarkAttendance(context, body, dbContext, userId, canManageA
     if (refusal) return respond(context, 403, withUserMessage(refusal));
   }
 
-  // Who came is known only from the lesson's day; a cancellation can be marked ahead.
+  // Who came is known only once the lesson starts; a cancellation can be marked ahead.
   const requestedMark = isStatusChangePreviewAction
     ? String(body.target_participant_status || '').trim().toLowerCase()
     : (hasAttendedFlag ? (body.attended ? 'attended' : 'no_show') : requestedParticipantStatus);
   if (!isRestorePreviewAction
     && ['attended', 'no_show'].includes(requestedMark)
     && participant.participant_status !== requestedMark
-    && localDateKey(instance.datetime_start) > todayKey()) {
-    return respond(context, 409, withUserMessage({ message: 'אפשר לסמן מי הגיע רק מיום השיעור.', code: 'lesson_day_not_reached' }));
+    && new Date(instance.datetime_start).getTime() > Date.now()) {
+    return respond(context, 409, withUserMessage({ message: 'אפשר לסמן מי הגיע רק משעת תחילת השיעור.', code: 'mark_before_lesson_start' }));
   }
 
   if (isRestorePreviewAction) {

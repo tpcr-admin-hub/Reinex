@@ -205,3 +205,6 @@ The comments of `0001`–`0005` name `src/lib/setup-sql.js`, the earlier place o
   taken back. `void_insurance_submission` in `setup-sql.js` does it from now on.
 - `0047_one_off_days.sql` - `waiting_list_entries.one_off_days` and `one_off_times`, the days and hours for offers of
   single lessons when they differ from those of the regular place.
+- `0048_employee_identity_number.sql` - `Employees.identity_number`, apart from the employee's number. Copies an
+  identity number that was written as the number, and gives a number to a card that held an account id. Run it
+  before `setup-sql.js`, whose `assign_employee_number` numbers new employees.

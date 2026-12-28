@@ -1,7 +1,9 @@
 /**
- * Tour step definitions for admin/owner and member/instructor roles
+ * Tour step definitions for the management, the office and the instructors
  * Each step targets a specific UI element and provides contextual help
  */
+
+import { isAdminOrOffice, isAdminRole } from '../../students/utils/endpoints.js';
 
 function findVisibleElement(selector) {
   if (!selector) return null;
@@ -85,6 +87,57 @@ export const adminTourSteps = [
   },
 ];
 
+export const officeTourSteps = [
+  adminTourSteps[0],
+  {
+    element: selectVisible('[data-tour="calendar"]'),
+    popover: {
+      title: 'היומן',
+      description: 'מכאן קובעים ומזיזים שיעורים, ומסמנים מי הגיע. "דורש תשומת לב" מראה מה מחכה לטיפול המשרד, למשל היעדרות שסימנו המדריכים.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  adminTourSteps[2],
+  {
+    element: selectVisible('[data-tour="waiting-list"]'),
+    popover: {
+      title: 'רשימת המתנה',
+      description: 'מי שמחכה למקום, עם הימים והשעות שמתאימים, כדי לשבץ כשמתפנה שיעור.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  {
+    element: selectVisible('[data-tour="employees"]'),
+    popover: {
+      title: 'עובדים',
+      description: 'פרטי העובדים, השירותים ושעות העבודה שלהם. הזמנה למערכת והרשאות נמצאות אצל ההנהלה.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  {
+    element: selectVisible('[data-tour="financials"]'),
+    popover: {
+      title: 'כספים',
+      description: 'חיובים ותשלומים של לקוחות, הגשות לקופות ושכר העובדים.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  {
+    element: selectVisible('[data-tour="forms"]'),
+    popover: {
+      title: 'טפסים',
+      description: 'טפסים לחתימה ולמילוי, ושליחה שלהם ללקוחות.',
+      side: 'top',
+      align: 'center',
+    },
+  },
+  adminTourSteps.at(-1),
+];
+
 export const memberTourSteps = [
   {
     element: 'body',
@@ -124,6 +177,8 @@ export const memberTourSteps = [
   },
 ];
 
-export function getTourSteps(isAdmin) {
-  return isAdmin ? adminTourSteps : memberTourSteps;
+/** @param {string} role the membership role of the signed-in user */
+export function getTourSteps(role) {
+  if (isAdminRole(role)) return adminTourSteps;
+  return isAdminOrOffice(role) ? officeTourSteps : memberTourSteps;
 }

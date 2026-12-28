@@ -205,7 +205,7 @@ async function team({ person }, farm) {
     if (one.email) await page.fill('#email', one.email);
     await page.fill('#phone', one.phone);
     await page.fill('#startDate', '2026-12-01');
-    if (one.number === '101') await gil.picture('employee-new', { area: gil.dialog(), marks: [page.locator('#employeeId'), gil.dialog().getByRole('combobox'), page.locator('#email'), page.locator('#startDate'), gil.button('הבא')] });
+    if (one.number === '101') await gil.picture('employee-new', { area: gil.dialog(), marks: [gil.dialog().getByRole('combobox'), page.locator('#employeeId'), page.locator('#email'), page.locator('#startDate'), gil.button('הבא')] });
     await gil.button('הבא').click();
     if (one.email) {
       await gil.button(/שליחת הזמנה למשתמש/).click();
@@ -472,12 +472,13 @@ async function schedule({ person }) {
   await rachel.button('מילוי היומן').click();
   for (const [from, until, picture] of [['2026-12-01', '2026-12-31', true], ['2027-01-01', '2027-01-31', false]]) {
     if (!picture) await rachel.button('מילוי היומן').click();
+    await rachel.button('בחירת תאריכים').click();
     await page.fill('#generation-start-date', from);
     await page.fill('#generation-end-date', until);
     await rachel.button('תצוגה מקדימה').click();
     await rachel.settle();
     await rachel.dialog().getByText(/מועדים:/).first().waitFor();
-    if (picture) await rachel.picture('generate', { area: rachel.dialog(), marks: [page.locator('#generation-start-date'), page.locator('#generation-end-date'), rachel.button('ביצוע היצירה')] });
+    if (picture) await rachel.picture('generate', { area: rachel.dialog(), marks: [rachel.button('בחירת תאריכים'), page.locator('#generation-start-date'), page.locator('#generation-end-date'), rachel.button('ביצוע היצירה')] });
     await rachel.button('ביצוע היצירה').click();
     await rachel.settle();
     await page.keyboard.press('Escape');

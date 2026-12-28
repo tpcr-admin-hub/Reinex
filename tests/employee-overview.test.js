@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { availabilityFacts, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+
+describe('the identity number of the card and of the account', () => {
+  it('differ when the card misses it or holds another one, and not over leading zeros', () => {
+    assert.equal(accountIdentityDiffers({ identity_number: null, account_identity_number: '10004' }), true);
+    assert.equal(accountIdentityDiffers({ identity_number: '10005', account_identity_number: '10004' }), true);
+    assert.equal(accountIdentityDiffers({ identity_number: '10004', account_identity_number: '0010004' }), false);
+    assert.equal(accountIdentityDiffers({ identity_number: '10004', account_identity_number: null }), false);
+  });
+});
 
 describe('the availability facts of the employee overview', () => {
   it('lists the working days in week order, from an array or { days }', () => {
