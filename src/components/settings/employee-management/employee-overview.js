@@ -51,3 +51,11 @@ export function availabilityFacts(employee) {
   if (scope) facts.push({ key: 'employment_scope', label: 'היקף העסקה', value: scope });
   return facts;
 }
+
+/** The lessons of a period, in all and by employee: also those already marked, without the cancelled ones. */
+export function countLessons(instances) {
+  const lessons = instances.filter((instance) => instance.status !== 'cancelled');
+  const byEmployee = new Map();
+  lessons.forEach(({ instructor_employee_id: id }) => byEmployee.set(id, (byEmployee.get(id) ?? 0) + 1));
+  return { total: lessons.length, byEmployee };
+}

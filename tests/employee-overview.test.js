@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { accountIdentityDiffers, availabilityFacts, employeeWorkLabel, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
 
 describe('what an employee does', () => {
   it('names the lessons and the office or management role together', () => {
@@ -48,4 +48,11 @@ describe('the availability facts of the employee overview', () => {
     assert.deepEqual(availabilityFacts({ working_days: null, employment_scope: null }), []);
     assert.deepEqual(availabilityFacts(null), []);
   });
+});
+
+it('the lessons of the week include those already marked, and not the cancelled ones', () => {
+  const lesson = (status, id) => ({ status, instructor_employee_id: id });
+  const { total, byEmployee } = countLessons([lesson('completed', 'a'), lesson('scheduled', 'a'), lesson('cancelled', 'a'), lesson('scheduled', 'b')]);
+  assert.equal(total, 3);
+  assert.deepEqual([...byEmployee], [['a', 2], ['b', 1]]);
 });
