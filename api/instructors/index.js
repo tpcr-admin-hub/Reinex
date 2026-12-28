@@ -21,6 +21,7 @@ import { normalizeAvailabilityWindows, hasConfiguredAvailability } from '../_sha
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
+import { refuseWhileTeaching } from '../_shared/employee-teaching.js';
 import { identitySpellings } from '../_shared/student-validation.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
@@ -844,6 +845,23 @@ export default async function (context, req) {
     const existingEmployeeType = normalizeString(existingEmployee.employee_type).toLowerCase();
     if (!isAdmin && updates.employee_type !== undefined && targetEmployeeType !== existingEmployeeType && targetEmployeeType !== 'instructor') {
       return refuseOfficeEmployeeType(context);
+    }
+    if (existingEmployeeType === 'instructor' && targetEmployeeType !== 'instructor') {
+      try {
+        const linkedRole = existingEmployee.user_id ? await ensureMembership(supabase, orgId, existingEmployee.user_id) : null;
+        if (linkedRole && !isAdminOrOffice(linkedRole)) {
+          return respond(context, 409, withUserMessage({
+            message: 'מי שבהרשאת הדרכה תמיד מעביר/ה שיעורים. כדי לשנות, יש להחליף קודם את ההרשאה למשרד או לניהול.',
+            code: 'instructor_role_teaches',
+          }));
+        }
+        const refusal = await refuseWhileTeaching(supabase, orgId, instructorId);
+        if (refusal) return respond(context, 409, refusal);
+      } catch (teachingError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', teachingError, {
+          action: 'check_teaching', orgId, userId, instructorId,
+        });
+      }
     }
     const isRoleConversionToInstructor = existingEmployeeType !== 'instructor' && targetEmployeeType === 'instructor';
 

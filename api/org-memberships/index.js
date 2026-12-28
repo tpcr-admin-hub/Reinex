@@ -4,6 +4,7 @@ import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit
 import { readEnv, respond as _respond, ensureMembership, isAdminRole, withOrgScope, withUserMessage } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
+import { setAccountTeaches } from '../_shared/employee-teaching.js';
 import { splitDisplayName } from '../_shared/account-profile.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 function getAdminClient(context) {
@@ -157,6 +158,7 @@ async function handlePatch(context, req, supabase, membershipId){
 
   if (hasRoleField && !role){ respond(context,400,{message: 'invalid_role'}); return; }
   if (!role && !normalizedName.provided){ respond(context,400,{message: 'nothing_to_update'}); return; }
+  if (body.teaches !== undefined && typeof body.teaches !== 'boolean'){ respond(context,400,{message: 'invalid_teaches'}); return; }
   if (normalizedName.error === 'invalid_name'){ respond(context,400,{message: 'name_is_required'}); return; }
   if (normalizedName.error === 'name_too_long'){ respond(context,400,{message: 'name_too_long'}); return; }
 
@@ -169,10 +171,30 @@ async function handlePatch(context, req, supabase, membershipId){
   if (role){
     if (targetRole === 'owner'){ respond(context,403,{message: 'cannot_change_owner_role'}); return; }
     if (target.user_id === authUser.id){ respond(context,403,{message: 'cannot_change_your_own_role'}); return; }
-    if (!actorIsOwner && role === 'admin' && targetRole === 'admin'){
+    if (!actorIsOwner && role === 'admin' && targetRole === 'admin' && body.teaches === undefined){
       if (!normalizedName.provided){ respond(context,200,{message:'no-op', role: targetRole}); return; }
     }
     if (!actorIsOwner && targetRole === 'admin' && role !== 'admin'){ respond(context,403,{message: 'admin_cannot_demote_admin'}); return; }
+    // Whoever works as an instructor gives lessons; for the office and an admin it is asked. Before the role,
+    // so that a refusal saves nothing.
+    const teaches = role === 'member' ? true : body.teaches;
+    if (teaches !== undefined){
+      try {
+        const { refusal } = await setAccountTeaches(supabase, target.org_id, target.user_id, teaches);
+        if (refusal){ respond(context,409,refusal); return; }
+      } catch (teachesError){
+        await respondTrackedMembershipError(context,500,'failed_to_update_role',teachesError,{
+          action: 'set_account_teaches',
+          orgId: target.org_id,
+          userId: authUser.id,
+          membershipId,
+          targetUserId: target.user_id,
+          table: 'Employees',
+          operation: 'update',
+        });
+        return;
+      }
+    }
     if (role !== targetRole){
       const upd = await supabase.from('org_memberships').update({ role }).eq('id', membershipId);
       if (upd.error){

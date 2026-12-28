@@ -24,6 +24,17 @@ export function employmentScopeText(scope) {
   return value ? (EMPLOYMENT_SCOPE_LABELS[value] || value) : '';
 }
 
+/**
+ * What the employee does, in words: giving lessons and the role in the org are separate things, and one
+ * person may have both. The role is that of the account or of the waiting invitation, when it is known.
+ */
+export function employeeWorkLabel(teaches, role) {
+  const manages = role === 'admin' || role === 'owner';
+  if (!teaches) return manages ? 'ניהול' : 'עובד/ת משרד';
+  if (manages) return 'מדריך/ה וניהול';
+  return role === 'office' ? 'מדריך/ה ומשרד' : 'מדריך/ה';
+}
+
 /** Whether the account has an identity number that the card misses or writes differently. Leading zeros do not count. */
 export function accountIdentityDiffers(employee) {
   const digits = (value) => String(value ?? '').trim().replace(/^0+/, '');
