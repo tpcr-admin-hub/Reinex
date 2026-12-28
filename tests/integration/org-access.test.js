@@ -20,6 +20,7 @@ import instructorsLinkUser from '../../api/instructors-link-user/index.js';
 import invitations from '../../api/invitations/index.js';
 import me from '../../api/me/index.js';
 import orgLogo from '../../api/org-logo/index.js';
+import calendarInstructors from '../../api/calendar-instructors/index.js';
 import orgMemberships from '../../api/org-memberships/index.js';
 import organizations from '../../api/organizations/index.js';
 import passwordReset from '../../api/password-reset/index.js';
@@ -242,6 +243,13 @@ describe('the role in the org', () => {
       assert.equal((await call(invitations, 'DELETE', { person: people.officeWorker, path: wide.body.invitation_id })).status, 403);
       refused(await invite(people.officeWorker, teacher.id, people.formerAdmin.email), 'invitation_requires_admin');
 
+      const roleOf = async (answer) => (await db.from('org_invitations').select('role').eq('id', answer.body.invitation_id).single()).data?.role;
+      const second = (await add(people.admin, 'instructor', 'o4')).body;
+      const asOffice = (person, extra) => invite(person, second.id, `${RUN_ID}-mixed@test.local`, extra);
+      refused(await asOffice(people.officeWorker, { role: 'office' }), 'invitation_requires_admin');
+      assert.equal(await roleOf(await asOffice(people.admin, { role: 'office' })), 'office', 'gives lessons and works in the office');
+      assert.equal(await roleOf(await asOffice(people.admin, { resend_pending: true })), 'office', 'a renewed invitation keeps the role');
+
       const own = await invite(people.officeWorker, teacher.id, `${RUN_ID}-teacher@test.local`);
       assert.equal(own.status, 200, JSON.stringify(own.body));
       const { data: row } = await db.from('org_invitations').select('role').eq('id', own.body.invitation_id).single();
@@ -255,6 +263,49 @@ describe('the role in the org', () => {
     } finally {
       mailServer.close();
     }
+  });
+
+  it('an instructor always gives lessons; for the office and an admin it is a choice, once no lesson is left', async () => {
+    orgs.teaching = await insertRow('organizations', { name: `${RUN_ID} teaching`, slug: `${RUN_ID}-teaching`, created_by: people.owner.id });
+    const org = orgs.teaching;
+    await createPerson('both');
+    await insertRow('org_memberships', { org_id: org.id, user_id: people.admin.id, role: 'admin' });
+    const membership = await insertRow('org_memberships', { org_id: org.id, user_id: people.both.id, role: 'member' });
+    const employee = await insertRow('Employees', {
+      org_id: org.id, first_name: 'א', employee_id: '1', employee_type: 'instructor', user_id: people.both.id,
+    });
+    const service = await insertRow('Services', { org_id: org.id, name: 'רכיבה', duration_minutes: 45 });
+    await insertRow('instructor_service_capabilities', { org_id: org.id, employee_id: employee.id, service_id: service.id });
+    const give = (body) => call(orgMemberships, 'PATCH', { person: people.admin, path: membership.id, body });
+    const change = (body) => call(instructors, 'PUT', { person: people.admin, org, body: { org_id: org.id, instructor_id: employee.id, ...body } });
+    const state = async () => {
+      const { data: card } = await db.from('Employees').select('employee_type').eq('id', employee.id).single();
+      const { data: member } = await db.from('org_memberships').select('role').eq('id', membership.id).single();
+      const calendar = await call(calendarInstructors, 'GET', { person: people.admin, org });
+      return [member.role, card.employee_type, calendar.body.some((row) => row.id === employee.id)];
+    };
+
+    const asInstructor = await change({ employee_type: 'office' });
+    assert.deepEqual([asInstructor.status, asInstructor.body.code], [409, 'instructor_role_teaches'], JSON.stringify(asInstructor.body));
+
+    const lesson = await insertRow('lesson_instances', {
+      org_id: org.id, datetime_start: new Date(Date.now() + 86_400_000).toISOString(), duration_minutes: 45,
+      instructor_employee_id: employee.id, service_id: service.id, status: 'scheduled', created_source: 'one_time',
+    });
+    const busy = await give({ role: 'office', teaches: false });
+    assert.deepEqual([busy.status, busy.body.code], [409, 'employee_still_teaches'], JSON.stringify(busy.body));
+    assert.deepEqual(await state(), ['member', 'instructor', true], 'a refusal saves nothing');
+    assert.equal((await give({ role: 'office', teaches: true })).status, 200);
+    assert.deepEqual(await state(), ['office', 'instructor', true]);
+    assert.equal((await change({ employee_type: 'office' })).body.code, 'employee_still_teaches');
+
+    const { error } = await db.from('lesson_instances').delete().eq('id', lesson.id);
+    if (error) throw error;
+    assert.equal((await give({ role: 'office', teaches: false })).status, 200, 'the answer changes without a new role');
+    assert.deepEqual(await state(), ['office', 'office', false]);
+    assert.equal((await give({ role: 'admin', teaches: true })).status, 200);
+    assert.deepEqual(await state(), ['admin', 'instructor', true]);
+    assert.equal((await give({ role: 'office', teaches: 'yes' })).status, 400);
   });
 
   it('an address without a domain is not invited, and an employee number belongs to one employee', async () => {
