@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createHandler } from '../api/health-ready/handler.js';
 import { createReleaseBackup } from '../api/release-backup/handler.js';
 import { expiredDumps, isDumpKey, outdatedDumps } from '../api/_shared/database-dumps.js';
 import { getStorageDriver } from '../api/cross-platform/storage-drivers/index.js';
@@ -118,7 +119,16 @@ it('the nightly run deletes a dump after 45 days, the last one too, and no other
 });
 
 it('the site is ready when it says so, and an overdue nightly backup does not fail a release', async () => {
-  const answers = (...codes) => ({ fetchImpl: async () => new Response(JSON.stringify({ code: codes.length > 1 ? codes.shift() : codes[0] })), attempts: 3, pause: 1, log() {} });
+  // The answers come from the endpoint itself, so its shape and the script cannot drift apart.
+  const answers = (...codes) => ({
+    fetchImpl: async () => {
+      const code = codes.length > 1 ? codes.shift() : codes[0];
+      const context = { env: {}, res: null, log: Object.assign(() => {}, { error() {}, warn() {}, info() {} }) };
+      await createHandler({ evaluate: async () => ({ ready: code === 'ready', code, detail: 'test' }) })(context, { method: 'GET', headers: {} });
+      return new Response(context.res.body, { status: context.res.status });
+    },
+    attempts: 3, pause: 1, log() {},
+  });
   assert.equal(await waitUntilReady(env, answers('database_unavailable', 'ready')), 'ready');
   assert.equal(await waitUntilReady(env, answers('backup_overdue')), 'backup_overdue');
   await assert.rejects(waitUntilReady(env, answers('schema_behind')), /not ready: schema_behind/);
