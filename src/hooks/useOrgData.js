@@ -6,7 +6,7 @@
  * KEY DESIGN DECISIONS:
  * 
  * 1. **Stable Dependencies**: The hook only refetches when meaningful params change.
- *    - `params` object is serialized via JSON.stringify() to detect actual value changes
+ *    - `params` keeps its identity while its content is the same (src/lib/same-if-equal.js)
  *    - `mapResponse` function is stabilized via useCallback with string representation
  *    - This prevents infinite loops from object reference changes
  * 
@@ -37,6 +37,9 @@ import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
 import { fetchWithLayoutFix } from '@/lib/keyboard-layout.js';
+import { sameIfEqual } from '@/lib/same-if-equal.js';
+
+const NO_PARAMS = {};
 
 function resolveOrgAndSession({ orgId: orgIdOverride, session: sessionOverride }, contextOrgId, contextSession) {
   const orgId = orgIdOverride ?? contextOrgId ?? null;
@@ -117,31 +120,9 @@ function useOrgDataResource({
     [mapResponse]
   );
 
-  const paramsKey = useMemo(() => {
-    if (!params || typeof params !== 'object') return '';
-    const keys = Object.keys(params);
-    if (keys.length === 0) return '';
-    try {
-      return JSON.stringify(params);
-    } catch {
-      return '';
-    }
-  }, [params]);
-
-  const stableParamsRef = useRef({ key: null, value: {} });
-  const stableParams = useMemo(() => {
-    if (!paramsKey) {
-      stableParamsRef.current = { key: null, value: {} };
-      return stableParamsRef.current.value;
-    }
-
-    if (stableParamsRef.current.key === paramsKey) {
-      return stableParamsRef.current.value;
-    }
-
-    stableParamsRef.current = { key: paramsKey, value: params };
-    return stableParamsRef.current.value;
-  }, [paramsKey, params]);
+  const paramsRef = useRef(NO_PARAMS);
+  paramsRef.current = sameIfEqual(paramsRef.current, params || NO_PARAMS);
+  const stableParams = paramsRef.current;
 
   // Fetch function - stable reference, only recreates when critical deps change
   const fetchResource = useCallback(async () => {

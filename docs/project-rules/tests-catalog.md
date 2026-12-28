@@ -97,6 +97,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/lib/keyed-load.test.js`](../../src/lib/keyed-load.test.js) | A failed load is a failure and not an empty answer, and only the newest key's answer is shown. |
+| [`src/lib/same-if-equal.test.js`](../../src/lib/same-if-equal.test.js) | Parameters with the same content keep the same object, so a list is not loaded again and again. |
 | [`src/lib/changed-fields.test.js`](../../src/lib/changed-fields.test.js) | A form sends only the fields that changed, and a refreshed record keeps what was typed. |
 | [`src/lib/chunk-reload.test.js`](../../src/lib/chunk-reload.test.js) | A page file missing after a deploy reloads the tab once, never with unsaved typing or offline. |
 | [`src/lib/crash-report.test.js`](../../src/lib/crash-report.test.js) | A crash report holds no text of the error and no id from the address. |
