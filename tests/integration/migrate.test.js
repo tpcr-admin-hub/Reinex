@@ -44,6 +44,17 @@ it('applies the pending files in order, then the snapshot, and never repeats a f
   });
 });
 
+it('says that there is work when a file is pending or the snapshot changed, and only then', async () => {
+  await withBase(async ({ client }) => {
+    const work = async (files, snapshot) => (await listMigrations(client, { files, snapshot, log() {} })).work;
+    assert.equal(await work([step(1)], SNAPSHOT), true, 'a pending file, and a database that never recorded a snapshot');
+    await applyMigrations(client, { files: [step(1)], snapshot: SNAPSHOT });
+    assert.equal(await work([step(1)], SNAPSHOT), false);
+    assert.equal(await work([step(1), step(2)], SNAPSHOT), true);
+    assert.equal(await work([step(1)], `${SNAPSHOT};`), true);
+  });
+});
+
 it('stops on the first failure: the failed file leaves nothing, the later ones and the snapshot do not run', async () => {
   await withBase(async ({ client, steps }) => {
     const broken = migration('0002_step', 'INSERT INTO public.steps VALUES (2); SELECT 1/0');
@@ -117,6 +128,6 @@ it('the command builds a new database, prints only names and counts, and then fi
     assert.match(baseline.stdout, /^snapshot applied\n\d+ migrations recorded as applied\n$/);
     const list = run();
     assert.equal(list.status, 0, list.stderr);
-    assert.match(list.stdout, /\n\d+ applied, 0 pending\n$/);
+    assert.match(list.stdout, /\n\d+ applied, 0 pending\nsnapshot applied\n$/);
   });
 });

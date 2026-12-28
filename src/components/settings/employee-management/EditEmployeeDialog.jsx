@@ -143,6 +143,7 @@ export default function EditEmployeeDialog({
   session,
   availableServices = [],
   canSetOffice = false,
+  accountRole = '',
   onSaved,
 }) {
   const [form, setForm] = useState(() => buildInitialState(employee));
@@ -312,28 +313,31 @@ export default function EditEmployeeDialog({
           <Section
             title="כרטיס עובד"
             icon={UserRound}
-            description="שדות זהות, סוג העובד ותיעוד בסיסי"
+            description="שדות זהות ותיעוד בסיסי"
           >
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="employee_id" className="text-xs text-slate-600">מספר עובד</Label>
                 <Input id="employee_id" placeholder="ריק: מספר אוטומטי" value={form.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} disabled={isSaving} />
               </div>
+              {/* A member always gives lessons, so there is nothing to choose (ROLE-10a). */}
+              {(canSetOffice && accountRole !== 'member') || form.sourceType === 'office' ? (
               <div className="space-y-2">
-                <Label className="text-xs text-slate-600">סוג עובד</Label>
+                <Label className="text-xs text-slate-600">מעביר/ה שיעורים</Label>
                 <Select
                   value={form.employeeType}
                   onValueChange={(value) => updateField('employeeType', value)}
                 >
-                  <SelectTrigger aria-label="סוג עובד">
-                    <SelectValue placeholder="בחירת סוג עובד" />
+                  <SelectTrigger aria-label="מעביר/ה שיעורים">
+                    <SelectValue placeholder="בחירה" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="instructor">מדריך/ה</SelectItem>
-                    {canSetOffice || form.sourceType === 'office' ? <SelectItem value="office">עובד/ת משרד</SelectItem> : null}
+                    <SelectItem value="instructor">כן</SelectItem>
+                    {canSetOffice || form.sourceType === 'office' ? <SelectItem value="office">לא</SelectItem> : null}
                   </SelectContent>
                 </Select>
               </div>
+              ) : null}
               <div className="space-y-2">
                 <Label htmlFor="start_date" className="text-xs text-slate-600">תאריך התחלה</Label>
                 <Input id="start_date" type="date" value={form.startDate} onChange={(e) => updateField('startDate', e.target.value)} disabled={isSaving} />
@@ -437,7 +441,7 @@ export default function EditEmployeeDialog({
 
           {isRoleConversion ? (
             <Section
-              title="המרה למדריך"
+              title="שירותים למי שמעביר/ה שיעורים"
               icon={Briefcase}
               description="יש להוסיף שירותים. זמינות לפי שירות מוגדרת לאחר ההמרה במסך השירותים והזמינות."
             >

@@ -6,6 +6,15 @@ Three standalone tools for the database and the organisation backups. Run them f
 - **`verify-backup.cjs`**: checks that one organisation's encrypted backup in managed storage (`backups/<orgId>/<date>.enc`, written by `api/backup`) can be decrypted and holds a valid manifest. From the repository root: `node tools/backup/verify-backup.cjs <orgId> <YYYY-MM-DD>`. It reads the storage and the backup encryption settings from the environment, like the API.
 - **`restore-backup.js`**: restores one organisation from its encrypted backup with the same code as the system admin screen, for an organisation too large for the 45-second limit of an API request. From the repository root: `node tools/backup/restore-backup.js <orgId> <YYYY-MM-DD> [--replace-existing]`. It asks to type the organisation id before it starts. It also needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The rules of a restore: [`90`](../../docs/project-rules/90-settings-documents-storage.md) "Backup and restore".
 
+## A backup from a release
+
+Each release that changes the database stores an encrypted dump in R2, `database-dumps/<date>-<time UTC>-<random>.tar.gz.age` ([`scripts/release-database.js`](../../scripts/release-database.js)). To open it:
+
+1. Download the file from the R2 dashboard into an encrypted folder outside the repository.
+2. Write the private key (`AGE-SECRET-KEY-...`, in the owner's password manager) to `key.txt` in the same folder.
+3. `age -d -i key.txt -o dump.tar.gz <file>`, and then `tar -xzf dump.tar.gz`. It holds `roles.sql`, `schema.sql` and `data.sql`; load them in this order with `psql`.
+4. Delete `key.txt` and the open files when done.
+
 ## Database dump (`backup.py`)
 
 Double-click `backup.bat` (or run `python backup.py` in this folder) to start the interactive backup tool.

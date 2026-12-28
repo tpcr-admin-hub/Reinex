@@ -6,7 +6,7 @@
  * points at the call that passes it.
  */
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -171,6 +171,7 @@ const NOT_AUDITED = {
   'import-workspaces-rows-bulk': 'prepares rows; writing them to the farm is audited',
   'one-off-offers': 'each call is itself a dated row with who made it',
   organizations: 'fills in default permissions and changes none',
+  'release-backup': 'files of the whole system, not a farm; the release run is its record',
   'storage-test-connection': 'tries a connection and saves its result',
   'system-admin-global-settings': 'the console, not a farm',
   'system-admin-impersonation-list': 'ends sessions that ran out',
@@ -181,8 +182,8 @@ test('every endpoint that writes leaves an audit entry, or says why not', () => 
   const missing = readdirSync(join(ROOT, 'api'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && entry.name !== 'node_modules')
     .filter((entry) => {
-      let source = '';
-      try { source = readFileSync(join(ROOT, 'api', entry.name, 'index.js'), 'utf8'); } catch { return false; }
+      const source = ['index.js', 'handler.js'].map((name) => join(ROOT, 'api', entry.name, name))
+        .filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8')).join('\n');
       return /\.(insert|update|upsert|delete)\(|\.rpc\(/.test(source) && !/audit/i.test(source);
     })
     .map((entry) => entry.name)

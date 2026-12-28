@@ -21,7 +21,7 @@ const SENDS_MAIL = new Set(['contact-request', 'password-reset']);
 // About the signed-in user or the product, not about an org.
 const NO_ORG = new Set(['me', 'permissions-registry', 'user-context', 'users-me']);
 // Opened by the token of an invitation or by a service key instead of a membership.
-const OTHER_KEY = new Set(['backup', 'invite-load', 'storage-cleanup-expired', 'student-required-forms', 'waiting-list-intake']);
+const OTHER_KEY = new Set(['backup', 'invite-load', 'release-backup', 'storage-cleanup-expired', 'student-required-forms', 'waiting-list-intake']);
 
 // They read the uploaded file before they check who is asking.
 const READS_FILE_FIRST = new Set(['documents-check', 'org-documents-check']);

@@ -461,7 +461,7 @@ export function OrgProvider({ children }) {
   );
 
   const updateMemberRole = useCallback(
-    async (membershipId, role) => {
+    async (membershipId, role, { teaches } = {}) => {
       if (!membershipId) throw new Error('membership id required');
       const normalized = typeof role === 'string' ? role.trim().toLowerCase() : '';
       if (!['member', 'office', 'admin'].includes(normalized)) {
@@ -469,7 +469,7 @@ export function OrgProvider({ children }) {
       }
       await authenticatedFetch(`/api/org-memberships/${membershipId}`, {
         method: 'PATCH',
-        body: { role: normalized },
+        body: { role: normalized, ...(typeof teaches === 'boolean' ? { teaches } : {}) },
       });
       if (activeOrgId) {
         await loadOrgDirectory(activeOrgId);

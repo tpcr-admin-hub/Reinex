@@ -31,7 +31,14 @@ was already applied is refused.
 
 It runs one file per transaction, stops at the first failure, and refuses a second run at the same time, an
 applied file whose content changed, and an applied version it does not know. The production database gets it
-from the "Database migrations" workflow, by hand and with an approval: [`docs/runbooks/go-live.md`](../../docs/runbooks/go-live.md).
+in a release, after an approval and a backup, or by hand from the "Database migrations" workflow: [`docs/runbooks/go-live.md`](../../docs/runbooks/go-live.md).
+
+**Removing a column or a table takes two releases.** The first one stops using it, the next one removes it.
+**Why:** in a release the migrations run before the deploy, so for a few minutes the old version works on the new
+database. For the same reason a new required column needs a default.
+
+The checksum of the snapshot that ran last is kept in the comment of `public.schema_migrations`, so a release knows
+when there is nothing to do.
 
 A file that was already applied to a database is not edited; the runner compares its checksum. An exception
 is a correction that changes nothing where the file already ran, such as the start of `0002`: it adds

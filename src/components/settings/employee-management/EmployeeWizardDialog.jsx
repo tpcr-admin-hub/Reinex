@@ -1,3 +1,4 @@
+import TeachesChoice from './TeachesChoice.jsx';
 import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -17,7 +18,7 @@ const STEPS = {
   EMAIL: 'email',
 };
 
-const EMPTY_FORM = { employeeId: '', identityNumber: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' };
+const EMPTY_FORM = { employeeId: '', identityNumber: '', role: 'member', teaches: null, firstName: '', lastName: '', email: '', phone: '', startDate: '' };
 
 export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
@@ -58,6 +59,10 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
       toast.error('שם פרטי הוא שדה חובה.');
       return;
     }
+    if (formData.role === 'office' && formData.teaches === null) {
+      toast.error('יש לבחור אם העובד/ת מעביר/ה שיעורים.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -68,7 +73,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
           org_id: orgId,
           employee_id: formData.employeeId.trim() || undefined,
           identity_number: formData.identityNumber.trim() || undefined,
-          employee_type: formData.employeeType,
+          employee_type: formData.role === 'office' && !formData.teaches ? 'office' : 'instructor',
           first_name: formData.firstName.trim(),
           last_name: formData.lastName.trim() || undefined,
           email: formData.email.trim() || undefined,
@@ -104,6 +109,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
           org_id: orgId,
           instructor_id: createdEmployeeId,
           email: inviteEmail.trim(),
+          role: formData.role,
           resend_pending: resendPending,
         },
       });
@@ -154,19 +160,22 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
               {/* Office staff are added by an admin; for the office every new employee is an instructor. */}
               {canAddOffice ? (
               <div className="space-y-2">
-                <Label className="text-end">סוג עובד</Label>
+                <Label className="text-end">הרשאה במערכת</Label>
                 <Select
-                  value={formData.employeeType}
-                  onValueChange={(value) => setFormData(prev => ({ ...prev, employeeType: value }))}
+                  value={formData.role}
+                  onValueChange={(value) => setFormData(prev => ({ ...prev, role: value, teaches: null }))}
                 >
-                  <SelectTrigger aria-label="סוג עובד">
-                    <SelectValue placeholder="בחירת סוג עובד" />
+                  <SelectTrigger aria-label="הרשאה במערכת">
+                    <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="instructor">מדריך/ה</SelectItem>
-                    <SelectItem value="office">עובד/ת משרד</SelectItem>
+                    <SelectItem value="member">הדרכה</SelectItem>
+                    <SelectItem value="office">משרד</SelectItem>
                   </SelectContent>
                 </Select>
+                {formData.role === 'office' ? (
+                  <TeachesChoice value={formData.teaches} onChange={(teaches) => setFormData((prev) => ({ ...prev, teaches }))} disabled={isSubmitting} />
+                ) : null}
               </div>
               ) : null}
               

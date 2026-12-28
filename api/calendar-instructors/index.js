@@ -109,10 +109,10 @@ export default async function (context, req) {
   }
 
   // Fetch instructor overlays for reliable instructor classification.
-  // We treat an employee as instructor if:
-  // 1) employee_type === 'instructor' OR
-  // 2) has instructor profile row OR
-  // 3) has at least one instructor service capability row.
+  // employee_type decides: an office employee who stopped giving lessons keeps their services. A row
+  // without a type counts when it
+  // 1) has instructor profile row OR
+  // 2) has at least one instructor service capability row.
   const instructorIds = instructors.map(i => i.id);
   const [profilesResult, capabilitiesResult] = await Promise.all([
     selectInChunks(
@@ -155,7 +155,8 @@ export default async function (context, req) {
   const instructorEmployees = instructors.filter((employee) => {
     const employeeId = employee?.id;
     if (!employeeId) return false;
-    if (normalizedEmployeeType(employee.employee_type) === 'instructor') return true;
+    const employeeType = normalizedEmployeeType(employee.employee_type);
+    if (employeeType) return employeeType === 'instructor';
     if (profileEmployeeIds.has(employeeId)) return true;
     if (capabilityEmployeeIds.has(employeeId)) return true;
     return false;

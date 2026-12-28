@@ -198,7 +198,10 @@ async function team({ person }, farm) {
   ];
   for (const one of people) {
     await gil.button('עובד חדש').click();
-    if (one.office) await gil.choose(gil.dialog().getByRole('combobox').first(), 'עובד/ת משרד');
+    if (one.office) {
+      await gil.choose(gil.dialog().getByRole('combobox').first(), 'משרד');
+      await gil.dialog().getByRole('button', { name: 'לא', exact: true }).click();
+    }
     await page.fill('#employeeId', one.number);
     await page.fill('#firstName', one.first);
     await page.fill('#lastName', one.last);
@@ -337,7 +340,7 @@ export async function rolePicture(gil) {
   await gil.button('שינוי הרשאה').click();
   const manager = gil.dialog().getByRole('button', { name: /^ניהול/ });
   await manager.click();
-  await gil.picture('employee-role', { area: gil.dialog(), marks: [manager, gil.button('שמירת ההרשאה')] });
+  await gil.picture('employee-role', { area: gil.dialog(), marks: [manager, gil.dialog().getByRole('group', { name: 'מעביר/ה שיעורים' }), gil.button('שמירת ההרשאה')] });
   await gil.dialog().getByRole('button', { name: 'ביטול', exact: true }).click();
 }
 

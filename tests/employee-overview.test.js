@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { accountIdentityDiffers, availabilityFacts, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, employeeWorkLabel, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+
+describe('what an employee does', () => {
+  it('names the lessons and the office or management role together', () => {
+    assert.equal(employeeWorkLabel(true, 'member'), 'מדריך/ה');
+    assert.equal(employeeWorkLabel(true, undefined), 'מדריך/ה');
+    assert.equal(employeeWorkLabel(true, 'office'), 'מדריך/ה ומשרד');
+    assert.equal(employeeWorkLabel(true, 'owner'), 'מדריך/ה וניהול');
+    assert.equal(employeeWorkLabel(false, 'office'), 'עובד/ת משרד');
+    assert.equal(employeeWorkLabel(false, 'admin'), 'ניהול');
+  });
+});
 
 describe('the identity number of the card and of the account', () => {
   it('differ when the card misses it or holds another one, and not over leading zeros', () => {

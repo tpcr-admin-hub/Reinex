@@ -1,0 +1,17 @@
+name: Install age
+description: The age encryption tool, one checked version. Ubuntu's own package is too old for a post-quantum key (age1pq...).
+
+runs:
+  using: composite
+  steps:
+    - name: Download, check and install
+      shell: bash
+      env:
+        AGE_VERSION: v1.4.0
+        AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+      run: |
+        file="$RUNNER_TEMP/age.tar.gz"
+        curl -fsSL --retry 3 -o "$file" "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz"
+        echo "${AGE_SHA256}  $file" | sha256sum --check --quiet
+        sudo tar -xzf "$file" -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+        age --version
