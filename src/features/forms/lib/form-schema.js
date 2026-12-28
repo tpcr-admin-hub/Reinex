@@ -1,3 +1,5 @@
+import { isIdentityNumber } from '../../../lib/identity-number.js';
+
 const FORM_SCHEMA_VERSION = 3;
 
 const DEFAULT_OPTIONS_BY_TYPE = {
@@ -628,7 +630,7 @@ export function normalizeFormSchema(schema) {
 }
 
 function isIsraeliIdValid(value) {
-  return /^\d{5,12}$/.test(String(value || '').trim());
+  return isIdentityNumber(value);
 }
 
 export function normalizeVisibilityRules(rules) {

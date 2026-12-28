@@ -2,6 +2,8 @@
 // (docs/project-rules/20, "The product speaks Hebrew"). API codes stay stable English on the error
 // (error.code, error.apiCode, resolveApiErrorMessage) for consumers that branch on them.
 
+import { INVALID_IDENTITY_NUMBER } from './identity-number.js';
+
 // Hebrew messages for API codes. Add a code here when the server starts returning it.
 export const API_ERROR_MESSAGES = {
   admin_or_owner_required: 'נדרשות הרשאות מנהל או בעלים.',
@@ -55,7 +57,7 @@ export const API_ERROR_MESSAGES = {
   invalid_valid_from: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_valid_until: 'התאריך אינו תקין. כדאי לבדוק את השנה.',
   invalid_date_range: 'טווח התאריכים אינו תקין.',
-  invalid_identity_number: 'תעודת הזהות אינה תקינה. יש להזין ספרות בלבד.',
+  invalid_identity_number: INVALID_IDENTITY_NUMBER,
   invalid_email: 'כתובת האימייל אינה תקינה.',
   invalid_json_body: 'הבקשה אינה תקינה.',
   invalid_org_id: 'הארגון שנבחר אינו תקין.',

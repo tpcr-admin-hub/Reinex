@@ -73,6 +73,7 @@ These files are an entry point, not a boundary: follow imports, callers (grep th
     - Do not turn it into a string early; that loses the status and the codes.
     - Use `ErrorDetails` (`src/components/ui/ErrorDetails.jsx`) under an `Alert`, or `toast.apiError(error, { action, fallback })`. That toast stays open until the user closes it, so it cannot vanish while being read or copied. One without a support code (the server refused the input) also closes at the next `toast.success`: the user corrected it.
     - A message can be pressed also while a dialog is open, and the press does not close the dialog (`src/components/ui/sonner.jsx`). **Why:** a modal dialog takes the pointer from the rest of the page, and most errors are shown over the dialog that failed.
+    - What is wrong with one field is written under that field (`TextField error`), before saving when the screen can know it, and the field gets the focus. A message over the screen is for an error that belongs to no field. Example: `employee-number-errors.js`.
     - At the `catch`, attach the screen's wording with `withErrorContext(error, { action, fallback })`, and store the object. `ErrorMessageText error={error} showDetails` then shows it with the details, and the copied "הודעה" equals the text on screen.
     - Where a screen builds its own text, pass that text as `message` to `ErrorDetails`.
     - `resolveUserErrorMessage(error, '<Hebrew fallback>')` gives the same message as one string.

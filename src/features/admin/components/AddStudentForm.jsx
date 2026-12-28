@@ -1,3 +1,4 @@
+import { isIdentityNumber } from '@/lib/identity-number.js';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,7 +25,6 @@ import SafetyNoteField from '@/features/clients/components/SafetyNoteField.jsx';
 import MedicalProviderField from './MedicalProviderField.jsx';
 
 const EMPTY_INITIAL_VALUES = Object.freeze({});
-const IDENTITY_NUMBER_PATTERN = /^\d{5,12}$/;
 
 function buildInitialValuesKey(initialValues) {
   const value = initialValues && typeof initialValues === 'object' ? initialValues : EMPTY_INITIAL_VALUES;
@@ -95,7 +95,7 @@ export default function AddStudentForm({
   const trimmedIdentityNumber = values.identityNumber.trim();
   const isIdentityNumberFormatValid = useMemo(() => {
     if (!trimmedIdentityNumber) return true;
-    return IDENTITY_NUMBER_PATTERN.test(trimmedIdentityNumber);
+    return isIdentityNumber(trimmedIdentityNumber);
   }, [trimmedIdentityNumber]);
 
   // Phone validation: required if no guardian connected
@@ -205,7 +205,7 @@ export default function AddStudentForm({
       return;
     }
 
-    if (!IDENTITY_NUMBER_PATTERN.test(trimmedIdentityNumberInner)) {
+    if (!isIdentityNumber(trimmedIdentityNumberInner)) {
       return;
     }
 

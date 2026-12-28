@@ -14,6 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Briefcase, Calendar, Mail, Trash2, UserRound } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
+import { employeeNumberProblems, employeeNumberRefusal } from './employee-number-errors.js';
 import { authenticatedFetch } from '@/lib/api-client';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 
@@ -148,6 +149,7 @@ export default function EditEmployeeDialog({
 }) {
   const [form, setForm] = useState(() => buildInitialState(employee));
   const [isSaving, setIsSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [openedForm, setOpenedForm] = useState(form);
   // Filled when the window opens; a refresh of the list behind it does not replace what was typed.
@@ -159,6 +161,7 @@ export default function EditEmployeeDialog({
     if (!nextFor) return;
     const initial = buildInitialState(employee);
     setForm(initial);
+    setFieldErrors({});
     setOpenedForm(initial);
   }, [employee, open]);
 
@@ -175,6 +178,12 @@ export default function EditEmployeeDialog({
 
   const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    setFieldErrors((prev) => ({ ...prev, [key]: '' }));
+  };
+
+  const showFieldErrors = (errors) => {
+    setFieldErrors(errors);
+    document.getElementById(errors.identityNumber ? 'identity_number' : 'employee_id')?.focus();
   };
 
   const toggleOfficeWorkingDay = (dayValue) => {
@@ -237,6 +246,12 @@ export default function EditEmployeeDialog({
       return;
     }
 
+    const problems = employeeNumberProblems(form);
+    if (Object.keys(problems).length > 0) {
+      showFieldErrors(problems);
+      return;
+    }
+
     if (isRoleConversion) {
       if (form.conversionCapabilities.length === 0) {
         toast.error('נדרש להגדיר לפחות שירות אחד לפני שינוי התפקיד.');
@@ -290,7 +305,9 @@ export default function EditEmployeeDialog({
       onSaved?.();
     } catch (error) {
       console.error('Failed to update employee', error);
-      toast.apiError(error, { fallback: 'עדכון פרטי העובד נכשל.' });
+      const refused = employeeNumberRefusal(error);
+      if (refused) showFieldErrors(refused);
+      else toast.apiError(error, { fallback: 'עדכון פרטי העובד נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -318,7 +335,8 @@ export default function EditEmployeeDialog({
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="employee_id" className="text-xs text-slate-600">מספר עובד</Label>
-                <Input id="employee_id" placeholder="ריק: מספר אוטומטי" value={form.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} disabled={isSaving} />
+                <Input id="employee_id" placeholder="ריק: מספר אוטומטי" value={form.employeeId} onChange={(e) => updateField('employeeId', e.target.value)} aria-invalid={Boolean(fieldErrors.employeeId)} disabled={isSaving} />
+                {fieldErrors.employeeId ? <p role="alert" className="text-sm text-red-600">{fieldErrors.employeeId}</p> : null}
               </div>
               {/* A member always gives lessons, so there is nothing to choose (ROLE-10a). */}
               {(canSetOffice && accountRole !== 'member') || form.sourceType === 'office' ? (
@@ -377,7 +395,8 @@ export default function EditEmployeeDialog({
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="identity_number" className="text-xs text-slate-600">תעודת זהות</Label>
-                <Input id="identity_number" dir="ltr" inputMode="numeric" value={form.identityNumber} onChange={(e) => updateField('identityNumber', e.target.value)} disabled={isSaving} />
+                <Input id="identity_number" dir="ltr" inputMode="numeric" value={form.identityNumber} onChange={(e) => updateField('identityNumber', e.target.value)} aria-invalid={Boolean(fieldErrors.identityNumber)} disabled={isSaving} />
+                {fieldErrors.identityNumber ? <p role="alert" className="text-sm text-red-600">{fieldErrors.identityNumber}</p> : null}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-xs text-slate-600">דוא״ל</Label>
