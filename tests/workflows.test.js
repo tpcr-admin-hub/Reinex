@@ -55,13 +55,38 @@ describe('GitHub workflows', () => {
   it('a deploy waits for the tests and is never cut off', () => {
     const deploy = byName('azure-');
     assert.equal(deploy.jobs.tests.uses, './.github/workflows/tests.yml');
-    assert.deepEqual([...deploy.jobs.build_and_deploy_job.needs].sort(), ['integrity_checks', 'tests']);
+    assert.deepEqual([...deploy.jobs.build_and_deploy_job.needs].sort(), ['database_job', 'integrity_checks', 'tests']);
     assert.equal(deploy.concurrency['cancel-in-progress'], false);
     assert.match(deploy.jobs.build_and_deploy_job.environment, /'push' && 'production'/, 'the approval before a deploy');
     assert.ok('workflow_call' in triggers(byName('tests')));
   });
 
-  it('migrations run only by hand, only from main, and every job with the secret is behind the environment', () => {
+  it('a release is approved after its plan is shown, and backs up before it migrates and deploys', () => {
+    const { plan_job: plan, database_job: database, build_and_deploy_job: site, ready_job: ready } = byName('azure-').jobs;
+    assert.equal(ready.needs, 'build_and_deploy_job');
+    assert.match(ready.if, /build_and_deploy_job\.result == 'success'/);
+    assert.deepEqual([...plan.needs].sort(), ['integrity_checks', 'tests']);
+    assert.equal(plan.environment, undefined, 'the plan is shown before the approval');
+    assert.equal(database.needs, 'plan_job');
+    assert.equal(database.environment, 'production-db');
+    for (const job of [plan, database]) assert.equal(job.if, "github.event_name == 'push'");
+    assert.match(site.if, /needs\.tests\.result == 'success'/);
+    assert.match(site.if, /needs\.integrity_checks\.result == 'success'/);
+    assert.match(site.if, /needs\.database_job\.result == 'success' \|\| \(github\.event_name == 'pull_request'/);
+
+    const runs = database.steps.map((step) => step.run ?? '');
+    const at = (text) => runs.findIndex((run) => run.includes(text));
+    assert.ok(at('migrate.js --list') >= 0 && at('migrate.js --list') < at('release-database.js backup'));
+    assert.ok(at('release-database.js backup') < at('migrate.js --apply'));
+    for (const text of ['release-database.js backup', 'migrate.js --apply']) {
+      const step = database.steps[at(text)];
+      assert.equal(step.if, "steps.list.outputs.work == 'true'", 'the backup and the change run together or not at all');
+      assert.match(step.run, /set -o pipefail/, 'a failure is not hidden by tee');
+      assert.equal(step['continue-on-error'], undefined);
+    }
+  });
+
+  it('migrations run only by hand or in a release, only from main, and every job with the secret is behind the environment', () => {
     const migrate = byName('migrate');
     assert.deepEqual(Object.keys(triggers(migrate)), ['workflow_dispatch']);
     assert.equal(triggers(migrate).workflow_dispatch.inputs.mode.default, 'plan');

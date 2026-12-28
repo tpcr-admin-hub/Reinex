@@ -1,5 +1,6 @@
 /* eslint-env node */
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 /**
@@ -50,7 +51,10 @@ export async function startLocalS3Server() {
       return;
     }
     const content = files.get(key);
-    response.writeHead(content ? 200 : 404, { 'content-length': content?.length ?? 0 });
+    response.writeHead(content ? 200 : 404, {
+      'content-length': content?.length ?? 0,
+      ...(content ? { etag: `"${createHash('md5').update(content).digest('hex')}"` } : {}),
+    });
     response.end(request.method === 'GET' ? content : undefined);
   });
   await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });

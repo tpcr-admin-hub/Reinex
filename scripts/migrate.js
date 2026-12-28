@@ -21,7 +21,7 @@
  * Exit codes: 0 done, 1 failed or the list found a problem, 2 wrong usage or missing settings.
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -106,7 +106,7 @@ export function planMigrations(files, rows) {
   };
 }
 
-function planProblems(plan) {
+export function planProblems(plan) {
   const names = (items) => items.map((item) => item.version ?? item).join(', ');
   return [
     plan.unknown.length && `applied in the database but missing from this checkout: ${names(plan.unknown)}`,
@@ -155,19 +155,31 @@ async function withLock(client, work) {
 
 const ADD_CHECKSUM_COLUMN = 'ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text';
 
+/** The checksum of the snapshot that ran last, kept as the comment of schema_migrations; null when unknown. */
+async function readSnapshotChecksum(client) {
+  const { rows } = await client.query("SELECT obj_description(to_regclass('public.schema_migrations'), 'pg_class') AS note");
+  return /^snapshot ([0-9a-f]{64})$/.exec(rows[0].note ?? '')?.[1] ?? null;
+}
+
 async function applySnapshot(client, snapshot, log) {
   // The results of the script are never read or printed.
-  await inTransaction(client, 'the snapshot', () => client.query(snapshot));
+  await inTransaction(client, 'the snapshot', async () => {
+    await client.query(snapshot);
+    await client.query(`COMMENT ON TABLE public.schema_migrations IS 'snapshot ${checksumOf(snapshot)}'`);
+  });
   await client.query("NOTIFY pgrst, 'reload schema'");
   log('snapshot applied');
 }
 
-export async function listMigrations(client, { files = readMigrations(), log = () => {} } = {}) {
+export async function listMigrations(client, { files = readMigrations(), snapshot = SETUP_SQL_SCRIPT, log = () => {} } = {}) {
   const plan = planMigrations(files, await readAppliedRows(client));
   for (const file of plan.applied) log(`applied  ${file.version}`);
   for (const file of plan.pending) log(`pending  ${file.version}`);
   log(`${plan.applied.length} applied, ${plan.pending.length} pending`);
-  return { ...plan, problems: planProblems(plan) };
+  const snapshotChanged = (await readSnapshotChecksum(client)) !== checksumOf(snapshot);
+  log(`snapshot ${snapshotChanged ? 'pending' : 'applied'}`);
+  // Nothing to do only when both are known to be up to date.
+  return { ...plan, problems: planProblems(plan), work: plan.pending.length > 0 || snapshotChanged };
 }
 
 export async function applyMigrations(client, { files = readMigrations(), snapshot = SETUP_SQL_SCRIPT, log = () => {} } = {}) {
@@ -316,7 +328,8 @@ async function main(argv, env) {
   const client = await connect(env);
   try {
     if (mode === '--list') {
-      const { problems } = await listMigrations(client, { files, log });
+      const { problems, work } = await listMigrations(client, { files, log });
+      if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `work=${work}\n`);
       if (problems.length) throw new MigrationError(problems.join('; '));
     } else if (mode === '--apply') {
       const applied = await applyMigrations(client, { files, log });
