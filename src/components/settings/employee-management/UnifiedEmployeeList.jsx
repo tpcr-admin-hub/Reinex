@@ -68,7 +68,7 @@ const TAB_KEYS = {
 // What an admin can give (docs/product/roles-and-permissions.md); an invitation takes it from the employee type.
 const ORG_ROLES = [
   { value: 'member', label: 'הדרכה', description: 'צפייה בתלמידים ובמפגשים האישיים, סימון נוכחות ותיעוד. ללא כספים וללא שיבוץ.' },
-  { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים. ללא הגדרות, מחירון והזמנות.' },
+  { value: 'office', label: 'משרד', description: 'ניהול הלו"ז, הכספים, הטפסים והעובדים, והזמנת מדריכים. ללא הגדרות ומחירון.' },
   { value: 'admin', label: 'ניהול', description: 'כל הפעולות, כולל הגדרות, מחירון, הזמנות והרשאות.' },
 ];
 
@@ -346,8 +346,8 @@ function MonthGroup({ groups, services, emptyTitle, emptyBody }) {
 
 export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const { activeOrg, members, updateMemberRole, enableDirectory, disableDirectory } = useOrg();
-  // The office manages the employees; an instructor reads their own card. What opens or closes an
-  // account (linking, inviting, enabling, disabling, the role in the org) is for an admin.
+  // The office manages the employees and invites instructors; an instructor reads their own card. What else
+  // opens or closes an account (linking, enabling, disabling, office staff, the role in the org) is for an admin.
   const canManage = isAdminOrOffice(activeOrg?.membership?.role);
   const canManageAccounts = isAdminRole(activeOrg?.membership?.role);
   const sessionAccessToken = session?.access_token || null;
@@ -604,6 +604,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const currentEmployeeMissingCount = useMemo(() => currentEmployeeMissingItems.length, [currentEmployeeMissingItems]);
 
   const invitation = invitationDetails(currentEmployee);
+  const canInviteCurrent = canManageAccounts || Boolean(canManage && currentEmployee?.is_active && getEmployeeType(currentEmployee) === 'instructor');
   const currentEmployeeSetupIncomplete = Boolean(currentEmployee?.setup_incomplete);
 
   const handleLinkUser = useCallback((employee) => {
@@ -991,13 +992,13 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         קישור לחבר ארגון
                       </Button>
                     ) : null}
-                    {canManageAccounts && !currentEmployee.user_id ? (
+                    {canInviteCurrent && !currentEmployee.user_id ? (
                       <Button size="sm" variant="outline" onClick={() => handleLinkUser(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailPlus className="me-2 h-4 w-4" />
                         {currentEmployee.metadata?.invitation_pending ? 'שליחת ההזמנה שוב' : 'הזמנת משתמש'}
                       </Button>
                     ) : null}
-                    {canManageAccounts && invitation ? (
+                    {canInviteCurrent && invitation ? (
                       <Button size="sm" variant="outline" onClick={() => setPendingInvitationCancel(currentEmployee)} disabled={actionState === REQUEST.loading}>
                         <MailX className="me-2 h-4 w-4" />
                         ביטול ההזמנה
@@ -1416,7 +1417,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
       <EmployeeWizardDialog
         open={showWizard}
         onOpenChange={setShowWizard}
-        canInvite={canManageAccounts}
+        canAddOffice={canManageAccounts}
         orgId={orgId}
         session={session}
         onSuccess={async (newId) => {
@@ -1464,6 +1465,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
         open={showEditDialog}
         onOpenChange={setShowEditDialog}
         employee={selectedEmployee}
+        canSetOffice={canManageAccounts}
         orgId={orgId}
         session={session}
         availableServices={services}

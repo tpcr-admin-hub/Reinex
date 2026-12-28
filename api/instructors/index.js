@@ -25,6 +25,12 @@ import { attachErrorTracking, respondTracked, respondTrackedError } from '../_sh
 
 const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, end_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
 
+/** ROLE-7a: the office adds and edits instructors; whoever becomes office staff is decided by an admin. */
+const refuseOfficeEmployeeType = (context) => respond(context, 403, withUserMessage({
+  message: 'רק ההנהלה יכולה להגדיר עובד/ת כעובד/ת משרד.',
+  code: 'office_type_requires_admin',
+}));
+
 /** The refusal when another employee of the org, active or not, already has this number; else null. */
 async function refuseTakenEmployeeNumber(client, orgId, employeeNumber, exceptEmployeeId = null) {
   if (!employeeNumber) return null;
@@ -501,6 +507,9 @@ export default async function (context, req) {
     if (validation.userId && !isAdmin) {
       return respond(context, 403, { message: 'linking_an_account_requires_admin' });
     }
+    if (validation.employeeType && validation.employeeType !== 'instructor' && !isAdmin) {
+      return refuseOfficeEmployeeType(context);
+    }
 
     const workingDaysInput = normalizeWorkingDaysInput(body?.working_days);
     if (!workingDaysInput.valid) {
@@ -802,6 +811,9 @@ export default async function (context, req) {
 
     const targetEmployeeType = normalizeString(updates.employee_type ?? existingEmployee.employee_type).toLowerCase();
     const existingEmployeeType = normalizeString(existingEmployee.employee_type).toLowerCase();
+    if (!isAdmin && updates.employee_type !== undefined && targetEmployeeType !== existingEmployeeType && targetEmployeeType !== 'instructor') {
+      return refuseOfficeEmployeeType(context);
+    }
     const isRoleConversionToInstructor = existingEmployeeType !== 'instructor' && targetEmployeeType === 'instructor';
 
     if (isRoleConversionToInstructor) {

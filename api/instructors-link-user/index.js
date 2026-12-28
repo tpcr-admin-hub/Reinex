@@ -5,6 +5,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
+  isAdminOrOffice,
   isAdminRole,
   normalizeString,
   readEnv,
@@ -39,9 +40,15 @@ function roleForEmployeeType(employeeType) {
   return normalizeString(employeeType).toLowerCase() === 'office' ? 'office' : 'member';
 }
 
+/** ROLE-10: the office invites instructors only. What gives more, or opens a closed account, is for an admin. */
+const refuseOfficeInvitation = (context) => respond(context, 403, withUserMessage({
+  message: 'הזמנה של עובד/ת משרד, או של מי שהגישה שלהם נסגרה, נשלחת רק על ידי ההנהלה.',
+  code: 'invitation_requires_admin',
+}));
+
 async function loadEmployee(client, orgId, employeeId) {
   const { data, error } = await withOrgScope(client, 'Employees', orgId)
-    .select('id, user_id, first_name, last_name, email, employee_type, metadata')
+    .select('id, user_id, first_name, last_name, email, employee_type, is_active, metadata')
     .eq('id', employeeId)
     .maybeSingle();
 
@@ -76,17 +83,17 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
 
   const membershipResult = await supabase
     .from('org_memberships')
-    .select('user_id')
+    .select('user_id, is_active')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
-    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipResult.error) {
     return { error: membershipResult.error, userId: null };
   }
 
-  return { error: null, userId: membershipResult.data?.user_id ?? null };
+  const member = membershipResult.data;
+  return { error: null, userId: member?.is_active ? member.user_id : null, isClosed: Boolean(member && !member.is_active) };
 }
 
 function isExpiredTimestamp(timestamp) {
@@ -229,7 +236,7 @@ async function sendInvitationFlow({
   email,
   resendPending = false,
 }) {
-  const { error: existingMemberError, userId: existingMemberUserId } = await findExistingMemberByEmail(supabase, orgId, email);
+  const { error: existingMemberError, userId: existingMemberUserId, isClosed } = await findExistingMemberByEmail(supabase, orgId, email);
   if (existingMemberError) {
     throw new Error(`failed_to_verify_existing_member:${existingMemberError.message}`);
   }
@@ -241,6 +248,11 @@ async function sendInvitationFlow({
   const { invitation: pendingInvitation, error: pendingInvitationError } = await findPendingInvitation(supabase, orgId, email);
   if (pendingInvitationError) {
     throw new Error(`failed_to_check_pending_invitations:${pendingInvitationError.message}`);
+  }
+
+  const invitationGivesMore = Boolean(pendingInvitation) && pendingInvitation.role !== 'member';
+  if (!isAdminRole(role) && (isClosed || invitationGivesMore)) {
+    return refuseOfficeInvitation(context);
   }
 
   if (pendingInvitation) {
@@ -717,7 +729,8 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  if (!isAdminRole(role)) {
+  // Linking an existing account (PUT) stays with an admin; the office may invite an instructor (below).
+  if (!isAdminRole(role) && !(method === 'POST' && isAdminOrOffice(role))) {
     return respond(context, 403, { message: 'admin_required' });
   }
 
@@ -748,6 +761,10 @@ export default async function (context, req) {
 
   if (!employee) {
     return respond(context, 404, { message: 'employee_not_found' });
+  }
+
+  if (!isAdminRole(role) && (roleForEmployeeType(employee.employee_type) !== 'member' || employee.is_active === false)) {
+    return refuseOfficeInvitation(context);
   }
 
   if (employee.user_id) {

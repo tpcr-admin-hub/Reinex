@@ -209,6 +209,54 @@ describe('the role in the org', () => {
     }
   });
 
+  it('the office adds and invites an instructor; office staff, a closed account and a wider invitation are for an admin', async () => {
+    const mailServer = createServer((req, res) => {
+      req.resume().on('end', () => res.writeHead(201, { 'Content-Type': 'application/json' }).end('{"messageId":"test"}'));
+    });
+    await new Promise((resolve) => { mailServer.listen(0, '127.0.0.1', resolve); });
+    const env = {
+      APP_PUBLIC_APP_URL: 'https://app.example.com', BREVO_API_KEY: 'test', BREVO_SENDER_EMAIL: 'sender@test.local',
+      BREVO_BASE_URL: `http://127.0.0.1:${mailServer.address().port}`,
+    };
+    await createPerson('officeWorker');
+    await insertRow('org_memberships', { org_id: orgs.own.id, user_id: people.officeWorker.id, role: 'office' });
+    const add = (person, type, number) => call(instructors, 'POST', {
+      person, body: { org_id: orgs.own.id, employee_id: `${RUN_ID}-${number}`, first_name: 'א', last_name: 'ב', employee_type: type },
+    });
+    const change = (person, id, body) => call(instructors, 'PUT', { person, body: { org_id: orgs.own.id, instructor_id: id, ...body } });
+    const invite = (person, id, email, extra = {}) => call(instructorsLinkUser, 'POST', {
+      person, env, body: { org_id: orgs.own.id, employee_id: id, email, ...extra },
+    });
+    const refused = (answer, code) => assert.deepEqual([answer.status, answer.body.code], [403, code], JSON.stringify(answer.body));
+    try {
+      refused(await add(people.officeWorker, 'office', 'o1'), 'office_type_requires_admin');
+      const teacher = (await add(people.officeWorker, 'instructor', 'o2')).body;
+      const clerk = (await add(people.admin, 'office', 'o3')).body;
+      refused(await change(people.officeWorker, teacher.id, { employee_type: 'office' }), 'office_type_requires_admin');
+      assert.equal((await change(people.officeWorker, clerk.id, { employee_type: 'office', phone: '0501234567' })).status, 200);
+
+      refused(await invite(people.officeWorker, clerk.id, `${RUN_ID}-clerk@test.local`), 'invitation_requires_admin');
+      const wide = await invite(people.admin, clerk.id, `${RUN_ID}-clerk@test.local`);
+      assert.equal(wide.status, 200, JSON.stringify(wide.body));
+      refused(await invite(people.officeWorker, teacher.id, `${RUN_ID}-clerk@test.local`, { resend_pending: true }), 'invitation_requires_admin');
+      assert.equal((await call(invitations, 'DELETE', { person: people.officeWorker, path: wide.body.invitation_id })).status, 403);
+      refused(await invite(people.officeWorker, teacher.id, people.formerAdmin.email), 'invitation_requires_admin');
+
+      const own = await invite(people.officeWorker, teacher.id, `${RUN_ID}-teacher@test.local`);
+      assert.equal(own.status, 200, JSON.stringify(own.body));
+      const { data: row } = await db.from('org_invitations').select('role').eq('id', own.body.invitation_id).single();
+      assert.equal(row.role, 'member');
+      assert.equal((await call(invitations, 'DELETE', { person: people.member, path: own.body.invitation_id })).status, 403);
+      assert.equal((await call(invitations, 'DELETE', { person: people.officeWorker, path: own.body.invitation_id })).status, 200);
+      const link = await call(instructorsLinkUser, 'PUT', {
+        person: people.officeWorker, body: { org_id: orgs.own.id, employee_id: teacher.id, member_user_id: people.member.id },
+      });
+      assert.equal(link.status, 403);
+    } finally {
+      mailServer.close();
+    }
+  });
+
   it('an address without a domain is not invited, and an employee number belongs to one employee', async () => {
     const add = (number) => call(instructors, 'POST', {
       person: people.admin, body: { org_id: orgs.own.id, employee_id: number, first_name: 'ג', last_name: 'ד', employee_type: 'office' },

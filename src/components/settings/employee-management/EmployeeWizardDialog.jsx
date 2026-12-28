@@ -19,7 +19,7 @@ const STEPS = {
 
 const EMPTY_FORM = { employeeId: '', employeeType: 'instructor', firstName: '', lastName: '', email: '', phone: '', startDate: '' };
 
-export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = false, orgId, session, onSuccess }) {
+export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -83,12 +83,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
       setCreatedEmployeeId(result.id);
       setInviteEmail(formData.email.trim());
       toast.success('העובד נוצר בהצלחה.');
-      if (canInvite) {
-        setStep(STEPS.INVITE_OPTION);
-        return;
-      }
-      closeAndReset();
-      await onSuccess?.(result.id);
+      setStep(STEPS.INVITE_OPTION);
     } catch (error) {
       console.error('Failed to create employee', error);
       toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
@@ -152,7 +147,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
         {step === STEPS.DETAILS && (
           <>
             <DialogHeader>
-              <DialogTitle>יצירת עובד חדש</DialogTitle>
+              <DialogTitle>{canAddOffice ? 'יצירת עובד חדש' : 'הוספת מדריך/ה'}</DialogTitle>
               <DialogDescription>
                 הפרטים הבסיסיים של העובד/ת. הזמנה למערכת נשלחת בשלב הבא.
               </DialogDescription>
@@ -168,6 +163,8 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
                 description='תעודת זהות או מספר עובד'
               />
 
+              {/* Office staff are added by an admin; for the office every new employee is an instructor. */}
+              {canAddOffice ? (
               <div className="space-y-2">
                 <Label className="text-end">סוג עובד</Label>
                 <Select
@@ -183,6 +180,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canInvite = f
                   </SelectContent>
                 </Select>
               </div>
+              ) : null}
               
               <div className="grid grid-cols-2 gap-4">
                 <TextField

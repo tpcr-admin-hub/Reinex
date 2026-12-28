@@ -141,6 +141,7 @@ export default function EditEmployeeDialog({
   orgId,
   session,
   availableServices = [],
+  canSetOffice = false,
   onSaved,
 }) {
   const [form, setForm] = useState(() => buildInitialState(employee));
@@ -252,7 +253,7 @@ export default function EditEmployeeDialog({
         org_id: orgId,
         instructor_id: employee.id,
         employee_id: form.employeeId,
-        employee_type: form.employeeType,
+        ...(canSetOffice || form.employeeType !== form.sourceType ? { employee_type: form.employeeType } : {}),
         first_name: form.firstName,
         middle_name: form.middleName || null,
         last_name: form.lastName || null,
@@ -327,7 +328,7 @@ export default function EditEmployeeDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="instructor">מדריך/ה</SelectItem>
-                    <SelectItem value="office">עובד/ת משרד</SelectItem>
+                    {canSetOffice || form.sourceType === 'office' ? <SelectItem value="office">עובד/ת משרד</SelectItem> : null}
                   </SelectContent>
                 </Select>
               </div>

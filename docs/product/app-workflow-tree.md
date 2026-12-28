@@ -126,7 +126,7 @@ Calendar
 │   ├── Select instructor, service, time, students
 │   └── Save → lesson appears on calendar
 ├── [יצירה ידנית] → Manual Generation Dialog
-│   ├── Bulk-generate lessons from template for a date range
+│   ├── Bulk-generate lessons from template: this week, next week, or chosen dates
 │   ├── Warning when the range starts in the past
 │   └── Students inactive on a date are skipped (count shown in the result)
 └── Workspace dock (bottom)
@@ -232,7 +232,7 @@ One-Time Customers
 Employees  (master-detail layout)
 ├── Left panel: instructor list with search
 └── Right panel: selected instructor detail
-    ├── [עריכת עובד], [שינוי הרשאה] (admin or owner, an employee with a user), [WhatsApp], [הזמנת משתמש], [ביטול ההזמנה] (a waiting invitation), [השבתה]
+    ├── [עריכת עובד], [שינוי הרשאה] (admin or owner, an employee with a user), [WhatsApp], [הזמנת משתמש], [ביטול ההזמנה] (a waiting invitation; the office for instructors only), [השבתה] (admin or owner)
     ├── Tab: פרטים (Details) — personal info, contact
     ├── Tab: לוח שנה (Schedule) — weekly availability
     ├── Tab: שירותים (Services) — assigned services
