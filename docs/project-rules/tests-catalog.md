@@ -97,6 +97,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/lib/keyed-load.test.js`](../../src/lib/keyed-load.test.js) | A failed load is a failure and not an empty answer, and only the newest key's answer is shown. |
+| [`src/features/calendar/utils/localDate.test.js`](../../src/features/calendar/utils/localDate.test.js) | The weeks offered when the calendar is filled (from today to Saturday, or the next week), and how a range is written on a button. |
 | [`src/lib/same-if-equal.test.js`](../../src/lib/same-if-equal.test.js) | Parameters with the same content keep the same object, so a list is not loaded again and again. |
 | [`src/lib/audit-log-ui.test.js`](../../src/lib/audit-log-ui.test.js) | Every recorded action, and every field of an employee card, is shown with a Hebrew name. |
 | [`src/lib/changed-fields.test.js`](../../src/lib/changed-fields.test.js) | A form sends only the fields that changed, and a refreshed record keeps what was typed. |
