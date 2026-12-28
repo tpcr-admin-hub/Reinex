@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 
 const EMPTY_ARRAY = [];
 
@@ -19,7 +19,7 @@ export function useMedicalProviders() {
   const { session } = useAuth();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role);
-  const canManageProviders = isAdminRole(membershipRole);
+  const canManageProviders = isAdminOrOffice(membershipRole);
 
   const [providers, setProviders] = useState(EMPTY_ARRAY);
   const [loadingProviders, setLoadingProviders] = useState(false);
@@ -47,15 +47,15 @@ export function useMedicalProviders() {
       if (normalized.length === 0) {
         setProvidersNotice(
           canManageProviders
-            ? 'עדיין לא הוגדרו גורמים מממנים בארגון. כדי להתחיל, הוסיפו גורם מממן חדש ואז צרו לו מסלול.'
-            : 'עדיין לא הוגדרו גורמים מממנים בארגון. כדי להמשיך, בקשו ממנהל להוסיף גורם מממן ומסלול.'
+            ? 'עדיין לא הוגדרו גורמים מממנים בארגון. קודם מוסיפים גורם מממן, ואז מסלול.'
+            : 'עדיין לא הוגדרו גורמים מממנים בארגון. הוספת גורם מממן ומסלול נעשית על ידי הנהלת הארגון.'
         );
       }
       return normalized;
     } catch (error) {
       console.error('Failed to load medical providers', error);
       setProviders([]);
-      setProvidersError('טעינת רשימת הגורמים המממנים נכשלה כרגע. נסו לרענן, ואם זה נמשך בדקו שהטבלאות החדשות של HMO נוצרו בהתקנת ה-SQL.');
+      setProvidersError('טעינת הגורמים המממנים נכשלה.');
       return [];
     } finally {
       setLoadingProviders(false);

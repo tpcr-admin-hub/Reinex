@@ -8,44 +8,42 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import {
+  buildAuthorizationDraft,
+  buildEmptyAuthorizationForm,
+  buildFormFromAuthorization,
+  isAuthorizationFormEdited,
+  restoreAuthorizationDraft,
+  splitTracksByProvider,
+} from '@/features/students/utils/hmo-authorization-form.js';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { resolveApiErrorMessage } from '@/lib/error-support.js';
-import { formatCurrency, isValidCurrencyInput, toAgorot, toShekel } from '@/lib/currency.js';
+import { todayKey } from '@/lib/local-time.js';
+import { formatCurrency } from '@/lib/currency.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useMedicalProviders } from '@/features/students/hooks/useMedicalProviders.js';
 import { clearSheetDraft, readSheetDraft, writeSheetDraft } from '@/features/finance/utils/sheetDraftStorage.js';
-
-function buildEmptyAuthorizationForm() {
-  return {
-    id: '',
-    providerTrackId: '',
-    authorizationReference: '',
-    authorizedLessons: '',
-    coveredCustomerChargeAmount: '',
-    coveredInsurerClaimAmount: '',
-    postCoveragePolicy: 'service_default',
-    postCoverageCustomerChargeAmount: '',
-    validFrom: '',
-    expiresAt: '',
-    reminderDate: '',
-    status: 'active',
-    notes: '',
-  };
-}
+import { authorizationAmountForSave, effectiveAuthorizationAmount } from '@/features/finance/lib/hmo-authorization-amounts.js';
 
 function formatDate(value) {
   if (!value) return '—';
   return new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'numeric', year: 'numeric' }).format(new Date(value));
 }
 
-function getStatusLabel(status) {
+/** An active authorization past its last day covers nothing, so it reads as expired. */
+function getStatusLabel(status, expiresAt) {
+  if (status === 'active' && expiresAt && expiresAt < todayKey()) return 'פג תוקף';
   switch (status) {
     case 'active':
       return 'פעיל';
@@ -58,6 +56,17 @@ function getStatusLabel(status) {
     default:
       return status || 'לא ידוע';
   }
+}
+
+// An authorization amount in the list: its own, or the track's today marked "לפי המסלול".
+function AuthorizationAmount({ own, track }) {
+  const { amount, followsTrack } = effectiveAuthorizationAmount(own, track);
+  return (
+    <div className="mt-1 font-semibold text-slate-900">
+      {formatCurrency(amount)}
+      {followsTrack ? <span className="ms-1 text-xs font-normal text-slate-500">לפי המסלול</span> : null}
+    </div>
+  );
 }
 
 function describePostCoverage(policy, amount) {
@@ -82,30 +91,33 @@ function getLessonCountDisplay(row) {
 function mapAuthorizationErrorMessage(code) {
   switch (String(code || '').trim()) {
     case 'missing_covered_customer_charge_amount':
-      return 'לא ניתן לשמור אישור בלי מחיר לקוח מפורש בזמן כיסוי.';
+      return 'חסר מחיר ללקוח בזמן הכיסוי: באישור או במסלול.';
     case 'missing_covered_insurer_claim_amount':
-      return 'לא ניתן לשמור אישור בלי סכום מפורש לגורם המממן בזמן כיסוי.';
+      return 'חסר סכום לגורם המממן בזמן הכיסוי: באישור או במסלול.';
     case 'missing_post_coverage_customer_charge_amount':
-      return 'לא ניתן לשמור מדיניות מחיר המשך מפורש בלי סכום המשך ללקוח.';
-    case 'authorization_overlap_conflict':
-      return 'קיים כבר אישור פעיל חופף לאותו תלמיד ולאותו שירות בטווח שבחרת.';
-    case 'invalid_authorization_window':
-      return 'טווח התאריכים של האישור אינו תקין: תאריך התחלה מאוחר מתאריך הסיום.';
+      return 'חסר מחיר המשך ללקוח.';
+    case 'missing_valid_from':
+      return 'יש להזין את תאריך תחילת האישור.';
     default:
-      return String(code || '').trim() || 'שמירת האישור נכשלה.';
+      return 'שמירת האישור נכשלה.';
   }
 }
 
-function buildPreview(form) {
-  const coveredCustomerAmount = isValidCurrencyInput(form.coveredCustomerChargeAmount)
-    ? toAgorot(form.coveredCustomerChargeAmount)
-    : null;
-  const coveredInsurerAmount = isValidCurrencyInput(form.coveredInsurerClaimAmount)
-    ? toAgorot(form.coveredInsurerClaimAmount)
-    : null;
-  const postCoverageCustomerAmount = isValidCurrencyInput(form.postCoverageCustomerChargeAmount)
-    ? toAgorot(form.postCoverageCustomerChargeAmount)
-    : null;
+// An empty amount follows the track (its amount on each lesson's date); the preview shows the
+// track's amount today for it.
+function buildPreview(form, track) {
+  const coveredCustomerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.coveredCustomerChargeAmount),
+    track?.default_customer_charge_amount,
+  ).amount;
+  const coveredInsurerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.coveredInsurerClaimAmount),
+    track?.default_insurer_claim_amount,
+  ).amount;
+  const postCoverageCustomerAmount = effectiveAuthorizationAmount(
+    authorizationAmountForSave(form.postCoverageCustomerChargeAmount),
+    track?.default_post_coverage_customer_charge_amount,
+  ).amount;
 
   let blockingReason = '';
   if (coveredCustomerAmount == null) {
@@ -125,57 +137,17 @@ function buildPreview(form) {
   };
 }
 
-function buildFormFromAuthorization(selected) {
-  return {
-    id: selected.id,
-    providerTrackId: selected.provider_track_id || '',
-    authorizationReference: selected.authorization_reference || '',
-    authorizedLessons: selected.authorized_lessons ?? '',
-    coveredCustomerChargeAmount: selected.covered_customer_charge_amount != null ? toShekel(selected.covered_customer_charge_amount) : '',
-    coveredInsurerClaimAmount: selected.covered_insurer_claim_amount != null ? toShekel(selected.covered_insurer_claim_amount) : '',
-    postCoveragePolicy: selected.post_coverage_policy || 'service_default',
-    postCoverageCustomerChargeAmount: selected.post_coverage_customer_charge_amount != null ? toShekel(selected.post_coverage_customer_charge_amount) : '',
-    validFrom: selected.valid_from || '',
-    expiresAt: selected.expires_at || '',
-    reminderDate: selected.reminder_date || '',
-    status: selected.status || 'active',
-    notes: selected.notes || '',
-  };
-}
-
-function normalizeAuthorizationDraft(value, fallback) {
-  const base = { ...buildEmptyAuthorizationForm(), ...(fallback || {}) };
-  if (!value || typeof value !== 'object') {
-    return base;
-  }
-
-  return {
-    ...base,
-    id: typeof value.id === 'string' ? value.id : base.id,
-    providerTrackId: typeof value.providerTrackId === 'string' ? value.providerTrackId : base.providerTrackId,
-    authorizationReference: typeof value.authorizationReference === 'string' ? value.authorizationReference : base.authorizationReference,
-    authorizedLessons: typeof value.authorizedLessons === 'string' || typeof value.authorizedLessons === 'number'
-      ? String(value.authorizedLessons)
-      : base.authorizedLessons,
-    coveredCustomerChargeAmount: typeof value.coveredCustomerChargeAmount === 'string' ? value.coveredCustomerChargeAmount : base.coveredCustomerChargeAmount,
-    coveredInsurerClaimAmount: typeof value.coveredInsurerClaimAmount === 'string' ? value.coveredInsurerClaimAmount : base.coveredInsurerClaimAmount,
-    postCoveragePolicy: typeof value.postCoveragePolicy === 'string' ? value.postCoveragePolicy : base.postCoveragePolicy,
-    postCoverageCustomerChargeAmount: typeof value.postCoverageCustomerChargeAmount === 'string' ? value.postCoverageCustomerChargeAmount : base.postCoverageCustomerChargeAmount,
-    validFrom: typeof value.validFrom === 'string' ? value.validFrom : base.validFrom,
-    expiresAt: typeof value.expiresAt === 'string' ? value.expiresAt : base.expiresAt,
-    reminderDate: typeof value.reminderDate === 'string' ? value.reminderDate : base.reminderDate,
-    status: typeof value.status === 'string' ? value.status : base.status,
-    notes: typeof value.notes === 'string' ? value.notes : base.notes,
-  };
-}
-
+/**
+ * The student's HMO authorizations: the list and the form that adds or edits one. A form that was
+ * edited and left with X, Esc or a click outside is kept in the browser and comes back when the
+ * same authorization is opened again, unless it was saved meanwhile. "ביטול" throws it away.
+ */
 export default function HmoAuthorizationManager({
   studentId,
+  medicalProvider = '',
   services,
   canMutateBilling,
   onChanged = null,
-  selectedAuthorizationId = '',
-  onRequestSetup = null,
 }) {
   const { session } = useAuth();
   const { activeOrgId } = useOrg();
@@ -189,12 +161,15 @@ export default function HmoAuthorizationManager({
 
   const [authorizations, setAuthorizations] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [isOpening, setIsOpening] = useState(false);
+  const latest = useLatestRequest();
   const [saving, setSaving] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // The open form: { draftKey, openedForm, version, draftRestored }, or null when it is closed.
+  const [sheet, setSheet] = useState(null);
   const [cancelTargetId, setCancelTargetId] = useState('');
   const [form, setForm] = useState(() => buildEmptyAuthorizationForm());
-  const [draftKey, setDraftKey] = useState('');
-  const [draftReady, setDraftReady] = useState(false);
+  const isEdited = Boolean(sheet) && isAuthorizationFormEdited(form, sheet.openedForm);
 
   const availableTracks = useMemo(
     () => providers.flatMap((provider) => (
@@ -207,37 +182,45 @@ export default function HmoAuthorizationManager({
     [providers, form.providerTrackId],
   );
 
+  const trackGroups = useMemo(() => {
+    const { own, others } = splitTracksByProvider(availableTracks, medicalProvider);
+    return [
+      { label: 'הקופה של התלמיד/ה', tracks: own },
+      { label: own.length ? 'קופות אחרות' : '', tracks: others },
+    ].filter((group) => group.tracks.length);
+  }, [availableTracks, medicalProvider]);
+
   const selectedTrack = useMemo(
     () => availableTracks.find((track) => track.id === form.providerTrackId) || null,
     [availableTracks, form.providerTrackId],
   );
 
-  const preview = useMemo(() => buildPreview(form), [form]);
+  const preview = useMemo(() => buildPreview(form, selectedTrack), [form, selectedTrack]);
+
+  const fetchAuthorizations = useCallback(async () => {
+    const payload = await authenticatedFetch('hmo-authorizations', {
+      session,
+      params: { org_id: activeOrgId, student_id: studentId },
+    });
+    return Array.isArray(payload?.authorizations) ? payload.authorizations : [];
+  }, [activeOrgId, session, studentId]);
 
   const loadAuthorizations = useCallback(async () => {
-    if (!studentId || !activeOrgId) {
-      setAuthorizations([]);
-      return;
-    }
-
+    if (!studentId || !activeOrgId) return;
+    const isCurrent = latest.begin();
     setLoading(true);
+    setLoadError(null);
     try {
-      const payload = await authenticatedFetch('hmo-authorizations', {
-        session,
-        params: {
-          org_id: activeOrgId,
-          student_id: studentId,
-        },
-      });
-      setAuthorizations(Array.isArray(payload?.authorizations) ? payload.authorizations : []);
+      const rows = await fetchAuthorizations();
+      if (isCurrent()) setAuthorizations(rows);
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load HMO authorizations', error);
-      toast.error(error?.message || 'טעינת האישורים נכשלה.');
-      setAuthorizations([]);
+      setLoadError(error);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [activeOrgId, session, studentId]);
+  }, [activeOrgId, fetchAuthorizations, latest, studentId]);
 
   useEffect(() => {
     void loadProviders();
@@ -248,35 +231,39 @@ export default function HmoAuthorizationManager({
   }, [loadAuthorizations]);
 
   useEffect(() => {
-    if (!selectedAuthorizationId) return;
-    const selected = authorizations.find((row) => row.id === selectedAuthorizationId);
-    if (selected) {
-      const nextDraftKey = activeOrgId && studentId ? `hmo-authorization:${activeOrgId}:${studentId}:${selected.id}` : '';
-      setDraftKey(nextDraftKey);
-      setForm(buildFormFromAuthorization(selected));
-      setSheetOpen(true);
-    }
-  }, [activeOrgId, authorizations, selectedAuthorizationId, studentId]);
+    if (!sheet) return;
+    const draft = buildAuthorizationDraft(form, sheet.openedForm, sheet.version);
+    if (draft) writeSheetDraft(sheet.draftKey, draft);
+    else clearSheetDraft(sheet.draftKey);
+  }, [form, sheet]);
 
-  useEffect(() => {
-    if (!sheetOpen || !draftKey) {
-      setDraftReady(false);
-      return;
-    }
+  // Opens the form of a row, or an empty one, with the draft that was left on it.
+  function openSheet(row) {
+    const openedForm = row ? buildFormFromAuthorization(row) : buildEmptyAuthorizationForm();
+    const version = row?.updated_at || '';
+    const draftKey = `hmo-authorization:${activeOrgId}:${studentId}:${row?.id || 'new'}`;
+    const draftForm = restoreAuthorizationDraft(readSheetDraft(draftKey), openedForm, version);
+    setCancelTargetId('');
+    setForm(draftForm || openedForm);
+    setSheet({ draftKey, openedForm, version, draftRestored: Boolean(draftForm) });
+  }
 
-    const draft = readSheetDraft(draftKey);
-    if (draft) {
-      setForm((current) => normalizeAuthorizationDraft(draft, current));
-    }
-    setDraftReady(true);
-  }, [draftKey, sheetOpen]);
+  // Closes the form and forgets its draft: after a save, or when "ביטול" was confirmed.
+  function closeSheetWithoutDraft() {
+    if (sheet) clearSheetDraft(sheet.draftKey);
+    setSheet(null);
+  }
 
-  useEffect(() => {
-    if (!sheetOpen || !draftKey || !draftReady) {
-      return;
-    }
-    writeSheetDraft(draftKey, form);
-  }, [draftKey, draftReady, form, sheetOpen]);
+  const { requestClose: requestCancel, discardDialog } = useDiscardGuard({
+    isDirty: isEdited,
+    busy: saving,
+    onClose: closeSheetWithoutDraft,
+  });
+
+  function deleteDraft() {
+    setForm(sheet.openedForm);
+    setSheet({ ...sheet, draftRestored: false });
+  }
 
   async function notifyChanged() {
     await loadAuthorizations();
@@ -293,6 +280,10 @@ export default function HmoAuthorizationManager({
     }
     if (Number(form.authorizedLessons || 0) <= 0) {
       toast.error('יש להזין כמות מפגשים מאושרת.');
+      return;
+    }
+    if (!form.validFrom) {
+      toast.error(mapAuthorizationErrorMessage('missing_valid_from'));
       return;
     }
     if (preview.blockingReason) {
@@ -313,13 +304,13 @@ export default function HmoAuthorizationManager({
           provider_track_id: form.providerTrackId,
           authorization_reference: form.authorizationReference || null,
           authorized_lessons: Number(form.authorizedLessons),
-          covered_customer_charge_amount: toAgorot(form.coveredCustomerChargeAmount),
-          covered_insurer_claim_amount: toAgorot(form.coveredInsurerClaimAmount),
+          covered_customer_charge_amount: authorizationAmountForSave(form.coveredCustomerChargeAmount),
+          covered_insurer_claim_amount: authorizationAmountForSave(form.coveredInsurerClaimAmount),
           post_coverage_policy: form.postCoveragePolicy,
           post_coverage_customer_charge_amount: form.postCoveragePolicy === 'explicit_customer_charge'
-            ? toAgorot(form.postCoverageCustomerChargeAmount)
+            ? authorizationAmountForSave(form.postCoverageCustomerChargeAmount)
             : null,
-          valid_from: form.validFrom || null,
+          valid_from: form.validFrom,
           expires_at: form.expiresAt || null,
           reminder_date: form.reminderDate || null,
           status: form.status,
@@ -327,15 +318,12 @@ export default function HmoAuthorizationManager({
         },
       });
 
-      clearSheetDraft(draftKey);
-      setForm(buildEmptyAuthorizationForm());
+      closeSheetWithoutDraft();
+      toast.success(form.id ? 'האישור עודכן, וחיובי השיעורים עודכנו לפיו.' : 'האישור נוצר, וחיובי השיעורים עודכנו לפיו.');
       await notifyChanged();
-      setSheetOpen(false);
-      setDraftKey('');
-      toast.success(form.id ? 'האישור עודכן וחיובי השיעורים הרלוונטיים עודכנו אוטומטית.' : 'האישור נוצר וחיובי השיעורים הרלוונטיים עודכנו אוטומטית.');
     } catch (error) {
       console.error('Failed to save HMO authorization', error);
-      toast.error(mapAuthorizationErrorMessage(resolveApiErrorMessage(error)));
+      toast.apiError(error, { action: 'שמירת אישור', fallback: 'שמירת האישור נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -353,18 +341,13 @@ export default function HmoAuthorizationManager({
           id,
         },
       });
-      if (form.id === id) {
-        clearSheetDraft(draftKey);
-        setForm(buildEmptyAuthorizationForm());
-        setSheetOpen(false);
-        setDraftKey('');
-      }
-      await notifyChanged();
+      if (sheet && form.id === id) closeSheetWithoutDraft();
       setCancelTargetId('');
-      toast.success('האישור בוטל וחיובי השיעורים הרלוונטיים עודכנו אוטומטית.');
+      toast.success('האישור בוטל, וחיובי השיעורים עודכנו לפיו.');
+      await notifyChanged();
     } catch (error) {
       console.error('Failed to cancel HMO authorization', error);
-      toast.error(error?.message || 'ביטול האישור נכשל.');
+      toast.apiError(error, { action: 'ביטול אישור', fallback: 'ביטול האישור נכשל.' });
     } finally {
       setSaving(false);
     }
@@ -376,43 +359,41 @@ export default function HmoAuthorizationManager({
     setForm((current) => ({
       ...current,
       providerTrackId: nextTrackId,
-      coveredCustomerChargeAmount: current.id
-        ? current.coveredCustomerChargeAmount
-        : (nextTrack ? toShekel(nextTrack.default_customer_charge_amount) : ''),
-      coveredInsurerClaimAmount: current.id
-        ? current.coveredInsurerClaimAmount
-        : (nextTrack ? toShekel(nextTrack.default_insurer_claim_amount) : ''),
+      // The amounts stay empty: the authorization follows the track unless an amount is typed.
       postCoveragePolicy: current.id
         ? current.postCoveragePolicy
         : (nextTrack?.default_post_coverage_policy || 'service_default'),
-      postCoverageCustomerChargeAmount: current.id
-        ? current.postCoverageCustomerChargeAmount
-        : (nextTrack?.default_post_coverage_customer_charge_amount != null
-          ? toShekel(nextTrack.default_post_coverage_customer_charge_amount)
-          : ''),
     }));
   }
 
-  function handleCreateAuthorization() {
-    setCancelTargetId('');
-    setDraftKey(activeOrgId && studentId ? `hmo-authorization:${activeOrgId}:${studentId}:new` : '');
-    setForm(buildEmptyAuthorizationForm());
-    setSheetOpen(true);
+  // An authorization that ended covers the lessons up to its end date, so choosing "הושלם" or
+  // "פג תוקף" fills today as the end when none is set or it is still ahead.
+  function handleStatusSelection(status) {
+    setForm((current) => {
+      const today = todayKey();
+      const needsEnd = ['completed', 'expired'].includes(status) && !(current.expiresAt && current.expiresAt <= today);
+      return { ...current, status, expiresAt: needsEnd ? today : current.expiresAt };
+    });
   }
 
-  function handleEditAuthorization(row) {
-    setCancelTargetId('');
-    setDraftKey(activeOrgId && studentId ? `hmo-authorization:${activeOrgId}:${studentId}:${row.id}` : '');
-    setForm(buildFormFromAuthorization(row));
-    setSheetOpen(true);
-  }
-
-  function handleCloseSheet(open) {
-    if (saving) return;
-    setSheetOpen(open);
-    if (!open) {
-      setCancelTargetId('');
-      setDraftReady(false);
+  // The form opens on the row as it is now, not as it was when the page loaded.
+  async function handleEditAuthorization(id) {
+    setIsOpening(true);
+    const isCurrent = latest.begin();
+    try {
+      const rows = await fetchAuthorizations();
+      if (!isCurrent()) return;
+      setAuthorizations(rows);
+      const row = rows.find((candidate) => candidate.id === id);
+      if (row) openSheet(row);
+      else toast.error('האישור כבר לא קיים.');
+    } catch (error) {
+      if (!isCurrent()) return;
+      console.error('Failed to load the HMO authorization for edit', error);
+      toast.apiError(error, { action: 'פתיחת אישור', fallback: 'טעינת האישור נכשלה. אפשר לנסות שוב.' });
+    } finally {
+      setIsOpening(false);
+      setLoading(false);
     }
   }
 
@@ -423,12 +404,12 @@ export default function HmoAuthorizationManager({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-lg font-semibold text-slate-950">אישורי גורם מממן</h3>
-              <p className="text-sm text-slate-500">רשימת אישורי הגורם המממן הפעילים וההיסטוריים, עם סיכום המכסה, מחירי הכיסוי ומדיניות ההמשך.</p>
+              <p className="text-sm text-slate-500">האישורים הפעילים והקודמים, עם המכסה והמחירים.</p>
             </div>
             <div className="flex items-center gap-2">
               {(loading || loadingProviders) ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
               {canMutateBilling ? (
-                <Button type="button" size="sm" onClick={handleCreateAuthorization} className="gap-2">
+                <Button type="button" size="sm" onClick={() => openSheet(null)} disabled={saving} className="gap-2">
                   <Plus className="h-4 w-4" />
                   <span>הוספת אישור</span>
                 </Button>
@@ -439,22 +420,18 @@ export default function HmoAuthorizationManager({
 
         <div className="p-5 space-y-4 sm:p-6">
           {!loadingProviders && providersError ? (
-            <div className="rounded-xl border border-dashed border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-              {providersError}
-            </div>
+            <LoadFailedNotice message={providersError} onRetry={loadProviders} className="py-4" />
           ) : null}
 
           {!loadingProviders && !providersError && availableTracks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-slate-50 p-4 text-sm text-muted-foreground">
-              <div>{providersNotice || 'עדיין לא הוגדרו מסלולי גורם מממן בארגון.'}</div>
-              {typeof onRequestSetup === 'function' ? (
-                <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRequestSetup}>
-                  פתח הגדרות גורמים מממנים
-                </Button>
-              ) : null}
+              {providersNotice || 'עדיין לא הוגדרו מסלולים של גורם מממן בארגון.'}
             </div>
           ) : null}
 
+          {loadError ? (
+            <LoadFailedNotice message="טעינת האישורים נכשלה." error={loadError} onRetry={loadAuthorizations} retrying={loading} />
+          ) : (
           <div className="space-y-3">
             {authorizations.map((row) => {
               const serviceName = services.find((service) => service.id === row.service_id)?.service_name
@@ -468,7 +445,7 @@ export default function HmoAuthorizationManager({
                     <div className="space-y-2">
                       <div>
                         <div className="text-sm font-semibold text-slate-900">{serviceName} • {row.provider?.name || 'גורם מממן'}</div>
-                        <div className="mt-1 text-xs text-slate-500">{row.provider_track?.name || 'ללא מסלול גורם מממן'} • {getStatusLabel(row.status)}</div>
+                        <div className="mt-1 text-xs text-slate-500">{row.provider_track?.name || 'ללא מסלול גורם מממן'} • {getStatusLabel(row.status, row.expires_at)}</div>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Badge variant="secondary" className="bg-white text-slate-700 hover:bg-white">
@@ -478,7 +455,7 @@ export default function HmoAuthorizationManager({
                           מתוכננים: {lessonCountDisplay.reserved}
                         </Badge>
                         <Badge variant="secondary" className="border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
-                          זמינים לקביעת תור: {lessonCountDisplay.available}
+                          פנויים לקביעה: {lessonCountDisplay.available}
                         </Badge>
                       </div>
                     </div>
@@ -493,47 +470,50 @@ export default function HmoAuthorizationManager({
 
                   <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4 text-sm">
                     <div className="rounded-lg bg-white p-3">
-                      <div className="text-[11px] text-slate-500">לקוח בזמן כיסוי</div>
-                      <div className="mt-1 font-semibold text-slate-900">{formatCurrency(row.covered_customer_charge_amount)}</div>
+                      <div className="text-xs text-slate-500">לקוח בזמן כיסוי</div>
+                      <AuthorizationAmount own={row.covered_customer_charge_amount} track={row.provider_track?.default_customer_charge_amount} />
                     </div>
                     <div className="rounded-lg bg-white p-3">
-                      <div className="text-[11px] text-slate-500">חיוב מול גורם מממן</div>
-                      <div className="mt-1 font-semibold text-slate-900">{formatCurrency(row.covered_insurer_claim_amount)}</div>
+                      <div className="text-xs text-slate-500">חיוב מול גורם מממן</div>
+                      <AuthorizationAmount own={row.covered_insurer_claim_amount} track={row.provider_track?.default_insurer_claim_amount} />
                     </div>
                     <div className="rounded-lg bg-white p-3">
-                      <div className="text-[11px] text-slate-500">אחרי מיצוי זכאות</div>
-                      <div className="mt-1 font-semibold text-slate-900">{describePostCoverage(row.post_coverage_policy, row.post_coverage_customer_charge_amount)}</div>
+                      <div className="text-xs text-slate-500">אחרי מיצוי זכאות</div>
+                      <div className="mt-1 font-semibold text-slate-900">{describePostCoverage(
+                        row.post_coverage_policy,
+                        effectiveAuthorizationAmount(row.post_coverage_customer_charge_amount, row.provider_track?.default_post_coverage_customer_charge_amount).amount,
+                      )}</div>
                     </div>
                     <div className="rounded-lg bg-white p-3">
-                      <div className="text-[11px] text-slate-500">תוקף</div>
+                      <div className="text-xs text-slate-500">תוקף</div>
                       <div className="mt-1 font-semibold text-slate-900">{formatDate(row.expires_at)}</div>
                     </div>
                   </div>
 
                   <div className="mt-2 space-y-1 text-xs text-slate-500">
                     <div>תזכורת: {formatDate(row.reminder_date)}</div>
-                    <div>שיעורים מתוכננים כבר שומרים מקום במכסה, גם לפני שהתקיימו בפועל.</div>
+                    <div>שיעורים מתוכננים נספרים במכסה עוד לפני שהתקיימו.</div>
                   </div>
 
                   {canMutateBilling ? (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" onClick={() => handleEditAuthorization(row)} disabled={saving} className="gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => void handleEditAuthorization(row.id)} disabled={saving || isOpening} className="gap-2">
                         <Pencil className="h-4 w-4" />
-                        <span>ערוך אישור</span>
+                        <span>עריכת האישור</span>
                       </Button>
                       {row.status === 'active' ? (
                         isPendingCancel ? (
                           <>
                             <Button type="button" size="sm" variant="outline" onClick={() => { void handleCancelAuthorization(row.id); }} disabled={saving}>
-                              אשר ביטול
+                              אישור הביטול
                             </Button>
                             <Button type="button" size="sm" variant="ghost" onClick={() => setCancelTargetId('')} disabled={saving}>
-                              חזור
+                              חזרה
                             </Button>
                           </>
                         ) : (
                           <Button type="button" size="sm" variant="outline" onClick={() => setCancelTargetId(row.id)} disabled={saving}>
-                            בטל אישור
+                            ביטול האישור
                           </Button>
                         )
                       ) : null}
@@ -545,41 +525,54 @@ export default function HmoAuthorizationManager({
 
             {!loading && authorizations.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border bg-slate-50 p-6 text-center text-sm text-muted-foreground">
-                אין אישורי גורם מממן לתלמיד הזה עדיין.
+                אין עדיין אישורים לתלמיד הזה.
               </div>
             ) : null}
           </div>
+          )}
         </div>
       </section>
 
       {canMutateBilling ? (
-        <Sheet open={sheetOpen} modal={false} onOpenChange={handleCloseSheet}>
+        <Sheet open={Boolean(sheet)} modal={false} onOpenChange={(next) => { if (!next && !saving) setSheet(null); }}>
           <SheetContent side="left" showOverlay={false} className="w-[92vw] overflow-hidden border-slate-200 p-0 sm:max-w-[520px]">
+            {discardDialog}
             <div className="flex h-full flex-col p-6">
-              <SheetHeader className="shrink-0 text-right">
+              <SheetHeader className="shrink-0 text-start">
                 <SheetTitle>{form.id ? 'עריכת אישור גורם מממן' : 'הוספת אישור גורם מממן'}</SheetTitle>
                 <SheetDescription>
-                  הגדירו את מסלול הגורם המממן, המכסה והמחירים. לאחר השמירה החיובים הרלוונטיים יתעדכנו אוטומטית.
+                  המסלול, המכסה והמחירים. אחרי השמירה חיובי השיעורים מתעדכנים לפיהם.
                 </SheetDescription>
               </SheetHeader>
+              {sheet?.draftRestored ? (
+                <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+                  <span>שוחזרה טיוטה שלא נשמרה.</span>
+                  <Button type="button" size="sm" variant="outline" onClick={deleteDraft} disabled={saving}>מחיקת הטיוטה</Button>
+                </div>
+              ) : null}
 
               <div className="mt-6 min-h-0 flex-1 space-y-4 overflow-y-auto pe-1">
                 <div className="space-y-2">
-                  <Label className="text-xs text-slate-600">מסלול גורם מממן</Label>
+                  <Label htmlFor="authorization-track" className="text-xs text-slate-600">מסלול גורם מממן</Label>
                   <Select
                     value={form.providerTrackId || '__none__'}
                     onValueChange={handleTrackSelection}
                     disabled={saving}
                   >
-                    <SelectTrigger>
-                      <SelectValue placeholder="בחר מסלול גורם מממן" />
+                    <SelectTrigger id="authorization-track">
+                      <SelectValue placeholder="בחירת מסלול" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="__none__">בחר מסלול גורם מממן</SelectItem>
-                      {availableTracks.map((track) => (
-                        <SelectItem key={track.id} value={track.id}>
-                          {track.provider?.name || 'גורם מממן'} • {track.name}
-                        </SelectItem>
+                      <SelectItem value="__none__">בחירת מסלול</SelectItem>
+                      {trackGroups.map((group) => (
+                        <SelectGroup key={group.label || 'all'}>
+                          {group.label ? <SelectLabel className="ps-2">{group.label}</SelectLabel> : null}
+                          {group.tracks.map((track) => (
+                            <SelectItem key={track.id} value={track.id}>
+                              {track.provider?.name || 'גורם מממן'} • {track.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
                       ))}
                     </SelectContent>
                   </Select>
@@ -596,20 +589,27 @@ export default function HmoAuthorizationManager({
                   </div>
                 </div>
 
+                <p className="text-xs text-muted-foreground">
+                  שדה ריק הולך לפי מחיר המסלול בתאריך השיעור. סכום שמוזן כאן שייך רק לאישור הזה.
+                </p>
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="covered-customer-charge-amount">חיוב לקוח בזמן כיסוי<span className="ms-1 text-destructive">*</span></Label>
+                    <Label htmlFor="covered-customer-charge-amount">חיוב לקוח בזמן כיסוי</Label>
                     <CurrencyInput
                       id="covered-customer-charge-amount"
+                      allowZero
+                      placeholder={selectedTrack?.default_customer_charge_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_customer_charge_amount)})` : 'לפי המסלול'}
                       value={form.coveredCustomerChargeAmount}
                       onChange={(value) => setForm((current) => ({ ...current, coveredCustomerChargeAmount: value }))}
                       disabled={saving}
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="covered-insurer-claim-amount">חיוב מול גורם מממן בזמן כיסוי<span className="ms-1 text-destructive">*</span></Label>
+                    <Label htmlFor="covered-insurer-claim-amount">חיוב מול גורם מממן בזמן כיסוי</Label>
                     <CurrencyInput
                       id="covered-insurer-claim-amount"
+                      allowZero
+                      placeholder={selectedTrack?.default_insurer_claim_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_insurer_claim_amount)})` : 'לפי המסלול'}
                       value={form.coveredInsurerClaimAmount}
                       onChange={(value) => setForm((current) => ({ ...current, coveredInsurerClaimAmount: value }))}
                       disabled={saving}
@@ -619,14 +619,14 @@ export default function HmoAuthorizationManager({
 
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label className="text-xs text-slate-600">אחרי מיצוי זכאות</Label>
+                    <Label htmlFor="authorization-post-coverage" className="text-xs text-slate-600">אחרי מיצוי זכאות</Label>
                     <Select value={form.postCoveragePolicy} onValueChange={(value) => setForm((current) => ({ ...current, postCoveragePolicy: value }))} disabled={saving}>
-                      <SelectTrigger>
+                      <SelectTrigger id="authorization-post-coverage">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="service_default">מחיר שירות רגיל</SelectItem>
-                        <SelectItem value="explicit_customer_charge">מחיר המשך מפורש</SelectItem>
+                        <SelectItem value="explicit_customer_charge">מחיר המשך שנקבע כאן</SelectItem>
                         <SelectItem value="manual_block">חסימה להחלטה ידנית</SelectItem>
                       </SelectContent>
                     </Select>
@@ -635,6 +635,8 @@ export default function HmoAuthorizationManager({
                     <Label htmlFor="post-coverage-customer-charge">מחיר המשך ללקוח</Label>
                     <CurrencyInput
                       id="post-coverage-customer-charge"
+                      allowZero
+                      placeholder={selectedTrack?.default_post_coverage_customer_charge_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_post_coverage_customer_charge_amount)})` : 'לפי המסלול'}
                       value={form.postCoverageCustomerChargeAmount}
                       onChange={(value) => setForm((current) => ({ ...current, postCoverageCustomerChargeAmount: value }))}
                       disabled={saving || form.postCoveragePolicy !== 'explicit_customer_charge'}
@@ -646,11 +648,11 @@ export default function HmoAuthorizationManager({
                   <div className="text-xs font-medium text-slate-700">תצוגה מקדימה לכל שיעור</div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     <div className="rounded-lg bg-white px-3 py-2">
-                      <div className="text-[11px] text-slate-500">תלמיד בזמן כיסוי</div>
+                      <div className="text-xs text-slate-500">תלמיד בזמן כיסוי</div>
                       <div className="mt-1 font-semibold text-slate-900">{formatCurrency(preview.coveredCustomerAmount)}</div>
                     </div>
                     <div className="rounded-lg bg-white px-3 py-2">
-                      <div className="text-[11px] text-slate-500">חיוב מול גורם מממן</div>
+                      <div className="text-xs text-slate-500">חיוב מול גורם מממן</div>
                       <div className="mt-1 font-semibold text-slate-900">{formatCurrency(preview.coveredInsurerAmount)}</div>
                     </div>
                   </div>
@@ -659,7 +661,7 @@ export default function HmoAuthorizationManager({
                       ? 'אחרי מיצוי הזכאות, השיעור הבא יחויב במחיר השירות הרגיל.'
                       : preview.postCoveragePolicy === 'explicit_customer_charge'
                         ? `אחרי מיצוי הזכאות, השיעור הבא יחויב ב-${formatCurrency(preview.postCoverageCustomerAmount)}.`
-                        : 'אחרי מיצוי הזכאות, המערכת תחסום חיוב ותדרוש החלטה ידנית.'}
+                        : 'אחרי מיצוי הזכאות, החיוב ימתין להחלטה ידנית.'}
                   </p>
                   {preview.blockingReason ? (
                     <p className="mt-1 text-xs text-amber-700">{mapAuthorizationErrorMessage(preview.blockingReason)}</p>
@@ -668,11 +670,11 @@ export default function HmoAuthorizationManager({
 
                 <div className="grid gap-3 md:grid-cols-3">
                   <div className="space-y-2">
-                    <Label htmlFor="valid-from">תקף מ־</Label>
-                    <Input id="valid-from" type="date" value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} disabled={saving} />
+                    <Label htmlFor="valid-from">בתוקף מ-</Label>
+                    <Input id="valid-from" type="date" required value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} disabled={saving} />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="expires-at">תוקף עד</Label>
+                    <Label htmlFor="expires-at">בתוקף עד</Label>
                     <Input id="expires-at" type="date" value={form.expiresAt} onChange={(event) => setForm((current) => ({ ...current, expiresAt: event.target.value }))} disabled={saving} />
                   </div>
                   <div className="space-y-2">
@@ -683,9 +685,9 @@ export default function HmoAuthorizationManager({
 
                 <div className="grid gap-3 md:grid-cols-2">
                   <div className="space-y-2">
-                    <Label className="text-xs text-slate-600">סטטוס</Label>
-                    <Select value={form.status} onValueChange={(value) => setForm((current) => ({ ...current, status: value }))} disabled={saving}>
-                      <SelectTrigger>
+                    <Label htmlFor="authorization-status" className="text-xs text-slate-600">סטטוס</Label>
+                    <Select value={form.status} onValueChange={handleStatusSelection} disabled={saving}>
+                      <SelectTrigger id="authorization-status">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -695,6 +697,12 @@ export default function HmoAuthorizationManager({
                         <SelectItem value="cancelled">בוטל</SelectItem>
                       </SelectContent>
                     </Select>
+                    {['completed', 'expired'].includes(form.status) ? (
+                      <p className="text-xs text-slate-500">שיעורים עד תאריך הסיום נשארים בכיסוי.</p>
+                    ) : null}
+                    {form.status === 'cancelled' ? (
+                      <p className="text-xs text-amber-700">ביטול מסיר את הכיסוי גם משיעורים שכבר התקיימו.</p>
+                    ) : null}
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="authorization-notes">הערות</Label>
@@ -704,12 +712,12 @@ export default function HmoAuthorizationManager({
               </div>
 
               <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-start">
-                <Button type="button" variant="outline" onClick={() => handleCloseSheet(false)} disabled={saving}>
+                <Button type="button" variant="outline" onClick={requestCancel} disabled={saving}>
                   ביטול
                 </Button>
                 <Button type="button" onClick={handleSave} disabled={saving}>
                   {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-                  {form.id ? 'עדכן אישור' : 'צור אישור'}
+                  {form.id ? 'עדכון האישור' : 'יצירת האישור'}
                 </Button>
               </div>
             </div>

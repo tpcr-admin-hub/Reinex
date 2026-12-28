@@ -386,10 +386,13 @@ export function createEmptyFormSchema() {
   };
 }
 
+/** The name a new section has in the builder; a client does not see it until the section gets a name. */
+export const NEW_SECTION_TITLE = 'סעיף חדש';
+
 export function createSection() {
   return {
     id: generateBuilderId('section'),
-    title: 'סעיף חדש',
+    title: NEW_SECTION_TITLE,
     description: '',
     items: [],
   };
@@ -827,6 +830,15 @@ export function findItemByIdRaw(schema, itemId) {
   return null;
 }
 
+/** The section that a new item joins: the selected one, the one of the selected item, or the first. */
+export function sectionForNewItem(schema, selected) {
+  const sections = schema?.sections || [];
+  const chosen = sections.find((section) => (selected?.type === 'section'
+    ? section.id === selected.id
+    : (section.items || []).some((item) => item.id === selected?.id)));
+  return chosen || sections[0] || null;
+}
+
 export function findQuestionLabel(schema, questionId, sharedBlockMap = {}) {
   return getQuestionsInOrder(schema, sharedBlockMap).find((question) => question.id === questionId)?.label || questionId;
 }
@@ -877,4 +889,10 @@ export function validateVisibleAnswers(visibleSections, answers) {
   });
 
   return errors;
+}
+
+const ALERT_SEVERITY_LABELS = { low: 'חומרה נמוכה', medium: 'חומרה בינונית', high: 'חומרה גבוהה' };
+
+export function alertSeverityLabel(severity) {
+  return ALERT_SEVERITY_LABELS[severity] || ALERT_SEVERITY_LABELS.medium;
 }

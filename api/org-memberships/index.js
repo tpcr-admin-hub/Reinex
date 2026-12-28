@@ -1,11 +1,11 @@
 /* eslint-env node */
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { readEnv, respond as _respond, isAdminRole } from '../_shared/org-bff.js';
+import { readEnv, respond as _respond, ensureMembership, isAdminRole, withOrgScope, withUserMessage } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { splitDisplayName } from '../_shared/account-profile.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 function getAdminClient(context) {
   const cfg = readSupabaseAdminConfig(readEnv(context));
   if (!cfg.supabaseUrl || !cfg.serviceRoleKey) return { client: null, error: new Error('missing_admin_credentials') };
@@ -32,7 +32,7 @@ function normalizeUuid(v){
 }
 function normalizeRole(r){
   if (typeof r !== 'string') return null; const t=r.trim().toLowerCase();
-  if (t === 'member' || t === 'admin') return t; // owner changes are not supported here
+  if (t === 'member' || t === 'office' || t === 'admin') return t; // owner changes are not supported here
   return null;
 }
 
@@ -61,9 +61,11 @@ async function getAuthUser(context, req, supabase){
   const u=res.data.user; return { id: u.id, email: typeof u.email==='string'?u.email.toLowerCase():null };
 }
 async function requireActorRole(context, supabase, orgId, userId){
-  const result = await supabase.from('org_memberships').select('id, role').eq('org_id', orgId).eq('user_id', userId).maybeSingle();
-  if (result.error){
-    await respondTrackedMembershipError(context,500,'failed_to_verify_membership',result.error,{
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (error){
+    await respondTrackedMembershipError(context,500,'failed_to_verify_membership',error,{
       action: 'verify_actor_membership',
       orgId,
       userId,
@@ -72,8 +74,8 @@ async function requireActorRole(context, supabase, orgId, userId){
     });
     return null;
   }
-  if (!result.data || !isAdminRole(result.data.role)){ respond(context,403,{message:'forbidden'}); return null; }
-  return result.data;
+  if (!isAdminRole(role)){ respond(context,403,{message:'forbidden'}); return null; }
+  return { role };
 }
 async function loadTargetMembership(context, supabase, membershipId){
   const result = await supabase.from('org_memberships').select('id, org_id, user_id, role').eq('id', membershipId).maybeSingle();
@@ -99,6 +101,21 @@ async function handleDelete(context, req, supabase, membershipId){
   if (targetRole === 'owner'){ respond(context,403,{message: 'cannot_remove_owner'}); return; }
   if (!actorIsOwner && targetRole === 'admin'){ respond(context,403,{message: 'admin_cannot_remove_admin'}); return; }
   if (target.user_id === authUser.id){ respond(context,403,{message: 'cannot_remove_yourself'}); return; }
+  // The employee file stays, without the account: only then can the person be invited again from it.
+  // First, so that a failure leaves a member who can be removed again.
+  const unlinked = await withOrgScope(supabase, 'Employees', target.org_id).update({ user_id: null }).eq('user_id', target.user_id);
+  if (unlinked.error){
+    await respondTrackedMembershipError(context,500,'failed_to_remove_member',unlinked.error,{
+      action: 'unlink_employee_file',
+      orgId: target.org_id,
+      userId: authUser.id,
+      membershipId,
+      targetUserId: target.user_id,
+      table: 'Employees',
+      operation: 'update',
+    });
+    return;
+  }
   const del = await supabase.from('org_memberships').delete().eq('id', membershipId);
   if (del.error){
     await respondTrackedMembershipError(context,500,'failed_to_remove_member',del.error,{
@@ -155,7 +172,7 @@ async function handlePatch(context, req, supabase, membershipId){
     if (!actorIsOwner && role === 'admin' && targetRole === 'admin'){
       if (!normalizedName.provided){ respond(context,200,{message:'no-op', role: targetRole}); return; }
     }
-    if (!actorIsOwner && targetRole === 'admin' && role === 'member'){ respond(context,403,{message: 'admin_cannot_demote_admin'}); return; }
+    if (!actorIsOwner && targetRole === 'admin' && role !== 'admin'){ respond(context,403,{message: 'admin_cannot_demote_admin'}); return; }
     if (role !== targetRole){
       const upd = await supabase.from('org_memberships').update({ role }).eq('id', membershipId);
       if (upd.error){
@@ -193,6 +210,28 @@ async function handlePatch(context, req, supabase, membershipId){
 
   if (normalizedName.provided){
     if (!target.user_id){ respond(context,400,{message: 'membership_missing_user_id'}); return; }
+
+    // The name is the account's, shown in every org the person belongs to, so one org's admin sets it only
+    // while the person belongs to no other org.
+    if (target.user_id !== authUser.id){
+      const others = await supabase.from('org_memberships').select('id').eq('user_id', target.user_id).eq('is_active', true).neq('org_id', target.org_id).limit(1);
+      if (others.error){
+        await respondTrackedMembershipError(context,500,'failed_to_verify_membership',others.error,{
+          action: 'verify_other_memberships',
+          orgId: target.org_id,
+          userId: authUser.id,
+          membershipId,
+          targetUserId: target.user_id,
+          table: 'org_memberships',
+          operation: 'select',
+        });
+        return;
+      }
+      if (others.data.length > 0){
+        respond(context,409,withUserMessage({ error: 'member_of_other_org', message: 'השם שייך לחשבון אישי שפעיל גם בארגון אחר, ולכן ניתן לשנות אותו רק מתוך החשבון עצמו.' }));
+        return;
+      }
+    }
 
     let authUserRecord = null;
     let previousMetadata = null;
@@ -275,7 +314,9 @@ async function handlePatch(context, req, supabase, membershipId){
 
 export default async function orgMemberships(context, req){
   const { client: supabase, error } = getAdminClient(context);
-  if (!supabase || error){ respond(context,500,{message:'server_misconfigured'}); return; }
+  if (!supabase || error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', error, headers: { 'Cache-Control': 'no-store' } });
+  }
   attachErrorTracking(context, req, supabase, { metadata: { endpoint: 'org-memberships' } });
   const method = String(req.method||'GET').toUpperCase();
   const segments = parseSegments(context);

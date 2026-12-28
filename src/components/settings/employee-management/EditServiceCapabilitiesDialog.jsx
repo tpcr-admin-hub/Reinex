@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,28 +9,20 @@ import { Badge } from '@/components/ui/badge';
 import { Briefcase, CalendarClock, Plus, Trash2, Users, AlertCircle } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client';
-import { DAY_OPTIONS } from '@/lib/day-of-week.js';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { getAvailabilitySummary, normalizeAvailabilityWindows } from '@/lib/instructor-availability.js';
-import CapabilityCompensationFields from './CapabilityCompensationFields.jsx';
-import {
-  buildCapabilityCompensationSummary,
-  hydrateCapabilityCompensationForm,
-  serializeCapabilityCompensation,
-} from '@/lib/instructor-compensation.js';
+import AvailabilityWindowsEditor from './AvailabilityWindowsEditor.jsx';
 
 function createEmptyWindow() {
   return { day: '', start: '', end: '' };
 }
 
 function createEmptyCapability(serviceId = '') {
-  const payConfig = hydrateCapabilityCompensationForm({ base_rate: 0, metadata: {} });
   return {
     service_id: serviceId,
     max_students: 1,
-    base_rate: 0,
     availability_windows: serviceId ? [createEmptyWindow()] : [],
     metadata: {},
-    pay_config: { ...payConfig, amountInput: '' },
   };
 }
 
@@ -64,17 +56,22 @@ export default function EditServiceCapabilitiesDialog({
 }) {
   const [services, setServices] = useState([]);
   const [capabilities, setCapabilities] = useState([]);
+  const [openedCapabilities, setOpenedCapabilities] = useState(capabilities);
   const [loadingServices, setLoadingServices] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Filled when the window opens; a refresh of the list behind it does not replace what was typed.
+  const openedFor = useRef('');
   useEffect(() => {
-    if (open && instructor) {
+    const nextFor = open && instructor ? `${instructor.id}|${focusServiceId}` : '';
+    if (openedFor.current === nextFor) return;
+    openedFor.current = nextFor;
+    if (nextFor) {
       const baseCapabilities = Array.isArray(instructor.service_capabilities)
         ? instructor.service_capabilities.map((capability) => ({
             ...capability,
             availability_windows: Array.isArray(capability.availability_windows) ? capability.availability_windows : [],
             metadata: capability.metadata || {},
-            pay_config: hydrateCapabilityCompensationForm(capability),
           }))
         : [];
 
@@ -83,10 +80,17 @@ export default function EditServiceCapabilitiesDialog({
       }
 
       setCapabilities(baseCapabilities);
+      setOpenedCapabilities(baseCapabilities);
       loadServices();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, instructor, focusServiceId]);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && JSON.stringify(capabilities) !== JSON.stringify(openedCapabilities),
+    busy: isSaving,
+    onClose: () => onOpenChange(false),
+  });
 
   const loadServices = async () => {
     setLoadingServices(true);
@@ -116,7 +120,7 @@ export default function EditServiceCapabilitiesDialog({
     const remainingServices = availableServices.filter((service) => !selectedServiceIds.has(service.id));
 
     if (hasUnselectedRow) {
-      toast.error('בחר שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
+      toast.error('יש לבחור שירות בשורה הפתוחה לפני הוספת שורה נוספת.');
       return;
     }
 
@@ -138,38 +142,6 @@ export default function EditServiceCapabilitiesDialog({
     setCapabilities((prev) => prev.filter((_, capabilityIndex) => capabilityIndex !== index));
   };
 
-  const addWindow = (capabilityIndex) => {
-    setCapabilities((prev) => prev.map((capability, index) => (
-      index === capabilityIndex
-        ? { ...capability, availability_windows: [...(capability.availability_windows || []), createEmptyWindow()] }
-        : capability
-    )));
-  };
-
-  const updateWindow = (capabilityIndex, windowIndex, field, value) => {
-    setCapabilities((prev) => prev.map((capability, index) => (
-      index === capabilityIndex
-        ? {
-            ...capability,
-            availability_windows: (capability.availability_windows || []).map((window, currentIndex) => (
-              currentIndex === windowIndex ? { ...window, [field]: value } : window
-            )),
-          }
-        : capability
-    )));
-  };
-
-  const removeWindow = (capabilityIndex, windowIndex) => {
-    setCapabilities((prev) => prev.map((capability, index) => (
-      index === capabilityIndex
-        ? {
-            ...capability,
-            availability_windows: (capability.availability_windows || []).filter((_, currentIndex) => currentIndex !== windowIndex),
-          }
-        : capability
-    )));
-  };
-
   const validationByCapability = useMemo(
     () => capabilities.map((capability) => normalizeAvailabilityWindows(capability.availability_windows || [])),
     [capabilities],
@@ -185,7 +157,7 @@ export default function EditServiceCapabilitiesDialog({
         toast.error('כל היכולות חייבות להיות משויכות לשירות.');
         return;
       }
-      if (capability.max_students < 1) {
+      if (!(Number(capability.max_students) >= 1)) {
         toast.error('מספר התלמידים המקסימלי חייב להיות לפחות 1.');
         return;
       }
@@ -212,8 +184,7 @@ export default function EditServiceCapabilitiesDialog({
           instructor_id: instructor.id,
           service_capabilities: capabilities.map((capability, index) => ({
             service_id: capability.service_id,
-            max_students: capability.max_students || 1,
-            ...serializeCapabilityCompensation(capability),
+            max_students: Number(capability.max_students),
             availability_windows: validationByCapability[index].value,
           })),
         },
@@ -223,14 +194,15 @@ export default function EditServiceCapabilitiesDialog({
       onSaved?.();
     } catch (error) {
       console.error('Failed to update service capabilities', error);
-      toast.error(error?.message || 'עדכון השירותים והזמינות נכשל.');
+      toast.apiError(error, { fallback: 'עדכון השירותים והזמינות נכשל.' });
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogContent className="sm:max-w-4xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>שירותים וזמינות לפי שירות</DialogTitle>
@@ -250,12 +222,14 @@ export default function EditServiceCapabilitiesDialog({
 
             {capabilities.length === 0 ? (
               <div className="text-center py-8 text-sm text-muted-foreground">
-                לא הוגדרו יכולות שירות. לחץ על "הוסף שירות" כדי להתחיל.
+                לא הוגדרו יכולות שירות. אפשר להתחיל בלחיצה על "הוספת שירות".
               </div>
             ) : (
               <div className="space-y-4">
                 {capabilities.map((capability, capabilityIndex) => {
                   const availabilityResult = validationByCapability[capabilityIndex];
+                  // A window that was just added has no hours yet: something to fill in, not a mistake.
+                  const filling = !availabilityResult.valid && (capability.availability_windows || []).some((window) => !window?.day || !window?.start || !window?.end);
                   const isFocusedService = focusServiceId && capability.service_id === focusServiceId;
                   const windows = Array.isArray(capability.availability_windows) ? capability.availability_windows : [];
 
@@ -271,17 +245,18 @@ export default function EditServiceCapabilitiesDialog({
                             <span className="font-medium text-sm">
                               {capability.service_id ? getServiceName(services, capability.service_id) : 'שירות חדש'}
                             </span>
-                            {!availabilityResult.valid ? <Badge variant="destructive">זמינות לא תקינה</Badge> : null}
+                            {!availabilityResult.valid ? <Badge variant={filling ? 'outline' : 'destructive'}>{filling ? 'יש להשלים יום ושעות' : 'זמינות לא תקינה'}</Badge> : null}
                             {availabilityResult.valid && availabilityResult.value.length === 0 ? <Badge variant="outline">חסר חלון זמינות</Badge> : null}
                           </div>
                           <div className="text-xs text-slate-500">
-                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : 'חלונות הזמינות דורשים תיקון'}
+                            {availabilityResult.valid ? getAvailabilitySummary(availabilityResult.value) : (filling ? '' : 'חלונות הזמינות דורשים תיקון')}
                           </div>
                         </div>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
+                          aria-label="הסרת השירות"
                           onClick={() => removeCapability(capabilityIndex)}
                           disabled={isSaving}
                           className="text-destructive hover:text-destructive"
@@ -301,8 +276,8 @@ export default function EditServiceCapabilitiesDialog({
                             onValueChange={(value) => updateCapability(capabilityIndex, 'service_id', value)}
                             disabled={isSaving || loadingServices || Boolean(focusServiceId && capability.service_id === focusServiceId)}
                           >
-                            <SelectTrigger className="text-end">
-                              <SelectValue placeholder="בחר שירות" />
+                            <SelectTrigger className="text-end" aria-label="שירות">
+                              <SelectValue placeholder="בחירת שירות" />
                             </SelectTrigger>
                             <SelectContent>
                               {getSelectableServices(availableServices, capabilities, capabilityIndex).map((service) => (
@@ -320,11 +295,12 @@ export default function EditServiceCapabilitiesDialog({
                             תלמידים מקסימלי
                           </Label>
                           <Input
+                            aria-label="תלמידים מקסימלי"
                             type="number"
                             min="1"
                             max="50"
                             value={capability.max_students}
-                            onChange={(e) => updateCapability(capabilityIndex, 'max_students', parseInt(e.target.value, 10) || 1)}
+                            onChange={(e) => updateCapability(capabilityIndex, 'max_students', e.target.value)}
                             disabled={isSaving}
                             className="text-end"
                             dir="ltr"
@@ -332,99 +308,23 @@ export default function EditServiceCapabilitiesDialog({
                         </div>
                       </div>
 
-                      <CapabilityCompensationFields
-                        capability={capability}
-                        service={services.find((service) => service.id === capability.service_id) || null}
-                        disabled={isSaving}
-                        onChange={(payConfig) => updateCapability(capabilityIndex, 'pay_config', payConfig)}
-                      />
-
                       {capability.service_id ? (
                         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
-                          {(() => {
-                            const summary = buildCapabilityCompensationSummary(
-                              capability,
-                              services.find((service) => service.id === capability.service_id) || null,
-                            );
-                            return `תצוגה בכרטיס העובד: ${summary.valueLabel} • ${summary.basisLabel}`;
-                          })()}
+                          התעריף לשירות הזה נקבע בלשונית פיננסים, עם התאריך שממנו הוא חל.
                         </div>
                       ) : null}
 
                       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
-                            <CalendarClock className="h-4 w-4 text-slate-600" />
-                            חלונות זמינות
-                          </div>
-                          <Button type="button" variant="outline" size="sm" onClick={() => addWindow(capabilityIndex)} disabled={isSaving}>
-                            <Plus className="me-2 h-4 w-4" />
-                            הוסף חלון
-                          </Button>
+                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
+                          <CalendarClock className="h-4 w-4 text-slate-600" />
+                          שעות עבודה
                         </div>
-
-                        {windows.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                            לא הוגדרו חלונות זמינות לשירות הזה. עד שלא יוגדרו חלונות, המדריך/ה לא יוצע/תוצע לשיבוץ עבור השירות.
-                          </div>
-                        ) : (
-                          <div className="space-y-3">
-                            {windows.map((window, windowIndex) => (
-                              <div key={`${capability.service_id || 'new'}-window-${windowIndex}`} className="grid gap-3 md:grid-cols-[1.1fr_1fr_1fr_auto] items-end">
-                                <div className="space-y-1">
-                                  <Label className="text-xs text-slate-600">יום</Label>
-                                  <Select
-                                    value={window.day || undefined}
-                                    onValueChange={(value) => updateWindow(capabilityIndex, windowIndex, 'day', value)}
-                                    disabled={isSaving}
-                                  >
-                                    <SelectTrigger>
-                                      <SelectValue placeholder="בחר יום" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      {DAY_OPTIONS.map((day) => (
-                                        <SelectItem key={day.value} value={day.value}>
-                                          {day.fullLabel}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectContent>
-                                  </Select>
-                                </div>
-
-                                <div className="space-y-1">
-                                  <Label className="text-xs text-slate-600">משעה</Label>
-                                  <Input
-                                    type="time"
-                                    value={window.start || ''}
-                                    onChange={(e) => updateWindow(capabilityIndex, windowIndex, 'start', e.target.value)}
-                                    disabled={isSaving}
-                                  />
-                                </div>
-
-                                <div className="space-y-1">
-                                  <Label className="text-xs text-slate-600">עד שעה</Label>
-                                  <Input
-                                    type="time"
-                                    value={window.end || ''}
-                                    onChange={(e) => updateWindow(capabilityIndex, windowIndex, 'end', e.target.value)}
-                                    disabled={isSaving}
-                                  />
-                                </div>
-
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="text-destructive hover:text-destructive"
-                                  onClick={() => removeWindow(capabilityIndex, windowIndex)}
-                                  disabled={isSaving}
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                        <AvailabilityWindowsEditor
+                          windows={windows}
+                          onChange={(next) => updateCapability(capabilityIndex, 'availability_windows', next)}
+                          disabled={isSaving}
+                          idPrefix={`capability-${capabilityIndex}`}
+                        />
                       </div>
                     </div>
                   );
@@ -441,21 +341,23 @@ export default function EditServiceCapabilitiesDialog({
                 className="w-full"
               >
                 <Plus className="me-2 h-4 w-4" />
-                הוסף שירות
+                הוספת שירות
               </Button>
             )}
           </div>
 
-          <div className="flex flex-row-reverse gap-2 pt-4 border-t">
+          <div className="flex justify-end gap-2 pt-4 border-t">
             <Button type="submit" disabled={isSaving}>
-              {isSaving ? 'שומר...' : 'שמור שינויים'}
+              {isSaving ? 'שומרים...' : 'שמירת השינויים'}
             </Button>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isSaving}>
+            <Button type="button" variant="outline" onClick={requestClose} disabled={isSaving}>
               ביטול
             </Button>
           </div>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

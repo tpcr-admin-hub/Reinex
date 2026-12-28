@@ -1,0 +1,512 @@
+{
+  "meta": {
+    "id": "session-report-draft",
+    "name": "Session report draft",
+    "description": "A filled session report is never lost by a stray key: Esc asks first, 'המשך עריכה' keeps the text, 'סגירה בלי שמירה' drops it, the next opening is empty, and a saved report leaves the pending list. The office corrects a saved report and voids one saved by mistake.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-26T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/pending-reports",
+        "/students/:id/:tab?"
+      ],
+      "api_endpoints": [
+        "POST /api/system-admin-org-features",
+        "POST /api/forms",
+        "PUT /api/forms",
+        "POST /api/services",
+        "PUT /api/services",
+        "POST /api/instructors",
+        "POST /api/employee-rates",
+        "POST /api/students-list",
+        "POST /api/lesson-instances",
+        "GET /api/session-reports",
+        "POST /api/session-reports",
+        "PATCH /api/session-reports"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {
+    "STUDENT_FIRST": "דיווח",
+    "STUDENT_LAST": "טיוטה"
+  },
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "action": "login",
+          "role": "admin",
+          "description": "Sign in with admin credentials"
+        }
+      ]
+    },
+    {
+      "id": "api-setup",
+      "name": "API – A past lesson that waits for a report",
+      "steps": [
+        {
+          "id": "feature-on",
+          "action": "apiCall",
+          "description": "Session reports on for the test org (its default is off)",
+          "method": "POST",
+          "endpoint": "/api/system-admin-org-features",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "key": "session_reports_enabled",
+            "value": true
+          }
+        },
+        {
+          "id": "create-form",
+          "action": "apiCall",
+          "description": "Create the report form",
+          "method": "POST",
+          "endpoint": "/api/forms",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "דוח בדיקה {{RUN_NUMERIC_ID}}",
+            "form_usage": "session_report"
+          },
+          "store": "FORM_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "publish-form",
+          "action": "apiCall",
+          "description": "Publish it with one long text question",
+          "method": "PUT",
+          "endpoint": "/api/forms/{{FORM_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "action": "publish",
+            "publish": true,
+            "name": "דוח בדיקה {{RUN_NUMERIC_ID}}",
+            "form_usage": "session_report",
+            "form_schema": {
+              "kind": "sectioned_form",
+              "sections": [
+                {
+                  "id": "report",
+                  "title": "דיווח המפגש",
+                  "items": [
+                    {
+                      "id": "session_summary",
+                      "item_type": "question",
+                      "question_type": "long_text",
+                      "label": "סיכום המפגש",
+                      "required": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "create-service",
+          "action": "apiCall",
+          "description": "A service with this report form",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "שירות דיווח {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "report_form_id": "{{FORM_ID}}"
+          },
+          "store": "SERVICE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-instructor",
+          "action": "apiCall",
+          "description": "The instructor of the lesson",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "דיווח {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-RPT-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-capability",
+          "action": "apiCall",
+          "description": "The instructor gives the service",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 1,
+            "availability_windows": [],
+            "metadata": {}
+          },
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "create-rate",
+          "action": "apiCall",
+          "description": "The instructor has a lesson rate for the service",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-student",
+          "action": "apiCall",
+          "description": "The student",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "{{STUDENT_FIRST}}",
+            "last_name": "{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}",
+            "identity_number": "995{{RUN_NUMERIC_ID}}",
+            "phone": "0503{{RUN_NUMERIC_ID}}"
+          },
+          "store": "STUDENT_UUID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-lesson",
+          "action": "apiCall",
+          "description": "A lesson last month",
+          "method": "POST",
+          "endpoint": "/api/lesson-instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "{{PREV_MONTH_SECOND_DAY_START}}",
+            "duration_minutes": 45,
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "student_ids": [
+              "{{STUDENT_UUID}}"
+            ]
+          },
+          "store": "INSTANCE_ID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "esc-keeps-text",
+      "name": "Esc asks before it closes a filled report",
+      "steps": [
+        {
+          "id": "open-pending",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/?reload=reports#/pending-reports",
+          "description": "Reload the app on the pending reports page (the org settings are read at load)"
+        },
+        {
+          "id": "wait-row",
+          "action": "waitForSelector",
+          "description": "The lesson waits for a report",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0"
+        },
+        {
+          "id": "open-report",
+          "action": "click",
+          "description": "Open the report",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0"
+        },
+        {
+          "id": "wait-form",
+          "action": "waitForSelector",
+          "description": "The form opens",
+          "selector": "#session_summary"
+        },
+        {
+          "id": "type-summary",
+          "action": "fill",
+          "selector": "#session_summary",
+          "value": "רכיבה רגועה",
+          "description": "Fill the report"
+        },
+        {
+          "id": "press-esc",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Press Esc"
+        },
+        {
+          "id": "wait-question",
+          "action": "waitForSelector",
+          "description": "The app asks first",
+          "selector": "button:has-text('סגירה בלי שמירה')"
+        },
+        {
+          "id": "screenshot-question",
+          "action": "screenshot",
+          "name": "01-discard-question",
+          "description": "The question over the filled report"
+        },
+        {
+          "id": "keep-editing",
+          "action": "click",
+          "description": "Choose 'המשך עריכה'",
+          "selector": "button:has-text('המשך עריכה')"
+        },
+        {
+          "id": "wait-question-closed",
+          "action": "waitForSelector",
+          "description": "The question closes",
+          "selector": "button:has-text('סגירה בלי שמירה')",
+          "state": "hidden"
+        },
+        {
+          "id": "assert-text-kept",
+          "action": "assert",
+          "type": "value",
+          "description": "The text is still there",
+          "selector": "#session_summary",
+          "value": "רכיבה רגועה"
+        }
+      ]
+    },
+    {
+      "id": "discard",
+      "name": "Closing without saving drops the text",
+      "steps": [
+        {
+          "id": "press-esc-again",
+          "action": "pressKey",
+          "key": "Escape",
+          "description": "Press Esc again"
+        },
+        {
+          "id": "discard",
+          "action": "click",
+          "description": "Choose 'סגירה בלי שמירה'",
+          "selector": "button:has-text('סגירה בלי שמירה')"
+        },
+        {
+          "id": "wait-closed",
+          "action": "waitForSelector",
+          "description": "The report closes",
+          "selector": "#session_summary",
+          "state": "hidden"
+        },
+        {
+          "id": "reopen",
+          "action": "click",
+          "description": "Open the same report again",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0"
+        },
+        {
+          "id": "wait-form-again",
+          "action": "waitForSelector",
+          "description": "The form opens",
+          "selector": "#session_summary"
+        },
+        {
+          "id": "assert-empty",
+          "action": "assert",
+          "type": "value",
+          "description": "The form starts empty",
+          "selector": "#session_summary",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "id": "save",
+      "name": "A saved report leaves the pending list",
+      "steps": [
+        {
+          "id": "type-final",
+          "action": "fill",
+          "selector": "#session_summary",
+          "value": "רכיבה רגועה",
+          "description": "Fill the report"
+        },
+        {
+          "id": "submit",
+          "action": "click",
+          "description": "Save the report",
+          "selector": "[role='dialog'] button:has-text('שמירת דיווח')"
+        },
+        {
+          "id": "wait-saved",
+          "action": "waitForSelector",
+          "description": "The report is saved",
+          "selector": "[role='dialog'] button:has-text('לדיווחים הממתינים')"
+        },
+        {
+          "id": "close-saved",
+          "action": "click",
+          "description": "Close the drawer",
+          "selector": "[role='dialog'] button:has-text('לדיווחים הממתינים')"
+        },
+        {
+          "id": "assert-gone",
+          "action": "waitForSelector",
+          "description": "The lesson no longer waits for a report",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0",
+          "state": "hidden"
+        }
+      ]
+    },
+    {
+      "id": "correct-and-void",
+      "name": "The office corrects a saved report and voids one saved by mistake",
+      "steps": [
+        {
+          "id": "open-reports",
+          "action": "navigate",
+          "description": "The student's reports",
+          "url": "{{BASE_URL}}/#/students/{{STUDENT_UUID}}/reports"
+        },
+        {
+          "id": "open-saved",
+          "action": "click",
+          "description": "Open the saved report",
+          "selector": "[data-session-report] >> button:has-text('צפייה')"
+        },
+        {
+          "id": "start-correction",
+          "action": "click",
+          "description": "Correct it",
+          "selector": "[role='dialog'] button:has-text('תיקון')"
+        },
+        {
+          "id": "fill-correction",
+          "action": "fill",
+          "description": "Change the answer",
+          "selector": "#session_summary",
+          "value": "רכיבה רגועה, בלי אוכף"
+        },
+        {
+          "id": "save-correction",
+          "action": "click",
+          "description": "Save the correction",
+          "selector": "[role='dialog'] button:has-text('שמירת דיווח')"
+        },
+        {
+          "id": "wait-corrected",
+          "action": "waitForSelector",
+          "description": "The correction is saved",
+          "selector": "text=התיקון נשמר"
+        },
+        {
+          "id": "open-corrected",
+          "action": "click",
+          "description": "Open it again",
+          "selector": "[data-session-report] >> button:has-text('צפייה')"
+        },
+        {
+          "id": "assert-corrected",
+          "action": "waitForSelector",
+          "description": "The new answer shows",
+          "selector": "[role='dialog'] >> text=בלי אוכף"
+        },
+        {
+          "id": "screenshot-report",
+          "action": "screenshot",
+          "description": "The saved report and its actions",
+          "name": "02-saved-report"
+        },
+        {
+          "id": "start-void",
+          "action": "click",
+          "description": "It was saved by mistake",
+          "selector": "[role='dialog'] button:has-text('נשמר בטעות')"
+        },
+        {
+          "id": "fill-reason",
+          "action": "fill",
+          "description": "Say why",
+          "selector": "#void-report-reason",
+          "value": "נשמר לתלמיד אחר"
+        },
+        {
+          "id": "confirm-void",
+          "action": "click",
+          "description": "Void it",
+          "selector": "[role='dialog'] button:has-text('ביטול הדיווח')"
+        },
+        {
+          "id": "assert-voided",
+          "action": "waitForSelector",
+          "description": "The report stays, marked as voided",
+          "selector": "[data-session-report] >> text=בוטל"
+        },
+        {
+          "id": "open-pending-again",
+          "action": "navigate",
+          "description": "Back to the pending reports",
+          "url": "{{BASE_URL}}/#/pending-reports"
+        },
+        {
+          "id": "assert-waits-again",
+          "action": "waitForSelector",
+          "description": "The lesson waits for a report again",
+          "selector": ".border-2:has-text('{{STUDENT_LAST}} {{RUN_NUMERIC_ID}}') >> button:has-text('דיווח מפגש') >> nth=0"
+        }
+      ]
+    },
+    {
+      "id": "cleanup",
+      "name": "Turn session reports off again",
+      "steps": [
+        {
+          "id": "disable-service",
+          "action": "apiCall",
+          "description": "Disable the service of this run",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "is_active": false
+          }
+        },
+        {
+          "id": "feature-off",
+          "action": "apiCall",
+          "description": "Session reports off for the test org (its default is off)",
+          "method": "POST",
+          "endpoint": "/api/system-admin-org-features",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "key": "session_reports_enabled",
+            "value": false
+          }
+        }
+      ]
+    }
+  ]
+}

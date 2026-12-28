@@ -2,76 +2,72 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+// The app font, bundled with the app (no request to an outside font server): the weights in use, 400-700.
+import '@fontsource/assistant/400.css';
+import '@fontsource/assistant/500.css';
+import '@fontsource/assistant/600.css';
+import '@fontsource/assistant/700.css';
+// The accessibility "readable font" mode (Arimo: Arial's open twin, Hebrew and Latin). The browser downloads it only when the mode is on.
+import '@fontsource/arimo/400.css';
+import '@fontsource/arimo/500.css';
+import '@fontsource/arimo/600.css';
+import '@fontsource/arimo/700.css';
 import './index.css';
+import { installNumberInputWheelGuard } from './lib/number-input-wheel-guard.js';
+import { installLeavePrompt } from './lib/leave-prompt.js';
+import { installBackGuard } from './lib/back-guard.js';
+import { lazyPage } from './lib/lazy-page.jsx';
+import AppErrorBoundary from './components/AppErrorBoundary.jsx';
 import AppShell from './components/layout/AppShell.jsx';
-import DashboardPage from './pages/DashboardPage.jsx';
-import CalendarPage from './features/calendar/pages/CalendarPage.jsx';
-import TemplateManagerPage from './features/calendar/pages/TemplateManagerPage.jsx';
-import EmployeesPage from './pages/EmployeesPage.jsx';
-import ServicesPage from './pages/ServicesPage.jsx';
-import ServiceProfilePage from './pages/ServiceProfilePage.jsx';
-import FinancialsPage from './pages/FinancialsPage.jsx';
-import StudentsPage from './features/students/pages/StudentsPage.jsx';
-import StudentDetailPage from './features/students/pages/StudentDetailPage.jsx';
-import WaitingListPage from './features/waiting-list/pages/WaitingListPage.jsx';
-import OneTimeCustomersPage from './features/clients/pages/OneTimeCustomersPage.jsx';
-import Settings from './pages/Settings.jsx';
+import { Toaster } from './components/ui/sonner.jsx';
 import { RuntimeConfigProvider } from './runtime/RuntimeConfigContext.jsx';
 import { SupabaseProvider } from './context/SupabaseContext.jsx';
 import { isAuthClientInitialized } from './lib/supabase-manager.js';
-import Diagnostics from './runtime/Diagnostics.jsx';
 import Login from './pages/Login.jsx';
-import ForgotPassword from './pages/ForgotPassword.jsx';
-import UpdatePassword from './pages/UpdatePassword.jsx';
-import VerifyEmail from './pages/VerifyEmail.jsx';
-import CompleteRegistrationPage from './components/pages/CompleteRegistrationPage.jsx';
-import AcceptInvitePage from './components/pages/AcceptInvitePage.jsx';
 import { AuthProvider } from './auth/AuthContext.jsx';
 import AuthGuard from './auth/AuthGuard.jsx';
 import { AccountProvider } from './account/AccountContext.jsx';
 import { OrgProvider } from './org/OrgContext.jsx';
-import OrgSelection from './pages/OrgSelection.jsx';
-import AccountSetupPage from './pages/AccountSetupPage.jsx';
-import AccountPage from './pages/AccountPage.jsx';
-import AccountReactivationPage from './pages/AccountReactivationPage.jsx';
-import LandingPage from './pages/LandingPage.jsx';
-import PendingReportsPage from './features/sessions/pages/PendingReportsPage.jsx';
-import FormsListPage from './features/forms/pages/FormsListPage.jsx';
-import FormBuilderPage from './features/forms/pages/FormBuilderPage.jsx';
-import FormPreviewPage from './features/forms/pages/FormPreviewPage.jsx';
-import FormBlocksPage from './features/forms/pages/FormBlocksPage.jsx';
-import ImportWorkspacesListPage from './features/import-workspaces/pages/ImportWorkspacesListPage.jsx';
-import ImportWorkspaceDashboard from './features/import-workspaces/pages/ImportWorkspaceDashboard.jsx';
-import SubmitFormPage from './pages/SubmitFormPage.jsx';
-import LegalPage from './pages/LegalPage.jsx';
 import { bootstrapSupabaseCallback } from './auth/bootstrapSupabaseCallback.js';
-import AdminApp from './admin/AdminApp.jsx';
 import { initPostHog } from './lib/analytics/posthog.js';
 
 bootstrapSupabaseCallback();
 initPostHog();
 
-class AppErrorBoundary extends React.Component {
-  constructor(props) {
-    super(props);
-    this.state = { hasError: false };
-  }
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  // Intentionally avoid console logging here to prevent accidental data leaks.
-  componentDidCatch() {}
-
-  render() {
-    // Keep UX minimal; this boundary exists primarily for logging.
-    if (this.state.hasError) {
-      return null;
-    }
-    return this.props.children;
-  }
-}
+// Every page is a file of its own, loaded when it is first opened. Login ships with the app.
+const CalendarPage = lazyPage(() => import('./features/calendar/pages/CalendarPage.jsx'));
+const TemplateManagerPage = lazyPage(() => import('./features/calendar/pages/TemplateManagerPage.jsx'));
+const EmployeesPage = lazyPage(() => import('./pages/EmployeesPage.jsx'));
+const ServicesPage = lazyPage(() => import('./pages/ServicesPage.jsx'));
+const ServiceProfilePage = lazyPage(() => import('./pages/ServiceProfilePage.jsx'));
+const FinancialsPage = lazyPage(() => import('./pages/FinancialsPage.jsx'));
+const StudentsPage = lazyPage(() => import('./features/students/pages/StudentsPage.jsx'));
+const StudentDetailPage = lazyPage(() => import('./features/students/pages/StudentDetailPage.jsx'));
+const WaitingListPage = lazyPage(() => import('./features/waiting-list/pages/WaitingListPage.jsx'));
+const OneTimeCustomersPage = lazyPage(() => import('./features/clients/pages/OneTimeCustomersPage.jsx'));
+const Settings = lazyPage(() => import('./pages/Settings.jsx'));
+const Diagnostics = lazyPage(() => import('./runtime/Diagnostics.jsx'));
+const ForgotPassword = lazyPage(() => import('./pages/ForgotPassword.jsx'), { fullScreen: true });
+const UpdatePassword = lazyPage(() => import('./pages/UpdatePassword.jsx'), { fullScreen: true });
+const VerifyEmail = lazyPage(() => import('./pages/VerifyEmail.jsx'), { fullScreen: true });
+const CompleteRegistrationPage = lazyPage(() => import('./components/pages/CompleteRegistrationPage.jsx'), { fullScreen: true });
+const AcceptInvitePage = lazyPage(() => import('./components/pages/AcceptInvitePage.jsx'), { fullScreen: true });
+const OrgSelection = lazyPage(() => import('./pages/OrgSelection.jsx'), { fullScreen: true });
+const AccountSetupPage = lazyPage(() => import('./pages/AccountSetupPage.jsx'), { fullScreen: true });
+const AccountPage = lazyPage(() => import('./pages/AccountPage.jsx'));
+const AccountReactivationPage = lazyPage(() => import('./pages/AccountReactivationPage.jsx'), { fullScreen: true });
+const LandingPage = lazyPage(() => import('./pages/LandingPage.jsx'), { fullScreen: true });
+const PendingReportsPage = lazyPage(() => import('./features/sessions/pages/PendingReportsPage.jsx'));
+const FormsListPage = lazyPage(() => import('./features/forms/pages/FormsListPage.jsx'));
+const FormBuilderPage = lazyPage(() => import('./features/forms/pages/FormBuilderPage.jsx'));
+const FormPreviewPage = lazyPage(() => import('./features/forms/pages/FormPreviewPage.jsx'));
+const FormBlocksPage = lazyPage(() => import('./features/forms/pages/FormBlocksPage.jsx'));
+const ImportWorkspacesListPage = lazyPage(() => import('./features/import-workspaces/pages/ImportWorkspacesListPage.jsx'));
+const ImportWorkspaceDashboard = lazyPage(() => import('./features/import-workspaces/pages/ImportWorkspaceDashboard.jsx'));
+const SubmitFormPage = lazyPage(() => import('./pages/SubmitFormPage.jsx'), { fullScreen: true });
+const GuidePage = lazyPage(() => import('./features/guide/pages/GuidePage.jsx'));
+const LegalPage = lazyPage(() => import('./pages/LegalPage.jsx'), { fullScreen: true });
+const AdminApp = lazyPage(() => import('./admin/AdminApp.jsx'), { fullScreen: true });
 
 function App({ config = null }) {
   return (
@@ -100,8 +96,6 @@ function App({ config = null }) {
                   <Route path="/system-admin/*" element={<AdminApp />} />
                   <Route element={<AppShell />}>
                     {/* הגדרת כל העמודים */}
-                    <Route path="/dashboard" element={<DashboardPage />} />
-                    <Route path="/Dashboard" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/calendar" element={<CalendarPage />} />
                     <Route path="/calendar/templates" element={<TemplateManagerPage />} />
                     <Route path="/employees" element={<EmployeesPage />} />
@@ -117,6 +111,7 @@ function App({ config = null }) {
                     <Route path="/instructors" element={<Navigate to="/employees" replace />} />
                     <Route path="/financials" element={<FinancialsPage />} />
                     <Route path="/account" element={<AccountPage />} />
+                    <Route path="/guide/:topicId?" element={<GuidePage />} />
                     <Route path="/forms" element={<FormsListPage />} />
                     <Route path="/forms/shared-blocks" element={<FormBlocksPage />} />
                     <Route path="/forms/shared-blocks/:blockId" element={<FormBlocksPage />} />
@@ -133,6 +128,8 @@ function App({ config = null }) {
                 </Route>
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
+              {/* At the root, so login, public pages and the admin console show messages too. */}
+              <Toaster richColors position="top-center" closeButton />
             </HashRouter>
           </OrgProvider>
           </AccountProvider>
@@ -151,11 +148,14 @@ export function renderApp(config = null) {
     );
   }
 
+  installNumberInputWheelGuard();
+  installLeavePrompt();
+  installBackGuard();
   const root = ReactDOM.createRoot(document.getElementById('root'));
 
   root.render(
     <React.StrictMode>
-      <AppErrorBoundary>
+      <AppErrorBoundary scope="root">
         <App config={config} />
       </AppErrorBoundary>
     </React.StrictMode>,

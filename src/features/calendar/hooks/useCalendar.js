@@ -1,87 +1,81 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { INITIAL_LOAD, viewLoad } from '@/lib/keyed-load.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { runCalendarLoad } from '../utils/calendarLoad.js';
 import { getWeekRangeDateStrings } from '../utils/localDate.js';
+
+const NO_ROWS = [];
+
+/**
+ * The rows of `loadKey` from an endpoint that returns a list (null: nothing to load). Rows of another key are never returned.
+ * `refetch()` shows the spinner and reports a failure; `refetch({ silent: true })` is the calendar
+ * refreshing itself (utils/calendarLoad.js). `error` is the Hebrew sentence, `loadError` the caught
+ * error for "פירוט השגיאה".
+ */
+export function useCalendarRows({ loadKey, load, fallback }) {
+  const [state, setState] = useState(INITIAL_LOAD);
+  const latest = useLatestRequest();
+  const waitingRef = useRef(false);
+
+  const refetch = useCallback(async ({ silent = false } = {}) => {
+    // A silent refresh must not take the place of a load the user is waiting for.
+    if (!loadKey || (silent && waitingRef.current)) return;
+    const isCurrent = latest.begin();
+    if (!silent) waitingRef.current = true;
+    await runCalendarLoad({
+      loadKey,
+      load,
+      silent,
+      setState,
+      isCurrent,
+      onError: (error) => console.error(fallback, error),
+    });
+    if (!silent && isCurrent()) waitingRef.current = false;
+  }, [fallback, latest, load, loadKey]);
+
+  useEffect(() => {
+    void refetch();
+  }, [refetch]);
+
+  const view = viewLoad(state, loadKey);
+  return {
+    rows: view.data || NO_ROWS,
+    isLoading: Boolean(loadKey) && view.loading,
+    error: view.failed ? fallback : null,
+    loadError: view.error,
+    refetch,
+  };
+}
+
+function visibleRange(date, viewMode) {
+  return viewMode === 'week' ? getWeekRangeDateStrings(date) : { start: date, end: date };
+}
 
 /**
  * Hook for fetching calendar instances
  */
 export function useCalendarInstances(date, viewMode = 'day', instructorId = null) {
   const { activeOrgId } = useOrg();
-  const [instances, setInstances] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [refetchTrigger, setRefetchTrigger] = useState(0);
-  const latestRequestIdRef = useRef(0);
 
-  const refetch = useCallback(() => {
-    setRefetchTrigger(prev => prev + 1);
-  }, []);
+  const load = useCallback(() => {
+    const { start, end } = visibleRange(date, viewMode);
+    return authenticatedFetch('calendar/instances', {
+      params: {
+        org_id: activeOrgId,
+        ...(viewMode === 'week' ? { start_date: start, end_date: end } : { date }),
+        ...(instructorId ? { instructor_id: instructorId } : {}),
+      },
+    });
+  }, [activeOrgId, date, viewMode, instructorId]);
 
-  const getDateRange = (dateString, mode) => {
-    if (mode === 'week') {
-      const { start, end } = getWeekRangeDateStrings(dateString);
-      return {
-        start_date: start,
-        end_date: end,
-      };
-    }
-    return { date: dateString };
-  };
-
-  useEffect(() => {
-    if (!activeOrgId || !date) {
-      setInstances([]);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
-    const requestId = latestRequestIdRef.current + 1;
-    latestRequestIdRef.current = requestId;
-
-    async function fetchInstances() {
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        const params = {
-          org_id: activeOrgId,
-          ...getDateRange(date, viewMode),
-          ...(instructorId ? { instructor_id: instructorId } : {}),
-        };
-
-        const data = await authenticatedFetch('calendar/instances', {
-          params,
-        });
-
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-
-        setInstances(Array.isArray(data) ? data : []);
-      } catch (err) {
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-        console.error('Error fetching calendar instances:', err);
-        setError(err?.message || 'Failed to load instances');
-      } finally {
-        if (!cancelled && requestId === latestRequestIdRef.current) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void fetchInstances();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrgId, date, viewMode, instructorId, refetchTrigger]);
-
-  return { instances, isLoading, error, refetch };
+  const { rows, ...status } = useCalendarRows({
+    loadKey: activeOrgId && date ? `${activeOrgId}:${viewMode}:${date}:${instructorId || ''}` : null,
+    load,
+    fallback: 'טעינת השיעורים נכשלה.',
+  });
+  return { instances: rows, ...status };
 }
 
 /**
@@ -89,66 +83,37 @@ export function useCalendarInstances(date, viewMode = 'day', instructorId = null
  */
 export function useCalendarInstructors(includeInactive = false) {
   const { activeOrgId } = useOrg();
-  const [instructors, setInstructors] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [refetchTrigger, setRefetchTrigger] = useState(0);
-  const latestRequestIdRef = useRef(0);
 
-  const refetch = useCallback(() => {
-    setRefetchTrigger(prev => prev + 1);
-  }, []);
+  const load = useCallback(() => authenticatedFetch('calendar/instructors', {
+    params: { org_id: activeOrgId, include_inactive: includeInactive },
+  }), [activeOrgId, includeInactive]);
 
-  useEffect(() => {
-    if (!activeOrgId) {
-      setInstructors([]);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
+  const { rows, ...status } = useCalendarRows({
+    loadKey: activeOrgId ? `${activeOrgId}:${includeInactive}` : null,
+    load,
+    fallback: 'טעינת המדריכים נכשלה.',
+  });
+  return { instructors: rows, ...status };
+}
 
-    let cancelled = false;
-    const requestId = latestRequestIdRef.current + 1;
-    latestRequestIdRef.current = requestId;
+/**
+ * Who from the waiting list can take a free place in the visible days: `{ slots, people }`, or null.
+ * Only the office may read it (`enabled`).
+ */
+export function useOneOffOffers(date, viewMode, enabled) {
+  const { activeOrgId } = useOrg();
 
-    async function fetchInstructors() {
-      setIsLoading(true);
-      setError(null);
+  const load = useCallback(async () => {
+    const { start, end } = visibleRange(date, viewMode);
+    return [await authenticatedFetch('one-off-offers', { params: { org_id: activeOrgId, start_date: start, end_date: end } })];
+  }, [activeOrgId, date, viewMode]);
 
-      try {
-        const data = await authenticatedFetch('calendar/instructors', {
-          params: {
-            org_id: activeOrgId,
-            include_inactive: includeInactive,
-          },
-        });
-
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-
-        setInstructors(Array.isArray(data) ? data : []);
-      } catch (err) {
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-        console.error('Error fetching calendar instructors:', err);
-        setError(err?.message || 'Failed to load instructors');
-      } finally {
-        if (!cancelled && requestId === latestRequestIdRef.current) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void fetchInstructors();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrgId, includeInactive, refetchTrigger]);
-
-  return { instructors, isLoading, error, refetch };
+  const { rows, ...status } = useCalendarRows({
+    loadKey: enabled && activeOrgId && date ? `${activeOrgId}:${viewMode}:${date}` : null,
+    load,
+    fallback: 'טעינת ההצעות למפגש מזדמן נכשלה.',
+  });
+  return { offers: rows[0] || null, ...status };
 }
 
 /**
@@ -156,74 +121,18 @@ export function useCalendarInstructors(includeInactive = false) {
  */
 export function useInstructorBreaks(date, viewMode = 'day') {
   const { activeOrgId } = useOrg();
-  const [breaks, setBreaks] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [refetchTrigger, setRefetchTrigger] = useState(0);
-  const latestRequestIdRef = useRef(0);
 
-  const refetch = useCallback(() => {
-    setRefetchTrigger(prev => prev + 1);
-  }, []);
+  const load = useCallback(() => {
+    const { start, end } = visibleRange(date, viewMode);
+    return authenticatedFetch('instructor-breaks', {
+      params: { org_id: activeOrgId, start_date: start, end_date: end },
+    });
+  }, [activeOrgId, date, viewMode]);
 
-  useEffect(() => {
-    if (!activeOrgId || !date) {
-      setBreaks([]);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
-
-    let cancelled = false;
-    const requestId = latestRequestIdRef.current + 1;
-    latestRequestIdRef.current = requestId;
-
-    async function fetchBreaks() {
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        let startDate = date;
-        let endDate = date;
-
-        if (viewMode === 'week') {
-          const { start, end } = getWeekRangeDateStrings(date);
-          startDate = start;
-          endDate = end;
-        }
-
-        const data = await authenticatedFetch('instructor-breaks', {
-          params: {
-            org_id: activeOrgId,
-            start_date: startDate,
-            end_date: endDate,
-          },
-        });
-
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-
-        setBreaks(Array.isArray(data) ? data : []);
-      } catch (err) {
-        if (cancelled || requestId !== latestRequestIdRef.current) {
-          return;
-        }
-        console.error('Error fetching instructor breaks:', err);
-        setError(err?.message || 'Failed to load breaks');
-      } finally {
-        if (!cancelled && requestId === latestRequestIdRef.current) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void fetchBreaks();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrgId, date, viewMode, refetchTrigger]);
-
-  return { breaks, isLoading, error, refetch };
+  const { rows, ...status } = useCalendarRows({
+    loadKey: activeOrgId && date ? `${activeOrgId}:${viewMode}:${date}` : null,
+    load,
+    fallback: 'טעינת ההפסקות נכשלה.',
+  });
+  return { breaks: rows, ...status };
 }

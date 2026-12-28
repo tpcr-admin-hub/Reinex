@@ -10,7 +10,7 @@ import SectionedFormRenderer from '@/features/forms/components/SectionedFormRend
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
-import { normalizeMembershipRole, isAdminRole } from '@/features/students/utils/endpoints.js';
+import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import {
   buildInitialAnswers,
   collectSharedBlockIds,
@@ -19,6 +19,7 @@ import {
   resolveSchemaWithSharedBlocks,
   buildSharedBlockMap,
 } from '@/features/forms/lib/form-schema.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 export default function FormPreviewPage() {
   const navigate = useNavigate();
@@ -26,7 +27,7 @@ export default function FormPreviewPage() {
   const { session } = useSupabase();
   const { activeOrg, activeOrgId } = useOrg();
   const membershipRole = normalizeMembershipRole(activeOrg?.membership?.role || null);
-  const isAdmin = isAdminRole(membershipRole);
+  const canManage = isAdminOrOffice(membershipRole);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [formName, setFormName] = useState('');
@@ -46,7 +47,7 @@ export default function FormPreviewPage() {
   }, [schema, sharedBlockMap]);
 
   const loadPreview = useCallback(async () => {
-    if (!session || !activeOrgId || !formId || !isAdmin) return;
+    if (!session || !activeOrgId || !formId || !canManage) return;
     setLoading(true);
     setError('');
     try {
@@ -62,18 +63,18 @@ export default function FormPreviewPage() {
       setAnswers(buildInitialAnswers(resolved));
     } catch (loadError) {
       console.error('Failed to load form preview', loadError);
-      setError(loadError?.message || 'טעינת התצוגה נכשלה');
+      setError(resolveUserErrorMessage(loadError, 'טעינת התצוגה נכשלה'));
     } finally {
       setLoading(false);
     }
-  }, [activeOrgId, formId, isAdmin, session]);
+  }, [activeOrgId, formId, canManage, session]);
 
   useEffect(() => {
     void loadPreview();
   }, [loadPreview]);
 
   useEffect(() => {
-    if (!selectedSharedBlockId || !session || !activeOrgId || !isAdmin) {
+    if (!selectedSharedBlockId || !session || !activeOrgId || !canManage) {
       setSelectedSharedBlockDetail(null);
       return;
     }
@@ -100,7 +101,7 @@ export default function FormPreviewPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeOrgId, isAdmin, selectedSharedBlockId, session]);
+  }, [activeOrgId, canManage, selectedSharedBlockId, session]);
 
   return (
     <PageLayout
@@ -108,14 +109,14 @@ export default function FormPreviewPage() {
       description="תצוגת לקוח מלאה לטיוטה השמורה האחרונה"
       actions={<Button variant="outline" className="gap-2" onClick={() => navigate(`/forms/${formId}`)}><ArrowRight className="h-4 w-4" />חזרה לבונה</Button>}
     >
-      {!isAdmin ? (
+      {!canManage ? (
         <Alert>
-          <AlertDescription>הגישה לתצוגה המקדימה של טיוטות טופס מותרת רק למנהלים בארגון.</AlertDescription>
+          <AlertDescription>הגישה לתצוגה המקדימה של טיוטות טופס מותרת רק למנהלים ולמשרד.</AlertDescription>
         </Alert>
       ) : null}
-      {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוען תצוגה...</span></CardContent></Card> : null}
-      {!loading && isAdmin && error ? <Alert><AlertDescription>{error}</AlertDescription></Alert> : null}
-      {!loading && isAdmin && !error ? (
+      {loading ? <Card><CardContent className="flex items-center justify-center gap-2 p-16"><Loader2 className="h-5 w-5 animate-spin" /><span>טוענים תצוגה...</span></CardContent></Card> : null}
+      {!loading && canManage && error ? <Alert><AlertDescription>{error}</AlertDescription></Alert> : null}
+      {!loading && canManage && !error ? (
         <div className="mx-auto max-w-5xl space-y-4">
           <Card>
             <CardContent className="space-y-2 p-6">
@@ -124,7 +125,7 @@ export default function FormPreviewPage() {
                 <h2 className="text-lg font-semibold text-slate-900">{formName}</h2>
                 <Badge variant="outline">תצוגה בלבד</Badge>
               </div>
-              <p className="text-sm text-slate-500">התצוגה משתמשת באותו רנדרר שמוצג ללקוחות, אך ללא שליחה בפועל.</p>
+              <p className="text-sm text-slate-500">כך הטופס נראה ללקוחות. שום דבר לא נשלח מכאן.</p>
             </CardContent>
           </Card>
 
@@ -166,7 +167,7 @@ export default function FormPreviewPage() {
                   </div>
                   <Button variant="outline" size="sm" className="gap-2" onClick={() => navigate(`/forms/shared-blocks/${selectedSharedBlockDetail.id}`)}>
                     <Link2 className="h-4 w-4" />
-                    פתח בספרייה
+                    פתיחה בספרייה
                   </Button>
                 </div>
                 {selectedSharedBlockDetail.usage?.length ? (

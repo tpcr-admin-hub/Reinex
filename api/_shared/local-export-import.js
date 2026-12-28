@@ -1,55 +1,63 @@
 /* eslint-env node */
 import { randomUUID } from 'crypto';
+import { chunkArray } from './query-chunks.js';
+import { readAllOrgRows } from './org-table-reader.js';
 
 export const LOCAL_EXPORT_FORMAT = 'reinex-local-export';
 export const LOCAL_EXPORT_VERSION = 1;
+const IMPORT_INSERT_SIZE = 500;
 
 const EXPORTABLE_TABLES = [
   { name: 'client_profiles' },
   { name: 'guardians' },
   { name: 'client_guardians', references: { client_profile_id: 'client_profiles', guardian_id: 'guardians' } },
   { name: 'students', references: { client_profile_id: 'client_profiles' } },
+  // The dated status and personal price of a client (client_settings_history) and the dated service price.
+  { name: 'client_settings_history', references: { client_profile_id: 'client_profiles' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Employees', clearColumns: ['user_id'] },
-  { name: 'Services' },
+  // Before Services: a service points to its report form.
+  { name: 'shared_form_blocks', userColumnsToCurrentUser: ['created_by'] },
+  { name: 'forms', userColumnsToCurrentUser: ['created_by', 'updated_by'], jsonColumns: ['form_schema', 'metadata'] },
+  { name: 'form_shared_block_links', references: { form_id: 'forms', shared_block_id: 'shared_form_blocks' } },
+  { name: 'Services', references: { report_form_id: 'forms' }, jsonColumns: ['required_forms'] },
+  { name: 'service_price_history', references: { service_id: 'Services' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Settings' },
+  // employee_id is the all-zero id for a version of the whole organisation: kept as it is, not remapped.
+  { name: 'SettingsHistory', references: { employee_id: 'Employees' } },
   { name: 'RateHistory', references: { employee_id: 'Employees', service_id: 'Services' } },
   { name: 'employee_attendance_records', references: { employee_id: 'Employees' } },
   { name: 'employee_leave_entries', references: { employee_id: 'Employees' } },
-  { name: 'employee_leave_days', references: { leave_entry_id: 'employee_leave_entries' } },
-  { name: 'employee_leave_balance_events', references: { employee_id: 'Employees', leave_entry_id: 'employee_leave_entries' } },
+  { name: 'employee_leave_days', references: { employee_id: 'Employees', leave_entry_id: 'employee_leave_entries' } },
+  { name: 'employee_leave_balance_events', references: { employee_id: 'Employees', leave_entry_id: 'employee_leave_entries', leave_day_id: 'employee_leave_days' } },
   { name: 'instructor_profiles', references: { employee_id: 'Employees' } },
   { name: 'instructor_service_capabilities', references: { employee_id: 'Employees', service_id: 'Services' } },
+  { name: 'instructor_break_templates', references: { instructor_employee_id: 'Employees' }, userColumnsToCurrentUser: ['created_by'] },
+  { name: 'instructor_breaks', references: { instructor_employee_id: 'Employees', break_template_id: 'instructor_break_templates' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'hmo_providers' },
   { name: 'hmo_provider_tracks', references: { provider_id: 'hmo_providers', service_id: 'Services' } },
+  { name: 'hmo_track_price_history', references: { track_id: 'hmo_provider_tracks' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'hmo_authorizations', references: { student_id: 'students', service_id: 'Services', provider_id: 'hmo_providers', provider_track_id: 'hmo_provider_tracks' } },
-  { name: 'commitments', references: { student_id: 'students', service_id: 'Services', hmo_authorization_id: 'hmo_authorizations', transfer_ref: 'commitments' } },
   { name: 'ledger_accounts', references: { client_profile_id: 'client_profiles', student_id: 'students', hmo_provider_id: 'hmo_providers', service_id: 'Services' } },
   { name: 'lesson_templates', references: { student_id: 'students', instructor_employee_id: 'Employees', service_id: 'Services' } },
+  // The students of a weekly lesson; without them the template is imported empty.
+  { name: 'lesson_template_participants', references: { template_id: 'lesson_templates', student_id: 'students' } },
   { name: 'lesson_template_overrides', references: { template_id: 'lesson_templates', new_instructor_employee_id: 'Employees', new_service_id: 'Services' } },
   { name: 'lesson_instances', references: { template_id: 'lesson_templates', applied_override_id: 'lesson_template_overrides', instructor_employee_id: 'Employees', service_id: 'Services' } },
-  { name: 'lesson_participants', references: { lesson_instance_id: 'lesson_instances', client_profile_id: 'client_profiles', student_id: 'students', hmo_authorization_id: 'hmo_authorizations', commitment_id: 'commitments' } },
-  { name: 'ledger_transactions', references: { client_profile_id: 'client_profiles', student_id: 'students', commitment_id: 'commitments', lesson_instance_id: 'lesson_instances', lesson_participant_id: 'lesson_participants', ledger_account_id: 'ledger_accounts', hmo_provider_id: 'hmo_providers', hmo_authorization_id: 'hmo_authorizations', service_id: 'Services', reverses_transaction_id: 'ledger_transactions', source_ref: '*', source_id: '*' } },
-  { name: 'hmo_invoice_batches', references: { hmo_provider_id: 'hmo_providers' }, userColumnsToCurrentUser: ['submitted_by'] },
-  { name: 'hmo_invoice_batch_items', references: { batch_id: 'hmo_invoice_batches', ledger_transaction_id: 'ledger_transactions', lesson_participant_id: 'lesson_participants', hmo_authorization_id: 'hmo_authorizations', hmo_provider_id: 'hmo_providers' } },
-  { name: 'instance_locks', references: { lesson_instance_id: 'lesson_instances' } },
-  { name: 'participant_locks', references: { lesson_participant_id: 'lesson_participants' } },
-  { name: 'calendar_instance_corrections', references: { lesson_instance_id: 'lesson_instances' }, userColumnsToCurrentUser: ['corrected_by'] },
-  { name: 'payroll_runs', userColumnsToCurrentUser: ['finalized_by'] },
-  { name: 'finance_corrections', references: { employee_id: 'Employees', lesson_instance_id: 'lesson_instances', payroll_run_id: 'payroll_runs' } },
-  { name: 'claim_batches', userColumnsToCurrentUser: ['submitted_by', 'paid_by'] },
-  { name: 'lesson_earnings', references: { employee_id: 'Employees', lesson_instance_id: 'lesson_instances', payroll_run_id: 'payroll_runs' } },
-  { name: 'forms', userColumnsToCurrentUser: ['created_by', 'updated_by'] },
-  { name: 'shared_form_blocks', userColumnsToCurrentUser: ['created_by'] },
-  { name: 'form_shared_block_links', references: { form_id: 'forms', shared_block_id: 'shared_form_blocks' } },
-  { name: 'form_submissions', references: { form_id: 'forms', client_profile_id: 'client_profiles', student_id: 'students', submitted_by_guardian_id: 'guardians' } },
-  { name: 'waiting_list_entries', references: { client_profile_id: 'client_profiles', student_id: 'students', desired_service_id: 'Services', assigned_instructor_id: 'Employees' }, arrayReferences: { instructor_preferences: 'Employees' } },
-  { name: 'dashboard_tasks', importable: false, reason: 'operational tasks are exported for review only in v1' },
+  { name: 'lesson_participants', references: { lesson_instance_id: 'lesson_instances', client_profile_id: 'client_profiles', student_id: 'students', hmo_authorization_id: 'hmo_authorizations' } },
+  { name: 'ledger_transactions', references: { client_profile_id: 'client_profiles', student_id: 'students', lesson_instance_id: 'lesson_instances', lesson_participant_id: 'lesson_participants', ledger_account_id: 'ledger_accounts', hmo_provider_id: 'hmo_providers', hmo_authorization_id: 'hmo_authorizations', service_id: 'Services', reverses_transaction_id: 'ledger_transactions', source_ref: '*', source_id: '*' } },
+  { name: 'insurance_submissions', references: { lesson_participant_id: 'lesson_participants', hmo_authorization_id: 'hmo_authorizations' }, userColumnsToCurrentUser: ['created_by', 'voided_by', 'rejected_by', 'resolved_by'] },
+  { name: 'hmo_month_closures', references: { hmo_provider_id: 'hmo_providers' }, userColumnsToCurrentUser: ['closed_by', 'voided_by'] },
+  { name: 'finance_corrections', references: { employee_id: 'Employees', lesson_instance_id: 'lesson_instances' } },
+  { name: 'form_submissions', references: { form_id: 'forms', client_profile_id: 'client_profiles', student_id: 'students', service_id: 'Services', lesson_participant_id: 'lesson_participants', submitted_by_guardian_id: 'guardians' } },
+  { name: 'waiting_list_entries', references: { client_profile_id: 'client_profiles', student_id: 'students', desired_service_id: 'Services', assigned_instructor_id: 'Employees', latest_submission_id: 'form_submissions' }, arrayReferences: { instructor_preferences: 'Employees' } },
+  { name: 'one_off_offer_contacts', references: { waiting_list_entry_id: 'waiting_list_entries', instructor_employee_id: 'Employees' }, userColumnsToCurrentUser: ['created_by'] },
   { name: 'Documents', transform: 'documentMetadataOnly' },
 ];
 
 const EXPORT_ONLY_TABLES = [
   { name: 'audit_log', reason: 'audit records are exported for reference only and are not re-imported' },
   { name: 'email_log', reason: 'email delivery history is exported for reference only and is not re-imported' },
+  { name: 'history_log', reason: 'the change history refers to rows of the exporting database; exported for reference only' },
 ];
 
 export const LOCAL_EXPORT_TABLES = EXPORTABLE_TABLES;
@@ -62,6 +70,7 @@ export const LOCAL_EXPORT_EXCLUDED = {
   org_memberships: 'not exported to avoid recreating user access',
   org_invitations: 'not exported to avoid recreating pending access invitations',
   impersonation_sessions: 'not exported because it may contain privileged support/session data',
+  import_workspaces: 'not exported: working copies of files that were imported',
   admin_data: 'not exported because it is global system-admin data',
   raw_secrets: 'not exported: service role keys, BYOS credentials, provider/API keys, encryption secrets',
 };
@@ -117,6 +126,14 @@ function remapAnyId(idMaps, value) {
 function remapArray(idMaps, tableName, value) {
   if (!Array.isArray(value)) return value;
   return value.map((entry) => remapId(idMaps, tableName, entry)).filter(Boolean);
+}
+
+/** Replaces the ids inside a JSON value: a form holds the ids of its shared blocks, a service of its required forms. */
+function remapJson(idMaps, value) {
+  if (typeof value === 'string') return remapAnyId(idMaps, value);
+  if (Array.isArray(value)) return value.map((entry) => remapJson(idMaps, entry));
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, remapJson(idMaps, entry)]));
 }
 
 function transformDocumentMetadata(row, targetOrgId, idMaps) {
@@ -191,6 +208,7 @@ function transformRow(config, row, targetOrgId, userId, idMaps) {
 
   for (const [column, referencedTable] of Object.entries(config.references || {})) {
     if (!Object.prototype.hasOwnProperty.call(transformed, column)) continue;
+    if (config.keepValues?.[column] === transformed[column]) continue;
     const mapped = remapId(idMaps, referencedTable, transformed[column]);
     transformed[column] = mapped || null;
   }
@@ -198,6 +216,11 @@ function transformRow(config, row, targetOrgId, userId, idMaps) {
   for (const [column, referencedTable] of Object.entries(config.arrayReferences || {})) {
     if (!Object.prototype.hasOwnProperty.call(transformed, column)) continue;
     transformed[column] = remapArray(idMaps, referencedTable, transformed[column]);
+  }
+
+  for (const column of config.jsonColumns || []) {
+    if (!Object.prototype.hasOwnProperty.call(transformed, column)) continue;
+    transformed[column] = remapJson(idMaps, transformed[column]);
   }
 
   return transformed;
@@ -305,18 +328,12 @@ export async function collectLocalExport(client, orgId) {
   const configs = [...EXPORTABLE_TABLES, ...EXPORT_ONLY_TABLES];
 
   for (const config of configs) {
-    const { data, error } = await client
-      .from(config.name)
-      .select('*')
-      .eq('org_id', orgId);
-
-    if (error) {
+    try {
+      tables[config.name] = sanitizeRowsForExport(config, await readAllOrgRows(client, config.name, orgId));
+    } catch (error) {
       tableErrors[config.name] = sanitizeError(error);
       tables[config.name] = [];
-      continue;
     }
-
-    tables[config.name] = sanitizeRowsForExport(config, Array.isArray(data) ? data : []);
   }
 
   const manifest = {
@@ -344,16 +361,18 @@ export async function applyLocalImport(client, localExport, targetOrgId, userId)
     inserted[config.name] = 0;
     if (!rows.length) continue;
 
-    const { error } = await client
-      .from(config.name)
-      .insert(rows);
+    for (const chunk of chunkArray(rows, IMPORT_INSERT_SIZE)) {
+      const { error } = await client
+        .from(config.name)
+        .insert(chunk);
 
-    if (error) {
-      errors[config.name] = sanitizeError(error);
-      continue;
+      if (error) {
+        errors[config.name] = sanitizeError(error);
+        break;
+      }
+
+      inserted[config.name] += chunk.length;
     }
-
-    inserted[config.name] = rows.length;
   }
 
   return {

@@ -1,4 +1,6 @@
 /* eslint-env node */
+import { withoutPersonalValues } from './audit-content.js';
+import { trackErrorEvent } from './error-events.js';
 /**
  * Audit Logging Utilities
  * 
@@ -7,9 +9,9 @@
  */
 
 /**
- * Log an audit event to the control database
+ * Log an audit event to the `audit_log` table (shared database)
  * 
- * @param {Object} supabaseClient - Supabase admin client (control DB)
+ * @param {Object} supabaseClient - Supabase admin (service-role) client
  * @param {Object} params - Audit event parameters
  * @param {string} params.orgId - Organization ID
  * @param {string} params.userId - User ID who performed the action
@@ -19,10 +21,28 @@
  * @param {string} params.actionCategory - Action category (e.g., 'storage', 'backup', 'permissions')
  * @param {string} [params.resourceType] - Resource type (e.g., 'storage_profile', 'files')
  * @param {string} [params.resourceId] - Resource ID
- * @param {Object} [params.details] - Structured details about the action
+ * @param {Object} [params.details] - Structured details about the action (ids, codes and field names; audit-content.js)
  * @param {Object} [params.metadata] - Additional context (IP, user agent, etc.)
  * @returns {Promise<string>} Log entry ID
  */
+/**
+ * A write to audit_log that failed is saved to error_events (the support search finds it), so a
+ * gap in the access record is never silent. It never throws: the action itself already happened.
+ */
+export async function reportAuditWriteFailure(supabaseClient, { eventType, orgId = null, userId = null, error }) {
+  console.error('Failed to write audit_log', { eventType, error: error?.message });
+  await trackErrorEvent(null, null, supabaseClient, {
+    status: 500,
+    message: 'audit_log_write_failed',
+    route: 'audit_log',
+    severity: 'error',
+    orgId,
+    userId,
+    error,
+    metadata: { event_type: eventType || null },
+  });
+}
+
 export async function logAuditEvent(supabaseClient, params) {
   const {
     orgId = null,
@@ -61,14 +81,14 @@ export async function logAuditEvent(supabaseClient, params) {
       retention_category: retentionCategory,
       resource_type: resourceType || null,
       resource_id: resourceId ? String(resourceId) : null,
-      details: details || null,
-      metadata: metadata || null,
+      details: withoutPersonalValues(details),
+      metadata: withoutPersonalValues(metadata),
     })
     .select('id')
     .single();
 
   if (error) {
-    console.error('Failed to log audit event', { actionType, error: error.message });
+    await reportAuditWriteFailure(supabaseClient, { eventType: actionType, orgId, userId, error });
     return null;
   }
 
@@ -111,14 +131,14 @@ export async function logSystemAuditEvent(supabaseClient, params) {
       retention_category: retentionCategory,
       resource_type: resourceType || null,
       resource_id: resourceId ? String(resourceId) : null,
-      details: details || null,
-      metadata: metadata || null,
+      details: withoutPersonalValues(details),
+      metadata: withoutPersonalValues(metadata),
     })
     .select('id')
     .single();
 
   if (error) {
-    console.error('Failed to log system audit event', { actionType, error: error.message });
+    await reportAuditWriteFailure(supabaseClient, { eventType: actionType, orgId, error });
     return null;
   }
 
@@ -142,6 +162,7 @@ export const AUDIT_ACTIONS = {
   // Permissions
   PERMISSION_ENABLED: 'permission.enabled',
   PERMISSION_DISABLED: 'permission.disabled',
+  PERMISSION_UPDATED: 'permission.updated',
   
   // Membership
   MEMBER_INVITED: 'member.invited',
@@ -204,7 +225,6 @@ export const AUDIT_ACTIONS = {
   STUDENT_UPDATED: 'student.updated',
   STUDENT_DELETED: 'student.deleted',
   STUDENTS_BULK_UPDATE: 'students.bulk_update',
-  STUDENT_LESSONS_BULK_CANCELLED: 'student.lessons_bulk_cancelled',
   
   // Instructors
   INSTRUCTOR_CREATED: 'instructor.created',
@@ -244,6 +264,7 @@ export const AUDIT_CATEGORIES = {
   CALENDAR: 'calendar',
   FORMS: 'forms',
   ACCOUNT: 'account',
+  FINANCE: 'finance',
 };
 
 /**

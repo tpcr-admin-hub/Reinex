@@ -3,7 +3,9 @@ import process from 'node:process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SETUP_SQL_SCRIPT } from '../src/lib/setup-sql.js';
+import { SETUP_SQL_SCRIPT } from '../database/setup-sql.js';
+import { FUNCTION_EXECUTE_GRANTS, checkFunctionPrivileges } from '../database/function-privileges.js';
+import { checkBrowserAccess } from '../database/table-privileges.js';
 
 const sql = String(SETUP_SQL_SCRIPT || '');
 
@@ -12,13 +14,12 @@ const RULES = {
   INDEX_IF_NOT_EXISTS: 'SQL002',
   ADD_COLUMN_IF_NOT_EXISTS: 'SQL003',
   TABLE_RLS_COVERAGE: 'SQL004',
-  TABLE_GRANT_COVERAGE: 'SQL005',
-  TABLE_POLICY_COVERAGE: 'SQL006',
+  BROWSER_ROLE_GRANT: 'SQL005',
+  BROWSER_ROLE_POLICY: 'SQL006',
   UNIQUE_GUARD: 'SQL007',
   APP_USER_ROLE: 'SQL008',
-  PUBLIC_SCHEMA_USAGE: 'SQL009',
   ORG_ID_COLUMN: 'SQL010',
-  GET_ACTIVE_ORG_ID: 'SQL011',
+  BROWSER_ACCESS_CLOSED: 'SQL011',
   FK_REFERENCE_ORDER: 'SQL012',
   CREATE_TABLE_UNIQUE_USING_INDEX: 'SQL013',
   TABLE_OPERATION_ORDER: 'SQL014',
@@ -26,6 +27,7 @@ const RULES = {
   UNQUALIFIED_JOIN_AGGREGATE: 'SQL016',
   UNQUALIFIED_CTE_ID_REFERENCE: 'SQL017',
   UPSERT_CONFLICT_INDEX_COVERAGE: 'SQL018',
+  FUNCTION_EXECUTE_PRIVILEGES: 'SQL019',
   BROAD_EXCEPTION_SWALLOW: 'SQL101',
   DESTRUCTIVE_DROP_TABLE: 'SQL102',
 };
@@ -134,49 +136,21 @@ function collectMatches(pattern, mapper = (match) => match[1]) {
   return unique(Array.from(sql.matchAll(pattern), mapper).filter(Boolean));
 }
 
-function extractArrayTableNames() {
-  const names = [];
-  const arrayBlocks = Array.from(sql.matchAll(/FOREACH\s+tbl\s+IN\s+ARRAY\s+ARRAY\[(.*?)\]\s*LOOP/gs));
-  for (const block of arrayBlocks) {
-    const quoted = block[1].matchAll(/'([^']+)'/g);
-    for (const match of quoted) {
-      names.push(normalizeIdentifier(match[1]));
-    }
-  }
-  return unique(names);
-}
-
-// These tables intentionally have no GRANT to app_user — service_role access
-// only. The hard permission denial is the intended security boundary.
-const TABLES_WITHOUT_APP_USER_GRANT = new Set([
-  'admin_data',
-  'contact_requests',
-  'email_log',
-  'error_events',
-]);
-
-// These control-DB tables have hand-written RLS policies and are intentionally
-// excluded from the generated tenant RLS policy loop (SQL006).
-const TABLES_WITH_CUSTOM_RLS = new Set([
+// Tables of the platform itself, which are not one org's data. Every other table is a
+// tenant table and has an org_id column (SQL010).
+const PLATFORM_TABLES = new Set([
   'organizations',
   'profiles',
-  'org_memberships',
-  'org_invitations',
   'permission_registry',
-  'active_routing',
-  'audit_log',
   'impersonation_sessions',
   'admin_data',
   'contact_requests',
-  'email_log',
-  'error_events',
+  'schema_migrations',
 ]);
 
 function validatePresenceCoverage() {
   const createdTables = collectMatches(/CREATE TABLE IF NOT EXISTS\s+public\.("?[\w]+"?)/g, (match) => normalizeIdentifier(match[1]));
   const rlsTables = collectMatches(/ALTER TABLE\s+public\.("?[\w]+"?)\s+ENABLE ROW LEVEL SECURITY;/g, (match) => normalizeIdentifier(match[1]));
-  const grantTables = collectMatches(/GRANT ALL ON TABLE\s+public\.("?[\w]+"?)\s+TO app_user;/g, (match) => normalizeIdentifier(match[1]));
-  const policyTables = extractArrayTableNames();
 
   for (const tableName of createdTables) {
     const createMatch = sql.match(new RegExp(`CREATE TABLE IF NOT EXISTS\\s+public\\.${tableName.replace(/"/g, '\\"')}`, 'i'));
@@ -186,49 +160,56 @@ function validatePresenceCoverage() {
       addError(RULES.TABLE_RLS_COVERAGE, `Table "${tableName}" is missing ENABLE ROW LEVEL SECURITY coverage.`, position);
     }
 
-    if (!grantTables.includes(tableName) && !TABLES_WITHOUT_APP_USER_GRANT.has(tableName)) {
-      addError(RULES.TABLE_GRANT_COVERAGE, `Table "${tableName}" is missing GRANT ALL ... TO app_user coverage.`, position);
-    }
-
-    if (!policyTables.includes(tableName) && !TABLES_WITH_CUSTOM_RLS.has(tableName)) {
-      addError(RULES.TABLE_POLICY_COVERAGE, `Table "${tableName}" is missing from the generated RLS policy loop.`, position);
-    }
   }
 }
 
+/** The SQL with each `--` comment blanked out, the same length, so match offsets still point at the right line. */
+function withoutLineComments(text) {
+  return String(text || '').replace(/--[^\n]*/g, (comment) => ' '.repeat(comment.length));
+}
+
+// Each statement is matched wherever it is on a line, whatever whitespace separates its words, and is
+// idempotent only with IF NOT EXISTS right after the object keyword.
+const NON_IDEMPOTENT_PATTERNS = {
+  table: /\bCREATE\s+TABLE(?!\s+IF\s+NOT\s+EXISTS\b)\s+(?:"?public"?\.)/gi,
+  index: /\bCREATE\s+(?:UNIQUE\s+)?INDEX(?!(?:\s+CONCURRENTLY)?\s+IF\s+NOT\s+EXISTS\b)(?=\s)/gi,
+  column: /\bADD\s+COLUMN(?!\s+IF\s+NOT\s+EXISTS\b)(?=\s)/gi,
+};
+
+/**
+ * The offsets of the CREATE TABLE (in schema public), CREATE INDEX and ADD COLUMN statements of `text`
+ * that lack IF NOT EXISTS, ignoring `--` comments: `{ table: [offset], index: [...], column: [...] }`.
+ */
+export function findNonIdempotentStatements(text) {
+  const code = withoutLineComments(text);
+  return Object.fromEntries(Object.entries(NON_IDEMPOTENT_PATTERNS).map(([kind, pattern]) => [
+    kind,
+    Array.from(code.matchAll(pattern), (match) => match.index),
+  ]));
+}
+
 function validateCreateStatements() {
-  const nonIdempotentCreateTables = Array.from(sql.matchAll(/CREATE TABLE\s+(?!IF NOT EXISTS)\s+public\./g));
-  for (const match of nonIdempotentCreateTables) {
+  const found = findNonIdempotentStatements(sql);
+  for (const offset of found.table) {
     addError(
       RULES.TABLE_IF_NOT_EXISTS,
       'Found non-idempotent CREATE TABLE. Use CREATE TABLE IF NOT EXISTS.',
-      offsetToPosition(match.index),
+      offsetToPosition(offset),
     );
   }
-
-  const nonIdempotentCreateIndexes = Array.from(sql.matchAll(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF NOT EXISTS)/g));
-  for (const match of nonIdempotentCreateIndexes) {
+  for (const offset of found.index) {
     addError(
       RULES.INDEX_IF_NOT_EXISTS,
       'Found non-idempotent CREATE INDEX. Use CREATE INDEX IF NOT EXISTS.',
-      offsetToPosition(match.index),
+      offsetToPosition(offset),
     );
   }
-
-  const lines = sql.split(/\r?\n/);
-  for (const [index, line] of lines.entries()) {
-    if (!line.includes('ADD COLUMN')) {
-      continue;
-    }
-
-    const normalized = line.trim();
-    if (normalized.startsWith('ADD COLUMN ') && !normalized.startsWith('ADD COLUMN IF NOT EXISTS ')) {
-      addError(
-        RULES.ADD_COLUMN_IF_NOT_EXISTS,
-        'Found ALTER TABLE ... ADD COLUMN without IF NOT EXISTS.',
-        { line: index + 1, column: line.indexOf('ADD COLUMN') + 1 },
-      );
-    }
+  for (const offset of found.column) {
+    addError(
+      RULES.ADD_COLUMN_IF_NOT_EXISTS,
+      'Found ALTER TABLE ... ADD COLUMN without IF NOT EXISTS.',
+      offsetToPosition(offset),
+    );
   }
 }
 
@@ -266,24 +247,17 @@ function validateRlsEngineering() {
     addError(RULES.APP_USER_ROLE, 'The setup SQL does not create the app_user role.');
   }
 
-  const schemaUsageMatch = sql.match(/GRANT USAGE ON SCHEMA public TO app_user;/i);
-  if (!schemaUsageMatch) {
-    addError(RULES.PUBLIC_SCHEMA_USAGE, 'The setup SQL is missing GRANT USAGE ON SCHEMA public TO app_user.');
-  }
-
-  // SQL011: The get_active_org_id() function powers all tenant RLS policies.
-  // If it is missing the entire tenant isolation model silently breaks.
-  if (!sql.match(/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.get_active_org_id\s*\(/i)) {
-    addError(RULES.GET_ACTIVE_ORG_ID, 'get_active_org_id() function is not defined. All tenant RLS policies depend on it.');
-  }
+  const problems = checkBrowserAccess(sql, { functionGrants: FUNCTION_EXECUTE_GRANTS });
+  for (const problem of problems.grants) addError(RULES.BROWSER_ROLE_GRANT, problem);
+  for (const problem of problems.policies) addError(RULES.BROWSER_ROLE_POLICY, problem);
+  for (const problem of problems.structure) addError(RULES.BROWSER_ACCESS_CLOSED, problem);
 }
 
-// SQL010: Every table enrolled in the tenant RLS policy loop must declare an
-// org_id column so the generated policies can filter by it.
+// SQL010: every tenant table declares org_id, which the API filters by on every read and write.
 function validateOrgIdOnTenantTables() {
-  const policyTables = extractArrayTableNames();
+  const createdTables = collectMatches(/CREATE TABLE IF NOT EXISTS\s+public\.("?[\w]+"?)/g, (match) => normalizeIdentifier(match[1]));
 
-  for (const tableName of policyTables) {
+  for (const tableName of createdTables.filter((name) => !PLATFORM_TABLES.has(name))) {
     const escapedName = tableName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // Match both quoted (e.g. public."Employees") and unquoted forms.
     const headerRegex = new RegExp(
@@ -291,7 +265,7 @@ function validateOrgIdOnTenantTables() {
       'i',
     );
     const headerMatch = sql.match(headerRegex);
-    if (!headerMatch) continue; // SQL006 already errors when the CREATE TABLE is absent.
+    if (!headerMatch) continue;
 
     const startIdx = headerMatch.index + headerMatch[0].length;
     // Find the closing ");" of this CREATE TABLE block.
@@ -301,7 +275,7 @@ function validateOrgIdOnTenantTables() {
     if (!/\borg_id\b/.test(block)) {
       addError(
         RULES.ORG_ID_COLUMN,
-        `Tenant table "${tableName}" is in the RLS policy loop but its CREATE TABLE block has no "org_id" column. Every tenant table must include org_id for row-level isolation.`,
+        `Tenant table "${tableName}" has no "org_id" column in its CREATE TABLE block. Every tenant table has one; a table of the platform itself is listed in PLATFORM_TABLES.`,
         offsetToPosition(headerMatch.index),
       );
     }
@@ -443,13 +417,7 @@ function collectFilesRecursive(rootDir, predicate) {
 
 function collectFrontendRpcNames() {
   const srcRoot = path.join(repoRoot, 'src');
-  const files = collectFilesRecursive(srcRoot, (filePath) => {
-    const normalized = filePath.replace(/\\/g, '/');
-    if (normalized.endsWith('/src/lib/setup-sql.js')) {
-      return false;
-    }
-    return /\.(js|jsx|ts|tsx)$/i.test(filePath);
-  });
+  const files = collectFilesRecursive(srcRoot, (filePath) => /\.(js|jsx|ts|tsx)$/i.test(filePath));
 
   const names = new Set();
   const rpcPattern = /\.rpc\(\s*['"](?:public\.)?([a-zA-Z_][a-zA-Z0-9_]*)['"]/g;
@@ -524,7 +492,6 @@ function validateUnqualifiedJoinAggregates() {
 // JS code and SQL file individually look correct.
 const KNOWN_UPSERT_CONFLICT_COLUMNS = {
   Settings: 'org_id,key',
-  grace_cancellation_requests: 'org_id,lesson_participant_id',
   instructor_service_capabilities: 'org_id,employee_id,service_id',
   instructor_profiles: 'employee_id',
 };
@@ -640,6 +607,14 @@ function validateUnqualifiedCteIdReferences() {
   }
 }
 
+// SQL019: every SECURITY DEFINER function is revoked from the API roles and granted only as
+// database/function-privileges.js lists, in the snapshot's last section.
+function validateFunctionExecutePrivileges() {
+  for (const problem of checkFunctionPrivileges(sql)) {
+    addError(RULES.FUNCTION_EXECUTE_PRIVILEGES, problem);
+  }
+}
+
 function validateWarnings() {
   const broadSwallows = Array.from(sql.matchAll(/WHEN others THEN NULL;/gi));
   for (const match of broadSwallows) {
@@ -740,14 +715,14 @@ function printGitHubOutput() {
     const column = finding.column ?? 1;
     const title = escapeGitHubMessage(finding.ruleId);
     const message = escapeGitHubMessage(finding.message);
-    console.log(`::${type} file=src/lib/setup-sql.js,line=${line},col=${column},title=${title}::${message}`);
+    console.log(`::${type} file=database/setup-sql.js,line=${line},col=${column},title=${title}::${message}`);
   }
 }
 
 function printJsonOutput(options, exitCode) {
   const payload = {
     tool: 'validate-setup-sql',
-    file: 'src/lib/setup-sql.js',
+    file: 'database/setup-sql.js',
     strict: options.strict,
     maxWarnings: options.maxWarnings,
     exitCode,
@@ -805,6 +780,7 @@ function main() {
     validateUnqualifiedJoinAggregates();
     validateUnqualifiedCteIdReferences();
     validateUpsertConflictIndexCoverage();
+    validateFunctionExecutePrivileges();
     validateWarnings();
   }
 
@@ -821,4 +797,7 @@ function main() {
   process.exit(exitCode);
 }
 
-main();
+// Run only from the command line, so tests can import the checks.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

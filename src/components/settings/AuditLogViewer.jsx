@@ -12,13 +12,16 @@ import {
   Settings2,
   ShieldCheck,
   UserRound,
+  Wallet,
 } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { formatAuditDetailValue, getAuditActionLabel, getAuditDetailLabel } from '@/lib/audit-log-ui.js';
+import { formatAuditDetailValue, getAuditActionLabel, getAuditCategoryLabel, getAuditDetailLabel } from '@/lib/audit-log-ui.js';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const PAGE_SIZE = 50;
 const RELATIVE_FORMATTER = new Intl.RelativeTimeFormat('he-IL', { numeric: 'auto' });
@@ -32,6 +35,11 @@ const ROLE_LABELS = {
 };
 
 const CATEGORY_META = {
+  finance: {
+    label: 'כספים',
+    icon: Wallet,
+    badgeClass: 'bg-lime-100 text-lime-800 border-lime-200',
+  },
   calendar: {
     label: 'לוח שנה',
     icon: CalendarDays,
@@ -65,7 +73,17 @@ const CATEGORY_META = {
 };
 
 const RESOURCE_LABELS = {
-  lesson_template: 'תבנית שיעור',
+  client_profile: 'לקוח',
+  lesson_participant: 'משתתף בשיעור',
+  lesson_instance: 'שיעור',
+  session_report: 'דיווח מפגש',
+  form_template: 'טופס',
+  form_submission: 'טופס שהוגש',
+  hmo_provider: 'קופה',
+  insurance_submission: 'שיעור שהוגש לקופה',
+  hmo_month_closure: 'חודש של קופה',
+  invitation: 'הזמנה',
+  lesson_template: 'שיעור קבוע',
   student: 'תלמיד',
   instructor: 'מדריך',
   org_settings: 'ארגון',
@@ -128,14 +146,21 @@ function describeAction(log) {
   return getAuditActionLabel(log?.action_type);
 }
 
-function resolveCategoryMeta(category) {
-  const normalized = String(category || '').trim().toLowerCase();
+/** Entries written without a category are placed by the first part of the event name. */
+const CATEGORY_BY_EVENT = {
+  calendar: 'calendar', template: 'calendar', access: 'students', student: 'students', client_profile: 'students',
+  waiting_list: 'students', form: 'forms', form_template: 'forms', form_block: 'forms', form_submission: 'forms',
+  required_form: 'forms', session_report: 'sessions', instructor: 'instructors', invitation: 'membership',
+};
+
+function resolveCategoryMeta(log) {
+  const normalized = String(log?.action_category || CATEGORY_BY_EVENT[String(log?.action_type || '').split('.')[0]] || '').trim().toLowerCase();
   if (CATEGORY_META[normalized]) {
     return CATEGORY_META[normalized];
   }
 
   return {
-    label: normalized || 'אחר',
+    label: getAuditCategoryLabel(normalized) || 'אחר',
     icon: History,
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
   };
@@ -158,13 +183,16 @@ function shortenIdentifier(value) {
   return `${normalized.slice(0, 8)}...${normalized.slice(-6)}`;
 }
 
+/** The code's own record of the change; what it did is in the other details. */
+const TECHNICAL_DETAILS = new Set(['origin', 'projected', 'changes']);
+
 function extractDetails(details) {
   if (!details || typeof details !== 'object' || Array.isArray(details)) {
     return [];
   }
 
   return Object.entries(details)
-    .filter(([key, value]) => key && value !== null && typeof value !== 'undefined')
+    .filter(([key, value]) => key && !TECHNICAL_DETAILS.has(key) && value !== null && typeof value !== 'undefined')
     .slice(0, 4)
     .map(([key, value]) => ({
       label: getAuditDetailLabel(key),
@@ -173,7 +201,7 @@ function extractDetails(details) {
 }
 
 function buildWhereText(log) {
-  const category = resolveCategoryMeta(log?.action_category).label;
+  const category = resolveCategoryMeta(log).label;
   const resource = resolveResource(log?.resource_type);
   return `${category} · ${resource}`;
 }
@@ -181,10 +209,12 @@ function buildWhereText(log) {
 function toSearchText(log) {
   return [
     describeAction(log),
-    resolveCategoryMeta(log.action_category).label,
+    resolveCategoryMeta(log).label,
     resolveResource(log.resource_type),
+    log.subject_name,
+    log.user_name,
     log.user_email,
-    resolveRole(log.user_role),
+    log.user_role && resolveRole(log.user_role),
     log.action_type,
     log.action_category,
     log.resource_type,
@@ -209,7 +239,7 @@ export default function AuditLogViewer({ session, orgId }) {
   const visibleLogs = useMemo(() => {
     if (!filterText) return logs;
 
-    return logs.filter((log) => toSearchText(log).includes(filterText));
+    return findWithLayoutFix(filterText, (query) => logs.filter((log) => toSearchText(log).includes(query)));
   }, [logs, filterText]);
 
   async function fetchLogs({ cursor = null, append = false } = {}) {
@@ -239,7 +269,7 @@ export default function AuditLogViewer({ session, orgId }) {
       setHasMore(Boolean(pagination.has_more));
       setNextCursor(pagination.next_cursor || null);
     } catch (fetchError) {
-      setError(fetchError?.message || 'שגיאה בטעינת יומן הביקורת');
+      setError(resolveUserErrorMessage(fetchError, 'שגיאה בטעינת יומן הביקורת'));
     } finally {
       if (append) {
         setIsLoadingMore(false);
@@ -275,7 +305,7 @@ export default function AuditLogViewer({ session, orgId }) {
       </div>
 
       <div className="max-w-sm">
-        <Input
+        <Input aria-label="חיפוש חופשי לפי מה קרה, מי ביצע ואיפה"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="חיפוש חופשי לפי מה קרה, מי ביצע ואיפה"
@@ -297,14 +327,16 @@ export default function AuditLogViewer({ session, orgId }) {
         <div className="space-y-3">
           {visibleLogs.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-slate-500">
-              לא נמצאו רשומות יומן ביקורת.
+              {filterText && hasMore
+                ? 'לא נמצאו רשומות מתאימות בין אלה שנטענו. יש רשומות ישנות יותר: "טען עוד".'
+                : 'לא נמצאו רשומות יומן ביקורת.'}
             </div>
           ) : (
             visibleLogs.map((log) => {
-              const categoryMeta = resolveCategoryMeta(log.action_category);
+              const categoryMeta = resolveCategoryMeta(log);
               const CategoryIcon = categoryMeta.icon;
-              const actor = log.user_email || 'משתמש מערכת';
-              const role = resolveRole(log.user_role);
+              const actor = log.user_name || log.user_email || 'מערכת';
+              const role = log.user_role ? resolveRole(log.user_role) : '';
               const details = extractDetails(log.details);
 
               return (
@@ -315,11 +347,10 @@ export default function AuditLogViewer({ session, orgId }) {
                         <CategoryIcon className="h-5 w-5" />
                       </div>
                       <div>
-                        <p className="text-base font-semibold text-slate-900">{describeAction(log)}</p>
+                        <p className="text-base font-semibold text-slate-900">{describeAction(log)}{log.subject_name ? ` · ${log.subject_name}` : ''}</p>
                         <p className="mt-1 text-sm text-slate-600">
                           <span className="font-medium text-slate-700">{actor}</span>
-                          <span className="mx-1.5">•</span>
-                          <span>{role}</span>
+                          {role ? <><span className="mx-1.5">•</span><span>{role}</span></> : null}
                         </p>
                       </div>
                     </div>

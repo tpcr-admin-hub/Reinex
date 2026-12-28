@@ -69,7 +69,7 @@ export default function AcceptInvitePage() {
           return;
         }
         console.error('Failed to load invitation by token', error);
-        const message = hebrewMessageOrFallback(error?.message, 'טעינת ההזמנה נכשלה. נסה שוב מאוחר יותר.');
+        const message = hebrewMessageOrFallback(error?.message, 'טעינת ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.');
         setLoadError(message);
         setStatus(STATUS_ERROR);
       });
@@ -119,7 +119,7 @@ export default function AcceptInvitePage() {
 
   const handleAccept = async () => {
     if (!session || !invitation || invitation.status !== 'pending') {
-      setActionError('ההזמנה אינה זמינה לאישור. רענן את הדף או בקש הזמנה חדשה.');
+      setActionError('ההזמנה אינה זמינה לאישור. יש לרענן את הדף או לבקש הזמנה חדשה.');
       return;
     }
 
@@ -139,7 +139,7 @@ export default function AcceptInvitePage() {
       setInvitation((previous) => (previous ? { ...previous, status: 'accepted' } : previous));
     } catch (error) {
       console.error('Failed to accept invitation', error);
-      setActionError(hebrewMessageOrFallback(error?.message, 'אישור ההזמנה נכשל. נסה שוב מאוחר יותר.'));
+      setActionError(hebrewMessageOrFallback(error?.message, 'אישור ההזמנה נכשל. כדאי לנסות שוב מאוחר יותר.'));
     } finally {
       setActionState('idle');
     }
@@ -147,7 +147,7 @@ export default function AcceptInvitePage() {
 
   const handleDecline = async () => {
     if (!session || !invitation || invitation.status !== 'pending') {
-      setActionError('ההזמנה אינה זמינה לדחייה. רענן את הדף או בקש הזמנה חדשה.');
+      setActionError('ההזמנה אינה זמינה לדחייה. יש לרענן את הדף או לבקש הזמנה חדשה.');
       return;
     }
 
@@ -158,7 +158,7 @@ export default function AcceptInvitePage() {
       setInvitation((previous) => (previous ? { ...previous, status: 'declined' } : previous));
     } catch (error) {
       console.error('Failed to decline invitation', error);
-      setActionError(hebrewMessageOrFallback(error?.message, 'דחיית ההזמנה נכשלה. נסה שוב מאוחר יותר.'));
+      setActionError(hebrewMessageOrFallback(error?.message, 'דחיית ההזמנה נכשלה. כדאי לנסות שוב מאוחר יותר.'));
     } finally {
       setActionState('idle');
     }
@@ -174,19 +174,19 @@ export default function AcceptInvitePage() {
         replace: true,
         state: {
           from: { pathname: '/accept-invite', search },
-          message: 'התנתקת בהצלחה. התחבר עם החשבון המתאים להזמנה.',
+          message: 'יש להתחבר עם החשבון שאליו נשלחה ההזמנה.',
         },
       });
     } catch (error) {
       console.error('Failed to sign out for invitation mismatch', error);
-      setActionError('התנתקות נכשלה. נסה שוב או רענן את הדף.');
+      setActionError('ההתנתקות נכשלה. אפשר לנסות שוב.');
     } finally {
       setSigningOut(false);
     }
   };
 
-  const handleGoToDashboard = () => {
-    navigate('/dashboard', { replace: true });
+  const handleGoToCalendar = () => {
+    navigate('/calendar', { replace: true });
   };
 
   const renderLoading = () => (
@@ -212,7 +212,7 @@ export default function AcceptInvitePage() {
         {loadError}
       </div>
       <p className="text-sm text-slate-600 leading-relaxed">
-        אם הבעיה נמשכת, פנה למנהל הארגון כדי לקבל קישור הזמנה חדש.
+        אם הבעיה נמשכת, יש לפנות להנהלת הארגון לקבלת קישור חדש.
       </p>
     </div>
   );
@@ -244,9 +244,9 @@ export default function AcceptInvitePage() {
     <div className="p-8 space-y-6 text-end">
       <div className="space-y-2">
         <p className="text-sm text-blue-500 font-medium">{organizationName}</p>
-        <h2 className="text-2xl font-bold text-slate-900">ברוך הבא{user?.name ? `, ${user.name}` : ''}!</h2>
+        <h2 className="text-2xl font-bold text-slate-900">שלום{user?.name ? ` ${user.name}` : ''}!</h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          באמצעות אישור ההזמנה תזכה לגישה מלאה למשאבי הארגון. אם אינך מצפה להזמנה הזו, ניתן לדחות אותה.
+          אישור ההזמנה פותח גישה לארגון, לפי ההרשאה שנקבעה בו. אם ההזמנה לא מוכרת, אפשר לדחות אותה.
         </p>
       </div>
       {actionError ? (
@@ -282,19 +282,19 @@ export default function AcceptInvitePage() {
       <div className="flex items-center justify-end gap-3 text-green-600">
         <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
         <div>
-          <p className="text-lg font-bold text-slate-900">את/ה כבר חבר/ה בארגון</p>
+          <p className="text-lg font-bold text-slate-900">ההצטרפות לארגון הושלמה</p>
           <p className="text-sm text-slate-600 leading-relaxed">
-            סיימנו לעדכן את החברות שלך. תוכל להמשיך ללוח הבקרה כדי להתחיל לעבוד.
+            אפשר להמשיך ליומן ולהתחיל לעבוד.
           </p>
         </div>
       </div>
       <button
         type="button"
-        onClick={handleGoToDashboard}
+        onClick={handleGoToCalendar}
         className="w-full bg-gradient-to-l from-blue-600 to-indigo-500 text-white py-3 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2"
       >
         <Home className="w-5 h-5" />
-        <span>מעבר ללוח הבקרה</span>
+        <span>מעבר ליומן</span>
       </button>
     </div>
   );
@@ -304,9 +304,11 @@ export default function AcceptInvitePage() {
       <div className="bg-slate-100 border border-slate-200 text-slate-700 rounded-2xl px-4 py-3 flex items-start gap-3" role="status">
         <AlertCircle className="w-5 h-5 mt-0.5" aria-hidden="true" />
         <div className="space-y-1">
-          <p className="text-sm font-semibold">ההזמנה אינה זמינה</p>
+          <p className="text-sm font-semibold">{invitation?.status === 'declined' ? 'ההזמנה נדחתה' : 'ההזמנה אינה זמינה'}</p>
           <p className="text-sm leading-relaxed">
-            ההזמנה הזו כבר עובדה או בוטלה ולכן לא ניתן להשתמש בה. בקש מהמנהל לשלוח קישור חדש במידת הצורך.
+            {invitation?.status === 'declined'
+              ? 'לא נפתחה גישה לארגון. אם זו טעות, יש לבקש ממנהלי הארגון הזמנה חדשה.'
+              : 'ההזמנה הזו כבר עובדה או בוטלה ולכן לא ניתן להשתמש בה. אם צריך, אפשר לבקש ממנהלי הארגון קישור חדש.'}
           </p>
         </div>
       </div>

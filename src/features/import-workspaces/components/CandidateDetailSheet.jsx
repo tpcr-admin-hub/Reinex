@@ -1,3 +1,4 @@
+import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import { useState, useEffect } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
@@ -42,12 +43,8 @@ const FIELD_LABELS = {
   status_inference:         'מקור הצעת הסטטוס',
 };
 
-const CUSTOMER_TYPE_LABELS = {
-  student:            'תלמיד/ה',
-  one_time_customer:  'לקוח/ה חד-פעמי/ת',
-};
-
 const SELECT_FIELD_OPTIONS = {
+  relationship: GUARDIAN_RELATIONSHIP_OPTIONS,
   customer_type: [
     { value: 'student',           label: 'תלמיד/ה' },
     { value: 'one_time_customer', label: 'לקוח/ה חד-פעמי/ת' },
@@ -61,7 +58,7 @@ const SELECT_FIELD_OPTIONS = {
     { value: 'scheduled', label: 'מתוכנן' },
     { value: 'attended', label: 'השתתף/ה' },
     { value: 'no_show', label: 'לא הגיע/ה' },
-    { value: 'cancelled_student', label: 'בוטל על ידי הלקוח/ה' },
+    { value: 'cancelled_student', label: 'ביטול ע"י הלקוח' },
     { value: 'cancelled_clinic', label: 'בוטל על ידי הארגון' },
   ],
 };
@@ -367,7 +364,8 @@ function hasValue(field, data) {
 }
 
 function displayValue(field, value) {
-  if (field === 'customer_type') return CUSTOMER_TYPE_LABELS[value] || value || '—';
+  const option = SELECT_FIELD_OPTIONS[field]?.find((item) => item.value === value);
+  if (option) return option.label;
   if (field === 'is_active') return value === true ? 'פעיל/ה' : value === false ? 'לא פעיל/ה' : '—';
   if (BOOLEAN_FIELDS.has(field)) return value ? 'כן' : 'לא';
   if (value === null || value === undefined || value === '') return '—';
@@ -548,7 +546,11 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
         const data = await searchLinkTargets({ query: q, entityType: candidate?.entity_type });
         if (!cancelled) setLinkResults(data?.results || []);
       } catch (err) {
-        if (!cancelled) setLinkError(err.message || 'שגיאה בחיפוש');
+        if (!cancelled) {
+          // The results of the previous text do not belong to this one.
+          setLinkResults([]);
+          setLinkError(err.message || 'שגיאה בחיפוש');
+        }
       } finally {
         if (!cancelled) setLinkLoading(false);
       }
@@ -794,7 +796,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
           disabled={savingField !== null}
         >
           <SelectTrigger id={editorId} className="h-8 text-sm">
-            <SelectValue placeholder="— בחר —" />
+            <SelectValue placeholder="— בחירה —" />
           </SelectTrigger>
           <SelectContent>
             {SELECT_FIELD_OPTIONS[field].map((opt) => (
@@ -995,7 +997,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                           type="button"
                           onClick={() => startEdit(field)}
                           disabled={busy}
-                          aria-label={`ערוך ${FIELD_LABELS[field] || field}`}
+                          aria-label={`עריכת ${FIELD_LABELS[field] || field}`}
                           className="text-muted-foreground hover:text-foreground disabled:opacity-50"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -1049,7 +1051,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   className="flex items-center gap-1.5 text-xs text-primary hover:underline disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  הוסף שדה חסר
+                  הוספת שדה חסר
                 </button>
                 {addOpen && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1151,7 +1153,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   disabled={runningDryRun || busy}
                 >
                   <Zap className="h-4 w-4" />
-                  {runningDryRun ? 'בודק ללא ייבוא…' : activeDryRunSummary ? 'בדוק שוב ללא ייבוא' : 'בדוק ללא ייבוא'}
+                  {runningDryRun ? 'בודקים ללא ייבוא…' : activeDryRunSummary ? 'בדיקה חוזרת ללא ייבוא' : 'בדיקה ללא ייבוא'}
                 </Button>
                 <p className="text-xs text-muted-foreground">
                   הבדיקה מראה מה יקרה בייבוא הסופי, בלי ליצור או לעדכן נתונים בפועל.
@@ -1169,7 +1171,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                     <p className="text-xs text-muted-foreground">
                       {entity_type === 'instructor'
                         ? 'אפשר לקשר את המדריך/ה למדריך/ה שכבר קיים/ת, ליצור רשומה חדשה ללא חשבון משתמש, או לדלג.'
-                        : 'אם זו אותה רשומה שכבר קיימת במערכת, קשר אותה לרשומה הקיימת. אם זה אדם אחר עם פרט דומה, צור רשומה חדשה. אם לא רוצים לייבא את השורה, דלג עליה.'}
+                        : 'אם זו אותה רשומה שכבר קיימת במערכת, כדאי לקשר אותה לרשומה הקיימת. אם זה אדם אחר עם פרט דומה, יש ליצור רשומה חדשה. אם לא רוצים לייבא את השורה, אפשר לדלג עליה.'}
                     </p>
                     <Button
                       variant="outline"
@@ -1211,7 +1213,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                   disabled={busy}
                 >
                   <XCircle className="h-4 w-4" />
-                  דלג על שורה זו
+                  דילוג על השורה
                 </Button>
               </>
             )}
@@ -1275,7 +1277,7 @@ export function CandidateDetailSheet({ candidate, workspaceId, open, onClose, on
                         disabled={linking}
                       />
                     </div>
-                    {!linkLoading && linkQuery.trim().length >= 2 && linkResults.length === 0 && (
+                    {!linkLoading && !linkError && linkQuery.trim().length >= 2 && linkResults.length === 0 && (
                       <p className="text-xs text-muted-foreground">לא נמצאו רשומות מתאימות.</p>
                     )}
                     {linkResults.map((profile) => (

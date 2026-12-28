@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/auth/AuthContext';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 
 function buildQueryParams(orgId, params) {
   const searchParams = new URLSearchParams();
@@ -16,177 +18,93 @@ function buildQueryParams(orgId, params) {
   return searchParams;
 }
 
+const CHECK_DELAY_MS = 250;
+
 export function useStudentNameSuggestions(nameInput, { excludeStudentId } = {}) {
   const { session } = useAuth();
   const { activeOrgId } = useOrg();
   const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const debounceRef = useRef(null);
+  const latest = useLatestRequest();
 
   useEffect(() => {
-    if (!session || !activeOrgId) {
-      setSuggestions([]);
-      return undefined;
-    }
-
+    // Begins on every change, so a check that is still on its way never answers for the new text.
+    const isCurrent = latest.begin();
     const trimmed = typeof nameInput === 'string' ? nameInput.trim() : '';
-    if (!trimmed || trimmed.length < 2) {
+    setError('');
+
+    if (!session || !activeOrgId || trimmed.length < 2) {
       setSuggestions([]);
+      setLoading(false);
       return undefined;
     }
 
     setLoading(true);
-    setError('');
-
-    debounceRef.current = window.setTimeout(async () => {
+    const timer = window.setTimeout(async () => {
       try {
         const searchParams = buildQueryParams(activeOrgId, { query: trimmed });
         const results = await authenticatedFetch(`students-search?${searchParams.toString()}`, { session });
-        const allResults = Array.isArray(results) ? results : [];
-        
-        // Filter out the current student being edited
-        const filtered = excludeStudentId 
-          ? allResults.filter(student => student.id !== excludeStudentId)
-          : allResults;
-        
-        setSuggestions(filtered);
+        if (!isCurrent()) return;
+        const rows = Array.isArray(results) ? results : [];
+        setSuggestions(excludeStudentId ? rows.filter((student) => student.id !== excludeStudentId) : rows);
       } catch (err) {
+        if (!isCurrent()) return;
         setSuggestions([]);
-        setError(err?.message || 'חיפוש התלמידים נכשל.');
+        setError(resolveUserErrorMessage(err, 'חיפוש תלמידים דומים נכשל.'));
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
-    }, 250);
+    }, CHECK_DELAY_MS);
 
-    return () => {
-      if (debounceRef.current) {
-        window.clearTimeout(debounceRef.current);
-      }
-    };
-  }, [nameInput, session, activeOrgId, excludeStudentId]);
+    return () => window.clearTimeout(timer);
+  }, [nameInput, session, activeOrgId, excludeStudentId, latest]);
 
   return { suggestions, loading, error };
 }
 
+/** Looks for another student with the typed identity number. The number itself is never logged. */
 export function useIdentityNumberGuard(identityNumberInput, { excludeStudentId } = {}) {
   const { session } = useAuth();
   const { activeOrgId } = useOrg();
   const [duplicate, setDuplicate] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const debounceRef = useRef(null);
-  const lastCheckedRef = useRef('');
-  const lastDuplicateIdRef = useRef('');
+  const latest = useLatestRequest();
 
   useEffect(() => {
-    if (!session || !activeOrgId) {
-      console.log('[useNationalIdGuard] Missing session or org, clearing state', {
-        hasSession: !!session,
-        activeOrgId: activeOrgId || 'none',
-      });
-      setDuplicate(null);
-      lastCheckedRef.current = '';
-      lastDuplicateIdRef.current = '';
-      return undefined;
-    }
-
+    const isCurrent = latest.begin();
     const trimmed = typeof identityNumberInput === 'string' ? identityNumberInput.trim() : '';
-    console.log('[useNationalIdGuard] Input changed', {
-      raw: identityNumberInput,
-      trimmed,
-      isEmpty: !trimmed,
-      excludeStudentId: excludeStudentId || 'none',
-    });
-
-    if (!trimmed) {
-      console.log('[useNationalIdGuard] Empty input, clearing duplicate state');
-      setDuplicate(null);
-      setError('');
-      lastCheckedRef.current = '';
-      lastDuplicateIdRef.current = '';
-      return undefined;
-    }
-
-    console.log('[useNationalIdGuard] Starting debounced check (250ms)', { trimmed });
-    setLoading(true);
     setError('');
 
-    debounceRef.current = window.setTimeout(async () => {
+    if (!session || !activeOrgId || !trimmed) {
+      setDuplicate(null);
+      setLoading(false);
+      return undefined;
+    }
+
+    setLoading(true);
+    const timer = window.setTimeout(async () => {
       try {
         const searchParams = buildQueryParams(activeOrgId, {
           identity_number: trimmed,
           exclude_id: excludeStudentId,
         });
-        const url = `students-check-id?${searchParams.toString()}`;
-        console.log('[useNationalIdGuard] Calling API', {
-          url,
-          identityNumber: trimmed,
-          excludeStudentId: excludeStudentId || 'none',
-          orgId: activeOrgId,
-        });
-
-        const payload = await authenticatedFetch(url, { session });
-        console.log('[useNationalIdGuard] API response received', {
-          payload,
-          exists: payload?.exists,
-          hasStudent: !!payload?.student,
-          studentId: payload?.student?.id,
-          studentName: payload?.student?.name,
-        });
-
-        lastCheckedRef.current = trimmed;
-
-        if (payload?.exists && payload.student) {
-          // Extra safety check: ensure the duplicate is not the student being excluded
-          if (excludeStudentId && payload.student.id === excludeStudentId) {
-            console.log('[useNationalIdGuard] Duplicate is excluded student, ignoring', {
-              duplicateId: payload.student.id,
-              excludeStudentId,
-            });
-            setDuplicate(null);
-            lastDuplicateIdRef.current = '';
-          } else {
-            console.log('[useNationalIdGuard] Setting duplicate state', {
-              student: payload.student,
-              id: payload.student.id,
-              name: payload.student.name,
-            });
-            setDuplicate(payload.student);
-            lastDuplicateIdRef.current = payload.student.id || trimmed;
-          }
-        } else {
-          console.log('[useNationalIdGuard] No duplicate found, clearing state');
-          setDuplicate(null);
-          lastDuplicateIdRef.current = '';
-        }
+        const payload = await authenticatedFetch(`students-check-id?${searchParams.toString()}`, { session });
+        if (!isCurrent()) return;
+        const found = payload?.exists ? payload.student : null;
+        setDuplicate(found && found.id !== excludeStudentId ? found : null);
       } catch (err) {
-        console.error('[useNationalIdGuard] API call failed', {
-          error: err,
-          message: err?.message,
-          status: err?.status,
-          identityNumber: trimmed,
-        });
+        if (!isCurrent()) return;
         setDuplicate(null);
-        lastDuplicateIdRef.current = '';
-        setError(err?.message || 'אימות תעודה נכשל.');
+        setError(resolveUserErrorMessage(err, 'בדיקת מספר הזהות נכשלה.'));
       } finally {
-        console.log('[useNationalIdGuard] Finished check, setting loading=false');
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
-    }, 250);
+    }, CHECK_DELAY_MS);
 
-    return () => {
-      if (debounceRef.current) {
-        window.clearTimeout(debounceRef.current);
-      }
-    };
-  }, [identityNumberInput, session, activeOrgId, excludeStudentId]);
+    return () => window.clearTimeout(timer);
+  }, [identityNumberInput, session, activeOrgId, excludeStudentId, latest]);
 
   return { duplicate, loading, error };
-}
-
-// Backward-compatible export name
-export function useNationalIdGuard(nationalIdInput, options) {
-  return useIdentityNumberGuard(nationalIdInput, options);
 }

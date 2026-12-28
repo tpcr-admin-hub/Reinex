@@ -62,7 +62,7 @@ export default function LinkEmployeeMemberDialog({
       await onLinked?.();
     } catch (error) {
       console.error('Failed to link org member to employee', error);
-      toast.error(error?.message || 'שיוך חבר הארגון נכשל.');
+      toast.apiError(error, { fallback: 'שיוך חבר הארגון נכשל.' });
     } finally {
       setIsSubmitting(false);
     }
@@ -74,7 +74,7 @@ export default function LinkEmployeeMemberDialog({
         <DialogHeader>
           <DialogTitle className="text-end">שיוך חבר ארגון קיים</DialogTitle>
           <DialogDescription className="text-end">
-            בחר חבר ארגון קיים שעדיין לא מחובר לכרטיס עובד, כדי לשייך אותו ל-{employee?.first_name || 'העובד'}.
+            בחירת חבר ארגון קיים שעדיין לא מחובר לכרטיס עובד, כדי לשייך אותו ל-{employee?.first_name || 'העובד'}.
           </DialogDescription>
         </DialogHeader>
 
@@ -82,8 +82,8 @@ export default function LinkEmployeeMemberDialog({
           <div className="space-y-2">
             <div className="text-xs font-medium text-slate-600">חבר ארגון</div>
             <Select value={selectedMemberId} onValueChange={setSelectedMemberId}>
-              <SelectTrigger>
-                <SelectValue placeholder="בחר חבר ארגון קיים" />
+              <SelectTrigger aria-label="חבר ארגון">
+                <SelectValue placeholder="בחירת חבר ארגון קיים" />
               </SelectTrigger>
               <SelectContent>
                 {availableMembers.map((member) => (
@@ -100,10 +100,10 @@ export default function LinkEmployeeMemberDialog({
             ) : null}
           </div>
 
-          <div className="flex flex-row-reverse gap-2 border-t pt-4">
+          <div className="flex justify-end gap-2 border-t pt-4">
             <Button type="submit" disabled={isSubmitting || !selectedMemberId}>
               <Link2 className="me-2 h-4 w-4" />
-              {isSubmitting ? 'משייך...' : 'שייך לחבר הארגון'}
+              {isSubmitting ? 'משייכים...' : 'שיוך לחבר הארגון'}
             </Button>
             <Button type="button" variant="outline" onClick={() => handleClose(false)} disabled={isSubmitting}>
               ביטול

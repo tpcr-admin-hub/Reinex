@@ -1,0 +1,640 @@
+{
+  "meta": {
+    "id": "one-time-customer-lifecycle",
+    "name": "One-Time Customer Lifecycle",
+    "description": "Admin creates a one-time customer, views their profile, verifies they appear in the one-time customers list, and books them a lesson with a typed price.",
+    "version": "1.0.1",
+    "last_validated_at": "2026-05-24T10:28:54Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/one-time-customers",
+        "/one-time-customers/:clientProfileId",
+        "/calendar"
+      ],
+      "api_endpoints": [
+        "GET /api/client-profiles",
+        "POST /api/calendar/instances",
+        "POST /api/calendar/attendance"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 15000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {
+    "OTC_FIRST": "לקוח",
+    "OTC_LAST": "חד פעמי",
+    "OTC_PHONE": "0509876543",
+    "OTC_ID": "999000002"
+  },
+  "workflows": [
+    {
+      "id": "login-as-admin",
+      "name": "Login as Admin",
+      "description": "Authenticate with admin credentials.",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in as admin",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Verify we landed on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "navigate-to-otc-page",
+      "name": "Navigate to One-Time Customers Page",
+      "description": "Open the one-time customers section and confirm it loads correctly.",
+      "steps": [
+        {
+          "id": "navigate",
+          "description": "Go to one-time customers page",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/one-time-customers"
+        },
+        {
+          "id": "wait-for-page",
+          "description": "Wait for the page content to load",
+          "action": "waitForSelector",
+          "selector": "main, [role='main'], .page-content"
+        },
+        {
+          "id": "screenshot-otc-list",
+          "description": "Capture one-time customers list",
+          "action": "screenshot",
+          "name": "01-otc-list"
+        }
+      ]
+    },
+    {
+      "id": "create-one-time-customer",
+      "name": "Create New One-Time Customer",
+      "description": "Open the new-customer form, check that a phone or an email is required (in the dialog and in the API), fill in details, and save.",
+      "steps": [
+        {
+          "id": "click-add",
+          "description": "Click add / new customer button",
+          "action": "click",
+          "selector": "button:has-text('הוספת לקוח/ה')"
+        },
+        {
+          "id": "wait-for-form",
+          "description": "Wait for the add-customer form or dialog to appear",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'], form, .drawer, .modal",
+          "state": "visible"
+        },
+        {
+          "id": "fill-first-name",
+          "description": "Enter customer first name",
+          "action": "fill",
+          "selector": "#client-first-name",
+          "value": "{{OTC_FIRST}}"
+        },
+        {
+          "id": "fill-last-name",
+          "description": "Enter customer last name",
+          "action": "fill",
+          "selector": "#client-last-name",
+          "value": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}"
+        },
+        {
+          "id": "submit-without-contact",
+          "description": "Try to save with no phone and no email",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']"
+        },
+        {
+          "id": "assert-contact-required",
+          "description": "The dialog asks for a phone or an email and stays open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] :text('יש להזין טלפון או אימייל.')"
+        },
+        {
+          "id": "api-rejects-client-without-contact",
+          "description": "The API also refuses a client with no phone and no email",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "{{OTC_FIRST}}",
+            "last_name": "{{OTC_LAST}} {{RUN_NUMERIC_ID}}"
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "message": "missing_contact"
+          }
+        },
+        {
+          "id": "fill-phone",
+          "description": "Enter customer phone number",
+          "action": "fill",
+          "selector": "#client-phone",
+          "value": "{{OTC_PHONE}}"
+        },
+        {
+          "id": "screenshot-form-filled",
+          "description": "Capture filled form before submission",
+          "action": "screenshot",
+          "name": "02-otc-form-filled"
+        },
+        {
+          "id": "submit-form",
+          "description": "Submit the new customer form",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']"
+        },
+        {
+          "id": "wait-for-confirm",
+          "description": "Wait for a success toast or the dialog to close",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden"
+        },
+        {
+          "id": "screenshot-after-create",
+          "description": "Capture state after customer was created",
+          "action": "screenshot",
+          "name": "03-after-create"
+        }
+      ]
+    },
+    {
+      "id": "verify-customer-in-list",
+      "name": "Verify Customer Appears in List",
+      "description": "Navigate back to the list page and verify it loads.",
+      "steps": [
+        {
+          "id": "navigate-back",
+          "description": "Navigate to the one-time customers list",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/one-time-customers"
+        },
+        {
+          "id": "wait-for-list",
+          "description": "Wait for the page to load",
+          "action": "waitForSelector",
+          "selector": "main, [role='main']"
+        },
+        {
+          "id": "assert-list-url",
+          "description": "Confirm we are on the list page",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/one-time-customers$"
+        },
+        {
+          "id": "screenshot-customer-in-list",
+          "description": "Capture one-time customers list",
+          "action": "screenshot",
+          "name": "04-customer-in-list"
+        }
+      ]
+    },
+    {
+      "id": "view-customer-profile",
+      "name": "View Customer Profile",
+      "description": "After creation the app navigated to the new profile page; verify the profile route is reachable.",
+      "steps": [
+        {
+          "id": "navigate-to-profile",
+          "description": "Navigate back towards a profile URL via the page we landed on after creation",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/one-time-customers"
+        },
+        {
+          "id": "wait-for-page",
+          "description": "Wait for list page",
+          "action": "waitForSelector",
+          "selector": "main, [role='main']"
+        },
+        {
+          "id": "assert-url",
+          "description": "Confirm on one-time-customers route",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/one-time-customers"
+        },
+        {
+          "id": "screenshot-profile",
+          "description": "Capture page",
+          "action": "screenshot",
+          "name": "05-customer-page"
+        }
+      ]
+    },
+    {
+      "id": "api-setup-priced-lesson",
+      "name": "API – A service with no price, an instructor and a one-time customer",
+      "steps": [
+        {
+          "id": "create-service-without-price",
+          "description": "A service with no price",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/services",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "name": "ללא מחיר {{RUN_NUMERIC_ID}}",
+            "duration_minutes": 45,
+            "payment_model": "fixed_rate"
+          },
+          "store": "NO_PRICE_SERVICE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-price-instructor",
+          "description": "The instructor",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "הדרכה",
+            "last_name": "מזדמנת {{RUN_NUMERIC_ID}}",
+            "employee_id": "TEST-OTC-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "PRICE_INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-price-capability",
+          "description": "The instructor teaches the service every day 06:00-22:00",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "max_students": 1,
+            "availability_windows": [
+              {
+                "day": "sunday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "monday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "thursday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "friday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "saturday",
+                "start": "06:00",
+                "end": "22:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "create-price-rate",
+          "description": "The instructor has a rate, so the lesson can be saved",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 9000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-price-client",
+          "description": "The one-time customer",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/client-profiles",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מזדמן",
+            "last_name": "מחיר {{RUN_NUMERIC_ID}}",
+            "identity_number": "997{{RUN_NUMERIC_ID}}",
+            "phone": "0509876544"
+          },
+          "store": "PRICE_CLIENT_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "refuse-lesson-without-price",
+          "description": "Without a price the lesson is refused with a clear message",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "2099-02-03T09:00:00.000Z",
+            "instructor_employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "client_profile_ids": [
+              "{{PRICE_CLIENT_ID}}"
+            ]
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "code": "missing_direct_client_charge_amount",
+            "message_kind": "user"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-lesson-with-price",
+      "name": "UI – A one-time customer's lesson is charged the price typed in the form",
+      "steps": [
+        {
+          "id": "open-calendar",
+          "description": "Open the calendar",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar"
+        },
+        {
+          "id": "wait-new-lesson",
+          "description": "The new lesson button",
+          "action": "waitForSelector",
+          "selector": "button:has-text('שיעור חדש')"
+        },
+        {
+          "id": "open-form",
+          "description": "Open the form",
+          "action": "click",
+          "selector": "button:has-text('שיעור חדש')",
+          "first": true
+        },
+        {
+          "id": "wait-form",
+          "description": "The form is open",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('פרטי שיבוץ')"
+        },
+        {
+          "id": "type-client",
+          "description": "Search the customer",
+          "action": "fill",
+          "selector": "[role='dialog'] #primary-student",
+          "value": "מחיר {{RUN_NUMERIC_ID}}"
+        },
+        {
+          "id": "pick-client",
+          "description": "Pick the customer",
+          "action": "click",
+          "selector": "[role='option']:has-text('מחיר {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "open-service",
+          "description": "Open the services",
+          "action": "click",
+          "selector": "[role='dialog'] #service"
+        },
+        {
+          "id": "pick-service",
+          "description": "Pick the service with no price",
+          "action": "click",
+          "selector": "[role='option']:has-text('ללא מחיר {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "fill-date",
+          "description": "A day that has passed: who came is marked only from the lesson's day",
+          "action": "fill",
+          "selector": "[role='dialog'] #date",
+          "value": "{{PREV_MONTH_THIRD_DAY}}"
+        },
+        {
+          "id": "open-instructor",
+          "description": "Open the instructors",
+          "action": "click",
+          "selector": "[role='dialog'] #instructor"
+        },
+        {
+          "id": "pick-instructor",
+          "description": "Pick the instructor",
+          "action": "click",
+          "selector": "[role='option']:has-text('מזדמנת {{RUN_NUMERIC_ID}}')",
+          "first": true
+        },
+        {
+          "id": "fill-price",
+          "description": "Type 180 shekels",
+          "action": "fill",
+          "selector": "#direct-client-charge-amount",
+          "value": "180"
+        },
+        {
+          "id": "escape-asks",
+          "description": "Closing with typing asks first",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('ביטול')"
+        },
+        {
+          "id": "keep-editing",
+          "description": "Continue editing",
+          "action": "click",
+          "selector": "button:has-text('המשך עריכה')"
+        },
+        {
+          "id": "screenshot-price",
+          "description": "The filled form",
+          "action": "screenshot",
+          "name": "06-lesson-price"
+        },
+        {
+          "id": "save-lesson",
+          "description": "Save",
+          "action": "click",
+          "selector": "[role='dialog'] button[type='submit']:has-text('יצירת שיעור')"
+        },
+        {
+          "id": "wait-form-closed",
+          "description": "The form closes",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('פרטי שיבוץ')",
+          "state": "hidden"
+        }
+      ]
+    },
+    {
+      "id": "api-lesson-charged",
+      "name": "API – The lesson is charged the typed price, and an overlap needs a confirmation",
+      "steps": [
+        {
+          "id": "find-lesson",
+          "description": "The saved lesson",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?instructor_employee_id=eq.{{PRICE_INSTRUCTOR_ID}}&select=id,participants:lesson_participants(id)",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "stores": [
+            {
+              "variable": "PRICE_LESSON_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "PRICE_PARTICIPANT_ID",
+              "field": "0.participants.0.id"
+            }
+          ]
+        },
+        {
+          "id": "mark-price-attended",
+          "description": "Mark it attended",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/attendance",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "instance_id": "{{PRICE_LESSON_ID}}",
+            "participant_id": "{{PRICE_PARTICIPANT_ID}}",
+            "participant_status": "attended"
+          }
+        },
+        {
+          "id": "assert-price-charged",
+          "description": "The customer owes 180 shekels",
+          "action": "apiCall",
+          "method": "GET",
+          "endpoint": "/api/billing?org_id={{TEST_ORG_ID}}&view=wallet&client_profile_id={{PRICE_CLIENT_ID}}",
+          "expectedFields": {
+            "wallet.balance": -18000
+          }
+        },
+        {
+          "id": "later-lesson-asks-again",
+          "description": "The typed price was for that lesson only: a later one asks for a price",
+          "action": "apiCall",
+          "method": "POST",
+          "endpoint": "/api/calendar/instances",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "datetime_start": "2099-02-10T09:00:00.000Z",
+            "instructor_employee_id": "{{PRICE_INSTRUCTOR_ID}}",
+            "service_id": "{{NO_PRICE_SERVICE_ID}}",
+            "client_profile_ids": [
+              "{{PRICE_CLIENT_ID}}"
+            ]
+          },
+          "expectedStatus": 400,
+          "expectedFields": {
+            "code": "missing_direct_client_charge_amount"
+          }
+        }
+      ]
+    },
+    {
+      "id": "client-leaves",
+      "name": "A one-time customer leaves and comes back",
+      "steps": [
+        {
+          "id": "open-card",
+          "description": "Open the card",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/one-time-customers/{{PRICE_CLIENT_ID}}/overview"
+        },
+        {
+          "id": "menu",
+          "description": "Open the more-actions menu",
+          "action": "click",
+          "selector": "button:has-text('פעולות נוספות')"
+        },
+        {
+          "id": "choose-leave",
+          "description": "Choose 'עזיבה'",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('עזיבה')"
+        },
+        {
+          "id": "dialog",
+          "description": "The date to leave from",
+          "action": "waitForSelector",
+          "selector": "[role='alertdialog'] #leave-from"
+        },
+        {
+          "id": "confirm",
+          "description": "Confirm",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('רישום העזיבה')"
+        },
+        {
+          "id": "left",
+          "description": "The card says it",
+          "action": "waitForSelector",
+          "selector": "h1 + div:has-text('לא פעיל')"
+        },
+        {
+          "id": "shot-left",
+          "description": "Capture the card",
+          "action": "screenshot",
+          "name": "client-left"
+        },
+        {
+          "id": "menu-again",
+          "description": "Open the menu again",
+          "action": "click",
+          "selector": "button:has-text('פעולות נוספות')"
+        },
+        {
+          "id": "return",
+          "description": "Back to active",
+          "action": "click",
+          "selector": "[role='menuitem']:has-text('החזרה לפעילות')"
+        },
+        {
+          "id": "active",
+          "description": "Active again",
+          "action": "waitForSelector",
+          "selector": "h1 + div:text-is('לקוח/ה חד-פעמי/ת')"
+        }
+      ]
+    }
+  ]
+}

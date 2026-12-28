@@ -1,34 +1,22 @@
 /* eslint-env node */
 import { readBrevoConfig } from './brevo.js';
 import { sendAndLogBrevoEmail } from './email-log.js';
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { escapeHtml } from './html.js';
+import { formatInstant } from './local-time.js';
 
 function formatInvitationExpiry(value) {
   if (!value) {
     return '';
   }
 
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Jerusalem',
-    }).format(new Date(value));
-  } catch {
-    return String(value);
-  }
+  return formatInstant(value, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }) || String(value);
 }
 
 function buildInvitationHashRedirect(redirectTo, invitationToken, tokenHash) {

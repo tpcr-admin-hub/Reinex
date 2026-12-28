@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
@@ -20,9 +21,12 @@ import {
   normalizeFormSchema,
   normalizeVisibilityRules,
 } from '../_shared/forms-runtime.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
-const STATUS_OPTIONS = new Set(['new', 'open', 'matched', 'closed', 'active', 'all']);
+const STATUS_OPTIONS = new Set(['new', 'open', 'matched', 'closed']);
 
 function respondWaitingListError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -43,13 +47,11 @@ function normalizeStatus(value, { allowAll = false } = {}) {
   if (normalized === 'canceled' || normalized === 'cancelled' || normalized === 'cancel') {
     return 'closed';
   }
-  if (normalized === 'active') {
-    return 'active';
+  // Words of the list's filter ("active" is new and open), never the status of an entry.
+  if (allowAll && (normalized === 'active' || normalized === 'all')) {
+    return normalized;
   }
-  if (allowAll && normalized === 'all') {
-    return 'all';
-  }
-  return STATUS_OPTIONS.has(normalized) && normalized !== 'all' ? normalized : '';
+  return STATUS_OPTIONS.has(normalized) ? normalized : '';
 }
 
 function normalizePreferredDays(value) {
@@ -67,6 +69,11 @@ function normalizePreferredDays(value) {
     return null;
   }
   return Array.from(unique).sort((a, b) => a - b);
+}
+
+/** Null: the days of the regular place. An empty list is kept: own days were asked for, and none was given. */
+function normalizeOneOffDays(value) {
+  return Array.isArray(value) ? normalizePreferredDays(value) || [] : null;
 }
 
 function normalizePreferredTimes(value) {
@@ -128,9 +135,11 @@ async function enrichWaitingListEntriesWithIntakeSubmissions(client, orgId, entr
     return rows;
   }
 
-  const { data: submissions, error } = await withOrgScope(client, 'form_submissions', orgId)
-    .select('id, form_id, answers, alert_flags, metadata, submitted_at')
-    .in('id', submissionIds);
+  const { data: submissions, error } = await selectInChunks(
+    () => withOrgScope(client, 'form_submissions', orgId).select('id, form_id, answers, alert_flags, metadata, submitted_at'),
+    'id',
+    submissionIds,
+  );
 
   if (error) {
     throw error;
@@ -140,9 +149,11 @@ async function enrichWaitingListEntriesWithIntakeSubmissions(client, orgId, entr
   const formIds = Array.from(new Set(submissionRows.map((row) => normalizeUuid(row?.form_id)).filter(Boolean)));
   let formsById = new Map();
   if (formIds.length > 0) {
-    const { data: forms, error: formsError } = await withOrgScope(client, 'forms', orgId)
-      .select('id, name')
-      .in('id', formIds);
+    const { data: forms, error: formsError } = await selectInChunks(
+      () => withOrgScope(client, 'forms', orgId).select('id, name'),
+      'id',
+      formIds,
+    );
 
     if (formsError) {
       throw formsError;
@@ -213,22 +224,18 @@ async function loadPendingWaitingListIntakeInvites(client, orgId) {
     .filter(Boolean)));
 
   const [formsResult, profilesResult, servicesResult] = await Promise.all([
-    formIds.length > 0
-      ? withOrgScope(client, 'forms', orgId)
-        .select('id, name, form_usage')
-        .in('id', formIds)
-        .eq('form_usage', 'waiting_list_intake')
-      : Promise.resolve({ data: [], error: null }),
-    clientProfileIds.length > 0
-      ? withOrgScope(client, 'client_profiles', orgId)
-        .select('id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, is_active, tags')
-        .in('id', clientProfileIds)
-      : Promise.resolve({ data: [], error: null }),
-    serviceIds.length > 0
-      ? withOrgScope(client, 'Services', orgId)
-        .select('id, name')
-        .in('id', serviceIds)
-      : Promise.resolve({ data: [], error: null }),
+    selectInChunks(
+      () => withOrgScope(client, 'forms', orgId).select('id, name, form_usage').eq('form_usage', 'waiting_list_intake'),
+      'id',
+      formIds,
+    ),
+    selectInChunks(
+      () => withOrgScope(client, 'client_profiles', orgId)
+        .select('id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags'),
+      'id',
+      clientProfileIds,
+    ),
+    selectInChunks(() => withOrgScope(client, 'Services', orgId).select('id, name'), 'id', serviceIds),
   ]);
 
   if (formsResult.error) throw formsResult.error;
@@ -303,10 +310,33 @@ function buildWaitingListSelect() {
     'status',
     'created_at',
     'metadata',
+    'seeks_regular_slot',
+    'accepts_one_off',
+    'one_off_days',
+    'one_off_times',
     'student:students(id, client_profile_id)',
-    'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, is_active, tags)',
+    'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email, onboarding_status, tags)',
     'service:Services(id, name)',
   ].join(',');
+}
+
+/** An entry that asks for neither would wait in the list and never be offered anything. */
+function asksForNothing(entry) {
+  return !entry.seeks_regular_slot && !entry.accepts_one_off;
+}
+
+const REFERENCES = [
+  { field: 'client_profile_id', table: 'client_profiles', message: 'invalid_client_profile_id' },
+  { field: 'student_id', table: 'students', message: 'invalid_student_id' },
+  { field: 'desired_service_id', table: 'Services', message: 'invalid_service_id' },
+];
+
+/** The refusal code of the first id in `values` that is not a row of this org, or '' when all are. */
+async function findForeignReference(client, orgId, values) {
+  for (const { field, table, message } of REFERENCES) {
+    if (values[field] && !(await rowExistsInOrg(client, table, orgId, values[field]))) return message;
+  }
+  return '';
 }
 
 async function writeTenantAudit(context, client, params) {
@@ -333,7 +363,7 @@ export default async function waitingList(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('waiting-list missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -456,7 +486,7 @@ export default async function waitingList(context, req) {
     const rawStatus = normalizeString(body?.status);
     const status = rawStatus ? normalizeStatus(rawStatus) : 'open';
 
-    if (!clientProfileId && !studentId) {
+    if (!clientProfileId) {
       return respond(context, 400, { message: 'invalid_client_profile_id' });
     }
 
@@ -469,7 +499,7 @@ export default async function waitingList(context, req) {
     }
 
     const payload = {
-      client_profile_id: clientProfileId || null,
+      client_profile_id: clientProfileId,
       student_id: studentId || null,
       desired_service_id: serviceId,
       preferred_days: preferredDays,
@@ -477,7 +507,23 @@ export default async function waitingList(context, req) {
       priority_flag: priorityFlag,
       notes,
       status,
+      seeks_regular_slot: normalizeBoolean(body?.seeks_regular_slot, true),
+      accepts_one_off: normalizeBoolean(body?.accepts_one_off, false),
+      one_off_days: normalizeOneOffDays(body?.one_off_days),
+      one_off_times: normalizePreferredTimes(body?.one_off_times),
     };
+    if (asksForNothing(payload)) return respond(context, 400, { message: 'waiting_list_request_missing' });
+
+    try {
+      const foreignReference = await findForeignReference(supabase, orgId, payload);
+      if (foreignReference) return respond(context, 400, { message: foreignReference });
+      const saved = await findIdenticalRow(supabase, orgId, 'waiting_list_entries', payload, buildWaitingListSelect());
+      if (saved) return respond(context, 200, saved);
+    } catch (referenceError) {
+      return respondWaitingListError(context, 500, 'failed_to_create_waiting_list', referenceError, {
+        action: 'check_waiting_list_references',
+      });
+    }
 
     const { data, error } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
       .insert(payload)
@@ -488,21 +534,24 @@ export default async function waitingList(context, req) {
       context.log?.error?.('waiting-list failed to create entry', { message: error.message });
       return respondWaitingListError(context, 500, 'failed_to_create_waiting_list', error, {
         action: 'create_waiting_list_entry',
-        client_profile_id: clientProfileId || null,
+        client_profile_id: clientProfileId,
         student_id: studentId || null,
         service_id: serviceId,
       });
     }
 
     await writeTenantAudit(context, supabase, {
+      orgId,
       correlationId: randomUUID(),
       actorUserId: userId,
       eventType: 'waiting_list.entry.created',
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'waiting_list_entry',
       resourceId: data.id,
-      afterState: data,
       details: {
+        client_profile_id: clientProfileId || null,
+        student_id: studentId || null,
+        desired_service_id: serviceId,
         origin: 'api/waiting-list',
       },
     });
@@ -527,7 +576,7 @@ export default async function waitingList(context, req) {
 
   if ('client_profile_id' in body || 'clientProfileId' in body) {
     const clientProfileId = normalizeUuid(body?.client_profile_id || body?.clientProfileId);
-    if ((body?.client_profile_id || body?.clientProfileId) && !clientProfileId) {
+    if (!clientProfileId) {
       return respond(context, 400, { message: 'invalid_client_profile_id' });
     }
     updates.client_profile_id = clientProfileId;
@@ -554,6 +603,13 @@ export default async function waitingList(context, req) {
   if ('priority_flag' in body || 'priorityFlag' in body || 'priority' in body) {
     updates.priority_flag = normalizeBoolean(body?.priority_flag ?? body?.priorityFlag ?? body?.priority, false);
   }
+
+  for (const field of ['seeks_regular_slot', 'accepts_one_off']) {
+    if (field in body) updates[field] = normalizeBoolean(body[field], false);
+  }
+
+  if ('one_off_days' in body) updates.one_off_days = normalizeOneOffDays(body.one_off_days);
+  if ('one_off_times' in body) updates.one_off_times = normalizePreferredTimes(body.one_off_times);
 
   if ('notes' in body) {
     updates.notes = normalizeString(body?.notes) || null;
@@ -588,11 +644,33 @@ export default async function waitingList(context, req) {
     return respond(context, 404, { message: 'waiting_list_entry_not_found' });
   }
 
-  const { data, error } = await withOrgScope(supabase, 'waiting_list_entries', orgId)
-    .update(updates)
-    .eq('id', entryId)
+  // The values the screen loaded for the fields it changes (expected-values.js).
+  const stale = staleFields(existingEntry, body?.expected);
+  if (stale.length > 0) {
+    return respond(context, 409, { message: 'record_changed', fields: stale, current: existingEntry });
+  }
+
+  if (('seeks_regular_slot' in updates || 'accepts_one_off' in updates) && asksForNothing({ ...existingEntry, ...updates })) {
+    return respond(context, 400, { message: 'waiting_list_request_missing' });
+  }
+
+  try {
+    const foreignReference = await findForeignReference(supabase, orgId, updates);
+    if (foreignReference) return respond(context, 400, { message: foreignReference });
+  } catch (referenceError) {
+    return respondWaitingListError(context, 500, 'failed_to_update_waiting_list', referenceError, {
+      action: 'check_waiting_list_references',
+      entry_id: entryId,
+    });
+  }
+
+  const { data, error } = await whereUnchanged(
+    withOrgScope(supabase, 'waiting_list_entries', orgId).update(updates).eq('id', entryId),
+    existingEntry,
+    Object.keys(updates),
+  )
     .select(buildWaitingListSelect())
-    .single();
+    .maybeSingle();
 
   if (error) {
     context.log?.error?.('waiting-list failed to update entry', { message: error.message });
@@ -603,6 +681,10 @@ export default async function waitingList(context, req) {
     });
   }
 
+  if (!data) {
+    return respond(context, 409, { message: 'record_changed' });
+  }
+
   const auditEventType = updates.status === 'open' && existingEntry.status === 'new'
     ? 'waiting_list.entry.reviewed'
     : updates.status === 'new' && existingEntry.status === 'open'
@@ -610,14 +692,13 @@ export default async function waitingList(context, req) {
       : 'waiting_list.entry.updated';
 
   await writeTenantAudit(context, supabase, {
+    orgId,
     correlationId: randomUUID(),
     actorUserId: userId,
     eventType: auditEventType,
     retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
     resourceType: 'waiting_list_entry',
     resourceId: entryId,
-    beforeState: existingEntry,
-    afterState: data,
     details: {
       origin: 'api/waiting-list',
       updated_fields: Object.keys(updates),

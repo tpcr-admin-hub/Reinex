@@ -8,7 +8,7 @@ export default function DayOfWeekSelect({
   onChange,
   disabled,
   required,
-  placeholder = 'בחר יום',
+  placeholder = 'בחירת יום',
   includeAllOption = true,
 }) {
   const handleValueChange = (newValue) => {
@@ -25,13 +25,12 @@ export default function DayOfWeekSelect({
 
   return (
     <Select
-      id={id}
       value={selectValue}
       onValueChange={handleValueChange}
       disabled={disabled}
       required={required}
     >
-      <SelectTrigger>
+      <SelectTrigger id={id}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

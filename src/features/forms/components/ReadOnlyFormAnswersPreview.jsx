@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import SectionedFormRenderer from '@/features/forms/components/SectionedFormRenderer.jsx';
 import {
+  alertSeverityLabel,
   getVisibleSections,
   isQuestionItem,
   normalizeFormSchema,
@@ -74,7 +75,7 @@ export default function ReadOnlyFormAnswersPreview({
             {alertHits.map((hit, index) => (
               <div key={`${hit?.question_id || 'alert'}-${index}`} className="rounded-xl border border-amber-200 bg-white p-2 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline">{String(hit?.severity || 'medium')}</Badge>
+                  <Badge variant="outline">{alertSeverityLabel(hit?.severity)}</Badge>
                   <span className="font-medium text-foreground">{String(hit?.question_label || hit?.question_id || 'שאלה')}</span>
                 </div>
                 {hit?.note ? <p className="mt-1 text-xs text-muted-foreground">{hit.note}</p> : null}

@@ -277,7 +277,7 @@ export default function ImpersonationQueueView() {
         onOpenChange={(open) => { if (!open) setRevokeTarget(null); }}
         severity="danger"
         title={`Force revoke session for ${revokeTarget?.target_email || 'user'}?`}
-        description="This marks the session as revoked server-side and writes an audit event. The target user's Supabase session token is NOT invalidated server-side (Supabase does not support server-side session revocation), but their impersonated session will no longer be tracked as active."
+        description="The admin working as this user is signed out of the user's account at once, and an audit event is written. The user's own sign-ins are not affected."
         confirmLabel="Revoke session"
         requireReason
         reasonLabel="Reason for revocation"

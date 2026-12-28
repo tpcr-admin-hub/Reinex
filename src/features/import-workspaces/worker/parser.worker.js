@@ -13,7 +13,8 @@
 
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
-import jschardet from 'jschardet';
+import { decodeCsvBytes } from '@/lib/csv-decode.js';
+import { parseExcelSheet, parseTable } from '../lib/spreadsheetValues.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -70,87 +71,8 @@ function profileSheet(headers, rows) {
 }
 
 // ---------------------------------------------------------------------------
-// Value normalisation
-// ---------------------------------------------------------------------------
-
-const PHONE_HEADER_RE = /phone|tel|mobile|טלפון|נייד|פלאפון/i;
-const ID_HEADER_RE = /\bid\b|\bidentity\b|ת\.?ז|תעודת|מספר זהות/i;
-
-function formatSpreadsheetDate(raw) {
-  if (isNaN(raw.getTime())) return null;
-  // Spreadsheet dates have no timezone. Reading local calendar components
-  // avoids toISOString() shifting local midnight to the previous UTC day.
-  const year = raw.getFullYear();
-  const month = String(raw.getMonth() + 1).padStart(2, '0');
-  const day = String(raw.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function normaliseValue(raw, header) {
-  if (raw === null || raw === undefined || raw === '') return null;
-
-  if (typeof raw === 'object' && !(raw instanceof Date)) {
-    raw = raw.result ??
-      raw.text ??
-      (Array.isArray(raw.richText) ? raw.richText.map((part) => part.text ?? '').join('') : undefined);
-
-    if (raw === null || raw === undefined || raw === '') return null;
-  }
-
-  // ExcelJS returns Date objects for date cells
-  if (raw instanceof Date) {
-    return formatSpreadsheetDate(raw);
-  }
-
-  const str = String(raw).trim();
-  if (str === '') return null;
-
-  // Phone / ID columns: strip non-digit characters
-  if (PHONE_HEADER_RE.test(header) || ID_HEADER_RE.test(header)) {
-    return str.replace(/\D/g, '') || null;
-  }
-
-  return str;
-}
-
-function normaliseRow(rawObj, headers) {
-  const out = {};
-  for (const h of headers) {
-    out[h] = normaliseValue(rawObj[h], h);
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
 // Format-specific parsers
 // ---------------------------------------------------------------------------
-
-function parseExcelSheet(sheet) {
-  const headerRow = sheet.getRow(1);
-  const headers = [];
-  const headerColumns = [];
-  headerRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-    const header = normaliseValue(cell.value, '') ?? '';
-    if (!header) return;
-    headers.push(header);
-    headerColumns.push({ colNumber, header });
-  });
-
-  if (headers.length === 0) return null;
-
-  const rows = [];
-  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    if (rowNumber === 1) return;
-    const obj = {};
-    headerColumns.forEach(({ colNumber, header }) => {
-      obj[header] = row.getCell(colNumber).value;
-    });
-    const normalized = normaliseRow(obj, headers);
-    if (Object.values(normalized).some((value) => value !== null)) rows.push(normalized);
-  });
-
-  return { headers, rows, sheetName: sheet.name };
-}
 
 async function parseExcel(buffer) {
   postProgress(10, 'loading_excel');
@@ -171,47 +93,24 @@ async function parseExcel(buffer) {
 }
 
 async function parseCsv(buffer) {
-  postProgress(10, 'detecting_encoding');
-
-  // Detect encoding from first 8 KB — use binary string (Buffer not available in browser)
-  const probeBytes = new Uint8Array(buffer.slice(0, 8192));
-  let binaryStr = '';
-  for (let i = 0; i < probeBytes.length; i++) binaryStr += String.fromCharCode(probeBytes[i]);
-  const detected = jschardet.detect(binaryStr);
-  const encoding = (detected?.encoding || 'UTF-8').toUpperCase();
-
   postProgress(20, 'decoding_text');
-
-  // Decode the buffer to a string
-  let text;
-  try {
-    const decoder = new TextDecoder(encoding === 'ASCII' ? 'utf-8' : encoding);
-    text = decoder.decode(buffer);
-  } catch {
-    // fallback to utf-8 if the detected encoding is not supported
-    text = new TextDecoder('utf-8').decode(buffer);
-  }
+  const text = decodeCsvBytes(buffer);
 
   postProgress(30, 'parsing_csv');
 
   const result = Papa.parse(text, {
-    header: true,
-    skipEmptyLines: true,
-    transformHeader: (h) => h.trim(),
+    skipEmptyLines: 'greedy',
   });
 
   if (result.errors.length > 0 && result.data.length === 0) {
     throw new Error(`csv_parse_error: ${result.errors[0].message}`);
   }
 
-  const headers = result.meta.fields ?? [];
-  if (headers.length === 0) throw new Error('csv_no_headers');
-
   postProgress(60, 'normalising_rows');
 
-  const rows = result.data.map((rawObj) => normaliseRow(rawObj, headers));
-
-  return { headers, rows };
+  const table = parseTable(result.data);
+  if (!table) throw new Error('csv_no_headers');
+  return table;
 }
 
 // ---------------------------------------------------------------------------

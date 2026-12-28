@@ -1,5 +1,7 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import Papa from 'papaparse';
+import { csvText } from '../_shared/csv.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -12,6 +14,10 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { withEmbeddedStatusToday } from '../_shared/client-status.js';
+import { todayKey } from '../_shared/local-time.js';
+import { readAllPages } from '../_shared/query-chunks.js';
+import { logRecordAccess } from '../_shared/tenant-audit.js';
 
 const EXPORT_COLUMNS = [
   'extraction_reason',
@@ -61,7 +67,7 @@ export default async function handler(context, req) {
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-maintenance-export missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const supabase = createSupabaseAdminClient(supabaseAdminConfig);
@@ -104,30 +110,57 @@ export default async function handler(context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
+    await logRecordAccess(supabase, { orgId, userId, resourceType: 'students', action: 'exported', refusedReason: 'forbidden' });
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const { data: students, error: studentsError } = await withOrgScope(supabase, 'students', orgId)
+  const { data: studentRows, error: studentsError } = await readAllPages(() => withOrgScope(supabase, 'students', orgId)
     .select(
-      'id, notes_internal, client_profile_id, client_profiles!client_profile_id(first_name, middle_name, last_name, identity_number, phone, is_active, tags)',
+      'id, notes_internal, client_profile_id, client_profiles!client_profile_id(id, first_name, middle_name, last_name, identity_number, phone, tags)',
     )
-    .order('first_name', { referencedTable: 'client_profiles', ascending: true });
+    .order('client_profiles(first_name)', { ascending: true })
+    .order('id'));
 
   if (studentsError) {
     context.log?.error?.('students-maintenance-export failed to fetch students', { message: studentsError.message, orgId });
-    return respond(context, 500, { message: 'failed_to_fetch_students' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: studentsError, orgId, userId });
   }
 
-  // Fetch active lesson templates via participants to get instructor/day/time per student
-  const { data: ltpData } = await withOrgScope(supabase, 'lesson_template_participants', orgId)
-    .select('student_id, lesson_templates!inner(instructor_employee_id, service_id, day_of_week, time_of_day, is_active)');
+  // is_active is the status today (client_settings_history), not a column.
+  let students;
+  try {
+    students = await withEmbeddedStatusToday(supabase, orgId, studentRows, { profileKey: 'client_profiles' });
+  } catch (statusError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_students', error: statusError, orgId, userId });
+  }
+
+  // What the columns are filled from. A failed read is an error: an empty column in the file would be
+  // read as "this student has no guardian", and the file can be imported back.
+  const [templatesRead, servicesRead, guardiansRead, tagsRead] = await Promise.all([
+    readAllPages(() => withOrgScope(supabase, 'lesson_template_participants', orgId)
+      .select('student_id, lesson_templates!inner(instructor_employee_id, service_id, day_of_week, time_of_day, is_active)')
+      .or(`valid_until.is.null,valid_until.gte.${todayKey()}`)
+      .order('id')),
+    readAllPages(() => withOrgScope(supabase, 'Services', orgId).select('id, name').order('id')),
+    readAllPages(() => withOrgScope(supabase, 'client_guardians', orgId)
+      .select('client_profile_id, is_primary, guardians!guardian_id(first_name, middle_name, last_name, phone)')
+      .order('id')),
+    withOrgScope(supabase, 'Settings', orgId).select('settings_value').eq('key', 'student_tags').maybeSingle(),
+  ]);
+  const detailsError = [templatesRead, servicesRead, guardiansRead, tagsRead].find((read) => read.error)?.error;
+  if (detailsError) {
+    context.log?.error?.('students-maintenance-export failed to fetch student details', { message: detailsError.message, orgId });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_student_details', error: detailsError, orgId, userId });
+  }
+
+  // Instructor, day and time per student, from the active lesson templates.
 
   const studentTemplateMap = new Map();
-  for (const ltp of ltpData || []) {
+  for (const ltp of templatesRead.data) {
     const template = ltp.lesson_templates;
     if (!template?.is_active) continue;
     if (!studentTemplateMap.has(ltp.student_id)) {
@@ -148,24 +181,17 @@ export default async function handler(context, req) {
 
   if (instructorsError) {
     context.log?.error?.('students-maintenance-export failed to fetch instructors', { message: instructorsError.message, orgId });
-    return respond(context, 500, { message: 'failed_to_fetch_instructors' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_instructors', error: instructorsError, orgId, userId });
   }
 
-  // Fetch services for name lookup
-  const { data: services } = await withOrgScope(supabase, 'Services', orgId)
-    .select('id, name');
-
   const serviceLookup = new Map();
-  for (const svc of services || []) {
+  for (const svc of servicesRead.data) {
     if (svc?.id && svc?.name) serviceLookup.set(svc.id, svc.name);
   }
 
-  // Fetch primary guardians per client_profile for contact name/phone
-  const { data: guardianLinks } = await withOrgScope(supabase, 'client_guardians', orgId)
-    .select('client_profile_id, is_primary, guardians!guardian_id(first_name, middle_name, last_name, phone)');
-
+  // The contact name and phone of each client: the primary guardian.
   const guardianByProfileId = new Map();
-  for (const link of guardianLinks || []) {
+  for (const link of guardiansRead.data) {
     const g = link.guardians || {};
     const existing = guardianByProfileId.get(link.client_profile_id);
     // Prefer primary guardian; keep first found if no primary exists
@@ -177,12 +203,7 @@ export default async function handler(context, req) {
     }
   }
 
-  // Fetch student tags for name lookup
-  const { data: tagsSettings } = await withOrgScope(supabase, 'Settings', orgId)
-    .select('settings_value')
-    .eq('key', 'student_tags')
-    .maybeSingle();
-
+  const tagsSettings = tagsRead.data;
   const tagLookup = new Map();
   if (tagsSettings?.settings_value) {
     const tags = Array.isArray(tagsSettings.settings_value) ? tagsSettings.settings_value : [];
@@ -319,18 +340,18 @@ export default async function handler(context, req) {
         if (contactPhone) contactPhone = `="${contactPhone}"`;
 
         return {
-          extraction_reason: extractionReason,
+          extraction_reason: csvText(extractionReason),
           system_uuid: s.id || '',
-          name: fullName,
+          name: csvText(fullName),
           national_id: s.identity_number || '',
-          contact_name: s.contactName || '',
+          contact_name: csvText(s.contactName),
           contact_phone: contactPhone,
-          assigned_instructor_name: instructorLookup.get(s.assigned_instructor_id) || '',
-          default_service: serviceLookup.get(s.service_id) || '',
+          assigned_instructor_name: csvText(instructorLookup.get(s.assigned_instructor_id)),
+          default_service: csvText(serviceLookup.get(s.service_id)),
           default_day_of_week: dayOfWeek,
           default_session_time: sessionTime,
-          notes: s.notes_internal || '',
-          tags: tags.join('; '),
+          notes: csvText(s.notes_internal),
+          tags: csvText(tags.join('; ')),
           is_active: s.is_active === false ? 'לא' : 'כן',
         };
       })
@@ -376,6 +397,8 @@ export default async function handler(context, req) {
     bufferLength: buffer.length,
     contentType: 'text/csv; charset=utf-8',
   });
+
+  await logRecordAccess(supabase, { orgId, userId, resourceType: 'students', action: 'exported' });
 
   const response = {
     status: 200,

@@ -65,15 +65,15 @@ export default function NewSessionForm({
 
   if (!formSchema) {
     return (
-      <div className="py-6 text-sm text-neutral-500 text-end">
+      <div className="py-6 text-sm text-neutral-500 text-start">
         לא נמצא טופס דיווח פעיל עבור השירות הזה.
       </div>
     );
   }
 
   const activeQuestion = preanswerableQuestions.find((question) => question.id === pickerFieldKey) || null;
-  const activeServiceAnswers = activeQuestion ? (servicePreanswers?.[activeQuestion.id] || []) : [];
-  const activePersonalAnswers = activeQuestion ? (personalPreanswers?.[activeQuestion.id] || []) : [];
+  const activeServiceAnswers = servicePreanswers?.[activeQuestion?.id] || [];
+  const activePersonalAnswers = personalPreanswers?.[activeQuestion?.id] || [];
 
   return (
     <form id="new-session-report-form" className="space-y-lg" onSubmit={handleSubmit}>
@@ -94,7 +94,7 @@ export default function NewSessionForm({
               onClick={() => setPickerFieldKey(question.id)}
               disabled={isSubmitting}
               aria-label={`בחירת תשובה מוכנה עבור ${question.label}`}
-              title="בחרו תשובה מוכנה"
+              title="בחירת תשובה מוכנה"
             >
               <ListChecks className="h-4 w-4" aria-hidden="true" />
             </Button>
@@ -103,14 +103,14 @@ export default function NewSessionForm({
       />
 
       {error ? (
-        <div className="rounded-lg bg-red-50 p-md text-sm text-red-700 text-end" role="alert">
-          <ErrorMessageText error={error} supportClassName="text-red-700" />
+        <div className="rounded-lg bg-red-50 p-md text-sm text-red-700 text-start" role="alert">
+          <ErrorMessageText error={error} showDetails supportClassName="text-red-700" />
         </div>
       ) : null}
 
       {!renderFooterOutside && (
         <div className="border-t -mx-4 sm:-mx-6 mt-6 pt-3 sm:pt-4 px-4 sm:px-6">
-          <div className="flex flex-col-reverse gap-sm sm:flex-row-reverse sm:justify-end">
+          <div className="flex flex-col gap-sm sm:flex-row sm:justify-end">
             <Button type="submit" disabled={isSubmitting} className="gap-xs shadow-md hover:shadow-lg transition-shadow">
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               שמירת דיווח
@@ -122,29 +122,29 @@ export default function NewSessionForm({
         </div>
       )}
 
+      {activeQuestion ? (
       <PreanswersPickerDialog
-        open={Boolean(activeQuestion)}
         onClose={() => setPickerFieldKey('')}
         answers={activeServiceAnswers}
         personalAnswers={activePersonalAnswers}
-        questionLabel={activeQuestion?.label || ''}
+        questionLabel={activeQuestion.label || ''}
         preanswersCapLimit={preanswersCap}
         canEditPersonal={canEditPersonalPreanswers}
         onSelect={(value) => {
-          if (!activeQuestion) return;
           const current = answers?.[activeQuestion.id];
           const nextValue = current ? `${current}\n${value}` : value;
           onAnswersChange?.({ ...answers, [activeQuestion.id]: nextValue });
         }}
         onSavePersonal={(nextList) => onSavePersonalPreanswer?.(activeQuestion.id, nextList)}
       />
+      ) : null}
     </form>
   );
 }
 
 export function NewSessionFormFooter({ onSubmit, onCancel, isSubmitting = false }) {
   return (
-    <div className="flex flex-col-reverse gap-sm sm:flex-row-reverse sm:justify-end">
+    <div className="flex flex-col gap-sm sm:flex-row sm:justify-end">
       <Button type="button" disabled={isSubmitting} className="gap-xs shadow-md hover:shadow-lg transition-shadow" onClick={onSubmit}>
         {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
         שמירת דיווח

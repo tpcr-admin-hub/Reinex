@@ -32,6 +32,8 @@
 }
 
 .reinex-template-event-card {
+  position: relative;
+  container-type: inline-size;
   --reinex-template-accent: rgb(100 116 139);
   color: rgb(15 23 42);
   background:
@@ -64,7 +66,7 @@
 }
 
 .reinex-template-event-card__title {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 700;
   line-height: 1.15;
 }
@@ -78,7 +80,7 @@
 
 .reinex-template-event-card__service {
   color: var(--reinex-template-accent);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.2;
   margin-top: 0.1rem;
@@ -86,7 +88,7 @@
 
 .reinex-template-event-card__time {
   color: rgb(71 85 105);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   line-height: 1.15;
   margin-top: 0.15rem;
 }
@@ -97,9 +99,23 @@
   background: rgb(236 253 245);
   color: rgb(6 95 70);
   cursor: pointer;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   padding-inline: 0.35rem;
   white-space: nowrap;
+}
+
+/* A narrow column (a week of several instructors on a laptop): the name gets the whole line. */
+@container (max-width: 8rem) {
+  .reinex-template-event-card__title svg,
+  .reinex-template-event-card__minutes {
+    display: none;
+  }
+
+  .reinex-template-event-card__badges {
+    position: absolute;
+    inset-inline-end: 0.25rem;
+    bottom: 0.25rem;
+  }
 }
 
 .reinex-template-clear-space-event {
@@ -168,7 +184,7 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 700;
   line-height: 1.15;
   overflow: hidden;
@@ -191,7 +207,7 @@
   align-items: center;
   gap: 0.25rem;
   color: rgb(120 85 50);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   line-height: 1.15;
   margin-top: 0.15rem;
 }

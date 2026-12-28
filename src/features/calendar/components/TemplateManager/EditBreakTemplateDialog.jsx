@@ -8,15 +8,8 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@
 import { DAY_OPTIONS } from '@/lib/day-of-week.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { toast } from '@/lib/toast.jsx';
-
-const BREAK_TYPE_OPTIONS = [
-  { value: 'break', label: 'הפסקה' },
-  { value: 'meeting', label: 'פגישה' },
-  { value: 'unavailable', label: 'לא זמין' },
-  { value: 'personal', label: 'אישי' },
-];
-
-const DEFAULT_DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
+import { BREAK_DURATION_OPTIONS, BREAK_TYPE_OPTIONS, customDurationText } from '../../utils/breakOptions.js';
 
 function getPersonName(person) {
   if (!person) return '—';
@@ -27,6 +20,8 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
   const [dayOfWeek, setDayOfWeek] = useState('sunday');
   const [timeOfDay, setTimeOfDay] = useState('09:00');
   const [durationMinutes, setDurationMinutes] = useState('30');
+  // The free field keeps its own text, so typing 150 is not cleared at 15.
+  const [customMinutes, setCustomMinutes] = useState('');
   const [breakType, setBreakType] = useState('break');
   const [note, setNote] = useState('');
   const [validFrom, setValidFrom] = useState('');
@@ -41,6 +36,7 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
       // time_of_day comes as "HH:MM:SS" from postgres — slice to "HH:MM" for the input
       setTimeOfDay(String(breakTemplate.time_of_day || '09:00').slice(0, 5));
       setDurationMinutes(String(breakTemplate.duration_minutes || 30));
+      setCustomMinutes(customDurationText(breakTemplate.duration_minutes));
       setBreakType(breakTemplate.break_type || 'break');
       setNote(breakTemplate.note || '');
       setValidFrom(breakTemplate.valid_from || '');
@@ -80,11 +76,11 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
           valid_until: validUntil || null,
         },
       });
-      toast.success('תבנית ההפסקה עודכנה בהצלחה.');
+      toast.success('ההפסקה הקבועה עודכנה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה בעדכון תבנית ההפסקה.');
+      toast.apiError(err, { fallback: 'עדכון ההפסקה הקבועה נכשל.' });
     } finally {
       setIsSaving(false);
     }
@@ -100,28 +96,42 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
       await authenticatedFetch(`instructor-break-templates?id=${encodeURIComponent(breakTemplate.id)}`, {
         method: 'DELETE',
       });
-      toast.success('תבנית ההפסקה הושבתה.');
+      toast.success('ההפסקה הקבועה הושבתה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || 'שגיאה בהשבתת תבנית ההפסקה.');
+      toast.apiError(err, { fallback: 'השבתת ההפסקה הקבועה נכשלה.' });
     } finally {
       setIsDeactivating(false);
       setConfirmDelete(false);
     }
   }, [breakTemplate, confirmDelete, onSuccess, onClose]);
 
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && Boolean(breakTemplate) && (
+      dayOfWeek !== (breakTemplate.day_of_week || 'sunday')
+      || timeOfDay !== String(breakTemplate.time_of_day || '09:00').slice(0, 5)
+      || durationMinutes !== String(breakTemplate.duration_minutes || 30)
+      || breakType !== (breakTemplate.break_type || 'break')
+      || note !== (breakTemplate.note || '')
+      || validFrom !== (breakTemplate.valid_from || '')
+      || validUntil !== (breakTemplate.valid_until || '')
+    ),
+    busy: isSaving || isDeactivating,
+    onClose,
+  });
+
   if (!breakTemplate) return null;
 
   const instructor = (instructors || []).find((i) => String(i.id) === String(breakTemplate.instructor_employee_id));
   const instructorName = instructor ? getPersonName(instructor) : null;
-  const isCustomDuration = !DEFAULT_DURATION_OPTIONS.includes(Number(durationMinutes));
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) { setConfirmDelete(false); onClose?.(); } }}>
+    <>
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
       <DialogContent className="max-w-md" dir="rtl">
         <DialogHeader>
-          <DialogTitle>עריכת תבנית הפסקה</DialogTitle>
+          <DialogTitle>עריכת הפסקה קבועה</DialogTitle>
           {instructorName ? (
             <DialogDescription>{instructorName}</DialogDescription>
           ) : null}
@@ -161,14 +171,15 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
           <div className="space-y-1.5">
             <Label>משך (דקות) *</Label>
             <div className="flex flex-wrap items-center gap-2">
-              {DEFAULT_DURATION_OPTIONS.map((mins) => (
+              {BREAK_DURATION_OPTIONS.map((mins) => (
                 <Button
                   key={mins}
                   type="button"
                   size="sm"
-                  variant={String(durationMinutes) === String(mins) ? 'default' : 'outline'}
+                  variant={!customMinutes && String(durationMinutes) === String(mins) ? 'default' : 'outline'}
+                  aria-pressed={!customMinutes && String(durationMinutes) === String(mins)}
                   className="h-8 min-w-[3.2rem]"
-                  onClick={() => setDurationMinutes(String(mins))}
+                  onClick={() => { setCustomMinutes(''); setDurationMinutes(String(mins)); }}
                 >
                   {mins}
                 </Button>
@@ -179,8 +190,9 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
                 max={720}
                 placeholder="אחר"
                 className="h-8 w-20"
-                value={isCustomDuration ? durationMinutes : ''}
-                onChange={(e) => setDurationMinutes(e.target.value)}
+                aria-label="משך אחר בדקות"
+                value={customMinutes}
+                onChange={(e) => { setCustomMinutes(e.target.value); setDurationMinutes(e.target.value); }}
               />
             </div>
           </div>
@@ -239,11 +251,11 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
 
           <DialogFooter className="flex-col gap-2 pt-2 sm:flex-row-reverse sm:justify-between">
             <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={() => { setConfirmDelete(false); onClose?.(); }} disabled={isSaving || isDeactivating}>
+              <Button type="button" variant="outline" onClick={requestClose} disabled={isSaving || isDeactivating}>
                 ביטול
               </Button>
               <Button type="submit" disabled={isSaving || isDeactivating}>
-                {isSaving ? 'שומר...' : 'שמור שינויים'}
+                {isSaving ? 'שמירה...' : 'שמירת שינויים'}
               </Button>
             </div>
             <Button
@@ -253,11 +265,13 @@ export function EditBreakTemplateDialog({ open, onClose, breakTemplate, instruct
               onClick={handleDeactivate}
               disabled={isSaving || isDeactivating}
             >
-              {isDeactivating ? 'מושבת...' : confirmDelete ? 'אשר השבתה' : 'השבת תבנית'}
+              {isDeactivating ? 'השבתה...' : confirmDelete ? 'אישור השבתה' : 'השבתת ההפסקה'}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

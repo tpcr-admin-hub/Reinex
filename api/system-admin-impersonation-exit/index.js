@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 import {
@@ -17,7 +18,8 @@ import { ensureSystemAdmin, normalizeString, parseRequestBody, readEnv, respond 
  * calling this endpoint.
  *
  * Side effects:
- *   - Marks the impersonation_sessions row as 'ended'
+ *   - Marks the impersonation_sessions row as 'ended' ('revoked' with force_revoke) and deletes the
+ *     target's sign-in, so its token is refused from then on
  *   - Writes an audit event
  */
 
@@ -31,7 +33,7 @@ export default async function adminImpersonationExit(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -45,7 +47,7 @@ export default async function adminImpersonationExit(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   let body = {};
@@ -72,14 +74,14 @@ export default async function adminImpersonationExit(context, req) {
       .maybeSingle();
     if (error) {
       if (String(error.code) === '42P01') {
-        return respond(context, 501, { message: 'impersonation_table_missing' });
+        return respondTrackedError(context, req, supabase, { status: 501, message: 'impersonation_table_missing', error });
       }
       throw error;
     }
     sessionRow = data;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-exit: lookup failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_lookup_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_lookup_failed', error });
   }
 
   if (!sessionRow) {
@@ -93,26 +95,19 @@ export default async function adminImpersonationExit(context, req) {
     return respond(context, 403, { message: 'session_not_owned_by_admin' });
   }
 
-  if (sessionRow.status !== 'active') {
-    // Idempotent: ending an already-ended session is a no-op success.
-    return respond(context, 200, { status: 'already_ended', session_id: sessionId });
-  }
-
   try {
-    const { error } = await supabase
-      .from('impersonation_sessions')
-      .update({
-        status: 'ended',
-        ended_at: new Date().toISOString(),
-        ended_reason: endedReason,
-        ended_by_user_id: admin.userId,
-      })
-      .eq('id', sessionId)
-      .eq('status', 'active');
+    const { data: ended, error } = await supabase.rpc('end_impersonation_session', {
+      p_session_id: sessionId,
+      p_status: forceRevoke ? 'revoked' : 'ended',
+      p_reason: endedReason,
+      p_ended_by: admin.userId,
+    });
     if (error) throw error;
+    // Idempotent: ending an already-ended session is a no-op success.
+    if (!ended) return respond(context, 200, { status: 'already_ended', session_id: sessionId });
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-exit: update failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_update_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_update_failed', error });
   }
 
   try {
@@ -128,7 +123,6 @@ export default async function adminImpersonationExit(context, req) {
       details: {
         session_id: sessionId,
         target_user_id: sessionRow.target_user_id,
-        target_email: sessionRow.target_email,
         ended_reason: endedReason,
       },
       metadata: { source: 'system-admin-impersonation-exit' },

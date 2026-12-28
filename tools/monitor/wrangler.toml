@@ -1,0 +1,17 @@
+# The uptime monitor (README.md). No address, key or email is written here: they are secrets of the Worker.
+name = "reinex-monitor"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+# No public address: only the schedule runs it.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# The first deploy creates it, so it has no id here.
+[[kv_namespaces]]
+binding = "STATE"
+
+[observability]
+enabled = true

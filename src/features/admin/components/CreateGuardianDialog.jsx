@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { TextField, PhoneField } from '@/components/ui/forms-ui';
 import { validateIsraeliPhone } from '@/components/ui/helpers/phone';
 import { Loader2 } from 'lucide-react';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 /**
  * Dialog for creating a new guardian
@@ -45,6 +46,8 @@ export default function CreateGuardianDialog({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // The dialog opens from inside the student form, and React bubbles the submit up to it.
+    e.stopPropagation();
     setError('');
 
     // Validation
@@ -85,7 +88,8 @@ export default function CreateGuardianDialog({
 
       onSuccess(guardian);
     } catch (err) {
-      setError(err.message || 'שגיאה ביצירת אפוטרופוס');
+      console.error('Failed to create guardian', err);
+      setError(resolveUserErrorMessage(err, 'הוספת האפוטרופוס נכשלה.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -107,10 +111,8 @@ export default function CreateGuardianDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>יצירת אפוטרופוס חדש</DialogTitle>
-          <DialogDescription>
-            הזן את פרטי האפוטרופוס. מספר טלפון הוא שדה חובה.
-          </DialogDescription>
+          <DialogTitle>הוספת אפוטרופוס</DialogTitle>
+          <DialogDescription>שם פרטי וטלפון הם חובה.</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -128,7 +130,6 @@ export default function CreateGuardianDialog({
             onChange={handleChange}
             required
             disabled={isSubmitting}
-            placeholder="הקלד שם פרטי"
           />
 
           <TextField
@@ -139,7 +140,6 @@ export default function CreateGuardianDialog({
             onChange={handleChange}
             required={false}
             disabled={isSubmitting}
-            placeholder="הקלד שם אמצעי (אופציונלי)"
           />
 
           <TextField
@@ -149,7 +149,6 @@ export default function CreateGuardianDialog({
             value={formData.lastName}
             onChange={handleChange}
             disabled={isSubmitting}
-            placeholder="הקלד שם משפחה (אופציונלי)"
           />
 
           <PhoneField
@@ -160,7 +159,6 @@ export default function CreateGuardianDialog({
             onChange={handleChange}
             required
             disabled={isSubmitting}
-            description="מספר טלפון ישראלי (חובה)"
           />
 
           <TextField
@@ -172,14 +170,13 @@ export default function CreateGuardianDialog({
             onChange={handleChange}
             required={false}
             disabled={isSubmitting}
-            placeholder="אופציונלי"
           />
 
 
-          <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-end pt-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end pt-4">
             <Button type="submit" disabled={isSubmitting} className="gap-2">
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              יצירת אפוטרופוס
+              הוספה
             </Button>
             <Button type="button" variant="outline" onClick={handleCancel} disabled={isSubmitting}>
               ביטול

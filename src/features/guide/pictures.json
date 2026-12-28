@@ -1,0 +1,322 @@
+{
+  "absence": {
+    "width": 880,
+    "height": 740,
+    "marks": 3
+  },
+  "absence-free": {
+    "width": 880,
+    "height": 746,
+    "marks": 5
+  },
+  "approval-new": {
+    "width": 530,
+    "height": 800,
+    "marks": 5
+  },
+  "balances": {
+    "width": 1280,
+    "height": 800,
+    "marks": 1
+  },
+  "billing-rules": {
+    "width": 1044,
+    "height": 746,
+    "marks": 4
+  },
+  "calendar-week": {
+    "width": 1280,
+    "height": 800,
+    "marks": 3
+  },
+  "client-break": {
+    "width": 468,
+    "height": 312,
+    "marks": 2
+  },
+  "client-card": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  },
+  "client-leave": {
+    "width": 468,
+    "height": 386,
+    "marks": 2
+  },
+  "client-menu": {
+    "width": 1280,
+    "height": 520,
+    "marks": 3
+  },
+  "client-new": {
+    "width": 692,
+    "height": 746,
+    "marks": 3
+  },
+  "client-price": {
+    "width": 596,
+    "height": 746,
+    "marks": 2
+  },
+  "client-safety": {
+    "width": 596,
+    "height": 746,
+    "marks": 2
+  },
+  "clients-list": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  },
+  "employee-card": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  },
+  "employee-hours": {
+    "width": 916,
+    "height": 699,
+    "marks": 6
+  },
+  "employee-invite": {
+    "width": 468,
+    "height": 298,
+    "marks": 1
+  },
+  "employee-new": {
+    "width": 468,
+    "height": 716,
+    "marks": 5
+  },
+  "employee-pay": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  },
+  "employee-role": {
+    "width": 532,
+    "height": 536,
+    "marks": 2
+  },
+  "form-answers": {
+    "width": 1280,
+    "height": 620,
+    "marks": 0
+  },
+  "form-builder": {
+    "width": 1280,
+    "height": 1330,
+    "marks": 6
+  },
+  "form-new": {
+    "width": 532,
+    "height": 492,
+    "marks": 3
+  },
+  "form-send": {
+    "width": 532,
+    "height": 522,
+    "marks": 4
+  },
+  "form-sent": {
+    "width": 532,
+    "height": 696,
+    "marks": 1
+  },
+  "fund-month": {
+    "width": 1280,
+    "height": 800,
+    "marks": 3
+  },
+  "fund-new": {
+    "width": 1044,
+    "height": 746,
+    "marks": 2
+  },
+  "fund-payment": {
+    "width": 532,
+    "height": 432,
+    "marks": 4
+  },
+  "fund-track": {
+    "width": 1044,
+    "height": 746,
+    "marks": 5
+  },
+  "generate": {
+    "width": 1044,
+    "height": 746,
+    "marks": 3
+  },
+  "join-accept": {
+    "width": 390,
+    "height": 780,
+    "marks": 1
+  },
+  "join-details": {
+    "width": 390,
+    "height": 780,
+    "marks": 0
+  },
+  "join-password": {
+    "width": 390,
+    "height": 780,
+    "marks": 3
+  },
+  "lesson-cancel": {
+    "width": 468,
+    "height": 344,
+    "marks": 1
+  },
+  "lesson-new": {
+    "width": 692,
+    "height": 746,
+    "marks": 7
+  },
+  "offers": {
+    "width": 1280,
+    "height": 800,
+    "marks": 0
+  },
+  "offers-calendar": {
+    "width": 1280,
+    "height": 800,
+    "marks": 1
+  },
+  "one-time-new": {
+    "width": 532,
+    "height": 702,
+    "marks": 2
+  },
+  "parent-form": {
+    "width": 390,
+    "height": 780,
+    "marks": 2
+  },
+  "parent-sent": {
+    "width": 390,
+    "height": 420,
+    "marks": 0
+  },
+  "parent-sign": {
+    "width": 390,
+    "height": 780,
+    "marks": 2
+  },
+  "pay-hourly": {
+    "width": 532,
+    "height": 552,
+    "marks": 4
+  },
+  "pay-rate": {
+    "width": 826,
+    "height": 347,
+    "marks": 4
+  },
+  "payment": {
+    "width": 470,
+    "height": 800,
+    "marks": 4
+  },
+  "payment-confirm": {
+    "width": 468,
+    "height": 346,
+    "marks": 1
+  },
+  "payment-undo": {
+    "width": 532,
+    "height": 192,
+    "marks": 1
+  },
+  "payroll": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  },
+  "phone-calendar": {
+    "width": 390,
+    "height": 780,
+    "marks": 2
+  },
+  "phone-confirm": {
+    "width": 390,
+    "height": 780,
+    "marks": 1
+  },
+  "phone-lesson": {
+    "width": 390,
+    "height": 780,
+    "marks": 5
+  },
+  "phone-more": {
+    "width": 390,
+    "height": 780,
+    "marks": 3
+  },
+  "phone-pending": {
+    "width": 390,
+    "height": 780,
+    "marks": 1
+  },
+  "phone-report": {
+    "width": 390,
+    "height": 780,
+    "marks": 0
+  },
+  "service-form": {
+    "width": 532,
+    "height": 746,
+    "marks": 4
+  },
+  "service-new": {
+    "width": 532,
+    "height": 746,
+    "marks": 5
+  },
+  "service-price-change": {
+    "width": 532,
+    "height": 746,
+    "marks": 3
+  },
+  "service-report": {
+    "width": 532,
+    "height": 746,
+    "marks": 2
+  },
+  "services-list": {
+    "width": 1280,
+    "height": 330,
+    "marks": 1
+  },
+  "settings": {
+    "width": 1280,
+    "height": 800,
+    "marks": 1
+  },
+  "sign-in": {
+    "width": 558,
+    "height": 326,
+    "marks": 4
+  },
+  "template-new": {
+    "width": 532,
+    "height": 708,
+    "marks": 5
+  },
+  "templates-week": {
+    "width": 1280,
+    "height": 800,
+    "marks": 0
+  },
+  "waiting-new": {
+    "width": 788,
+    "height": 746,
+    "marks": 4
+  },
+  "wallet": {
+    "width": 1280,
+    "height": 800,
+    "marks": 2
+  }
+}

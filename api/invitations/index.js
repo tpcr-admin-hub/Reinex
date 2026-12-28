@@ -1,13 +1,15 @@
 /* eslint-env node */
+import { clearEmployeeInvitation, findEmployeeByPendingInvitation, findPendingInvitation, withoutPendingInvitation } from '../_shared/pending-invitation.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, logSystemAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { readEnv, respond as _respond, isAdminRole } from '../_shared/org-bff.js';
+import { readEnv, respond as _respond, ensureMembership, isAdminRole } from '../_shared/org-bff.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { findAuthUserByEmail } from '../_shared/auth-users.js';
-import { buildPublicAppHashRouteUrl, normalizeAbsoluteRedirectUrl } from '../_shared/public-app-url.js';
+import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
 import { deliverInvitationEmail } from '../_shared/invitation-email.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 const STATUS_PENDING = 'pending';
 const STATUS_ACCEPTED = 'accepted';
@@ -97,22 +99,6 @@ function normalizeEmail(value) {
   return emailPattern.test(trimmed) ? trimmed : null;
 }
 
-function normalizeRedirectUrl(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const url = new URL(trimmed);
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
 function normalizeExpirationInput(value) {
   if (value === undefined || value === null || value === '') {
     return { value: null, valid: true };
@@ -188,67 +174,19 @@ function sanitizeInvitation(row) {
   };
 }
 
-function stripEmployeeInvitationPending(metadata, invitationId) {
-  const base = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
-    ? { ...metadata }
-    : {};
-  const pending = base.invitation_pending && typeof base.invitation_pending === 'object' && !Array.isArray(base.invitation_pending)
-    ? base.invitation_pending
-    : null;
-
-  if (!pending) {
-    return base;
-  }
-
-  const matchesInvitation = !invitationId || pending.invitation_id === invitationId;
-  if (!matchesInvitation) {
-    return base;
-  }
-
-  delete base.invitation_pending;
-  return base;
-}
-
-async function findEmployeeByPendingInvitation(supabase, orgId, invitation) {
-  const invitationId = invitation?.id || null;
-  const invitationToken = invitation?.token || null;
-  if (!orgId || (!invitationId && !invitationToken)) {
-    return null;
-  }
-
-  const pendingByIdFilter = invitationId
-    ? { invitation_pending: { invitation_id: invitationId } }
-    : null;
-  const pendingByTokenFilter = invitationToken
-    ? { invitation_pending: { invitation_token: invitationToken } }
-    : null;
-
-  const attempts = [pendingByIdFilter, pendingByTokenFilter].filter(Boolean);
-  for (const filter of attempts) {
-    const result = await supabase
-      .from('Employees')
-      .select('id, org_id, user_id, email, metadata, first_name, last_name')
-      .eq('org_id', orgId)
-      .contains('metadata', filter)
-      .limit(1)
-      .maybeSingle();
-
-    if (result.error) {
-      throw result.error;
-    }
-
-    if (result.data) {
-      return result.data;
-    }
-  }
-
-  return null;
-}
-
 async function finalizeEmployeeInvitationLink(context, supabase, invitation, authUser) {
   const employee = await findEmployeeByPendingInvitation(supabase, invitation.org_id, invitation);
   if (!employee?.id) {
     return { linked: false, employeeId: null };
+  }
+
+  // An invitation follows the employee's file: it opens nothing while the file is disabled.
+  if (employee.is_active === false) {
+    const error = new Error('employee file is disabled');
+    error.statusCode = 409;
+    error.code = 'employee_inactive';
+    error.employeeId = employee.id;
+    throw error;
   }
 
   if (employee.user_id && employee.user_id !== authUser.id) {
@@ -259,7 +197,26 @@ async function finalizeEmployeeInvitationLink(context, supabase, invitation, aut
     throw error;
   }
 
-  const nextMetadata = stripEmployeeInvitationPending(employee.metadata, invitation.id);
+  // One user has one employee file in an organisation: the reports and the calendar find it by the user.
+  const { data: otherFiles, error: otherFilesError } = await supabase
+    .from('Employees')
+    .select('id')
+    .eq('org_id', invitation.org_id)
+    .eq('user_id', authUser.id)
+    .neq('id', employee.id)
+    .limit(1);
+  if (otherFilesError) {
+    throw otherFilesError;
+  }
+  if (otherFiles.length > 0) {
+    const error = new Error('user already linked to another employee');
+    error.statusCode = 409;
+    error.code = 'member_already_linked';
+    error.employeeId = employee.id;
+    throw error;
+  }
+
+  const nextMetadata = withoutPendingInvitation(employee.metadata, invitation.id);
   const updateResult = await supabase
     .from('Employees')
     .update({
@@ -309,24 +266,17 @@ async function getAuthenticatedUser(context, req, supabase) {
   return {
     id: user.id,
     email: typeof user.email === 'string' ? user.email.toLowerCase() : null,
+    emailConfirmed: Boolean(user.email_confirmed_at),
   };
 }
 
 async function requireAdminForOrg(context, supabase, orgId, userId) {
-  const membershipResult = await supabase
-    .from('org_memberships')
-    .select('role')
-    .eq('org_id', orgId)
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (membershipResult.error) {
-    context.log?.error?.('invitations failed to load membership', {
-      orgId,
-      userId,
-      message: membershipResult.error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', membershipResult.error, {
+  let role;
+  try {
+    role = await ensureMembership(supabase, orgId, userId);
+  } catch (error) {
+    context.log?.error?.('invitations failed to load membership', { orgId, userId, message: error?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', error, {
       action: 'require_admin_for_org',
       orgId,
       userId,
@@ -336,12 +286,12 @@ async function requireAdminForOrg(context, supabase, orgId, userId) {
     return null;
   }
 
-  if (!membershipResult.data || !isAdminRole(membershipResult.data.role)) {
+  if (!isAdminRole(role)) {
     respond(context, 403, { message: 'forbidden' });
     return null;
   }
 
-  return membershipResult.data.role;
+  return role;
 }
 
 async function fetchOrganization(context, supabase, orgId) {
@@ -390,6 +340,7 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     .select('user_id')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   if (membershipResult.error) {
@@ -400,26 +351,6 @@ async function findExistingMemberByEmail(supabase, orgId, email) {
     return { userId: authUser.id };
   }
   return { userId: null };
-}
-
-async function findPendingInvitation(supabase, orgId, email) {
-  const invitationResult = await supabase
-    .from('org_invitations')
-    .select('id, status, expires_at')
-    .eq('org_id', orgId)
-    .eq('email', email)
-    .in('status', [STATUS_PENDING])
-    .maybeSingle();
-
-  if (invitationResult.error) {
-    return { error: invitationResult.error };
-  }
-
-  if (!invitationResult.data) {
-    return { invitation: null };
-  }
-
-  return { invitation: invitationResult.data };
 }
 
 async function markInvitationExpired(supabase, invitationId) {
@@ -438,7 +369,6 @@ async function logInvitationExpired({ supabase, invitation, actor = null, reason
   }
 
   const details = {
-    invited_email: invitation.email ?? null,
     expires_at: invitation.expires_at ?? null,
     reason,
   };
@@ -532,13 +462,7 @@ async function handleCreateInvitation(context, req, supabase) {
     expiresAt = expiration.value;
   }
 
-  // If client didn't provide a redirect, default to the site's complete-registration route
   const env = readEnv(context);
-  const providedRedirect = normalizeAbsoluteRedirectUrl(body.redirectTo ?? body.redirect_to)
-    || normalizeRedirectUrl(body.redirectTo ?? body.redirect_to);
-  const defaultRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const redirectTo = providedRedirect || defaultRedirect;
-  const emailData = body.emailData && typeof body.emailData === 'object' ? { ...body.emailData } : {};
 
   if (!orgId) {
     respond(context, 400, { message: 'missing_orgid' });
@@ -657,9 +581,8 @@ async function handleCreateInvitation(context, req, supabase) {
     expires_at: expiresAt,
   };
 
-  const redirectUrl = redirectTo || null;
-  const authInviteRedirect = redirectUrl || buildPublicAppHashRouteUrl(req, env, '/complete-registration', { fallback: 'https://reinex.thepcrunners.com' });
-  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite', { fallback: 'https://reinex.thepcrunners.com' });
+  const authInviteRedirect = buildPublicAppHashRouteUrl(req, env, '/complete-registration');
+  const existingUserRedirect = buildPublicAppHashRouteUrl(req, env, '/accept-invite');
   const invitationId = pendingInvitation?.id || randomUUID();
   const invitationToken = randomUUID();
   const inviterResult = await supabase.auth.admin.getUserById(authUser.id);
@@ -686,7 +609,6 @@ async function handleCreateInvitation(context, req, supabase) {
   }
   const inviterName = resolveUserFullName(inviterResult.data.user) || null;
   const inviteMetadata = {
-    ...emailData,
     orgId,
     orgName: organization.name ?? null,
     organization_name: organization.name ?? null,
@@ -718,9 +640,8 @@ async function handleCreateInvitation(context, req, supabase) {
           resourceType: 'invitation',
           resourceId: invitationId,
           details: {
-            invited_email: email,
             stage: 'update_auth_metadata',
-            reason: metadataError.message,
+            reason: auditErrorCode(metadataError),
           },
         });
         await respondTrackedInvitationError(context, 500, 'failed_to_prepare_invitation_email', metadataError, {
@@ -741,7 +662,7 @@ async function handleCreateInvitation(context, req, supabase) {
         env,
         context,
         email,
-        redirectTo: authInviteRedirect || undefined,
+        redirectTo: authInviteRedirect,
         invitationToken,
         inviteMetadata,
         inviterName,
@@ -768,9 +689,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'send_auth_email',
-          reason: inviteResultError.message,
+          reason: auditErrorCode(inviteResultError),
         },
       });
       await respondTrackedInvitationError(context, 502, 'failed_to_send_invitation_email', inviteResultError, {
@@ -818,9 +738,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'send_existing_user_email',
-          reason: inviteResultError.message,
+          reason: auditErrorCode(inviteResultError),
         },
       });
       await respondTrackedInvitationError(context, 502, 'failed_to_send_invitation_email', inviteResultError, {
@@ -837,7 +756,7 @@ async function handleCreateInvitation(context, req, supabase) {
   }
 
   let persistedInvitation = null;
-  if (resendPending && pendingInvitation?.id) {
+  if (pendingInvitation) {
     try {
       persistedInvitation = await rotatePendingInvitation(supabase, pendingInvitation.id, {
         invited_by: authUser.id,
@@ -861,9 +780,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'rotate_pending_invitation',
-          reason: rotationError.message,
+          reason: auditErrorCode(rotationError),
         },
       });
       await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', rotationError, {
@@ -901,9 +819,8 @@ async function handleCreateInvitation(context, req, supabase) {
         resourceType: 'invitation',
         resourceId: invitationId,
         details: {
-          invited_email: email,
           stage: 'persist_invitation',
-          reason: insertResult.error?.message || 'missing invitation row',
+          reason: insertResult.error ? auditErrorCode(insertResult.error) : 'missing_invitation_row',
         },
       });
       await respondTrackedInvitationError(
@@ -928,7 +845,8 @@ async function handleCreateInvitation(context, req, supabase) {
 
   respond(context, resendPending ? 200 : 201, {
     invitation: sanitizeInvitation(persistedInvitation),
-    userExists: authUserExists,
+    // An account an earlier invitation opened has no password yet: the mail is their way in, not the login.
+    userExists: authUserExists && !sendAuthInviteEmail,
     resent: Boolean(resendPending),
     emailSent: true,
     deliveryProvider,
@@ -946,7 +864,6 @@ async function handleCreateInvitation(context, req, supabase) {
     resourceType: 'invitation',
     resourceId: invitationId,
     details: {
-      invited_email: email,
       expires_at: expiresAt,
       invitation_token_rotated: Boolean(resendPending),
       delivery_provider: deliveryProvider,
@@ -1092,33 +1009,6 @@ async function handleGetByToken(context, supabase, token) {
     return;
   }
 
-  // Enrich with auth state (exists + email_confirmed) using RPC
-  let authState = null;
-  try {
-    const { data: stateData, error: stateError } = await supabase.rpc('user_verification_state', {
-      user_email: String(invitation.email || '').toLowerCase(),
-    });
-    if (!stateError && stateData) {
-      // Function returns a single row/table or JSON depending on implementation. Normalize both.
-      if (Array.isArray(stateData) && stateData.length) {
-        const row = stateData[0];
-        authState = {
-          exists: !!(row.exists ?? row.user_exists),
-          emailConfirmed: !!row.email_confirmed,
-          lastSignInAt: row.last_sign_in_at ?? null,
-        };
-      } else if (typeof stateData === 'object') {
-        authState = {
-          exists: !!(stateData.exists ?? stateData.user_exists),
-          emailConfirmed: !!stateData.email_confirmed,
-          lastSignInAt: stateData.last_sign_in_at ?? null,
-        };
-      }
-    }
-  } catch (e) {
-    context.log?.warn?.('invitations could not load auth state via rpc', { email: invitation.email, message: e?.message });
-  }
-
   respond(context, 200, {
     invitation: {
       id: invitation.id,
@@ -1128,7 +1018,6 @@ async function handleGetByToken(context, supabase, token) {
       status: resolvedStatus,
       createdAt: invitation.created_at ?? null,
       expiresAt: invitation.expires_at ?? null,
-      auth: authState,
     },
   });
 }
@@ -1162,7 +1051,8 @@ async function acceptInvitation(context, req, supabase, invitationId) {
   }
 
   const userEmail = authUser.email;
-  if (!userEmail || userEmail !== invitation.email.toLowerCase()) {
+  // The invitation belongs to the owner of the address, so the address must be confirmed.
+  if (!userEmail || !authUser.emailConfirmed || userEmail !== invitation.email.toLowerCase()) {
     respond(context, 403, { message: 'email_mismatch' });
     return;
   }
@@ -1190,11 +1080,23 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  const membershipResult = await supabase
+  // The role the inviting admin's invitation carries. An invitation never makes an admin or an owner.
+  const grantedRole = invitation.role === 'office' ? 'office' : 'member';
+  // Whoever is a member already keeps the role they have now.
+  let membershipResult = await supabase
     .from('org_memberships')
-    .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: 'member' }, { onConflict: 'org_id,user_id' })
     .select('id')
+    .eq('org_id', invitation.org_id)
+    .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
+  if (!membershipResult.error && !membershipResult.data) {
+    membershipResult = await supabase
+      .from('org_memberships')
+      .upsert({ org_id: invitation.org_id, user_id: authUser.id, role: grantedRole, is_active: true }, { onConflict: 'org_id,user_id' })
+      .select('id')
+      .maybeSingle();
+  }
 
   if (membershipResult.error) {
     context.log?.error?.('invitations failed to insert membership', {
@@ -1212,10 +1114,21 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  const updateResult = await supabase
+  // The other open invitations of this address end here: a link that stays open could bring back a
+  // member who was removed. This one is closed last, so a failure leaves something to try again.
+  let updateResult = await supabase
     .from('org_invitations')
-    .update({ status: STATUS_ACCEPTED })
-    .eq('id', invitation.id);
+    .update({ status: STATUS_REVOKED })
+    .eq('org_id', invitation.org_id)
+    .eq('email', invitation.email)
+    .eq('status', STATUS_PENDING)
+    .neq('id', invitation.id);
+  if (!updateResult.error) {
+    updateResult = await supabase
+      .from('org_invitations')
+      .update({ status: STATUS_ACCEPTED })
+      .eq('id', invitation.id);
+  }
 
   if (updateResult.error) {
     context.log?.error?.('invitations failed to mark accepted', {
@@ -1248,7 +1161,6 @@ async function acceptInvitation(context, req, supabase, invitationId) {
     resourceType: 'invitation',
     resourceId: invitation.id,
     details: {
-      invited_email: invitation.email,
       employee_linked: employeeLinkResult.linked,
       employee_id: employeeLinkResult.employeeId,
     },
@@ -1271,7 +1183,7 @@ async function declineInvitation(context, req, supabase, invitationId) {
     return;
   }
 
-  if (!authUser.email || authUser.email !== invitation.email.toLowerCase()) {
+  if (!authUser.email || !authUser.emailConfirmed || authUser.email !== invitation.email.toLowerCase()) {
     respond(context, 403, { message: 'email_mismatch' });
     return;
   }
@@ -1297,6 +1209,22 @@ async function declineInvitation(context, req, supabase, invitationId) {
     return;
   }
 
+  try {
+    await clearEmployeeInvitation(supabase, invitation);
+  } catch (clearError) {
+    // The invitation itself is closed; only the employee's card still shows it.
+    context.log?.error?.('invitations failed to clear the employee file', { invitationId, message: clearError?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', clearError, {
+      action: 'decline_invitation_clear_employee',
+      orgId: invitation.org_id,
+      userId: authUser.id,
+      invitationId,
+      table: 'Employees',
+      operation: 'update',
+    });
+    return;
+  }
+
   respond(context, 200, { message: 'invitation_declined' });
   await logAuditEvent(supabase, {
     orgId: invitation.org_id,
@@ -1307,7 +1235,6 @@ async function declineInvitation(context, req, supabase, invitationId) {
     actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
     resourceType: 'invitation',
     resourceId: invitation.id,
-    details: { invited_email: invitation.email },
   });
 }
 
@@ -1353,6 +1280,22 @@ async function revokeInvitation(context, req, supabase, invitationId) {
     return;
   }
 
+  try {
+    await clearEmployeeInvitation(supabase, invitation);
+  } catch (clearError) {
+    // The invitation itself is closed; only the employee's card still shows it.
+    context.log?.error?.('invitations failed to clear the employee file', { invitationId, message: clearError?.message });
+    await respondTrackedInvitationError(context, 500, 'failed_to_update_invitation', clearError, {
+      action: 'revoke_invitation_clear_employee',
+      orgId: invitation.org_id,
+      userId: authUser.id,
+      invitationId,
+      table: 'Employees',
+      operation: 'update',
+    });
+    return;
+  }
+
   respond(context, 200, { message: 'invitation_revoked' });
 
   // Audit log: invitation revoked
@@ -1365,116 +1308,14 @@ async function revokeInvitation(context, req, supabase, invitationId) {
     actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
     resourceType: 'invitation',
     resourceId: invitationId,
-    details: { invited_email: invitation.email },
   });
-}
-
-async function handleCheckAuth(context, req, supabase) {
-  const authUser = await getAuthenticatedUser(context, req, supabase);
-  if (!authUser) {
-    return;
-  }
-
-  const email = normalizeEmail(req.query?.email ?? req.body?.email);
-  if (!email) {
-    respond(context, 400, { message: 'missing_email' });
-    return;
-  }
-
-  // For now, require admin role in at least one org to prevent arbitrary email lookups
-  // Could be tightened further to require admin role in a specific org
-  const membershipResult = await supabase
-    .from('org_memberships')
-    .select('role')
-    .eq('user_id', authUser.id)
-    .in('role', ['admin', 'owner'])
-    .limit(1)
-    .maybeSingle();
-
-  if (membershipResult.error) {
-    context.log?.error?.('invitations failed to verify admin role for auth check', {
-      userId: authUser.id,
-      email,
-      message: membershipResult.error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_verify_membership', membershipResult.error, {
-      action: 'check_auth_verify_admin_role',
-      userId: authUser.id,
-      email,
-      table: 'org_memberships',
-      operation: 'select',
-    });
-    return;
-  }
-
-  if (!membershipResult.data) {
-    respond(context, 403, { message: 'admin_role_required' });
-    return;
-  }
-
-  let authState = null;
-  try {
-    const { data: stateData, error: stateError } = await supabase.rpc('user_verification_state', {
-      user_email: email,
-    });
-    if (stateError) {
-      throw stateError;
-    }
-    if (stateData) {
-      if (Array.isArray(stateData) && stateData.length) {
-        const row = stateData[0];
-        authState = {
-          exists: !!(row.exists ?? row.user_exists),
-          emailConfirmed: !!row.email_confirmed,
-          lastSignInAt: row.last_sign_in_at ?? null,
-        };
-      } else if (typeof stateData === 'object') {
-        authState = {
-          exists: !!(stateData.exists ?? stateData.user_exists),
-          emailConfirmed: !!stateData.email_confirmed,
-          lastSignInAt: stateData.last_sign_in_at ?? null,
-        };
-      }
-    }
-  } catch (error) {
-    context.log?.error?.('invitations failed to check auth state', {
-      email,
-      message: error.message,
-    });
-    await respondTrackedInvitationError(context, 500, 'failed_to_check_auth_state', error, {
-      action: 'check_auth_state',
-      userId: authUser.id,
-      email,
-      rpc: 'user_verification_state',
-    });
-    return;
-  }
-
-  if (!authState) {
-    await respondTrackedInvitationError(
-      context,
-      500,
-      'failed_to_resolve_auth_state',
-      new Error('user_verification_state returned no auth state'),
-      {
-        action: 'resolve_auth_state',
-        userId: authUser.id,
-        email,
-        rpc: 'user_verification_state',
-      },
-    );
-    return;
-  }
-
-  respond(context, 200, { email, auth: authState });
 }
 
 export default async function (context, req) {
   const { client: supabase, error } = getAdminClient(context);
   if (!supabase || error) {
     context.log?.error?.('invitations missing admin credentials');
-    respond(context, 500, { message: 'server_misconfigured' });
-    return;
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', headers: { 'Cache-Control': 'no-store' } });
   }
 
   attachErrorTracking(context, req, supabase, { metadata: { endpoint: 'invitations' } });
@@ -1495,11 +1336,6 @@ export default async function (context, req) {
 
     if (method === 'GET' && segments.length === 2 && segments[0] === 'token') {
       await handleGetByToken(context, supabase, segments[1]);
-      return;
-    }
-
-    if (method === 'GET' && segments.length === 1 && segments[0] === 'check-auth') {
-      await handleCheckAuth(context, req, supabase);
       return;
     }
 

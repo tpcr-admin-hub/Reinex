@@ -20,7 +20,6 @@ export default function CompleteRegistrationPage() {
   const [inviteStatus, setInviteStatus] = useState('loading');
   const [inviteError, setInviteError] = useState('');
   const [invitationEmail, setInvitationEmail] = useState('');
-  const [invitationAuth, setInvitationAuth] = useState(null);
   const [verifyError, setVerifyError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [password, setPassword] = useState('');
@@ -70,7 +69,6 @@ export default function CompleteRegistrationPage() {
           return;
         }
         setInvitationEmail(record.email || '');
-        setInvitationAuth(record.auth || null);
         setInviteStatus('ready');
       })
       .catch((error) => {
@@ -78,7 +76,7 @@ export default function CompleteRegistrationPage() {
           return;
         }
         console.error('Failed to load invitation before verification', error);
-        const message = error?.message || 'טעינת נתוני ההזמנה נכשלה. נסה שוב או בקש קישור חדש.';
+        const message = error?.message || 'טעינת נתוני ההזמנה נכשלה. כדאי לנסות שוב או לבקש קישור חדש.';
         setInviteError(message);
         setInviteStatus('error');
       });
@@ -95,7 +93,7 @@ export default function CompleteRegistrationPage() {
       return;
     }
     if (!authClient) {
-      setVerifyError('לקוח האימות עדיין נטען. רענן את הדף ונסה שוב.');
+      setVerifyError('העמוד עדיין נטען. אפשר לנסות שוב בעוד רגע.');
       return;
     }
     if (!tokenHash) {
@@ -114,7 +112,7 @@ export default function CompleteRegistrationPage() {
       return;
     }
     if (password !== confirmPassword) {
-      setPasswordError('הסיסמאות אינן תואמות. ודא שהקלדת את אותה סיסמה פעמיים.');
+      setPasswordError('הסיסמאות אינן תואמות. יש להקליד את אותה סיסמה פעמיים.');
       return;
     }
 
@@ -142,29 +140,17 @@ export default function CompleteRegistrationPage() {
         const message =
           error?.message === 'Password should be at least 6 characters'
             ? 'הסיסמה חייבת להכיל לפחות 6 תווים.'
-            : hebrewMessageOrFallback(error?.message, 'שמירת הסיסמה נכשלה. נסה שוב או בחר סיסמה אחרת.');
+            : hebrewMessageOrFallback(error?.message, 'שמירת הסיסמה נכשלה. אפשר לנסות שוב או לבחור סיסמה אחרת.');
         setPasswordError(message);
         return;
       }
 
       console.error('Failed to verify invitation token on demand', error);
-      let message = 'אימות הקישור נכשל. ודא שהשתמשת בקישור העדכני ביותר או נסה שוב מאוחר יותר.';
-
-      const rawMsg = String(error?.message || '').toLowerCase();
-      const status = Number(error?.status || error?.code || 0);
-
-      if (rawMsg.includes('invalid') || status === 403 || rawMsg.includes('used') || rawMsg.includes('already')) {
-        const wasVerified = !!(invitationAuth?.exists && invitationAuth?.emailConfirmed);
-        if (wasVerified) {
-          message = 'הקישור כבר שומש. אם שכחת את הסיסמה, ניתן לאפס אותה באמצעות הכפתור מטה.';
-        } else {
-          message = 'ההזמנה פגה או שהקישור אינו תקף יותר. בקש מהמנהל לשלוח הזמנה חדשה.';
-        }
-      } else if (rawMsg.includes('expired')) {
-        message = 'ההזמנה פגה. נא לבקש מהמנהל לשלוח הזמנה חדשה.';
-      } else if (error?.message === 'Token has been expired or revoked') {
-        message = 'קישור ההזמנה כבר לא פעיל. אם כבר יצרת חשבון, נסה להתחבר. אם ההזמנה פגה, בקש מהמנהל לשלוח קישור חדש.';
-      }
+      const status = Number(error?.status || 0);
+      const linkIsDead = status === 403 || /invalid|expired|used|already/i.test(error?.message || '');
+      const message = linkIsDead
+        ? 'הקישור אינו בתוקף או שכבר נעשה בו שימוש. אם כבר נוצר חשבון, אפשר להתחבר או לאפס סיסמה. אחרת יש לבקש הזמנה חדשה ממנהלי הארגון.'
+        : 'אימות הקישור נכשל. אפשר לנסות שוב.';
 
       setVerifyError(message);
     } finally {
@@ -199,7 +185,7 @@ export default function CompleteRegistrationPage() {
             {inviteError}
           </div>
           <p className="text-sm text-slate-600 leading-relaxed">
-            אם ההזמנה אינה זמינה, פנה למנהל הארגון בבקשה לקבל קישור חדש.
+            אם ההזמנה אינה זמינה, יש לפנות להנהלת הארגון לקבלת קישור חדש.
           </p>
           <button
             type="button"
@@ -232,7 +218,7 @@ export default function CompleteRegistrationPage() {
         </div>
 
         <p className="text-sm text-slate-600 leading-relaxed">
-          הזן כאן סיסמה חדשה כדי לאשר את בעלותך על הכתובת <span className="font-semibold">{invitationEmail}</span> ולהשלים את ההצטרפות לארגון.
+          יש להזין סיסמה חדשה כדי לאשר את הבעלות על הכתובת <span className="font-semibold">{invitationEmail}</span> ולהשלים את ההצטרפות לארגון.
         </p>
 
         {verifyError ? (
@@ -244,7 +230,7 @@ export default function CompleteRegistrationPage() {
                 onClick={() => navigate('/forgot-password')}
                 className="text-blue-600 hover:text-blue-800 underline text-sm font-medium"
               >
-                לחץ כאן לאיפוס סיסמה
+                לאיפוס הסיסמה
               </button>
             ) : null}
           </div>
@@ -253,7 +239,7 @@ export default function CompleteRegistrationPage() {
         <div className="space-y-4">
           <div>
             <label htmlFor="invite-password" className="block text-sm font-medium text-slate-600">
-              צור סיסמה
+              יצירת סיסמה
             </label>
             <div className="relative mt-1">
               <Lock className="w-4 h-4 absolute start-3 top-3 text-slate-400" aria-hidden="true" />

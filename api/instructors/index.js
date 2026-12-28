@@ -10,7 +10,10 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { rowsExistInOrg } from '../_shared/org-row.js';
 import { parseJsonBodyWithLimit, validateInstructorCreate, validateInstructorUpdate } from '../_shared/validation.js';
 import { ensureInstructorColors } from '../_shared/instructor-colors.js';
 import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
@@ -18,9 +21,27 @@ import { normalizeAvailabilityWindows, hasConfiguredAvailability } from '../_sha
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { getAuthUserById } from '../_shared/auth-users.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
-const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, payroll_model, current_rate, monthly_salary_amount, phone, email, start_date, is_active, notes, working_days, annual_leave_days, leave_pay_method, leave_fixed_day_rate, employment_scope, metadata, instructor_types';
+const EMPLOYEE_SELECT_COLUMNS = 'id, user_id, first_name, middle_name, last_name, employee_id, employee_type, phone, email, start_date, end_date, is_active, notes, working_days, annual_leave_days, employment_scope, metadata, instructor_types';
+
+/** The refusal when another employee of the org, active or not, already has this number; else null. */
+async function refuseTakenEmployeeNumber(client, orgId, employeeNumber, exceptEmployeeId = null) {
+  if (!employeeNumber) return null;
+  const { data, error } = await withOrgScope(client, 'Employees', orgId)
+    .select('id, first_name, last_name, is_active')
+    .eq('employee_id', employeeNumber)
+    .order('id', { ascending: true })
+    .limit(2);
+  if (error) throw error;
+  const other = (data || []).find((row) => row.id !== exceptEmployeeId);
+  if (!other) return null;
+  const name = [other.first_name, other.last_name].filter(Boolean).join(' ');
+  return withUserMessage({
+    message: `המספר הזה כבר רשום בכרטיס של ${name}${other.is_active === false ? ' (מושבת)' : ''}.`,
+    code: 'duplicate_employee_id',
+  });
+}
 
 async function respondTrackedInstructorError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -29,26 +50,6 @@ async function respondTrackedInstructorError(context, status, message, error, me
     orgId: metadata.orgId || null,
     userId: metadata.userId || metadata.actorUserId || null,
   });
-}
-
-function resolveDefaultPayrollModel(employeeType) {
-  if (employeeType === 'instructor') {
-    return 'lesson_based';
-  }
-  return 'hourly';
-}
-
-function validatePayrollModelForEmployeeType(employeeType, payrollModel) {
-  if (!employeeType || !payrollModel) {
-    return true;
-  }
-  if (employeeType === 'instructor') {
-    return payrollModel === 'lesson_based';
-  }
-  if (employeeType === 'office') {
-    return payrollModel === 'hourly' || payrollModel === 'monthly_salary';
-  }
-  return true;
 }
 
 function normalizeWorkingDaysInput(value) {
@@ -74,49 +75,6 @@ function normalizeWorkingDaysInput(value) {
   return { provided: true, valid: true, value: unique };
 }
 
-const CAPABILITY_COMPENSATION_MODES = new Set(['hourly', 'duration_based']);
-
-function normalizeCapabilityCompensationInput(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { valid: false, value: null };
-  }
-
-  const mode = normalizeString(raw?.mode).toLowerCase();
-  if (!CAPABILITY_COMPENSATION_MODES.has(mode)) {
-    return { valid: false, value: null };
-  }
-
-  const amountAgorot = Number(raw?.amount_agorot);
-  if (!Number.isFinite(amountAgorot) || amountAgorot < 0) {
-    return { valid: false, value: null };
-  }
-
-  if (mode === 'duration_based') {
-    const durationMinutes = Number(raw?.duration_minutes);
-    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-      return { valid: false, value: null };
-    }
-
-    return {
-      valid: true,
-      value: {
-        mode,
-        amount_agorot: Math.round(amountAgorot),
-        duration_minutes: Math.round(durationMinutes),
-      },
-    };
-  }
-
-  return {
-    valid: true,
-    value: {
-      mode,
-      amount_agorot: Math.round(amountAgorot),
-      duration_minutes: null,
-    },
-  };
-}
-
 function normalizeServiceCapabilitiesInput(value) {
   if (value === undefined) {
     return { provided: false, valid: true, value: [] };
@@ -140,35 +98,9 @@ function normalizeServiceCapabilitiesInput(value) {
       return { provided: true, valid: false, value: [] };
     }
 
-    const hasCompensationInput = Object.prototype.hasOwnProperty.call(metadata, 'compensation_input');
-    const normalizedCompensationInput = hasCompensationInput
-      ? normalizeCapabilityCompensationInput(metadata.compensation_input)
-      : { valid: true, value: null };
-
-    if (!normalizedCompensationInput.valid) {
-      return { provided: true, valid: false, value: [] };
-    }
-
-    const rawBaseRate = item?.base_rate;
-    const parsedBaseRate = rawBaseRate === '' || rawBaseRate == null ? 0 : Number(rawBaseRate);
-    if (!hasCompensationInput && (!Number.isFinite(parsedBaseRate) || parsedBaseRate < 0)) {
-      return { provided: true, valid: false, value: [] };
-    }
-
-    if (normalizedCompensationInput.value) {
-      metadata.compensation_input = normalizedCompensationInput.value;
-    }
-
-    const normalizedBaseRate = normalizedCompensationInput.value
-      ? (normalizedCompensationInput.value.mode === 'duration_based'
-          ? Math.round((normalizedCompensationInput.value.amount_agorot * 60) / normalizedCompensationInput.value.duration_minutes)
-          : normalizedCompensationInput.value.amount_agorot)
-      : Math.round(parsedBaseRate);
-
     normalized.push({
       service_id: serviceId,
       max_students: Number.isFinite(Number(item?.max_students)) ? Math.max(1, Number(item.max_students)) : 1,
-      base_rate: normalizedBaseRate,
       availability_windows: [],
       metadata,
     });
@@ -185,7 +117,7 @@ function normalizeServiceCapabilitiesInput(value) {
   return { provided: true, valid: true, value: normalized };
 }
 
-async function buildRosterQuery(client, orgId, includeInactive, includeInstructorTypes, isAdmin, userId) {
+async function buildRosterQuery(client, orgId, includeInactive, includeInstructorTypes, seesTheTeam, userId) {
   const selectColumns = includeInstructorTypes
     ? EMPLOYEE_SELECT_COLUMNS
     : EMPLOYEE_SELECT_COLUMNS.replace(', instructor_types', '');
@@ -198,7 +130,7 @@ async function buildRosterQuery(client, orgId, includeInactive, includeInstructo
     query = query.eq('is_active', true);
   }
 
-  if (!isAdmin) {
+  if (!seesTheTeam) {
     query = query.eq('user_id', userId);
   }
 
@@ -221,12 +153,17 @@ async function enrichEmployees({ client, orgId, employees }) {
 
   const employeeIds = employees.map((employee) => employee.id);
   const [{ data: profiles }, { data: capabilities }] = await Promise.all([
-    withOrgScope(client, 'instructor_profiles', orgId)
-      .select('employee_id, break_time_minutes, metadata')
-      .in('employee_id', employeeIds),
-    withOrgScope(client, 'instructor_service_capabilities', orgId)
-      .select('employee_id, service_id, max_students, base_rate, availability_windows, metadata')
-      .in('employee_id', employeeIds),
+    selectInChunks(
+      () => withOrgScope(client, 'instructor_profiles', orgId).select('employee_id, break_time_minutes, metadata'),
+      'employee_id',
+      employeeIds,
+    ),
+    selectInChunks(
+      () => withOrgScope(client, 'instructor_service_capabilities', orgId)
+        .select('employee_id, service_id, max_students, availability_windows, metadata'),
+      'employee_id',
+      employeeIds,
+    ),
   ]);
 
   const profileMap = new Map((profiles || []).map((profile) => [profile.employee_id, profile]));
@@ -253,13 +190,39 @@ async function enrichEmployees({ client, orgId, employees }) {
   });
 }
 
+/** Only an owner closes or opens an admin's access, as in api/org-memberships. True when that is refused. */
+async function isAdminForOwnerOnly(supabase, orgId, employeeId, actorRole) {
+  if (normalizeString(actorRole).toLowerCase() === 'owner') return false;
+  const employee = await withOrgScope(supabase, 'Employees', orgId).select('user_id').eq('id', employeeId).maybeSingle();
+  if (employee.error) throw employee.error;
+  if (!employee.data?.user_id) return false;
+  const member = await supabase.from('org_memberships').select('role').eq('org_id', orgId).eq('user_id', employee.data.user_id).maybeSingle();
+  if (member.error) throw member.error;
+  return normalizeString(member.data?.role).toLowerCase() === 'admin';
+}
+
+/**
+ * Enables or disables an employee with the access of the linked account (set_employee_active). The
+ * answer goes to the screen: 'owner_kept' means that an owner's access stays open.
+ */
+async function setEmployeeActive(supabase, orgId, employeeId, isActive) {
+  const { data, error } = await supabase.rpc('set_employee_active', {
+    p_org_id: orgId,
+    p_employee_id: employeeId,
+    p_is_active: isActive,
+  });
+  if (error) throw error;
+  return data;
+}
+
 async function fetchUnlinkedMembers({ supabase, orgId, enrichedEmployees }) {
   const employeeUserIds = new Set(enrichedEmployees.map((employee) => employee.user_id).filter(Boolean));
 
   const { data: memberships, error: membershipError } = await supabase
     .from('org_memberships')
     .select('user_id, role')
-    .eq('org_id', orgId);
+    .eq('org_id', orgId)
+    .eq('is_active', true);
 
   if (membershipError) {
     throw membershipError;
@@ -269,14 +232,13 @@ async function fetchUnlinkedMembers({ supabase, orgId, enrichedEmployees }) {
   let profiles = [];
 
   if (missingMembers.length > 0) {
-    const { data: profileRows, error: profileError } = await supabase
-      .from('profiles')
-      .select('id, first_name, last_name')
-      .in('id', missingMembers.map((member) => member.user_id));
-
-    if (!profileError) {
-      profiles = profileRows || [];
-    }
+    const { data: profileRows, error: profileError } = await selectInChunks(
+      () => supabase.from('profiles').select('id, first_name, last_name'),
+      'id',
+      missingMembers.map((member) => member.user_id),
+    );
+    if (profileError) throw profileError;
+    profiles = profileRows;
   }
 
   const profileMap = new Map(profiles.map((profile) => [profile.id, profile]));
@@ -296,7 +258,7 @@ async function fetchUnlinkedMembers({ supabase, orgId, enrichedEmployees }) {
 async function writeServiceCapabilities(client, orgId, instructorId, serviceCapabilities) {
   const normalizedCapabilities = Array.isArray(serviceCapabilities) ? serviceCapabilities : [];
   const { data: previousRows, error: previousError } = await withOrgScope(client, 'instructor_service_capabilities', orgId)
-    .select('employee_id, service_id, max_students, base_rate, availability_windows, metadata')
+    .select('employee_id, service_id, max_students, availability_windows, metadata')
     .eq('employee_id', instructorId);
 
   if (previousError) {
@@ -308,7 +270,6 @@ async function writeServiceCapabilities(client, orgId, instructorId, serviceCapa
     employee_id: instructorId,
     service_id: capability.service_id,
     max_students: capability.max_students || 1,
-    base_rate: capability.base_rate || 0,
     availability_windows: capability.availability_windows || [],
     metadata: capability.metadata || {},
   }));
@@ -318,7 +279,6 @@ async function writeServiceCapabilities(client, orgId, instructorId, serviceCapa
       employee_id: instructorId,
       service_id: capability.service_id,
       max_students: capability.max_students || 1,
-      base_rate: capability.base_rate || 0,
       availability_windows: capability.availability_windows || [],
       metadata: capability.metadata || {},
     }));
@@ -407,7 +367,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('instructors missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -466,12 +426,15 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
+  // The office manages the employees. What opens or closes an account stays with an admin: linking a
+  // user, and enabling or disabling an employee.
   const isAdmin = isAdminRole(role);
-  const isOffice = !isAdmin && isAdminOrOffice(role);
+  const canManage = isAdminOrOffice(role);
 
   if (method === 'GET') {
     const colorResult = await ensureInstructorColors(supabase, {
       context,
+      orgId,
       table: 'Employees',
       columns: 'id, metadata',
     });
@@ -482,9 +445,9 @@ export default async function (context, req) {
     const includeInactive = normalizeString(req?.query?.include_inactive).toLowerCase() === 'true';
     const includeUnlinkedMembers = normalizeString(req?.query?.include_unlinked_members).toLowerCase() === 'true';
 
-    let rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, true, isAdmin, userId);
+    let rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, true, canManage, userId);
     if (rosterResult.error && rosterResult.error?.code === '42703') {
-      rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, false, isAdmin, userId);
+      rosterResult = await buildRosterQuery(supabase, orgId, includeInactive, false, canManage, userId);
     }
 
     if (rosterResult.error) {
@@ -527,13 +490,16 @@ export default async function (context, req) {
   }
 
   if (method === 'POST') {
-    if (!isAdmin) {
+    if (!canManage) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
     const validation = validateInstructorCreate(body);
     if (validation.error) {
       return respond(context, 400, { message: validation.error });
+    }
+    if (validation.userId && !isAdmin) {
+      return respond(context, 403, { message: 'linking_an_account_requires_admin' });
     }
 
     const workingDaysInput = normalizeWorkingDaysInput(body?.working_days);
@@ -545,6 +511,13 @@ export default async function (context, req) {
     if (!serviceCapabilitiesInput.valid) {
       return respond(context, 400, { message: 'invalid_service_capabilities' });
     }
+    try {
+      if (!await rowsExistInOrg(supabase, 'Services', orgId, serviceCapabilitiesInput.value.map((capability) => capability.service_id))) {
+        return respond(context, 400, { message: 'invalid_service_id' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_check_services', error: referenceError, orgId });
+    }
 
     if (validation.userId) {
       const { data: membership, error: membershipError } = await supabase
@@ -552,6 +525,7 @@ export default async function (context, req) {
         .select('user_id')
         .eq('org_id', orgId)
         .eq('user_id', validation.userId)
+        .eq('is_active', true)
         .maybeSingle();
 
       if (membershipError) {
@@ -597,10 +571,6 @@ export default async function (context, req) {
     const fallbackLast = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
 
     const employeeType = validation.employeeType || 'instructor';
-    const payrollModel = validation.payrollModel || resolveDefaultPayrollModel(employeeType);
-    if (!validatePayrollModelForEmployeeType(employeeType, payrollModel)) {
-      return respond(context, 400, { message: 'invalid_payroll_model_for_employee_type' });
-    }
     const hasAnnualLeaveDaysInput =
       Object.prototype.hasOwnProperty.call(body, 'annual_leave_days') ||
       Object.prototype.hasOwnProperty.call(body, 'annualLeaveDays');
@@ -611,21 +581,25 @@ export default async function (context, req) {
       last_name: validation.lastName || fallbackLast || (validation.isManual ? '' : validation.userId),
       employee_id: validation.employeeId,
       employee_type: employeeType,
-      payroll_model: payrollModel,
-      current_rate: validation.currentRate,
-      monthly_salary_amount: validation.monthlySalaryAmount,
       email: validation.email || profileEmail || null,
       phone: validation.phone || null,
       start_date: validation.startDate,
       is_active: true,
       notes: validation.notes || null,
-      working_days: employeeType === 'office' ? workingDaysInput.value : null,
-      leave_pay_method: validation.leavePayMethod || null,
-      leave_fixed_day_rate: validation.leaveFixedDayRate,
+      working_days: workingDaysInput.value,
       employment_scope: validation.employmentScope || null,
     };
     if (hasAnnualLeaveDaysInput) {
       insertPayload.annual_leave_days = validation.annualLeaveDays;
+    }
+
+    try {
+      const refusal = await refuseTakenEmployeeNumber(supabase, orgId, validation.employeeId);
+      if (refusal) return respond(context, 409, refusal);
+    } catch (numberError) {
+      return respondTrackedInstructorError(context, 500, 'failed_to_save_instructor', numberError, {
+        action: 'check_employee_number', orgId, userId, table: 'Employees', operation: 'select',
+      });
     }
 
     const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
@@ -645,6 +619,17 @@ export default async function (context, req) {
       });
     }
 
+    // A card without its services or break time would also refuse the next attempt: its number is taken.
+    const removeCreatedEmployee = async () => {
+      for (const [table, column] of [['instructor_profiles', 'employee_id'], ['Employees', 'id']]) {
+        const { error: removeError } = await withOrgScope(supabase, table, orgId).delete().eq(column, data.id);
+        if (removeError) {
+          context.log?.error?.('instructors failed to remove an employee that was not fully saved', { table, message: removeError.message, instructorId: data.id });
+          return;
+        }
+      }
+    };
+
     if (employeeType === 'instructor' && body?.break_time_minutes !== undefined) {
       const profilePayload = { employee_id: data.id };
       if (body?.break_time_minutes !== undefined) {
@@ -656,6 +641,7 @@ export default async function (context, req) {
 
       if (profileError) {
         context.log?.error?.('instructors failed to create instructor profile', { message: profileError.message });
+        await removeCreatedEmployee();
         return respondTrackedInstructorError(context, 500, 'failed_to_save_instructor_profile', profileError, {
           action: 'create_instructor_profile',
           orgId,
@@ -669,23 +655,23 @@ export default async function (context, req) {
 
     if (employeeType === 'instructor' && serviceCapabilitiesInput.provided) {
       try {
-        const beforeCapabilities = [];
         await writeServiceCapabilities(supabase, orgId, data.id, serviceCapabilitiesInput.value);
         await writeTenantAudit(context, supabase, {
+          orgId,
           actorUserId: userId,
           eventType: 'instructor.service_capabilities.updated',
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'employee',
           resourceId: data.id,
-          beforeState: beforeCapabilities,
-          afterState: serviceCapabilitiesInput.value,
           details: {
             origin: 'api/instructors',
+            service_ids: serviceCapabilitiesInput.value.map((capability) => capability.service_id),
             action: 'create',
           },
         });
       } catch (serviceError) {
         context.log?.error?.('instructors failed to save instructor services', { message: serviceError.message });
+        await removeCreatedEmployee();
         return respondTrackedInstructorError(context, 500, 'failed_to_save_service_capabilities', serviceError, {
           action: 'create_service_capabilities',
           orgId,
@@ -708,8 +694,6 @@ export default async function (context, req) {
       resourceType: 'instructor',
       resourceId: data.id,
       details: {
-        instructor_name: `${data.first_name} ${data.last_name || ''}`.trim(),
-        instructor_email: data.email,
         employee_type: data.employee_type,
       },
     });
@@ -764,6 +748,13 @@ export default async function (context, req) {
     if (!serviceCapabilitiesInput.valid) {
       return respond(context, 400, { message: 'invalid_service_capabilities' });
     }
+    try {
+      if (!await rowsExistInOrg(supabase, 'Services', orgId, serviceCapabilitiesInput.value.map((capability) => capability.service_id))) {
+        return respond(context, 400, { message: 'invalid_service_id' });
+      }
+    } catch (referenceError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_check_services', error: referenceError, orgId });
+    }
 
     const { data: existingEmployee, error: fetchError } = await withOrgScope(supabase, 'Employees', orgId)
       .select('*')
@@ -786,23 +777,15 @@ export default async function (context, req) {
     }
 
     const isSelf = existingEmployee.user_id === userId;
-    if (!isAdmin) {
-      if (isOffice) {
-        const officeAllowedKeys = ['__metadata_custom_preanswers'];
-        const officeDisallowed = Object.keys(updates).filter((key) => !officeAllowedKeys.includes(key));
-        const officeConfigOnly = officeDisallowed.length === 0
-          && (serviceCapabilitiesInput.provided || body?.break_time_minutes !== undefined || Boolean(updates.__metadata_custom_preanswers));
-
-        if (!officeConfigOnly) {
-          return respond(context, 403, { message: 'forbidden' });
-        }
-      } else {
-        const allowedKeys = ['__metadata_custom_preanswers'];
-        const disallowed = Object.keys(updates).filter((key) => !allowedKeys.includes(key));
-        if (disallowed.length > 0 || !isSelf) {
-          return respond(context, 403, { message: 'forbidden' });
-        }
+    if (!canManage) {
+      // Anyone else changes only their own answer bank for the session reports.
+      const ownAnswersOnly = Object.keys(updates).every((key) => key === '__metadata_custom_preanswers')
+        && !workingDaysInput.provided && !serviceCapabilitiesInput.provided && body?.break_time_minutes === undefined;
+      if (!isSelf || !ownAnswersOnly) {
+        return respond(context, 403, { message: 'forbidden' });
       }
+    } else if (!isAdmin && Object.prototype.hasOwnProperty.call(updates, 'is_active')) {
+      return respond(context, 403, { message: 'account_access_requires_admin' });
     }
 
     const existingMetadata = existingEmployee.metadata && typeof existingEmployee.metadata === 'object'
@@ -819,18 +802,7 @@ export default async function (context, req) {
 
     const targetEmployeeType = normalizeString(updates.employee_type ?? existingEmployee.employee_type).toLowerCase();
     const existingEmployeeType = normalizeString(existingEmployee.employee_type).toLowerCase();
-    const targetPayrollModel = normalizeString(
-      updates.payroll_model ?? existingEmployee.payroll_model ?? resolveDefaultPayrollModel(targetEmployeeType || existingEmployeeType)
-    ).toLowerCase();
     const isRoleConversionToInstructor = existingEmployeeType !== 'instructor' && targetEmployeeType === 'instructor';
-
-    if (targetEmployeeType && targetPayrollModel && !validatePayrollModelForEmployeeType(targetEmployeeType, targetPayrollModel)) {
-      return respond(context, 400, { message: 'invalid_payroll_model_for_employee_type' });
-    }
-
-    if (!existingEmployee.payroll_model && !updates.payroll_model) {
-      updates.payroll_model = resolveDefaultPayrollModel(targetEmployeeType || existingEmployeeType || 'office');
-    }
 
     if (isRoleConversionToInstructor) {
       if (!serviceCapabilitiesInput.provided || serviceCapabilitiesInput.value.length === 0) {
@@ -838,9 +810,16 @@ export default async function (context, req) {
       }
     }
 
-    if (targetEmployeeType === 'office' && workingDaysInput.provided) {
+    const nextStartDate = updates.start_date === undefined ? existingEmployee.start_date : updates.start_date;
+    const nextEndDate = updates.end_date === undefined ? existingEmployee.end_date : updates.end_date;
+    if ((updates.start_date !== undefined || updates.end_date !== undefined) && nextStartDate && nextEndDate && nextEndDate < nextStartDate) {
+      return respond(context, 400, { message: 'תאריך הסיום מוקדם מתאריך ההתחלה.', code: 'end_date_before_start_date' });
+    }
+
+    // Working days are set for every employee type (they decide which leave table applies).
+    if (workingDaysInput.provided) {
       updates.working_days = workingDaysInput.value;
-    } else if (targetEmployeeType === 'instructor' && Object.prototype.hasOwnProperty.call(updates, 'working_days')) {
+    } else if (Object.prototype.hasOwnProperty.call(updates, 'working_days')) {
       delete updates.working_days;
     }
 
@@ -857,7 +836,33 @@ export default async function (context, req) {
       }
     }
 
-    let employeeRecord = existingEmployee;
+    // Enabling or disabling also changes the access of the linked account, so it has its own write.
+    const { is_active: nextIsActive } = updates;
+    delete updates.is_active;
+    // Before any write, so a refusal saves nothing.
+    if (changedFields.includes('is_active')) {
+      try {
+        if (await isAdminForOwnerOnly(supabase, orgId, instructorId, role)) {
+          return respond(context, 403, { message: 'admin_access_requires_owner' });
+        }
+      } catch (roleError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', roleError, {
+          action: 'check_admin_access', orgId, userId, instructorId,
+        });
+      }
+    }
+
+    if (changedFields.includes('employee_id')) {
+      try {
+        const refusal = await refuseTakenEmployeeNumber(supabase, orgId, updates.employee_id, instructorId);
+        if (refusal) return respond(context, 409, refusal);
+      } catch (numberError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', numberError, {
+          action: 'check_employee_number', orgId, userId, instructorId, table: 'Employees', operation: 'select',
+        });
+      }
+    }
+
     if (Object.keys(updates).length > 0) {
       const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
         .update(updates)
@@ -880,7 +885,23 @@ export default async function (context, req) {
       if (!data) {
         return respond(context, 404, { message: 'instructor_not_found' });
       }
-      employeeRecord = data;
+    }
+
+    let accountAccess = null;
+    if (typeof nextIsActive === 'boolean') {
+      try {
+        accountAccess = await setEmployeeActive(supabase, orgId, instructorId, nextIsActive);
+      } catch (activeError) {
+        return respondTrackedInstructorError(context, 500, 'failed_to_update_instructor', activeError, {
+          action: 'set_employee_active',
+          orgId,
+          userId,
+          instructorId,
+        });
+      }
+      if (accountAccess === 'not_found') {
+        return respond(context, 404, { message: 'instructor_not_found' });
+      }
     }
 
     if (targetEmployeeType === 'instructor' && body?.break_time_minutes !== undefined) {
@@ -909,20 +930,21 @@ export default async function (context, req) {
     if (serviceCapabilitiesInput.provided) {
       try {
         const { data: previousCapabilities } = await withOrgScope(supabase, 'instructor_service_capabilities', orgId)
-          .select('employee_id, service_id, max_students, base_rate, availability_windows, metadata')
+          .select('employee_id, service_id, max_students, availability_windows, metadata')
           .eq('employee_id', instructorId);
         await writeServiceCapabilities(supabase, orgId, instructorId, serviceCapabilitiesInput.value);
         changedFields.push('service_capabilities');
         await writeTenantAudit(context, supabase, {
+          orgId,
           actorUserId: userId,
           eventType: 'instructor.service_capabilities.updated',
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'employee',
           resourceId: instructorId,
-          beforeState: previousCapabilities || [],
-          afterState: serviceCapabilitiesInput.value,
           details: {
             origin: 'api/instructors',
+            previous_service_ids: (previousCapabilities || []).map((capability) => capability.service_id),
+            service_ids: serviceCapabilitiesInput.value.map((capability) => capability.service_id),
             action: 'update',
           },
         });
@@ -965,7 +987,7 @@ export default async function (context, req) {
       resourceId: instructorId,
       details: {
         updated_fields: Array.from(new Set(changedFields)),
-        instructor_name: `${employeeRecord.first_name} ${employeeRecord.last_name || ''}`.trim(),
+        ...(accountAccess ? { is_active: nextIsActive, account_access: accountAccess } : {}),
       },
     });
 
@@ -998,7 +1020,10 @@ export default async function (context, req) {
     }
 
     const [enriched] = await enrichEmployees({ client: supabase, orgId, employees: [refreshedEmployee] });
-    return respond(context, 200, enriched || refreshedEmployee);
+    return respond(context, 200, {
+      ...(enriched || refreshedEmployee),
+      ...(accountAccess ? { account_access: accountAccess } : {}),
+    });
   }
 
   if (method === 'DELETE') {
@@ -1011,11 +1036,23 @@ export default async function (context, req) {
       return respond(context, 400, { message: 'missing_instructor_id' });
     }
 
-    const { data, error } = await withOrgScope(supabase, 'Employees', orgId)
-      .update({ is_active: false })
-      .eq('id', instructorId)
-      .select(EMPLOYEE_SELECT_COLUMNS)
-      .maybeSingle();
+    let accountAccess;
+    let data = null;
+    let error = null;
+    try {
+      if (await isAdminForOwnerOnly(supabase, orgId, instructorId, role)) {
+        return respond(context, 403, { message: 'admin_access_requires_owner' });
+      }
+      accountAccess = await setEmployeeActive(supabase, orgId, instructorId, false);
+      if (accountAccess !== 'not_found') {
+        ({ data, error } = await withOrgScope(supabase, 'Employees', orgId)
+          .select(EMPLOYEE_SELECT_COLUMNS)
+          .eq('id', instructorId)
+          .maybeSingle());
+      }
+    } catch (disableError) {
+      error = disableError;
+    }
 
     if (error) {
       context.log?.error?.('instructors failed to disable instructor', { message: error.message, instructorId });
@@ -1032,7 +1069,23 @@ export default async function (context, req) {
       return respond(context, 404, { message: 'instructor_not_found' });
     }
 
-    return respond(context, 200, data);
+    await logAuditEvent(supabase, {
+      orgId,
+      userId,
+      userEmail: authResult.data.user.email || '',
+      userRole: role,
+      actionType: AUDIT_ACTIONS.INSTRUCTOR_UPDATED,
+      actionCategory: AUDIT_CATEGORIES.INSTRUCTORS,
+      resourceType: 'instructor',
+      resourceId: instructorId,
+      details: {
+        updated_fields: ['is_active'],
+        is_active: false,
+        account_access: accountAccess,
+      },
+    });
+
+    return respond(context, 200, { ...data, account_access: accountAccess });
   }
 
   return respond(context, 405, { message: 'method_not_allowed' }, { Allow: 'GET,POST,PUT,DELETE' });

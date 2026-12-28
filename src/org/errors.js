@@ -16,7 +16,7 @@ export function mapSupabaseError(error) {
 
   if (code === '23505') {
     if (details.includes('org_memberships')) {
-      return 'את/ה כבר משויך/ת לארגון שנוצר. נסה/י לרענן.';
+      return 'את/ה כבר משויך/ת לארגון שנוצר. כדאי לרענן את הדף.';
     }
     if (details.includes('organizations')) {
       return 'ארגון בשם זה כבר קיים.';

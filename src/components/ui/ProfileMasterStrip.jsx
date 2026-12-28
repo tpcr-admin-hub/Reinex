@@ -18,7 +18,7 @@ function renderBackControl({ backHref, onBack, backLabel }) {
     return (
       <Link
         to={backHref}
-        className="inline-flex items-center gap-2 text-sm text-slate-500 transition hover:text-slate-800"
+        className="inline-flex min-h-10 items-center gap-2 text-sm text-slate-500 transition hover:text-slate-800"
       >
         <ArrowRight className="h-4 w-4" />
         <span>{backLabel}</span>
@@ -30,7 +30,7 @@ function renderBackControl({ backHref, onBack, backLabel }) {
     <button
       type="button"
       onClick={onBack}
-      className="inline-flex items-center gap-2 text-sm text-slate-500 transition hover:text-slate-800"
+      className="inline-flex min-h-10 items-center gap-2 text-sm text-slate-500 transition hover:text-slate-800"
     >
       <ArrowRight className="h-4 w-4" />
       <span>{backLabel}</span>
@@ -68,7 +68,7 @@ export default function ProfileMasterStrip({
 
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-2xl font-bold tracking-tight text-slate-950">{name}</h1>
+                <h1 className="min-w-0 break-words text-2xl font-bold tracking-tight text-slate-950">{name}</h1>
                 {status ? (
                   <Badge
                     variant="secondary"
@@ -102,9 +102,9 @@ export default function ProfileMasterStrip({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-5 lg:flex-1 lg:items-center lg:justify-start lg:ps-2">
+          <div className="grid grid-cols-3 gap-3 sm:flex sm:gap-5 lg:shrink-0 lg:items-center lg:justify-start lg:ps-2">
             {kpis.map((kpi) => (
-              <div key={kpi.label} className="min-w-[92px]">
+              <div key={kpi.label} className="min-w-0 sm:min-w-[92px]">
                 <div className="text-xs text-slate-500">{kpi.label}</div>
                 <div className={cn('mt-1 text-lg font-semibold text-slate-900', kpi.className)}>
                   {kpi.value}
@@ -113,7 +113,7 @@ export default function ProfileMasterStrip({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 lg:ms-auto lg:justify-end">
+          <div className="flex flex-wrap items-center gap-2 lg:ms-auto lg:shrink-0 lg:flex-nowrap lg:justify-end">
             {primaryActions.map((action) => (
               <Button
                 key={action.label}
@@ -132,7 +132,7 @@ export default function ProfileMasterStrip({
             {moreActions.length > 0 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-slate-600">
+                  <Button type="button" variant="ghost" size="icon" className="text-slate-600">
                     <MoreVertical className="h-4 w-4" />
                     <span className="sr-only">פעולות נוספות</span>
                   </Button>

@@ -6,7 +6,7 @@ import { useOrg } from '@/org/OrgContext.jsx';
 import AccountProfileForm from '@/features/account/components/AccountProfileForm.jsx';
 
 function resolveFallbackPath(activeOrgId) {
-  return activeOrgId ? '/dashboard' : '/select-org';
+  return activeOrgId ? '/calendar' : '/select-org';
 }
 
 export default function AccountSetupPage() {
@@ -23,6 +23,14 @@ export default function AccountSetupPage() {
     }
   }, [status, needsSetup, navigate, returnTo]);
 
+  const suggested = account?.setupSuggestions;
+  const formAccount = React.useMemo(() => (suggested ? {
+    ...account,
+    firstName: account.firstName || suggested.firstName,
+    lastName: account.lastName || suggested.lastName,
+    phone: account.phone || suggested.phone,
+  } : account), [account, suggested]);
+
   const handleSubmit = async (payload) => {
     await saveAccount(payload);
     toast.success('הפרטים נשמרו בהצלחה');
@@ -33,7 +41,7 @@ export default function AccountSetupPage() {
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-slate-100 flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-3xl rounded-3xl border border-slate-200 bg-white p-8 shadow-xl">
         <AccountProfileForm
-          account={account}
+          account={formAccount}
           onSubmit={handleSubmit}
           submitLabel="שמירה והמשך"
           heading="השלמת פרטים אישיים"

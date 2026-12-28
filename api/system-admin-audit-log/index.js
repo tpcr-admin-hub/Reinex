@@ -1,4 +1,6 @@
 /* eslint-env node */
+import { containsFilterValue } from '../_shared/filter-text.js';
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSupabaseAdminClient,
@@ -58,7 +60,7 @@ export default async function systemAdminAuditLog(context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-audit-log: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -72,7 +74,7 @@ export default async function systemAdminAuditLog(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   const q = normalizeString(req?.query?.q);
@@ -95,6 +97,7 @@ export default async function systemAdminAuditLog(context, req) {
         { count: 'exact' },
       )
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(offset, offset + limit - 1);
 
     if (excludePrefix) query = query.not('event_type', 'ilike', `${excludePrefix}%`);
@@ -106,9 +109,9 @@ export default async function systemAdminAuditLog(context, req) {
     if (since) query = query.gte('created_at', since);
     if (until) query = query.lt('created_at', until);
     if (q) {
-      const escaped = q.replace(/[%_,]/g, (m) => `\\${m}`);
+      const value = containsFilterValue(q);
       query = query.or(
-        `event_type.ilike.%${escaped}%,resource_type.ilike.%${escaped}%,actor_email.ilike.%${escaped}%,resource_id.ilike.%${escaped}%`,
+        `event_type.ilike.${value},resource_type.ilike.${value},actor_email.ilike.${value},resource_id.ilike.${value}`,
       );
     }
 
@@ -139,6 +142,6 @@ export default async function systemAdminAuditLog(context, req) {
       code: error?.code,
       userId: admin.userId,
     });
-    return respond(context, 500, { message: 'failed_to_query_audit_log' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_query_audit_log', error, orgId });
   }
 }

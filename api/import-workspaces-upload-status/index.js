@@ -13,6 +13,7 @@ import {
   respond,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { isWorkspaceObjectKey } from '../_shared/import-object-keys.js';
 import { getStorageDriver } from '../cross-platform/storage-drivers/index.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
 
@@ -100,7 +101,7 @@ export default async function importWorkspacesUploadStatus(context, req) {
   const uploadedAt = normalizeString(config.uploadedAt);
   const backupExpiresAt = normalizeString(config.backupExpiresAt) || addDaysIso(uploadedAt, 30);
 
-  if (!objectKey) {
+  if (!isWorkspaceObjectKey(objectKey, orgId, workspaceId)) {
     return respond(context, 200, {
       status: 'not_uploaded',
       object_key: null,

@@ -39,28 +39,28 @@ export const adminTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="dashboard"]'),
+    element: selectVisible('[data-tour="calendar"]'),
     popover: {
-      title: 'מסך ראשי',
-      description: 'מסך הבית שלכם - מכאן תוכלו לראות את הסטטוס הכללי ולעבור דרך התפריט הימני לכל המסכים המרכזיים.',
+      title: 'היומן',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים, ודרך התפריט עוברים לכל המסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },
   },
   {
-    element: selectVisible('[data-tour="admin-students"]'),
+    element: selectVisible('[data-tour="students"]'),
     popover: {
       title: 'ניהול תלמידים',
-      description: 'לחצו על פריט התפריט הזה כדי לנהל את רשימת התלמידים, להוסיף תלמידים חדשים ולצפות בפרטיהם.',
+      description: 'ב"תלמידים" מוסיפים תלמידים חדשים, ורואים לכל אחד את הפרטים, השיעורים והכספים.',
       side: 'top',
       align: 'center',
     },
   },
   {
-    element: selectVisible('[data-tour="fab-button"]'),
+    element: selectVisible('[data-tour="services"]'),
     popover: {
-      title: 'הוספת מפגש חדש',
-      description: 'לחצו על הכפתור בתפריט הימני כדי לפתוח טופס רישום מפגש חדש ולתעד את פרטי המפגש.',
+      title: 'מאיפה מתחילים',
+      description: 'חווה חדשה מתחילה ב"שירותים": אילו שיעורים יש, כמה זמן ובאיזה מחיר. אחר כך ב"עובדים": מי מדריך ובאילו שעות. ואז תלמידים ושיעורים.',
       side: 'top',
       align: 'center',
     },
@@ -69,7 +69,7 @@ export const adminTourSteps = [
     element: selectVisible('[data-tour="settings"]'),
     popover: {
       title: 'הגדרות ארגון',
-      description: 'בהגדרות תוכלו לנהל משתמשים, להזמין מדריכים חדשים, ולהגדיר העדפות ארגוניות.',
+      description: 'כאן קובעים כללי חיוב, קופות, תגיות ומסמכים. עובדים מוסיפים ומזמינים בעמוד "עובדים".',
       side: 'top',
       align: 'center',
     },
@@ -78,7 +78,7 @@ export const adminTourSteps = [
     element: 'body',
     popover: {
       title: 'מוכנים להתחיל! 🚀',
-      description: 'זהו! אתם מוכנים להתחיל לתעד מפגשים. תמיד תוכלו לחזור למדריך דרך ההגדרות → "סיור מודרך במערכת"',
+      description: 'זהו! אתם מוכנים להתחיל. לכל פעולה יש הסבר עם צילומי מסך בכפתור "עזרה" (בטלפון: "תפריט"). את הסיור אפשר להפעיל שוב מההגדרות.',
       side: 'over',
       align: 'center',
     },
@@ -96,28 +96,19 @@ export const memberTourSteps = [
     },
   },
   {
-    element: selectVisible('[data-tour="dashboard"]'),
+    element: selectVisible('[data-tour="calendar"]'),
     popover: {
-      title: 'מסך ראשי',
-      description: 'מסך הבית שלכם - מכאן תוכלו לראות את הסטטוס הכללי ולעבור דרך התפריט הימני למסכים המרכזיים.',
+      title: 'היומן',
+      description: 'היומן הוא מסך הבית - מכאן רואים את השיעורים שלכם, ודרך התפריט עוברים למסכים המרכזיים.',
       side: 'top',
       align: 'center',
     },
   },
   {
-    element: selectVisible('[data-tour="my-students"]'),
+    element: selectVisible('[data-tour="students"]'),
     popover: {
       title: 'התלמידים שלי',
-      description: 'לחצו על פריט התפריט הזה כדי לצפות ברשימת התלמידים שלכם ולעקוב אחר ההתקדמות שלהם.',
-      side: 'top',
-      align: 'center',
-    },
-  },
-  {
-    element: selectVisible('[data-tour="fab-button"]'),
-    popover: {
-      title: 'הוספת מפגש חדש',
-      description: 'לחצו על הכפתור בתפריט הימני כדי לפתוח טופס רישום מפגש חדש עם תלמיד.',
+      description: 'ב"תלמידים" רואים את רשימת התלמידים שלכם ואת ההתקדמות שלהם.',
       side: 'top',
       align: 'center',
     },
@@ -126,7 +117,7 @@ export const memberTourSteps = [
     element: 'body',
     popover: {
       title: 'מוכנים להתחיל! 🚀',
-      description: 'זהו! אתם מוכנים להתחיל לתעד מפגשים עם התלמידים שלכם. תמיד תוכלו לחזור למדריך דרך ההגדרות → "סיור מודרך במערכת"',
+      description: 'זהו! אתם מוכנים להתחיל. לכל פעולה יש הסבר עם צילומי מסך בכפתור "עזרה" (בטלפון: "תפריט"). את הסיור אפשר להפעיל שוב מההגדרות.',
       side: 'over',
       align: 'center',
     },

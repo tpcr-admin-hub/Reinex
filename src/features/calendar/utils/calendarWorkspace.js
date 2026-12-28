@@ -1,21 +1,11 @@
 import { addLocalDays, getWeekStartDate, parseLocalDateString, toLocalDateString } from './localDate.js';
-import { dayTokenForJsDay } from '@/lib/day-of-week.js';
-import { getAvailabilityWindowsForDay, hasConfiguredAvailability } from '@/lib/instructor-availability.js';
+import { dayTokenForJsDay } from '../../../lib/day-of-week.js';
+import { getAvailabilityWindowsForDay, hasConfiguredAvailability } from '../../../lib/instructor-availability.js';
 
 const RESOLVED_PARTICIPANT_STATUSES = new Set(['attended', 'no_show', 'cancelled_student', 'cancelled_clinic']);
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
-}
-
-function getWorkflowState(instance) {
-  return instance?.metadata?.workflow_state && typeof instance.metadata.workflow_state === 'object'
-    ? instance.metadata.workflow_state
-    : null;
-}
-
-function getWorkflowReasons(instance) {
-  return asArray(getWorkflowState(instance)?.reasons_open).map((reason) => String(reason || '').trim()).filter(Boolean);
 }
 
 function hasScheduledParticipants(instance) {
@@ -29,13 +19,6 @@ function hasReminderPending(instance) {
     participant?.reminder_sent === true
     && participant?.reminder_seen !== true
     && String(participant?.participant_status || '').trim().toLowerCase() === 'scheduled'
-  ));
-}
-
-function hasResolvedAttendance(instance) {
-  const participants = asArray(instance?.participants);
-  return participants.length > 0 && participants.every((participant) => (
-    RESOLVED_PARTICIPANT_STATUSES.has(String(participant?.participant_status || '').trim().toLowerCase())
   ));
 }
 
@@ -53,7 +36,6 @@ export function getLessonOpenActions(instance, now = new Date()) {
   }
 
   const actions = [];
-  const workflowReasons = getWorkflowReasons(instance);
   const status = String(instance?.status || '').trim().toLowerCase();
   const hasException = Boolean(instance?.metadata?.scheduling_override);
   const needsDocumentation = status === 'completed' && instance?.documentation_status === 'undocumented';
@@ -86,47 +68,11 @@ export function getLessonOpenActions(instance, now = new Date()) {
     });
   }
 
-  if (workflowReasons.includes('student_billing_unresolved')) {
-    actions.push({
-      id: 'billing',
-      label: 'חיוב פתוח',
-      description: 'יש חיוב תלמידים שעדיין לא נסגר.',
-      tone: 'warn',
-    });
-  }
-
-  if (workflowReasons.includes('instructor_compensation_unresolved')) {
-    actions.push({
-      id: 'payroll',
-      label: 'שכר מדריך פתוח',
-      description: 'שכר המדריך עדיין לא נסגר דרך הרצת שכר.',
-      tone: 'warn',
-    });
-  }
-
-  if (workflowReasons.includes('hmo_claim_unresolved')) {
-    actions.push({
-      id: 'hmo',
-      label: 'תביעת גורם מממן',
-      description: 'יש תביעת גורם מממן שעדיין דורשת טיפול.',
-      tone: 'warn',
-    });
-  }
-
   if (hasException) {
     actions.push({
       id: 'exception',
       label: 'חריגה חד-פעמית',
       description: instance.metadata.scheduling_override?.reason || 'השיעור נשמר מחוץ לכללי השיבוץ הרגילים.',
-      tone: 'default',
-    });
-  }
-
-  if (actions.length === 0 && hasResolvedAttendance(instance) && instance?.is_closed !== true) {
-    actions.push({
-      id: 'closure',
-      label: 'בדיקת סגירה',
-      description: 'הנוכחות הוכרעה, אך השיעור עדיין פתוח תפעולית.',
       tone: 'default',
     });
   }
@@ -157,6 +103,21 @@ export function buildCalendarViewDates(currentDate, viewMode) {
   }].filter((entry) => entry.dateString && entry.dayToken);
 }
 
+/**
+ * The list holds active instructors only. One who was deactivated and still has lessons (or weekly
+ * templates) keeps a column, so they never drop out of the view and can be moved or cancelled from it.
+ */
+export function addInstructorsOfLessons(instructors, lessons) {
+  const listed = asArray(instructors);
+  const byId = new Map(listed.map((instructor) => [String(instructor?.id || ''), instructor]));
+  for (const { instructor_employee_id: id, instructor } of asArray(lessons)) {
+    if (!id || !instructor || byId.has(String(id))) continue;
+    const fullName = [instructor.first_name, instructor.middle_name, instructor.last_name].filter(Boolean).join(' ');
+    byId.set(String(id), { ...instructor, full_name: fullName, service_capabilities: [] });
+  }
+  return byId.size === listed.length ? listed : [...byId.values()];
+}
+
 export function getVisibleCalendarInstructors({ instructors, instances, currentDate, viewMode }) {
   const viewDates = buildCalendarViewDates(currentDate, viewMode);
   const dayTokens = viewDates.map((entry) => entry.dayToken).filter(Boolean);
@@ -176,7 +137,11 @@ export function getVisibleCalendarInstructors({ instructors, instances, currentD
   });
 }
 
-export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors }) {
+/**
+ * `canManage`: admin, owner or office. An instructor sees their own lessons only: no staff to set up,
+ * no availability to fix and no generation, so an empty range is simply empty.
+ */
+export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances, instructors, canManage = false }) {
   const now = new Date();
   const viewDates = buildCalendarViewDates(currentDate, viewMode);
   const dayTokens = viewDates.map((entry) => entry.dayToken).filter(Boolean);
@@ -211,9 +176,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     hasScheduledParticipants(instance) && (String(instance?.status || '').trim().toLowerCase() === 'completed' || isPastOrStarted(instance, now))
   ));
   const reminderPending = visibleInstances.filter(hasReminderPending);
-  const billingOpen = visibleInstances.filter((instance) => getWorkflowReasons(instance).includes('student_billing_unresolved'));
-  const payrollOpen = visibleInstances.filter((instance) => getWorkflowReasons(instance).includes('instructor_compensation_unresolved'));
-  const hmoOpen = visibleInstances.filter((instance) => getWorkflowReasons(instance).includes('hmo_claim_unresolved'));
   const scopedAvailabilityInstructors = visibleInstructors.length > 0
     ? visibleInstructors
     : allInstructors.filter((instructor) => {
@@ -221,7 +183,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
         return capabilities.some((capability) => !hasConfiguredAvailability(capability?.availability_windows))
           && capabilities.some((capability) => dayTokens.some((dayToken) => getAvailabilityWindowsForDay(capability?.availability_windows, dayToken).length === 0));
       });
-  const availabilityIssues = scopedAvailabilityInstructors
+  const availabilityIssues = !canManage ? [] : scopedAvailabilityInstructors
     .map((instructor) => {
       const capabilities = Array.isArray(instructor?.service_capabilities) ? instructor.service_capabilities : [];
       const missingAvailabilityCapabilities = capabilities.filter((capability) => !hasConfiguredAvailability(capability?.availability_windows));
@@ -240,7 +202,18 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     })
     .filter(Boolean);
   const scheduledCount = visibleInstances.filter((instance) => instance?.status === 'scheduled').length;
+  const absencesForOffice = visibleInstances.flatMap((instance) => (instance?.participants || [])
+    .filter((participant) => participant?.absence_awaits_office)
+    .map((participant) => ({ id: participant.id, instance, name: participant.client_profile?.full_name || 'לקוח/ה' })));
   const attentionQueues = [
+    {
+      id: 'absence',
+      label: 'לא הגיעו, לטיפול המשרד',
+      description: 'המדריך/ה סימן/ה היעדרות. פותחים את השיעור, ומעדכנים או לוחצים "טופל".',
+      count: absencesForOffice.length,
+      items: absencesForOffice,
+      tone: 'warn',
+    },
     {
       id: 'attendance',
       label: 'נוכחות פתוחה',
@@ -274,14 +247,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       tone: 'default',
     },
     {
-      id: 'finance',
-      label: 'חיוב / שכר / גורם מממן',
-      description: 'שיעורים עם חסימות סגירה פיננסיות או תביעות פתוחות.',
-      count: new Set([...billingOpen, ...payrollOpen, ...hmoOpen].map((instance) => instance.id)).size,
-      items: [...new Map([...billingOpen, ...payrollOpen, ...hmoOpen].map((instance) => [instance.id, { id: instance.id, instance }])).values()],
-      tone: 'warn',
-    },
-    {
       id: 'availability',
       label: 'הגדרת זמינות',
       description: 'מדריכים או שירותים שחסרה להם זמינות ולכן קשה לשבץ אותם.',
@@ -299,14 +264,18 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       return null;
     }
 
+    if (!canManage) {
+      return { kind: 'empty_schedule', title: 'אין שיעורים בטווח הזה', description: '' };
+    }
+
     const blockingAvailabilityIssue = availabilityIssues.find((issue) => issue.blocksVisibility) || availabilityIssues[0] || null;
     if (allInstructors.length === 0) {
       return {
         kind: 'no_instructors',
-        title: 'אין מדריכים להצגה בלוח',
+        title: 'אין מדריכים להצגה ביומן',
         description: 'כדי להתחיל לשבץ שיעורים, צריך ליצור מדריכים פעילים ולהגדיר להם שירותים וזמינות.',
         primaryAction: 'employees',
-        primaryLabel: 'פתח צוות',
+        primaryLabel: 'לעמוד העובדים',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חדש',
       };
@@ -315,12 +284,12 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     if (activeCapabilities.length === 0) {
       return {
         kind: 'missing_capabilities',
-        title: 'המדריכים קיימים, אבל חסרות יכולות שירות',
-        description: 'הלוח מציג מדריכים לפי שירותים וזמינות. הגדירו לכל מדריך אילו שירותים הוא יכול להעביר.',
+        title: 'לא הוגדרו שירותים למדריכים',
+        description: 'היומן מציג מדריכים לפי שירותים וזמינות. יש להגדיר לכל מדריך/ה אילו שירותים בטיפולם.',
         primaryAction: 'employees',
-        primaryLabel: 'הגדר יכולות שירות',
+        primaryLabel: 'הגדרת שירותים למדריכים',
         secondaryAction: 'services',
-        secondaryLabel: 'פתח שירותים',
+        secondaryLabel: 'לעמוד השירותים',
       };
     }
 
@@ -330,7 +299,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
         title: 'אין זמינות מוגדרת לטווח שנבחר',
         description: 'קיימים מדריכים ושירותים, אבל אין חלונות זמינות שמתאימים ליום או לשבוע הזה.',
         primaryAction: 'fix_availability',
-        primaryLabel: 'תקן זמינות',
+        primaryLabel: 'עדכון זמינות',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חריג',
         availabilityIssue: blockingAvailabilityIssue,
@@ -340,10 +309,10 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     if (!hasAvailabilityInSelectedRange) {
       return {
         kind: 'no_availability_in_range',
-        title: 'אין חלונות זמינות בטווח שנבחר',
-        description: 'הוגדרו יכולות שירות, אבל אין זמינות שמתאימה ליום או לשבוע הזה. בדקו את חלונות הזמינות של המדריכים.',
+        title: 'אין מדריכים עם שעות עבודה בתאריכים האלה',
+        description: 'שעות העבודה נקבעות לכל מדריך/ה בכרטיס העובד. אפשר להוסיף שם את היום הזה, או לקבוע שיעור חריג.',
         primaryAction: 'employees',
-        primaryLabel: 'פתח זמינות מדריכים',
+        primaryLabel: 'זמינות מדריכים',
         secondaryAction: 'create_lesson',
         secondaryLabel: 'שיעור חריג',
       };
@@ -356,7 +325,7 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
       primaryAction: 'create_lesson',
       primaryLabel: 'שיעור חדש',
       secondaryAction: 'templates',
-      secondaryLabel: 'יצירה מתבניות',
+      secondaryLabel: 'מילוי היומן',
     };
   })();
 
@@ -368,9 +337,6 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     undocumentedCompleted,
     attendanceOpen,
     reminderPending,
-    billingOpen,
-    payrollOpen,
-    hmoOpen,
     attentionLessons,
     availabilityIssues,
     attentionQueues,

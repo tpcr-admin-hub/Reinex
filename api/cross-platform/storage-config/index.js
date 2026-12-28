@@ -13,6 +13,7 @@ export {
   normalizeStorageProfile,
   BYOS_PROVIDERS,
 } from './validation.js';
+export { isPublicHttpsUrl, publicOnlyLookup } from './public-host.js';
 
 /**
  * Storage mode constants

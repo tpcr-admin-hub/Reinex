@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AlertCircle, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { listCandidates } from '../api/importWorkspacesApi.js';
 
 const ENTITY_TYPE_LABELS = {
@@ -107,8 +108,11 @@ export function CandidateQueue({ workspaceId, sourceReference = null, patchedByI
   const [loading, setLoading]        = useState(false);
   const [error, setError]            = useState(null);
 
+  const latest = useLatestRequest();
+
   const load = useCallback(async () => {
     if (!workspaceId) return;
+    const isCurrent = latest.begin();
     setLoading(true);
     setError(null);
     try {
@@ -118,13 +122,20 @@ export function CandidateQueue({ workspaceId, sourceReference = null, patchedByI
         sourceReference: sourceReference || undefined,
         page,
       });
+      if (!isCurrent()) return;
+      // The rows of the last page were approved: show the page that is now the last one.
+      const lastPage = Math.max(1, Math.ceil(result.total / result.pageSize));
+      if (page > lastPage) {
+        setPage(lastPage);
+        return;
+      }
       setData(result);
     } catch (err) {
-      setError(err.message || 'שגיאה בטעינת מועמדים');
+      if (isCurrent()) setError(err.message || 'שגיאה בטעינת מועמדים');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [workspaceId, sourceReference, entityType, status, page]);
+  }, [workspaceId, sourceReference, entityType, status, page, latest]);
 
   useEffect(() => {
     load();
@@ -172,7 +183,7 @@ export function CandidateQueue({ workspaceId, sourceReference = null, patchedByI
         </span>
 
         <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          רענן
+          רענון
         </Button>
       </div>
 

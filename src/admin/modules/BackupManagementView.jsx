@@ -40,6 +40,13 @@ export default function BackupManagementView() {
   const [running, setRunning] = React.useState(false);
   const [error, setError] = React.useState('');
   const [restoreTarget, setRestoreTarget] = React.useState(null);
+  // How many rows the org already has; set when the API refused to restore over them.
+  const [existingRecords, setExistingRecords] = React.useState(0);
+
+  const selectRestoreTarget = React.useCallback((target) => {
+    setRestoreTarget(target);
+    setExistingRecords(0);
+  }, []);
 
   const selectedOrg = React.useMemo(
     () => organizations.find((org) => org.id === selectedOrgId) || null,
@@ -92,15 +99,21 @@ export default function BackupManagementView() {
   const runBackupNow = React.useCallback(async () => {
     setRunning(true);
     try {
-      const payload = await authenticatedFetch('system-admin-backups', {
-        method: 'POST',
-        body: { action: 'run_backup_now' },
-      });
-      const succeeded = Number(payload?.succeeded || 0);
-      const failed = Number(payload?.failed || 0);
-      const firstError = Array.isArray(payload?.errors)
-        ? payload.errors.find((entry) => typeof entry?.message === 'string' && entry.message.trim().length > 0)?.message
-        : '';
+      let succeeded = 0;
+      let failed = 0;
+      let firstError = '';
+      let after = null;
+      // One request backs up a group of orgs; `next` says where the following one continues.
+      do {
+        const payload = await authenticatedFetch('system-admin-backups', {
+          method: 'POST',
+          body: { action: 'run_backup_now', after },
+        });
+        succeeded += Number(payload?.succeeded || 0);
+        failed += Number(payload?.failed || 0);
+        firstError ||= payload?.errors?.find((entry) => entry?.message)?.message || '';
+        after = payload?.next || null;
+      } while (after);
 
       if (failed > 0) {
         toast.warning(
@@ -132,17 +145,29 @@ export default function BackupManagementView() {
           action: 'restore_backup',
           org_id: restoreTarget.orgId,
           filename: restoreTarget.filename,
+          replace_existing: existingRecords > 0,
         },
       });
-      toast.success(`Restored ${Number(payload?.restored || 0)} records from backup.`);
-      setRestoreTarget(null);
+      const unlinked = Object.entries(payload?.unlinked || {}).map(([column, count]) => `${column}: ${count}`);
+      const summary = `Restored ${Number(payload?.restored || 0)} records from backup.`;
+      if (unlinked.length > 0) {
+        toast.warning(`${summary} Values naming a user with no login here: ${unlinked.join(', ')}.`);
+      } else {
+        toast.success(summary);
+      }
+      selectRestoreTarget(null);
       await loadData();
     } catch (requestError) {
-      toast.error(requestError?.message || 'Failed to restore backup.');
+      if (requestError?.code === 'restore_target_not_empty') {
+        setExistingRecords(Number(requestError.data?.existing_records) || 1);
+      } else {
+        toast.error(requestError?.code || 'Failed to restore backup.');
+        await loadData();
+      }
     } finally {
       setRunning(false);
     }
-  }, [loadData, restoreTarget]);
+  }, [existingRecords, loadData, restoreTarget, selectRestoreTarget]);
 
   const backupHistory = React.useMemo(() => sortBackups(selectedOrg?.backup_history), [selectedOrg]);
 
@@ -305,7 +330,7 @@ export default function BackupManagementView() {
                                   size="sm"
                                   variant="outline"
                                   className="gap-2"
-                                  onClick={() => setRestoreTarget({ orgId: selectedOrg.id, filename: entry.filename })}
+                                  onClick={() => selectRestoreTarget({ orgId: selectedOrg.id, filename: entry.filename })}
                                 >
                                   <ArchiveRestore className="h-4 w-4" />
                                   Restore
@@ -331,25 +356,36 @@ export default function BackupManagementView() {
         </Card>
       </div>
 
-      <Dialog open={Boolean(restoreTarget)} onOpenChange={(open) => { if (!open) setRestoreTarget(null); }}>
+      <Dialog open={Boolean(restoreTarget)} onOpenChange={(open) => { if (!open && !running) selectRestoreTarget(null); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Restore backup</DialogTitle>
             <DialogDescription>
-              This system-admin restore bypasses the org backup gate and restores the selected encrypted snapshot into the chosen organization.
+              This system-admin restore bypasses the org backup gate and returns the chosen organization to the selected encrypted snapshot.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 text-sm text-slate-700">
             <div>Organization: <span className="font-medium text-slate-900">{selectedOrg?.name || selectedOrg?.id || '—'}</span></div>
             <div className="break-all">File: <span className="font-mono text-xs text-slate-900">{restoreTarget?.filename || '—'}</span></div>
+            {existingRecords > 0 ? (
+              <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                The organization has {existingRecords} records. Continuing deletes all of them, including everything added
+                after the backup, and writes the backup instead. A copy of the current data is stored first.
+              </div>
+            ) : null}
           </div>
           <div className="flex items-center justify-end gap-2">
-            <Button variant="outline" onClick={() => setRestoreTarget(null)} disabled={running}>
+            <Button variant="outline" onClick={() => selectRestoreTarget(null)} disabled={running}>
               Cancel
             </Button>
-            <Button onClick={restoreSelectedBackup} disabled={running} className="gap-2">
+            <Button
+              onClick={restoreSelectedBackup}
+              disabled={running}
+              variant={existingRecords > 0 ? 'destructive' : 'default'}
+              className="gap-2"
+            >
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
-              Restore
+              {existingRecords > 0 ? 'Delete and replace' : 'Restore'}
             </Button>
           </div>
         </DialogContent>

@@ -1,6 +1,6 @@
 /* eslint-env node */
 // Shared guard for Session Reports edge cases E1/E2/E3 (see
-// implementations/session-reports/implementation-plan.md — "Anchoring edge cases",
+// docs/plans/session-reports/session-reports.md — "Anchoring edge cases",
 // LOCKED policy: E1/E2 block the transition/cancellation/delete while a
 // non-legacy report exists for the affected participant(s)).
 //
@@ -26,7 +26,8 @@ export async function findBlockingReportParticipantIds(client, orgId, participan
   const { data, error } = await withOrgScope(client, 'form_submissions', orgId)
     .select('lesson_participant_id')
     .in('lesson_participant_id', ids)
-    .eq('is_legacy', false);
+    .eq('is_legacy', false)
+    .is('voided_at', null);
 
   if (error) {
     throw error;

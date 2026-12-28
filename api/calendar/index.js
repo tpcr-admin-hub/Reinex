@@ -1,34 +1,40 @@
 /* eslint-env node */
+import { employeeIsActive } from '../_shared/org-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
+import { withoutLessonMoney } from '../_shared/member-view.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import {
   fetchLessonMutationState,
-  isLockedState,
   parseExpectedVersion,
   resolveActorInstructorId,
-  respondWithLockedMutation,
   respondWithVersionConflict,
 } from '../_shared/calendar-editing.js';
-import { enrichInstancesWithCorrectionState } from '../_shared/calendar-corrections.js';
 import {
   ensureMembership,
   isAdminOrOffice,
   normalizeString,
   readEnv,
+  UUID_PATTERN,
   respond,
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
-import { assertNoLeaveForLesson, syncInstructorAttendanceFromLessons, syncLessonInstructorEarnings, toDateKey, validateInstructorRateForLesson } from '../_shared/employee-finance.js';
-import BillingLedgerService from '../_shared/BillingLedgerService.js';
-import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
-import { syncLessonClosureState } from '../_shared/calendar-workflow.js';
+import {
+  assertNoLeaveForLesson,
+  checkInstructorRateForLesson,
+  hasLessonPayDateChanged,
+} from '../_shared/employee-finance.js';
+import { isRecordInstant, localDateKey, localDateRangeUtc, todayKey } from '../_shared/local-time.js';
+import { loadServicePriceRows, servicePriceOnDate } from '../_shared/service-prices.js';
+import { checkRequestedLessonStart } from '../_shared/clock-change-rules.js';
+import { loadLessonDocumentation } from '../_shared/lesson-documentation.js';
+import { loadLessonBillingWarnings, loadLessonChargeChanges } from '../_shared/billing-facts.js';
+import { FINANCE_LIMITS, toShekel } from '../_shared/currency.js';
+import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { enrichLessonInstancesWithHmoCoverage } from '../_shared/calendar-hmo-coverage.js';
 import {
-  buildUtcBoundsForTimezoneDateRange,
-  getCurrentDateInTimezone,
   extractScheduleSlotFromIso,
   hasConfiguredAvailability,
   isWithinAvailabilityWindows,
@@ -41,8 +47,20 @@ import {
 } from '../_shared/lesson-instance-status.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 import { findBlockingReportParticipantIds } from '../_shared/session-reports-guards.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { countSubmittedParticipantsOfLesson } from '../_shared/hmo-pipeline.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
+import { withUserMessage } from '../_shared/user-message.js';
+import { clientPriceOnDate, loadClientPriceRows } from '../_shared/client-price.js';
+import {
+  checkLessonTemplate,
+  createLessonWithParticipants,
+  readLessonCreateOptions,
+  resolveLessonParticipants,
+} from '../_shared/lesson-create.js';
 
 const MAX_BODY_BYTES = 128 * 1024;
+const PAGE_SIZE = 1000;
 
 function normalizeParticipantAuditRows(value) {
   return Array.isArray(value)
@@ -62,18 +80,6 @@ function normalizeCreatedSource(value) {
     return 'manual_reschedule';
   }
   return normalized;
-}
-
-function normalizeLessonInstanceAuditState(value) {
-  if (!value || typeof value !== 'object') {
-    return value;
-  }
-
-  const normalizedStatus = normalizeLessonInstanceStatus(value.status);
-  return {
-    ...value,
-    status: normalizedStatus || value.status,
-  };
 }
 
 function resolveParticipantDisplayName(participant) {
@@ -134,6 +140,26 @@ function buildEditFieldChange(field, label, beforeValue, afterValue) {
   };
 }
 
+function describeCharge(charge) {
+  if (charge.blocked) return 'חיוב חסום';
+  if (charge.missing_price) return 'ללא מחיר';
+  return `₪${toShekel(charge.amount).toFixed(2)}`;
+}
+
+/** The charge lines of the update preview: a charge that changes, and an agreed price kept in a new service. */
+function buildChargeImpacts(chargeChanges, serviceChanged) {
+  return chargeChanges.flatMap(({ name, before, after }) => {
+    const [from, to] = [describeCharge(before), describeCharge(after)];
+    if (from !== to) {
+      return [{ type: 'charge_change', severity: 'warning', label: 'חיוב', message: `החיוב של ${name}: ${from} לפני השינוי, ${to} אחריו.` }];
+    }
+    if (serviceChanged && after.price_source === 'agreed') {
+      return [{ type: 'agreed_price_kept', severity: 'info', label: 'חיוב', message: `המחיר שנקבע לשיעור של ${name} נשאר ${to}.` }];
+    }
+    return [];
+  });
+}
+
 function buildUpdateInstancePreview({
   existingInstance,
   target,
@@ -143,6 +169,8 @@ function buildUpdateInstancePreview({
   serviceChanged,
   schedulingOverrideBefore,
   schedulingOverrideAfter,
+  submittedCount = 0,
+  chargeChanges = [],
 }) {
   const changes = [
     buildEditFieldChange('datetime_start', 'מועד', existingInstance.datetime_start, target.datetimeStart),
@@ -176,6 +204,21 @@ function buildUpdateInstancePreview({
     });
   }
 
+  // A lesson already submitted to a fund moves to another day: the fund was billed for the old day
+  // (owner decision 2026-12-23). The move is still allowed; the preview's confirmation is the stop.
+  const movedDay = localDateKey(target.datetimeStart) !== localDateKey(existingInstance.datetime_start);
+  if (movedDay && submittedCount > 0) {
+    const oldDay = localDateKey(existingInstance.datetime_start).split('-').reverse().slice(0, 2).join('.');
+    impacts.push({
+      type: 'hmo_submitted',
+      severity: 'warning',
+      label: 'הוגש לקופה',
+      message: submittedCount === 1
+        ? `השיעור כבר הוגש לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`
+        : `${submittedCount} משתתפים בשיעור כבר הוגשו לקופה לתאריך ${oldDay}. אחרי ההעברה יש לעדכן את הקופה בתאריך החדש.`,
+    });
+  }
+
   if (serviceChanged) {
     impacts.push({
       type: 'service',
@@ -186,6 +229,8 @@ function buildUpdateInstancePreview({
         : 'השירות הוחלף.',
     });
   }
+
+  impacts.push(...buildChargeImpacts(chargeChanges, serviceChanged));
 
   if (availabilityValidation?.override) {
     impacts.push({
@@ -219,7 +264,7 @@ function buildUpdateInstancePreview({
       type: 'financial_resync',
       severity: 'info',
       label: 'חיוב ושכר',
-      message: 'לאחר השמירה המערכת תריץ מחדש סנכרון חיובים, שכר מדריך וסגירת שיעור.',
+      message: 'אחרי השמירה החיוב והשכר של השיעור יחושבו לפי הפרטים החדשים.',
     });
   }
 
@@ -277,11 +322,7 @@ function normalizeSchedulingOverrideMetadata(metadata) {
 }
 
 function buildSchedulingOverrideAuditDetails(metadata) {
-  const reason = normalizeString(metadata?.scheduling_override?.reason);
-  return {
-    scheduling_override_used: Boolean(reason),
-    ...(reason ? { scheduling_override_reason: reason } : {}),
-  };
+  return { scheduling_override_used: Boolean(normalizeString(metadata?.scheduling_override?.reason)) };
 }
 
 function normalizePositiveDurationMinutes(value) {
@@ -292,9 +333,10 @@ function normalizePositiveDurationMinutes(value) {
   return Math.round(durationMinutes);
 }
 
-async function loadActiveServiceForCalendar(client, orgId, serviceId) {
+/** The active service, with its price on `onDate` (the lesson's start; service-prices.js). */
+async function loadActiveServiceForCalendar(client, orgId, serviceId, { onDate = null } = {}) {
   const { data, error } = await withOrgScope(client, 'Services', orgId)
-    .select('id, default_customer_charge_amount, duration_minutes, is_active')
+    .select('id, duration_minutes, is_active')
     .eq('id', serviceId)
     .eq('is_active', true)
     .maybeSingle();
@@ -302,8 +344,45 @@ async function loadActiveServiceForCalendar(client, orgId, serviceId) {
   if (error) {
     throw error;
   }
+  if (!data) {
+    return null;
+  }
 
-  return data || null;
+  const priceRows = await loadServicePriceRows(client, orgId);
+  return {
+    ...data,
+    default_customer_charge_amount: servicePriceOnDate(priceRows, data.id, localDateKey(onDate) || todayKey()),
+  };
+}
+
+/**
+ * The price typed for a lesson of clients added directly (one-time customers). Returns
+ * `{ agreedPrice }` in agorot, saved on their participants of this lesson only, or null when none was
+ * typed and the price in force on the lesson's date applies.
+ */
+async function resolveDirectClientPrice(client, orgId, { body, service, clientProfileIds, lessonDate }) {
+  if (clientProfileIds.length === 0) return { agreedPrice: null };
+  const rawAmount = body.direct_client_charge_amount ?? body.directClientChargeAmount ?? null;
+  const amount = rawAmount === null || rawAmount === '' ? null : Number(rawAmount);
+  if (amount !== null && (!Number.isInteger(amount) || amount < 0 || amount > FINANCE_LIMITS.MAX_CHARGE_AMOUNT_AGOROT)) {
+    return {
+      refusal: withUserMessage({ message: 'יש להקליד מחיר בין 0 ל-10,000 ₪.', code: 'invalid_direct_client_charge_amount' }),
+    };
+  }
+
+  if (amount !== null) return { agreedPrice: amount };
+
+  const priceRows = await loadClientPriceRows(client, orgId, clientProfileIds);
+  const hasPrice = (clientProfileId) => (
+    (clientPriceOnDate(priceRows, clientProfileId, lessonDate) ?? service.default_customer_charge_amount ?? null) !== null
+  );
+  if (clientProfileIds.every(hasPrice)) return { agreedPrice: null };
+  return {
+    refusal: withUserMessage({
+      message: 'לשירות אין מחיר בתאריך הזה. יש להקליד מחיר לשיעור.',
+      code: 'missing_direct_client_charge_amount',
+    }),
+  };
 }
 
 async function validateLessonInstanceAvailability(client, orgId, {
@@ -312,7 +391,11 @@ async function validateLessonInstanceAvailability(client, orgId, {
   datetimeStart,
   durationMinutes,
   metadata,
+  instructorChanged,
 }) {
+  if (instructorChanged && !await employeeIsActive(client, orgId, instructorEmployeeId)) {
+    return { ok: false, code: 'instructor_not_active' };
+  }
   const { data, error } = await withOrgScope(client, 'instructor_service_capabilities', orgId)
     .select('employee_id, service_id, availability_windows')
     .eq('employee_id', instructorEmployeeId)
@@ -372,7 +455,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('calendar/instances missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -381,11 +464,11 @@ export default async function (context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSupabaseAdminClient(adminConfig);
+  const authClient = createSupabaseAdminClient(adminConfig);
 
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (error) {
     context.log?.error?.('calendar/instances failed to validate token', { message: error?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -396,6 +479,8 @@ export default async function (context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(adminConfig, { userId, requestId: context.invocationId });
   const body = parseJsonBodyWithLimit(req, MAX_BODY_BYTES, { mode: 'observe', context, endpoint: 'calendar/instances' });
   const orgId = resolveOrgId(req, body);
 
@@ -422,20 +507,19 @@ export default async function (context, req) {
 
   const canManageAll = isAdminOrOffice(role);
 
-  const billingService = new BillingLedgerService({ tenantClient: supabase, orgId });
-
   if (method === 'GET') {
     return await handleGetInstances(context, req, { client: supabase, orgId }, userId, canManageAll);
   }
 
   if (method === 'POST') {
+    // Scheduling is the office's: an instructor does not put a student in the calendar.
+    if (!canManageAll) return respond(context, 403, { message: 'forbidden' });
     return await handleCreateInstance(context, body, { client: supabase, orgId }, supabase, {
       orgId,
       userId,
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -446,7 +530,6 @@ export default async function (context, req) {
       userEmail: authResult.data.user.email || '',
       role,
       canManageAll,
-      billingService,
     });
   }
 
@@ -478,7 +561,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     endDate = dateParam;
   } else {
     // Default to today
-    const today = getCurrentDateInTimezone();
+    const today = todayKey();
     startDate = today;
     endDate = today;
   }
@@ -489,7 +572,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     return respond(context, 400, { message: 'invalid_date_format_use_yyyy_mm_dd' });
   }
 
-  const utcBounds = buildUtcBoundsForTimezoneDateRange(startDate, endDate);
+  const utcBounds = localDateRangeUtc(startDate, endDate);
   if (!utcBounds) {
     return respond(context, 400, { message: 'invalid_date_range' });
   }
@@ -497,36 +580,50 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
   // Build query
   const participantsJoin = studentIdParam || clientProfileIdParam ? 'lesson_participants!inner' : 'lesson_participants';
 
-  let instancesQuery = withOrgScope(client, 'lesson_instances', orgId)
-    .select(`
-      id,
-      template_id,
-      datetime_start,
-      duration_minutes,
-      instructor_employee_id,
-      service_id,
-      status,
-      documentation_status,
-      version,
-      created_source,
-      metadata,
-      created_at,
-      updated_at,
-      participants:${participantsJoin}(
+  // Built again for every page of the range.
+  const buildInstancesQuery = (instructorId) => {
+    let instancesQuery = withOrgScope(client, 'lesson_instances', orgId)
+      .select(`
         id,
-        client_profile_id,
-        student_id,
-        participant_status,
+        template_id,
+        datetime_start,
+        duration_minutes,
+        instructor_employee_id,
+        service_id,
+        status,
         version,
-        documentation_ref,
-        reminder_sent,
-        reminder_seen,
-        attendance_confirmed_at,
-        documented_at,
+        created_source,
         metadata,
-        student:students(
+        created_at,
+        updated_at,
+        participants:${participantsJoin}(
           id,
           client_profile_id,
+          student_id,
+          participant_status,
+          version,
+          documentation_ref,
+          reminder_sent,
+          reminder_seen,
+          attendance_confirmed_at,
+          attendance_confirmed_by,
+          documented_at,
+          metadata,
+          charge_waived_at,
+          student:students(
+            id,
+            client_profile_id,
+            client_profile:client_profiles(
+              id,
+              first_name,
+              middle_name,
+              last_name,
+              phone,
+              email,
+              default_notification_method,
+              safety_note
+            )
+          ),
           client_profile:client_profiles(
             id,
             first_name,
@@ -534,52 +631,49 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             last_name,
             phone,
             email,
-            default_notification_method
+            default_notification_method,
+            safety_note
           )
         ),
-        client_profile:client_profiles(
+        service:Services(
+          id,
+          name,
+          color,
+          is_active,
+          report_form_id
+        ),
+        instructor:Employees(
           id,
           first_name,
           middle_name,
           last_name,
-          phone,
-          email,
-          default_notification_method
+          email
         )
-      ),
-      service:Services(
-        id,
-        name,
-        color,
-        is_active
-      ),
-      instructor:Employees(
-        id,
-        first_name,
-        middle_name,
-        last_name,
-        email
-      )
-    `)
-    .gte('datetime_start', utcBounds.startIso)
-    .lt('datetime_start', utcBounds.endExclusiveIso || utcBounds.endIso)
-    .order('datetime_start', { ascending: true });
+      `)
+      .gte('datetime_start', utcBounds.startIso)
+      .lt('datetime_start', utcBounds.endExclusiveIso || utcBounds.endIso)
+      .order('datetime_start', { ascending: true })
+      .order('id', { ascending: true });
 
-  // Filter by instructor if provided
-  if (instructorIdParam) {
-    instancesQuery = instancesQuery.eq('instructor_employee_id', instructorIdParam);
-  }
-
-  if (studentIdParam) {
-    instancesQuery = instancesQuery.eq('participants.student_id', studentIdParam);
-  }
-  if (clientProfileIdParam) {
-    instancesQuery = instancesQuery.eq('participants.client_profile_id', clientProfileIdParam);
-  }
+    if (instructorIdParam) {
+      instancesQuery = instancesQuery.eq('instructor_employee_id', instructorIdParam);
+    }
+    if (studentIdParam) {
+      instancesQuery = instancesQuery.eq('participants.student_id', studentIdParam);
+    }
+    if (clientProfileIdParam) {
+      instancesQuery = instancesQuery.eq('participants.client_profile_id', clientProfileIdParam);
+    }
+    if (instructorId) {
+      instancesQuery = instancesQuery.eq('instructor_employee_id', instructorId);
+    }
+    return instancesQuery;
+  };
 
   // Non-admin/office users: filter by their instructor record
+  let ownInstructorId = null;
   if (!canManageAll) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, userId);
+    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
 
     if (instructorError) {
       context.log?.error?.('calendar/instances failed to find instructor', { message: instructorError.message });
@@ -591,10 +685,21 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
       return respond(context, 200, []);
     }
 
-    instancesQuery = instancesQuery.eq('instructor_employee_id', instructorId);
+    ownInstructorId = instructorId;
   }
 
-  const { data: instances, error } = await instancesQuery;
+  // One request returns at most 1000 rows, and a busy farm passes that in a few weeks.
+  const instances = [];
+  let error = null;
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = await buildInstancesQuery(ownInstructorId).range(from, from + PAGE_SIZE - 1);
+    if (page.error) {
+      error = page.error;
+      break;
+    }
+    instances.push(...(page.data || []));
+    if (!page.data || page.data.length < PAGE_SIZE) break;
+  }
 
   if (error) {
     context.log?.error?.('calendar/instances failed to fetch instances', { 
@@ -623,48 +728,54 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
   }
 
   const primaryGuardianLinkByClientProfile = new Map();
-  if (clientProfileIds.length > 0) {
-    const { data: clientGuardianLinks, error: linksError } = await withOrgScope(client, 'client_guardians', orgId)
+  const { data: clientGuardianLinks, error: linksError } = await selectInChunks(
+    () => withOrgScope(client, 'client_guardians', orgId)
       .select('client_profile_id, guardian_id, relationship, is_primary, created_at')
-      .in('client_profile_id', clientProfileIds)
       .order('client_profile_id', { ascending: true })
       .order('is_primary', { ascending: false })
-      .order('created_at', { ascending: true });
-
-    if (linksError) {
-      context.log?.warn?.('calendar/instances failed to fetch client_guardians links', {
-        message: linksError.message,
-      });
-    } else {
-      for (const link of clientGuardianLinks || []) {
-        if (!link?.client_profile_id || !link?.guardian_id) continue;
-        if (!primaryGuardianLinkByClientProfile.has(link.client_profile_id)) {
-          primaryGuardianLinkByClientProfile.set(link.client_profile_id, link);
-        }
-      }
+      .order('created_at', { ascending: true })
+      .order('guardian_id', { ascending: true }),
+    'client_profile_id',
+    clientProfileIds,
+    { pageSize: PAGE_SIZE },
+  );
+  if (linksError) {
+    context.log?.error?.('calendar/instances failed to fetch client_guardians links', { message: linksError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: linksError });
+  }
+  for (const link of clientGuardianLinks) {
+    if (!link?.client_profile_id || !link?.guardian_id) continue;
+    if (!primaryGuardianLinkByClientProfile.has(link.client_profile_id)) {
+      primaryGuardianLinkByClientProfile.set(link.client_profile_id, link);
     }
   }
 
-  const guardianIds = Array.from(new Set(
-    Array.from(primaryGuardianLinkByClientProfile.values()).map((link) => link.guardian_id).filter(Boolean),
-  ));
-  const guardiansById = new Map();
+  const { data: guardians, error: guardiansError } = await selectInChunks(
+    () => withOrgScope(client, 'guardians', orgId).select('id, first_name, middle_name, last_name, phone, email'),
+    'id',
+    Array.from(new Set(Array.from(primaryGuardianLinkByClientProfile.values()).map((link) => link.guardian_id))),
+  );
+  if (guardiansError) {
+    context.log?.error?.('calendar/instances failed to fetch guardians', { message: guardiansError.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: guardiansError });
+  }
+  const guardiansById = new Map(guardians.map((guardian) => [guardian.id, guardian]));
 
-  if (guardianIds.length > 0) {
-    const { data: guardians, error: guardiansError } = await withOrgScope(client, 'guardians', orgId)
-      .select('id, first_name, middle_name, last_name, phone, email')
-      .in('id', guardianIds);
+  let documentation;
+  try {
+    documentation = await loadLessonDocumentation(client, orgId, instances);
+  } catch (documentationError) {
+    context.log?.error?.('calendar/instances failed to load the session reports', { message: documentationError?.message });
+    return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: documentationError });
+  }
 
-    if (guardiansError) {
-      context.log?.warn?.('calendar/instances failed to fetch guardians', {
-        message: guardiansError.message,
-      });
-    } else {
-      for (const guardian of guardians || []) {
-        if (!guardian?.id) continue;
-        guardiansById.set(guardian.id, guardian);
-      }
-    }
+  // An absence that an instructor marked waits for the office until someone there marks or approves it.
+  let officeUserIds = null;
+  if (canManageAll) {
+    const { data: officeMembers, error: officeError } = await client.from('org_memberships')
+      .select('user_id').eq('org_id', orgId).in('role', ['owner', 'admin', 'office']);
+    if (officeError) return respondTracked(context, 500, { message: 'failed_to_load_instances' }, undefined, { error: officeError });
+    officeUserIds = new Set(officeMembers.map((member) => member.user_id));
   }
 
   // Transform data for frontend consumption
@@ -686,6 +797,10 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             reminder_sent: p.reminder_sent,
             reminder_seen: p.reminder_seen,
             attendance_confirmed_at: p.attendance_confirmed_at,
+            ...(officeUserIds ? {
+              absence_awaits_office: p.participant_status === 'no_show'
+                && Boolean(p.attendance_confirmed_by) && !officeUserIds.has(p.attendance_confirmed_by),
+            } : {}),
             documented_at: p.documented_at,
             metadata: p.metadata && typeof p.metadata === 'object' ? p.metadata : {},
             client_profile: resolvedProfile ? {
@@ -699,6 +814,8 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
               phone: resolvedProfile.phone ?? null,
               email: resolvedProfile.email ?? null,
               default_notification_method: resolvedProfile.default_notification_method ?? 'whatsapp',
+              // Shown only in the lesson window: not in the calendar, a reminder or a message.
+              safety_note: resolvedProfile.safety_note ?? null,
               primary_guardian: resolvedGuardian ? {
                 id: resolvedGuardian.id,
                 first_name: resolvedGuardian.first_name,
@@ -745,7 +862,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
       instructor_employee_id: instance.instructor_employee_id,
       service_id: instance.service_id,
       status: normalizeLessonInstanceStatus(instance.status) || instance.status,
-      documentation_status: instance.documentation_status,
+      documentation_status: documentation.get(instance.id) || null,
       version: instance.version ?? 1,
       created_source: instance.created_source,
       metadata: instance.metadata,
@@ -757,6 +874,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
         service_name: instance.service.name,
         color: instance.service.color,
         is_active: instance.service.is_active,
+        report_form_id: instance.service.report_form_id || null,
       } : null,
       instructor: instance.instructor ? {
         id: instance.instructor.id,
@@ -771,18 +889,26 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
     };
   });
 
-  const coverageEnrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
-  const enrichedInstances = await enrichInstancesWithCorrectionState(client, coverageEnrichedInstances);
+  if (!canManageAll) return respond(context, 200, transformedInstances.map(withoutLessonMoney));
+  const enrichedInstances = await enrichLessonInstancesWithHmoCoverage(client, orgId, transformedInstances);
   return respond(context, 200, enrichedInstances);
 }
 
 async function handleCreateInstance(context, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll: isAdmin, billingService } = authContext;
+  const { userId, userEmail, role } = authContext;
   // Validate required fields
   if (!body.datetime_start) {
     return respond(context, 400, { message: 'missing_datetime_start' });
   }
+  if (!isRecordInstant(body.datetime_start)) {
+    return respond(context, 400, { message: 'invalid_datetime_start' });
+  }
+  const createOptions = readLessonCreateOptions(body);
+  if (createOptions.refusal) return respond(context, 400, createOptions.refusal);
+  // A start inside the hour the clock skips (spring forward) does not exist.
+  const clockChangeRefusal = checkRequestedLessonStart(body);
+  if (clockChangeRefusal) return respond(context, 422, clockChangeRefusal);
   if (!body.instructor_employee_id) {
     return respond(context, 400, { message: 'missing_instructor_employee_id' });
   }
@@ -807,34 +933,30 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     return respond(context, 400, { message: 'invalid_created_source' });
   }
 
-  // Non-admin users can only create lessons for themselves
-  if (!isAdmin) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, userId);
-    if (instructorError) {
-      context.log?.error?.('calendar/instances failed to resolve actor instructor', { message: instructorError.message, userId });
-      return respondTracked(context, 500, { message: 'failed_to_resolve_actor_instructor' }, undefined, { error: instructorError });
-    }
-
-    if (!instructorId || instructorId !== body.instructor_employee_id) {
-      return respond(context, 403, { message: 'forbidden_can_only_create_lessons_for_yourself' });
-    }
-  }
-
   // Verify instructor exists
+  if (!UUID_PATTERN.test(String(body.instructor_employee_id))) {
+    return respond(context, 400, { message: 'invalid_instructor_employee_id' });
+  }
+  if (!UUID_PATTERN.test(String(body.service_id))) {
+    return respond(context, 400, { message: 'invalid_service_id' });
+  }
   const { data: instructor, error: instructorError } = await withOrgScope(client, 'Employees', orgId)
     .select('id')
     .eq('id', body.instructor_employee_id)
     .eq('is_active', true)
-    .single();
+    .maybeSingle();
 
-  if (instructorError || !instructor) {
+  if (instructorError) {
+    return respondTracked(context, 500, { message: 'failed_to_validate_instructor' }, undefined, { error: instructorError });
+  }
+  if (!instructor) {
     return respond(context, 400, { message: 'invalid_instructor_employee_id' });
   }
 
   // Verify service exists
   let service;
   try {
-    service = await loadActiveServiceForCalendar(client, orgId, body.service_id);
+    service = await loadActiveServiceForCalendar(client, orgId, body.service_id, { onDate: body.datetime_start });
   } catch (serviceError) {
     context.log?.error?.('calendar/instances failed to load service on create', {
       message: serviceError.message,
@@ -852,117 +974,34 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     return respond(context, 400, { message: 'invalid_service_duration' });
   }
 
-  const hasDirectClientParticipants = clientProfileIds.length > 0;
-  const hasDirectClientChargeAmountField = Object.prototype.hasOwnProperty.call(body || {}, 'direct_client_charge_amount')
-    || Object.prototype.hasOwnProperty.call(body || {}, 'directClientChargeAmount');
-  const rawDirectClientChargeAmount = hasDirectClientChargeAmountField
-    ? body?.direct_client_charge_amount ?? body?.directClientChargeAmount
-    : undefined;
-  const directClientChargeAmount = rawDirectClientChargeAmount === undefined || rawDirectClientChargeAmount === null || rawDirectClientChargeAmount === ''
-    ? null
-    : Number(rawDirectClientChargeAmount);
+  let participants;
+  try {
+    const templateRefusal = await checkLessonTemplate(client, orgId, body.template_id);
+    if (templateRefusal) return respond(context, 400, templateRefusal);
 
-  if (directClientChargeAmount !== null && (!Number.isFinite(directClientChargeAmount) || directClientChargeAmount < 0)) {
-    return respond(context, 400, { message: 'invalid_direct_client_charge_amount' });
+    const resolved = await resolveLessonParticipants(client, orgId, { studentIds, clientProfileIds });
+    if (resolved.refusal) return respond(context, 400, resolved.refusal);
+    participants = resolved.participants;
+
+    const price = await resolveDirectClientPrice(client, orgId, {
+      body,
+      service,
+      clientProfileIds,
+      lessonDate: localDateKey(body.datetime_start),
+    });
+    if (price.refusal) return respond(context, 400, price.refusal);
+    participants = participants.map((participant) => ({
+      ...participant,
+      agreed_price_agorot: clientProfileIds.includes(participant.client_profile_id) ? price.agreedPrice : null,
+    }));
+  } catch (participantsError) {
+    context.log?.error?.('calendar/instances failed to validate participants', { message: participantsError?.message, orgId });
+    return respondTracked(context, 500, { message: 'failed_to_validate_participants' }, undefined, { error: participantsError });
   }
 
-  if (
-    hasDirectClientParticipants
-    && !Number.isFinite(Number(service.default_customer_charge_amount))
-    && directClientChargeAmount === null
-  ) {
-    return respond(context, 400, { message: 'missing_direct_client_charge_amount' });
-  }
-
-  const participantRows = [];
-
-  if (studentIds.length > 0) {
-    const { data: studentRows, error: studentRowsError } = await withOrgScope(client, 'students', orgId)
-      .select('id, client_profile_id')
-      .in('id', studentIds);
-
-    if (studentRowsError) {
-      context.log?.error?.('calendar/instances failed to validate student participants', {
-        message: studentRowsError.message,
-        orgId,
-        studentIds,
-      });
-      return respondTracked(context, 500, { message: 'failed_to_validate_participants' }, undefined, { error: studentRowsError });
-    }
-
-    const studentById = new Map((studentRows || []).map((row) => [row.id, row]));
-    const missingStudentId = studentIds.find((studentId) => !studentById.has(studentId) || !studentById.get(studentId)?.client_profile_id);
-    if (missingStudentId) {
-      return respond(context, 400, { message: 'invalid_student_id' });
-    }
-
-    for (const studentId of studentIds) {
-      const row = studentById.get(studentId);
-      participantRows.push({
-        client_profile_id: row.client_profile_id,
-        student_id: row.id,
-      });
-    }
-  }
-
-  if (clientProfileIds.length > 0) {
-    const { data: clientProfileRows, error: clientProfileRowsError } = await withOrgScope(client, 'client_profiles', orgId)
-      .select('id, is_active')
-      .in('id', clientProfileIds);
-
-    if (clientProfileRowsError) {
-      context.log?.error?.('calendar/instances failed to validate client participants', {
-        message: clientProfileRowsError.message,
-        orgId,
-        clientProfileIds,
-      });
-      return respondTracked(context, 500, { message: 'failed_to_validate_participants' }, undefined, { error: clientProfileRowsError });
-    }
-
-    const clientProfileById = new Map((clientProfileRows || []).map((row) => [row.id, row]));
-    const missingClientProfileId = clientProfileIds.find((clientProfileId) => !clientProfileById.has(clientProfileId));
-    if (missingClientProfileId) {
-      return respond(context, 400, { message: 'invalid_client_profile_id' });
-    }
-
-    const { data: linkedStudents, error: linkedStudentsError } = await withOrgScope(client, 'students', orgId)
-      .select('id, client_profile_id')
-      .in('client_profile_id', clientProfileIds);
-
-    if (linkedStudentsError) {
-      context.log?.error?.('calendar/instances failed to resolve linked students for client participants', {
-        message: linkedStudentsError.message,
-        orgId,
-        clientProfileIds,
-      });
-      return respondTracked(context, 500, { message: 'failed_to_validate_participants' }, undefined, { error: linkedStudentsError });
-    }
-
-    const linkedStudentByClientProfile = new Map((linkedStudents || []).map((row) => [row.client_profile_id, row.id]));
-    for (const clientProfileId of clientProfileIds) {
-      participantRows.push({
-        client_profile_id: clientProfileId,
-        student_id: linkedStudentByClientProfile.get(clientProfileId) || null,
-      });
-    }
-  }
-
-  const participantByClientProfileId = new Map();
-  for (const row of participantRows) {
-    if (!row?.client_profile_id || participantByClientProfileId.has(row.client_profile_id)) {
-      continue;
-    }
-    participantByClientProfileId.set(row.client_profile_id, row);
-  }
-
-  const resolvedParticipants = Array.from(participantByClientProfileId.values());
-  if (resolvedParticipants.length === 0) {
-    return respond(context, 400, { message: 'missing_or_invalid_participants' });
-  }
-
-  const leaveConflict = await assertNoLeaveForLesson(client, {
+  const leaveConflict = await assertNoLeaveForLesson(client, orgId, {
     employeeId: body.instructor_employee_id,
-    date: toDateKey(body.datetime_start),
+    date: localDateKey(body.datetime_start),
   });
 
   if (leaveConflict) {
@@ -976,6 +1015,7 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       datetimeStart: body.datetime_start,
       durationMinutes: serviceDurationMinutes,
       metadata: normalizedSchedulingMetadata.metadata,
+      instructorChanged: false, // checked above
     });
 
     if (!availabilityValidation.ok) {
@@ -990,65 +1030,53 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     return respondTracked(context, 500, { message: 'failed_to_validate_instructor_availability' }, undefined, { error: availabilityError });
   }
 
-  // Create lesson instance
-  const instanceData = {
-    template_id: body.template_id || null,
-    datetime_start: body.datetime_start,
-    duration_minutes: serviceDurationMinutes,
-    instructor_employee_id: body.instructor_employee_id,
-    service_id: body.service_id,
-    status: requestedStatus,
-    documentation_status: body.documentation_status || 'undocumented',
-    created_source: createdSource,
-    metadata: normalizedSchedulingMetadata.metadata,
-    created_by: userId,
-    updated_by: userId,
-  };
+  // A person choosing an instructor, service and date must choose one that pays. Lessons the
+  // system makes (template generation, imports) are written elsewhere and never pass through here.
+  const rateCheck = await checkInstructorRateForLesson(client, {
+    orgId,
+    instructorEmployeeId: body.instructor_employee_id,
+    serviceId: body.service_id,
+    lessonDate: body.datetime_start,
+  }, context);
+  if (rateCheck?.error) return respondTracked(context, 500, rateCheck.body, undefined, { error: rateCheck.error });
+  if (rateCheck) return respond(context, 422, rateCheck.body);
 
-  const { data: instance, error: instanceError } = await withOrgScope(client, 'lesson_instances', orgId)
-    .insert(instanceData)
-    .select()
-    .single();
-
-  if (instanceError) {
-    context.log?.error?.('calendar/instances failed to create instance', { 
-      message: instanceError.message,
-      code: instanceError.code,
-      details: instanceError.details,
-      hint: instanceError.hint,
+  let saved;
+  try {
+    saved = await createLessonWithParticipants(client, orgId, {
+      lesson: {
+        template_id: body.template_id || null,
+        datetime_start: body.datetime_start,
+        duration_minutes: serviceDurationMinutes,
+        instructor_employee_id: body.instructor_employee_id,
+        service_id: body.service_id,
+        status: requestedStatus,
+        documentation_status: body.documentation_status || 'undocumented',
+        created_source: createdSource,
+        metadata: normalizedSchedulingMetadata.metadata,
+      },
+      participants,
+      idempotencyKey: createOptions.idempotencyKey,
+      acknowledgedInstanceIds: createOptions.acknowledgedInstanceIds,
+      userId,
+    });
+  } catch (createError) {
+    context.log?.error?.('calendar/instances failed to create instance', {
+      message: createError?.message,
+      code: createError?.code,
+      details: createError?.details,
     });
     return respondTracked(context, 500, { message: 'failed_to_create_instance' }, undefined, {
-      error: instanceError,
-      metadata: { provider_code: instanceError.code || 'instance_insert_failed' },
+      error: createError,
+      metadata: { provider_code: createError?.code || 'instance_insert_failed' },
     });
   }
+  if (saved.refusal) return respond(context, 409, saved.refusal);
 
-  // Create participants
-  const participantData = resolvedParticipants.map((participant) => ({
-    lesson_instance_id: instance.id,
-    client_profile_id: participant.client_profile_id || null,
-    student_id: participant.student_id || null,
-    participant_status: 'scheduled',
-    documentation_ref: null,
-    metadata: {},
-  }));
-
-  const { error: participantsError } = await withOrgScope(client, 'lesson_participants', orgId)
-    .insert(participantData);
-
-  if (participantsError) {
-    context.log?.error?.('calendar/instances failed to create participants', { 
-      message: participantsError.message,
-      code: participantsError.code,
-      details: participantsError.details,
-      hint: participantsError.hint,
-    });
-    // Rollback instance creation
-    await withOrgScope(client, 'lesson_instances', orgId).delete().eq('id', instance.id);
-    return respondTracked(context, 500, { message: 'failed_to_create_participants' }, undefined, {
-      error: participantsError,
-      metadata: { provider_code: participantsError.code || 'participants_insert_failed', instance_id: instance.id },
-    });
+  const instance = saved.lesson;
+  // A repeated request: the lesson and its audit events exist from the first one.
+  if (!saved.created) {
+    return respond(context, 200, { id: instance.id, message: 'instance_already_created' });
   }
 
   try {
@@ -1088,7 +1116,6 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'lesson_instance',
       resourceId: instance.id,
-      afterState: instance,
       details: {
         origin: 'api/calendar',
         student_ids: studentIds,
@@ -1103,27 +1130,12 @@ async function handleCreateInstance(context, body, dbContext, supabase, authCont
     });
   }
 
-  try {
-    await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: instance.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-    await syncLessonInstructorEarnings(client, instance.id, userId);
-    await syncLessonClosureState(client, instance.id, userId);
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after create', {
-      message: syncError?.message,
-      instanceId: instance?.id,
-    });
-  }
-
   return respond(context, 201, { id: instance.id, message: 'instance_created_successfully' });
 }
 
 async function handleUpdateInstance(context, req, body, dbContext, supabase, authContext) {
   const { client, orgId } = dbContext;
-  const { userId, userEmail, role, canManageAll, billingService } = authContext;
+  const { userId, userEmail, role, canManageAll } = authContext;
   const action = normalizeString(body.action).toLowerCase();
   const isPreviewUpdate = action === 'preview-update-instance';
   const respondTrackedCalendarError = ({ status = 500, message, error, metadata = {} }) => respondTrackedError(context, req, supabase, {
@@ -1146,7 +1158,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
   const expectedVersion = parseExpectedVersion(body.version, body.expected_version, body.expectedVersion);
 
-  const { error: mutationStateError, result: mutationState } = await fetchLessonMutationState(client, {
+  const { error: mutationStateError, result: mutationState } = await fetchLessonMutationState(client, orgId, {
     instanceId: body.id,
   });
 
@@ -1164,13 +1176,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     return respond(context, 404, { message: 'instance_not_found' });
   }
 
-  if (isLockedState(mutationState)) {
-    return respondWithLockedMutation(context, {
-      instanceId: body.id,
-      instanceLocks: mutationState.instanceLocks,
-      closed: mutationState.instance?.is_closed || false,
-    });
-  }
 
   if (expectedVersion !== null && existingInstance.version !== expectedVersion) {
     return respondWithVersionConflict(context, {
@@ -1183,7 +1188,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
   // Instructors (non-admin/office) can only update their own lessons
   if (!canManageAll) {
-    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, userId);
+    const { instructorId, error: instructorError } = await resolveActorInstructorId(client, orgId, userId);
     if (instructorError) {
       context.log?.error?.('calendar/instances failed to resolve actor instructor', { message: instructorError.message, userId });
       return respondTrackedCalendarError({
@@ -1264,8 +1269,15 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     body.status = normalizedStatus;
   }
 
+  if (body.datetime_start !== undefined) {
+    if (!isRecordInstant(body.datetime_start)) return respond(context, 400, { message: 'invalid_datetime_start' });
+    // A start moved into the hour the clock skips (spring forward) does not exist.
+    const clockChangeRefusal = checkRequestedLessonStart(body);
+    if (clockChangeRefusal) return respond(context, 422, clockChangeRefusal);
+  }
+
   const targetInstructorId = body.instructor_employee_id || existingInstance.instructor_employee_id;
-  const targetDate = toDateKey(body.datetime_start || existingInstance.datetime_start);
+  const targetDate = localDateKey(body.datetime_start || existingInstance.datetime_start);
   const hasServiceUpdate = Object.prototype.hasOwnProperty.call(body, 'service_id');
   const requestedServiceId = hasServiceUpdate ? body.service_id : undefined;
   const targetServiceId = requestedServiceId || existingInstance.service_id;
@@ -1315,7 +1327,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
   let leaveConflict = null;
   if (targetInstructorId && targetDate) {
-    leaveConflict = await assertNoLeaveForLesson(client, {
+    leaveConflict = await assertNoLeaveForLesson(client, orgId, {
       employeeId: targetInstructorId,
       date: targetDate,
     });
@@ -1334,6 +1346,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         datetimeStart: body.datetime_start || existingInstance.datetime_start,
         durationMinutes: targetDurationMinutes,
         metadata: targetMetadata,
+        instructorChanged: String(targetInstructorId || '') !== String(existingInstance.instructor_employee_id || ''),
       });
 
       if (!availabilityValidation.ok && !isPreviewUpdate) {
@@ -1357,13 +1370,59 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     }
   }
 
+  // Moving a lesson to another instructor, service or day is a person's choice, so it must land on
+  // a combination that pays. Marking the outcome or completing the lesson is never blocked.
+  const instructorChanged = String(targetInstructorId || '') !== String(existingInstance.instructor_employee_id || '');
+  // Pay is counted on the lesson's date in Israel, so compare that date, not the UTC one.
+  const lessonDateChanged = hasLessonPayDateChanged(existingInstance.datetime_start, body.datetime_start);
+  if (instructorChanged || serviceChanged || lessonDateChanged) {
+    const rateCheck = await checkInstructorRateForLesson(client, {
+      orgId,
+      instructorEmployeeId: targetInstructorId,
+      serviceId: targetServiceId,
+      lessonDate: body.datetime_start || existingInstance.datetime_start,
+    }, context);
+    if (rateCheck?.error) {
+      return respondTrackedCalendarError({
+        message: rateCheck.body.message,
+        error: rateCheck.error,
+        metadata: { instructor_employee_id: targetInstructorId, service_id: targetServiceId },
+      });
+    }
+    if (rateCheck) return respond(context, 422, rateCheck.body);
+  }
+
   if (isPreviewUpdate) {
     if (!canManageAll) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
+    let submittedCount = 0;
+    try {
+      submittedCount = await countSubmittedParticipantsOfLesson(client, orgId, existingInstance.id);
+    } catch (submittedError) {
+      return respondTrackedCalendarError({ message: 'failed_to_load_hmo_submissions', error: submittedError });
+    }
+    // Only another day or another service can change what the lesson costs.
+    let chargeChanges = [];
+    if (lessonDateChanged || serviceChanged) {
+      try {
+        chargeChanges = await loadLessonChargeChanges(client, orgId, {
+          lesson: existingInstance,
+          target: {
+            datetime_start: body.datetime_start || existingInstance.datetime_start,
+            duration_minutes: targetDurationMinutes,
+            service_id: targetServiceId,
+          },
+        });
+      } catch (chargeError) {
+        return respondTrackedCalendarError({ message: 'failed_to_load_lesson_charges', error: chargeError });
+      }
+    }
     const preview = buildUpdateInstancePreview({
       existingInstance,
+      submittedCount,
+      chargeChanges,
       target: {
         datetimeStart: body.datetime_start || existingInstance.datetime_start,
         durationMinutes: targetDurationMinutes,
@@ -1387,29 +1446,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       instance_version: existingInstance.version,
       preview,
     });
-  }
-
-  // Instructor rate pre-flight: block completion if no base_rate is configured.
-  // Instance cancellation does not trigger instructor earnings; participant-level policies do.
-  const EARNING_STATUSES = new Set(['completed']);
-  const newStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
-  if (EARNING_STATUSES.has(newStatus)) {
-    const rateError = await validateInstructorRateForLesson(client, {
-      instructorEmployeeId: body.instructor_employee_id || existingInstance.instructor_employee_id,
-      serviceId: body.service_id || existingInstance.service_id,
-    });
-    if (rateError) {
-      return respond(context, 422, {
-        message: 'לא ניתן להשלים את השיעור: תעריף המדריך לשירות זה לא הוגדר. יש להגדיר תעריף בכרטיס המדריך.',
-        code: rateError.code,
-        instructor_employee_id: rateError.instructor_employee_id,
-        service_id: rateError.service_id,
-      });
-    }
-  }
-
-  if (body.closed_reason !== undefined) {
-    return respond(context, 422, { message: 'instance_closed_reason_not_supported' });
   }
 
   // Build update object (only update provided fields)
@@ -1438,8 +1474,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     return respond(context, 422, { message: 'cancel_instance_requires_dedicated_action' });
   }
 
-  let postUpdateState = null;
-  let auditBeforeState = existingInstance;
   let cancelledParticipantIds = [];
   let cancelledParticipantAuditRows = [];
   let completedParticipantAuditRows = [];
@@ -1447,7 +1481,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
   if (requestedCancellation) {
     // E2 (session-reports LOCKED policy): block cancelling a lesson while any of its
     // participants has a non-legacy report on file. See
-    // implementations/session-reports/implementation-plan.md.
+    // docs/plans/session-reports/session-reports.md.
     const { data: participantIdRows, error: participantIdRowsError } = await withOrgScope(client, 'lesson_participants', orgId)
       .select('id')
       .eq('lesson_instance_id', body.id);
@@ -1513,28 +1547,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (cancellationResult.outcome === 'locked' || cancellationResult.outcome === 'closed') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked cancellation state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_cancel_instance',
-            error: refreshedError,
-            metadata: { cancellation_outcome: cancellationResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || cancellationResult.outcome === 'closed',
-        });
-      }
-
       if (cancellationResult.outcome !== 'cancelled') {
         context.log?.error?.('calendar/instances received unexpected cancellation outcome', {
           outcome: cancellationResult.outcome,
@@ -1549,19 +1561,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
 
       cancelledParticipantIds = cancellationResult.cancelledParticipantIds;
       cancelledParticipantAuditRows = normalizeParticipantAuditRows(cancellationResult.cancelledParticipantAuditRows);
-      auditBeforeState = cancellationResult.instanceBeforeState
-        ? normalizeLessonInstanceAuditState(cancellationResult.instanceBeforeState)
-        : existingInstance;
-      postUpdateState = cancellationResult.instanceAfterState
-        ? normalizeLessonInstanceAuditState(cancellationResult.instanceAfterState)
-        : {
-            ...existingInstance,
-            ...updateData,
-            status: 'cancelled',
-            documentation_status: updateData.documentation_status || existingInstance.documentation_status,
-            metadata: cancellationResult.instanceMetadata,
-            version: cancellationResult.instanceVersion ?? existingInstance.version,
-          };
     } catch (cancellationError) {
       context.log?.error?.('calendar/instances failed to cancel lesson instance atomically', {
         message: cancellationError?.message,
@@ -1601,28 +1600,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         return respond(context, 404, { message: 'instance_not_found' });
       }
 
-      if (completionResult.outcome === 'locked' || completionResult.outcome === 'closed') {
-        const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, {
-          instanceId: body.id,
-        });
-        if (refreshedError) {
-          context.log?.error?.('calendar/instances failed to refresh locked completion state', {
-            message: refreshedError.message,
-            instanceId: body.id,
-          });
-          return respondTrackedCalendarError({
-            message: 'failed_to_complete_instance',
-            error: refreshedError,
-            metadata: { completion_outcome: completionResult.outcome },
-          });
-        }
-        return respondWithLockedMutation(context, {
-          instanceId: body.id,
-          instanceLocks: refreshedState.instanceLocks,
-          closed: refreshedState.instance?.is_closed || completionResult.outcome === 'closed',
-        });
-      }
-
       if (completionResult.outcome !== 'completed') {
         context.log?.error?.('calendar/instances received unexpected completion outcome', {
           outcome: completionResult.outcome,
@@ -1636,19 +1613,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       }
 
       completedParticipantAuditRows = normalizeParticipantAuditRows(completionResult.promotedParticipantAuditRows);
-      auditBeforeState = completionResult.instanceBeforeState
-        ? normalizeLessonInstanceAuditState(completionResult.instanceBeforeState)
-        : existingInstance;
-      postUpdateState = completionResult.instanceAfterState
-        ? normalizeLessonInstanceAuditState(completionResult.instanceAfterState)
-        : {
-            ...existingInstance,
-            ...updateData,
-            status: 'completed',
-            documentation_status: updateData.documentation_status || existingInstance.documentation_status,
-            metadata: completionResult.instanceMetadata,
-            version: completionResult.instanceVersion ?? existingInstance.version,
-          };
     } catch (completionError) {
       context.log?.error?.('calendar/instances failed to complete lesson instance atomically', {
         message: completionError?.message,
@@ -1692,7 +1656,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     }
 
     if (!updatedInstanceRow) {
-      const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, {
+      const { error: refreshedError, result: refreshedState } = await fetchLessonMutationState(client, orgId, {
         instanceId: body.id,
       });
       if (refreshedError) {
@@ -1710,12 +1674,6 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
         currentVersion: refreshedState.instance?.version ?? null,
       });
     }
-
-    postUpdateState = {
-      ...existingInstance,
-      ...updateData,
-      version: updatedInstanceRow?.version ?? existingInstance.version,
-    };
   }
 
   const normalizedStatus = normalizeLessonInstanceStatus(updateData.status);
@@ -1736,7 +1694,7 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       resourceId: body.id,
       details: {
         action_label_he: isCancellationUpdate ? 'בוטל שיעור' : 'עודכן שיעור',
-        previous_status: auditBeforeState?.status || existingInstance.status,
+        previous_status: existingInstance.status,
         updated_fields: Object.keys(updateData),
         datetime_start: updateData.datetime_start || null,
         duration_minutes: updateData.duration_minutes || null,
@@ -1761,10 +1719,10 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'lesson_instance',
       resourceId: body.id,
-      beforeState: auditBeforeState,
-      afterState: postUpdateState,
       details: {
         origin: 'api/calendar',
+        previous_status: existingInstance.status,
+        status: updateData.status || existingInstance.status,
         updated_fields: Object.keys(updateData),
         ...buildSchedulingOverrideAuditDetails(targetMetadata),
       },
@@ -1786,10 +1744,9 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'lesson_participant',
           resourceId: row.participant_id,
-          beforeState: row.before_state || null,
-          afterState: row.after_state || null,
           details: {
             origin: 'api/calendar',
+            updated_fields: changedFieldNames(row.before_state, row.after_state),
             lesson_instance_id: body.id,
             cancellation_source: 'instance_cancelled',
           },
@@ -1813,10 +1770,9 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
           retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
           resourceType: 'lesson_participant',
           resourceId: row.participant_id,
-          beforeState: row.before_state || null,
-          afterState: row.after_state || null,
           details: {
             origin: 'api/calendar',
+            updated_fields: changedFieldNames(row.before_state, row.after_state),
             lesson_instance_id: body.id,
             completion_source: 'instance_completed',
           },
@@ -1830,36 +1786,19 @@ async function handleUpdateInstance(context, req, body, dbContext, supabase, aut
     }
   }
 
+  // A blocked live charge is shown in the lesson dialog after the save (billing-facts.js).
   let billingWarnings = [];
   try {
-    const billingResult = await billingService.syncLessonInstanceCharges({
-      lessonInstanceId: body.id,
-      actorUserId: userId,
-      reasonCode: 'lesson_updated',
-    });
-    await syncLessonInstructorEarnings(client, body.id, userId);
-    await syncInstructorAttendanceFromLessons(client, body.id, userId);
-    await syncLessonClosureState(client, body.id, userId);
-    billingWarnings = (billingResult?.participantResults || [])
-      .filter((row) => row.status === 'blocked')
-      .map((row) => ({
-        participant_id: row.lessonParticipantId,
-        billing_status: 'blocked',
-        billing_reason: row.warnings?.[0] || 'blocked',
-      }));
-  } catch (syncError) {
-    context.log?.error?.('calendar/instances failed to sync financial artifacts after update', {
-      message: syncError?.message,
+    billingWarnings = await loadLessonBillingWarnings(client, orgId, body.id);
+  } catch (warningError) {
+    context.log?.warn?.('calendar/instances failed to read the billing warnings', {
+      message: warningError?.message,
       instanceId: body?.id,
-    });
-    return respondTrackedCalendarError({
-      message: 'failed_to_sync_financial_artifacts',
-      error: syncError,
     });
   }
 
   return respond(context, 200, {
     message: 'instance_updated_successfully',
-    ...(billingWarnings.length > 0 ? { billing_warnings: billingWarnings } : {}),
+    ...(canManageAll && billingWarnings.length > 0 ? { billing_warnings: billingWarnings } : {}),
   });
 }

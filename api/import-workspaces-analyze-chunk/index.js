@@ -3,6 +3,9 @@
 // Converts staged import_rows into import_candidates (Golden Records).
 // Runs in bounded chunks (max 100 rows); frontend drives iteration until complete.
 // Re-analyzing the same rows is idempotent via upsert on (workspace_id, source_row_id).
+import { readAllPages, selectInChunks } from '../_shared/query-chunks.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
+import { readImportedBirthDate } from '../_shared/import-date.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   UUID_PATTERN,
@@ -19,6 +22,7 @@ import {
 import {
   validateIsraeliPhone,
   coerceIdentityNumber,
+  identitySpellings,
   coerceEmail,
   coerceOptionalText,
 } from '../_shared/student-validation.js';
@@ -91,11 +95,11 @@ function issueMessage(issue) {
     case 'duplicate_identity_in_file':
       return `אותה תעודת זהות מופיעה יותר מפעם אחת בקובץ או במרחב הייבוא${duplicateText}. יש לאחד, לתקן או לדלג על הכפילות לפני הייבוא.`;
     case 'duplicate_email':
-      return 'קיימת כבר רשומה עם אותו אימייל. בדוק/י אם מדובר באותו אדם.';
+      return 'קיימת כבר רשומה עם אותו אימייל. יש לבדוק אם מדובר באותו אדם.';
     case 'missing_contact_path':
       return 'לתלמיד/ה חייב להיות טלפון תקין, או אפוטרופוס מקושר עם טלפון תקין או אימייל.';
     case 'source_join_not_found':
-      return `לא נמצאה רשומה תואמת במקור הנוסף עבור ${label}. בדוק/י את עמודות הקישור שנבחרו.`;
+      return `לא נמצאה רשומה תואמת במקור הנוסף עבור ${label}. יש לבדוק את עמודות הקישור שנבחרו.`;
     case 'ambiguous_source_join':
       return `נמצאו כמה רשומות תואמות במקור הנוסף עבור ${label}. ערך הקישור חייב לזהות רשומה אחת בלבד.`;
     case 'cross_source_join_columns_required':
@@ -117,59 +121,6 @@ function withIssuePresentation(issue) {
     is_blocking: issue?.severity === 'blocker',
     message: issue?.message || issueMessage(issue),
   };
-}
-
-function isValidDateParts(year, month, day) {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
-}
-
-function toIsoDate(year, month, day) {
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-// Date normalization — handles ISO strings, DD/MM/YYYY, Date objects, and Excel serials.
-function normalizeDate(raw) {
-  if (raw === null || raw === undefined || raw === '') {
-    return { provided: false, valid: true, value: null };
-  }
-  if (raw instanceof Date) {
-    if (isNaN(raw.getTime())) return { provided: true, valid: false, value: null };
-    return { provided: true, valid: true, value: raw.toISOString().slice(0, 10) };
-  }
-  // Excel serial date (number of days since 1900-01-01 with leap-year bug)
-  if (typeof raw === 'number') {
-    const date = new Date((raw - 25569) * 86400 * 1000);
-    return isNaN(date.getTime())
-      ? { provided: true, valid: false, value: null }
-      : { provided: true, valid: true, value: date.toISOString().slice(0, 10) };
-  }
-  const str = String(raw).trim();
-  if (!str) return { provided: false, valid: true, value: null };
-  // DD/MM/YYYY — common format in Israeli spreadsheets
-  const ddmmyyyy = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (ddmmyyyy) {
-    const [, d, m, y] = ddmmyyyy;
-    const day = Number(d);
-    const month = Number(m);
-    const year = Number(y);
-    return isValidDateParts(year, month, day)
-      ? { provided: true, valid: true, value: toIsoDate(year, month, day) }
-      : { provided: true, valid: false, value: null };
-  }
-  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (iso) {
-    const [, y, m, d] = iso;
-    const year = Number(y);
-    const month = Number(m);
-    const day = Number(d);
-    return isValidDateParts(year, month, day)
-      ? { provided: true, valid: true, value: toIsoDate(year, month, day) }
-      : { provided: true, valid: false, value: null };
-  }
-  return { provided: true, valid: false, value: null };
 }
 
 // Normalize all known candidate fields. Returns { data, fieldIssues } where
@@ -253,8 +204,8 @@ function normalizeCandidateData(mapped, entityType) {
 
   // Date of birth
   if (data.date_of_birth !== null && data.date_of_birth !== undefined) {
-    const dateResult = normalizeDate(data.date_of_birth);
-    if (dateResult.provided && !dateResult.valid) {
+    const dateResult = readImportedBirthDate(data.date_of_birth);
+    if (!dateResult.valid) {
       fieldIssues.push({ code: 'invalid_field_format', severity: 'blocker', field: 'date_of_birth' });
     }
     data.date_of_birth = dateResult.valid ? dateResult.value : data.date_of_birth;
@@ -318,7 +269,14 @@ function normalizeCandidateData(mapped, entityType) {
 
   if (entityType === 'guardian_link') {
     if (data.relationship !== null && data.relationship !== undefined) {
-      data.relationship = coerceOptionalText(data.relationship).value;
+      const text = coerceOptionalText(data.relationship).value;
+      const code = readGuardianRelationship(text);
+      if (text && !code) {
+        fieldIssues.push({
+          code: 'invalid_field_format', severity: 'warning', field: 'relationship', message: `הקרבה "${text}" אינה ברשימה. קישור חדש יישמר עם הקרבה "אחר".`,
+        });
+      }
+      data.relationship = code || text;
     }
     const rawPrimary = data.is_primary;
     if (rawPrimary === null || rawPrimary === undefined || rawPrimary === '') {
@@ -848,9 +806,9 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
 
   const [duplicateIdResult, duplicateEmailResult, importIdentityResult] = await Promise.all([
     identityNumbers.length > 0
-      ? withOrgScope(supabase, 'client_profiles', orgId)
-          .select('id, identity_number, first_name, middle_name, last_name')
-          .in('identity_number', identityNumbers)
+      ? selectInChunks(() => withOrgScope(supabase, 'client_profiles', orgId)
+          .select('id, identity_number, first_name, middle_name, last_name'),
+        'identity_number', [...new Set(identityNumbers.flatMap(identitySpellings))])
       : Promise.resolve({ data: [], error: null }),
     emails.length > 0
       ? withOrgScope(supabase, 'client_profiles', orgId)
@@ -858,10 +816,11 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
           .in('email', emails)
       : Promise.resolve({ data: [], error: null }),
     identityNumbers.length > 0
-      ? withOrgScope(supabase, 'import_candidates', orgId)
-          .select('source_row_id, candidate_data, status')
+      ? readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
+          .select('id, source_row_id, candidate_data, status')
           .eq('workspace_id', workspaceId)
           .eq('entity_type', 'customer')
+          .order('id'))
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -895,10 +854,11 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
   let existingGuardianLinksForPrimary = [];
   if (normalized.some((item) => item.entityType === 'guardian_link')) {
     const currentRowIdSetForPrimary = new Set(rowIds);
-    const { data: existingGuardianLinks, error: guardianPrimaryError } = await withOrgScope(supabase, 'import_candidates', orgId)
-      .select('source_row_id, candidate_data, status')
+    const { data: existingGuardianLinks, error: guardianPrimaryError } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
+      .select('id, source_row_id, candidate_data, status')
       .eq('workspace_id', workspaceId)
-      .eq('entity_type', 'guardian_link');
+      .eq('entity_type', 'guardian_link')
+      .order('id'));
     if (guardianPrimaryError) {
       context.log?.error?.('import-workspaces-analyze-chunk: guardian primary lookup failed', {
         message: guardianPrimaryError.message,
@@ -929,10 +889,10 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
 
   // Build lookup maps for O(1) access
   const existingByIdNum = new Map(
-    (duplicateIdResult.data || []).map((r) => [r.identity_number, {
+    (duplicateIdResult.data || []).flatMap((r) => identitySpellings(r.identity_number).map((spelling) => [spelling, {
       id: r.id,
       name: compactName([r.first_name, r.middle_name, r.last_name]),
-    }]),
+    }])),
   );
   const existingByEmail = new Map(
     (duplicateEmailResult.data || []).map((r) => [r.email, r.id]),
@@ -1044,19 +1004,6 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
       return respondAnalyzeError(context, 500, 'failed_to_upsert_candidates', upsertErr, { action: 'upsert_candidates' });
     }
     upserted = data || [];
-
-    if (workspace.status === 'committed') {
-      const { error: reopenErr } = await withOrgScope(supabase, 'import_workspaces', orgId)
-        .update({ status: 'needs_review', updated_at: now })
-        .eq('id', workspaceId);
-
-      if (reopenErr) {
-        context.log?.error?.('import-workspaces-analyze-chunk: failed to reopen committed workspace', {
-          message: reopenErr.message,
-        });
-        return respondAnalyzeError(context, 500, 'failed_to_reopen_workspace', reopenErr, { action: 'reopen_workspace' });
-      }
-    }
   }
 
   return respond(context, 200, {

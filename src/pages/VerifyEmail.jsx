@@ -38,9 +38,9 @@ export default function VerifyEmail() {
 
         if (data?.user) {
           setStatus('success');
-          // Redirect to dashboard after 2 seconds
+          // Redirect to the start page after 2 seconds
           setTimeout(() => {
-            navigate('/', { replace: true });
+            navigate('/calendar', { replace: true });
           }, 2000);
         } else {
           throw new Error('האימות הסתיים אך לא התקבלו פרטי המשתמש. נסו להתחבר מחדש.');
@@ -67,7 +67,7 @@ export default function VerifyEmail() {
           <>
             <h1 style={styles.title}>מאמת את כתובת המייל...</h1>
             <div style={styles.spinner}></div>
-            <p style={styles.text}>אנא המתן בזמן שאנו מאמתים את חשבונך.</p>
+            <p style={styles.text}>החשבון בתהליך אימות, זה ייקח רגע.</p>
           </>
         )}
 
@@ -75,7 +75,7 @@ export default function VerifyEmail() {
           <>
             <div style={styles.successIcon}>✓</div>
             <h1 style={styles.title}>המייל אומת בהצלחה!</h1>
-            <p style={styles.text}>החשבון שלך הופעל. מעביר אותך ללוח הבקרה...</p>
+            <p style={styles.text}>החשבון שלך הופעל. מעבר ליומן...</p>
           </>
         )}
 

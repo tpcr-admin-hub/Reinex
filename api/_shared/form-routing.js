@@ -6,6 +6,8 @@
 import { normalizeString, UUID_PATTERN } from './org-bff.js';
 import { resolvePublicAppBaseUrl } from './public-app-url.js';
 import { sendAndLogBrevoEmail } from './email-log.js';
+import { escapeHtml } from './html.js';
+import { formatInstant } from './local-time.js';
 
 export function getNowIso() {
   return new Date().toISOString();
@@ -17,18 +19,13 @@ export function getFutureIso(minutes) {
 
 export function formatInviteDeadline(value) {
   if (!value) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Jerusalem',
-    }).format(new Date(value));
-  } catch {
-    return String(value);
-  }
+  return formatInstant(value, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  }) || String(value);
 }
 
 /**
@@ -36,7 +33,7 @@ export function formatInviteDeadline(value) {
  * → {baseUrl}/#/submit?invite=<token>
  */
 export function buildInviteLink(req, env, inviteToken) {
-  const baseUrl = resolvePublicAppBaseUrl(req, env, { fallback: 'https://reinex.app' });
+  const baseUrl = resolvePublicAppBaseUrl(req, env);
   const params = new URLSearchParams();
   params.set('invite', inviteToken);
   return `${baseUrl}/#/submit?${params.toString()}`;
@@ -156,9 +153,9 @@ export function buildInviteEmailHtml({ formName, inviteUrl, expiresAt, introLine
   return [
     '<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.7;color:#0f172a">',
     '<p>שלום,</p>',
-    `<p>${intro}</p>`,
-    `<p>כדי שנוכל לקדם את ההצטרפות, נשמח שתמלאו את <strong>${formName || 'הטופס'}</strong> בקישור הבא:</p>`,
-    `<p><a href="${inviteUrl}" style="color:#2563eb">${inviteUrl}</a></p>`,
+    `<p>${escapeHtml(intro)}</p>`,
+    `<p>כדי שנוכל לקדם את ההצטרפות, נשמח שתמלאו את <strong>${escapeHtml(formName || 'הטופס')}</strong> בקישור הבא:</p>`,
+    `<p><a href="${escapeHtml(inviteUrl)}" style="color:#2563eb">${escapeHtml(inviteUrl)}</a></p>`,
     formattedDeadline ? `<p>הקישור זמין עד <strong>${formattedDeadline}</strong>.</p>` : '',
     '<p>אם יש שאלות, אפשר להשיב להודעה הזו ונשמח לעזור.</p>',
     '</div>',

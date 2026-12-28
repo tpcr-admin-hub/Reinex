@@ -1,0 +1,101 @@
+name: Database migrations
+
+# Runs scripts/migrate.js on the production database, by hand only (docs/runbooks/go-live.md).
+#   plan          lists what is applied and what is pending; changes nothing
+#   only-0030     runs 0030 alone, ahead of the others
+#   apply         runs the pending migrations and the snapshot
+# Both jobs use the environment production-db, whose required reviewer approves every run. Its secrets:
+# MIGRATION_DATABASE_URL and MIGRATION_DATABASE_CA. Without them the script stops before connecting.
+# This log is public: the script prints file names, counts and error codes only.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        options: [plan, only-0030, apply]
+        default: plan
+      dump_taken:
+        description: "only-0030 and apply: a full database dump was taken today and it opens"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-db
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Only from main, and a change only after a dump
+        env:
+          REF: ${{ github.ref }}
+          MODE: ${{ inputs.mode }}
+          DUMP_TAKEN: ${{ inputs.dump_taken }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Migrations run only from the main branch."
+            exit 1
+          fi
+          if [ "$MODE" != "plan" ] && [ "$DUMP_TAKEN" != "true" ]; then
+            echo "::error::Take a full database dump first, then confirm it in the form."
+            exit 1
+          fi
+
+  plan:
+    name: Plan
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production-db
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: List the migrations
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
+        run: |
+          set -o pipefail
+          node scripts/migrate.js --list | tee plan.txt
+          { echo '```'; cat plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  change:
+    name: Change the database
+    needs: plan
+    if: inputs.mode != 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production-db
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run
+        env:
+          MODE: ${{ inputs.mode }}
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
+        run: |
+          case "$MODE" in
+            only-0030) node scripts/migrate.js --ahead 0030 ;;
+            apply) node scripts/migrate.js --apply ;;
+            *) echo "::error::Unknown mode."; exit 1 ;;
+          esac

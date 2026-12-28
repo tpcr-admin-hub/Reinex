@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSingleClient, normalizeString, readEnv, respond } from '../_shared/org-bff.js';
 import { coerceIdentityNumber, validateIsraeliPhone } from '../_shared/student-validation.js';
@@ -9,6 +10,7 @@ import {
   ensureAccountProfileRow,
   isAccountSetupComplete,
 } from '../_shared/account-profile.js';
+import { loadSetupSuggestions } from '../_shared/pending-invitation.js';
 
 const PROFILE_SELECT = 'id, first_name, last_name, identity_number, phone, locale, setup_completed_at, account_status, deactivated_at, is_system_admin, can_create_organizations, max_owned_organizations, metadata, created_at, updated_at';
 const DEACTIVATION_REASON_CODES = new Set([
@@ -63,6 +65,7 @@ async function resolveActorRole(supabase, req, authUser, profile) {
     .select('role')
     .eq('org_id', orgId)
     .eq('user_id', authUser.id)
+    .eq('is_active', true)
     .maybeSingle();
 
   return data?.role || 'member';
@@ -134,7 +137,7 @@ async function ensureUniqueIdentityNumber(supabase, userId, identityNumber) {
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, first_name, last_name')
+    .select('id')
     .eq('identity_number', identityNumber)
     .neq('id', userId)
     .maybeSingle();
@@ -147,9 +150,17 @@ async function ensureUniqueIdentityNumber(supabase, userId, identityNumber) {
 
 async function handleGet(context, req, supabase, authUser) {
   const profile = await loadAccountProfile(supabase, authUser);
-  return respond(context, 200, {
-    account: mapAccountResponse(profile, authUser),
-  });
+  const account = mapAccountResponse(profile, authUser);
+  let suggestions = null;
+  if (account.needs_setup) {
+    try {
+      suggestions = await loadSetupSuggestions(supabase, authUser);
+    } catch (error) {
+      // Without them the form is only empty, so the account still loads.
+      context.log?.warn?.('me failed to load setup suggestions', { message: error?.message });
+    }
+  }
+  return respond(context, 200, { account, ...(suggestions ? { setup_suggestions: suggestions } : {}) });
 }
 
 async function handlePatch(context, req, supabase, authUser) {
@@ -181,13 +192,7 @@ async function handlePatch(context, req, supabase, authUser) {
   const existingProfile = await loadAccountProfile(supabase, authUser);
   const conflictingProfile = await ensureUniqueIdentityNumber(supabase, authUser.id, identityResult.value);
   if (conflictingProfile) {
-    return respond(context, 409, {
-      message: 'duplicate_identity_number',
-      conflict: {
-        id: conflictingProfile.id,
-        full_name: [conflictingProfile.first_name, conflictingProfile.last_name].filter(Boolean).join(' ').trim() || null,
-      },
-    });
+    return respond(context, 409, { message: 'duplicate_identity_number' });
   }
 
   const timestamp = new Date().toISOString();
@@ -208,7 +213,7 @@ async function handlePatch(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to update profile', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_update_profile' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_update_profile', error: updateError });
   }
 
   const nextMetadata = buildAccountUserMetadata({
@@ -225,7 +230,7 @@ async function handlePatch(context, req, supabase, authUser) {
 
   if (metadataResult.error) {
     context.log?.error?.('me failed to sync auth metadata', { message: metadataResult.error.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_sync_account_metadata' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_sync_account_metadata', error: metadataResult.error });
   }
 
   const updatedAuthUser = metadataResult.data?.user || { ...authUser, user_metadata: nextMetadata };
@@ -354,7 +359,7 @@ async function handleDeactivate(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to deactivate account', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_deactivate_account' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_deactivate_account', error: updateError });
   }
 
   await logAuditEvent(supabase, {
@@ -410,7 +415,7 @@ async function handleReactivate(context, req, supabase, authUser) {
 
   if (updateError) {
     context.log?.error?.('me failed to reactivate account', { message: updateError.message, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_reactivate_account' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_reactivate_account', error: updateError });
   }
 
   await logAuditEvent(supabase, {
@@ -461,6 +466,6 @@ export default async function me(context, req) {
     return respond(context, 405, { message: 'method_not_allowed' });
   } catch (error) {
     context.log?.error?.('me endpoint failed', { message: error?.message, action, method, userId: authUser.id });
-    return respond(context, 500, { message: 'failed_to_process_account_request' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_process_account_request', error });
   }
 }

@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
 import {
@@ -14,11 +15,11 @@ import { ensureSystemAdmin, normalizeString, parseRequestBody, readEnv, respond 
  * Body: { target_email: string, reason: string, duration_minutes?: number,
  *         target_org_id?: string }
  *
- * Response: { session_id, hashed_token, target_user_id, target_email,
- *             target_name, target_org_id, target_org_name, expires_at }
+ * Response: { session_id, access_token, refresh_token, target_user_id, target_email,
+ *             target_name, target_org_id, target_org_name, started_at, expires_at }
  *
- * Client uses `hashed_token` with `supabase.auth.verifyOtp({ token_hash, type: 'magiclink' })`
- * to swap the browser session to the target user.
+ * The server signs in as the target user and ties that sign-in to the recorded session, so ending or
+ * expiring the session ends the sign-in too. The client swaps to it with `supabase.auth.setSession`.
  */
 
 const DEFAULT_DURATION_MINUTES = 30;
@@ -108,6 +109,33 @@ async function lookupOrg(supabase, orgId) {
   return data || null;
 }
 
+/** The id of the sign-in a token belongs to (the claim Supabase Auth checks on every request). */
+function authSessionIdOf(accessToken) {
+  return JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8')).session_id;
+}
+
+/** Signs in as the target user and ties the sign-in to the recorded session. Throws when either fails. */
+async function openTargetSession(supabase, adminConfig, { sessionId, email }) {
+  const link = await supabase.auth.admin.generateLink({ type: 'magiclink', email });
+  if (link.error) throw link.error;
+  // A client of its own: verifyOtp makes the client act as the user it signed in.
+  const { data, error } = await createSupabaseAdminClient(adminConfig).auth.verifyOtp({
+    token_hash: link.data.properties.hashed_token,
+    type: 'magiclink',
+  });
+  if (error) throw error;
+  const { access_token: accessToken, refresh_token: refreshToken } = data.session;
+  const bound = await supabase.rpc('bind_impersonation_session', {
+    p_session_id: sessionId,
+    p_auth_session_id: authSessionIdOf(accessToken),
+  });
+  if (bound.error || bound.data !== true) {
+    await supabase.auth.admin.signOut(accessToken, 'local').catch(() => {});
+    throw bound.error || new Error('impersonation_session_not_bound');
+  }
+  return { accessToken, refreshToken };
+}
+
 export default async function adminImpersonationStart(context, req) {
   const method = String(req.method || 'GET').toUpperCase();
   if (method !== 'POST') {
@@ -119,7 +147,7 @@ export default async function adminImpersonationStart(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-impersonation-start: missing supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -133,7 +161,7 @@ export default async function adminImpersonationStart(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   let body = {};
@@ -164,7 +192,7 @@ export default async function adminImpersonationStart(context, req) {
     targetUser = await lookupTargetUser(supabase, targetEmail);
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-start: lookup failed', { message: error?.message });
-    return respond(context, 500, { message: 'target_lookup_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'target_lookup_failed', error });
   }
 
   if (!targetUser) {
@@ -173,23 +201,9 @@ export default async function adminImpersonationStart(context, req) {
 
   const org = await lookupOrg(supabase, targetOrgId).catch(() => null);
 
-  // Generate a magic-link hashed_token the client will redeem locally via verifyOtp.
-  let linkData;
-  try {
-    const result = await supabase.auth.admin.generateLink({
-      type: 'magiclink',
-      email: targetUser.email,
-    });
-    if (result.error) throw result.error;
-    linkData = result.data;
-  } catch (error) {
-    context.log?.error?.('system-admin-impersonation-start: generateLink failed', { message: error?.message });
-    return respond(context, 500, { message: 'generate_link_failed' });
-  }
-
-  const hashedToken = linkData?.properties?.hashed_token;
-  if (!hashedToken) {
-    return respond(context, 500, { message: 'generate_link_missing_token' });
+  const expired = await supabase.rpc('expire_impersonation_sessions');
+  if (expired.error) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_expiry_failed', error: expired.error });
   }
 
   const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
@@ -197,7 +211,7 @@ export default async function adminImpersonationStart(context, req) {
 
   // Record the session. If the impersonation_sessions table is missing we
   // surface a clear error (501) rather than silently failing — the SSOT
-  // setup script at src/lib/setup-sql.js must be applied against the DB.
+  // setup script at database/setup-sql.js must be applied against the DB.
   let sessionRow;
   try {
     const { data, error } = await supabase
@@ -226,17 +240,28 @@ export default async function adminImpersonationStart(context, req) {
         hint: error.hint,
       });
       if (String(error.code) === '42P01') {
-        return respond(context, 501, {
+        return respondWithTracking(context, req, supabase, 501, {
           message: 'impersonation_table_missing',
-          hint: 'Run the SSOT setup script at src/lib/setup-sql.js against your database',
-        });
+          hint: 'Run the SSOT setup script at database/setup-sql.js against your database',
+        }, { error });
       }
       throw error;
     }
     sessionRow = data;
   } catch (error) {
     context.log?.error?.('system-admin-impersonation-start: session insert failed', { message: error?.message });
-    return respond(context, 500, { message: 'session_insert_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_insert_failed', error });
+  }
+
+  let targetSession;
+  try {
+    targetSession = await openTargetSession(supabase, adminConfig, { sessionId: sessionRow.id, email: targetUser.email });
+  } catch (error) {
+    context.log?.error?.('system-admin-impersonation-start: sign-in failed', { message: error?.message });
+    await supabase.rpc('end_impersonation_session', {
+      p_session_id: sessionRow.id, p_status: 'ended', p_reason: 'start_failed', p_ended_by: admin.userId,
+    });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'session_open_failed', error });
   }
 
   // Audit the start. Failure of audit does not fail the request — but we do
@@ -255,7 +280,6 @@ export default async function adminImpersonationStart(context, req) {
       details: {
         session_id: sessionRow.id,
         target_user_id: targetUser.id,
-        target_email: targetUser.email,
         target_org_id: org?.id || null,
         reason,
         duration_minutes: durationMinutes,
@@ -268,7 +292,8 @@ export default async function adminImpersonationStart(context, req) {
 
   return respond(context, 200, {
     session_id: sessionRow.id,
-    hashed_token: hashedToken,
+    access_token: targetSession.accessToken,
+    refresh_token: targetSession.refreshToken,
     target_user_id: targetUser.id,
     target_email: targetUser.email,
     target_name: targetUser.full_name,

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { authenticatedFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
+import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
 const FILTERS = [
   { key: 'all', label: 'הכל' },
@@ -67,7 +68,7 @@ export default function EmployeeActivityTimeline({ employeeId, orgId, session, e
       } catch (loadError) {
         console.error('Failed to load employee activity', loadError);
         if (isActive) {
-          setError(loadError?.message || 'טעינת הפעילות נכשלה.');
+          setError(resolveUserErrorMessage(loadError, 'טעינת הפעילות נכשלה.'));
           setItems([]);
         }
       } finally {
@@ -103,7 +104,7 @@ export default function EmployeeActivityTimeline({ employeeId, orgId, session, e
     return (
       <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm text-slate-500">
         <Loader2 className="h-4 w-4 animate-spin" />
-        טוען פעילות...
+        טוענים פעילות...
       </div>
     );
   }

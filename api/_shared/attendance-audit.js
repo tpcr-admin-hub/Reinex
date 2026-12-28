@@ -1,5 +1,13 @@
 import { coerceAgorot } from './currency.js';
 
+/** The preview's impacts for the audit entry: type, amounts and ids. Their text names the people. */
+export function auditImpacts(preview) {
+  return (preview?.impacts || []).map((impact) => {
+    const { message: _message, hmo_provider_name: _providerName, ...kept } = impact;
+    return kept;
+  });
+}
+
 export async function buildAttendanceTransitionAuditChanges(preview) {
   if (!preview) {
     return [];
@@ -64,24 +72,12 @@ export async function buildAttendanceTransitionAuditChanges(preview) {
     });
   }
 
-  const attendanceImpact = (preview.impacts || []).some((impact) => (
-    impact?.type === 'instructor_attendance_remove'
-      || impact?.type === 'instructor_attendance_update'
-      || impact?.type === 'instructor_attendance_add'
-  ));
+  const attendanceImpact = (preview.impacts || []).some((impact) => impact?.type === 'instructor_attendance_update');
   if (attendanceImpact) {
     changes.push({
       field: 'instructor_attendance_worked_minutes',
       before: preview.projected?.instructor_attendance_worked_minutes_before,
       after: preview.projected?.instructor_attendance_worked_minutes,
-    });
-  }
-
-  if (preview.projected?.hmo_task_id_to_resolve) {
-    changes.push({
-      field: 'hmo_task_resolved',
-      before: false,
-      after: true,
     });
   }
 

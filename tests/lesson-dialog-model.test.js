@@ -1,0 +1,828 @@
+// Characterization tests for src/features/calendar/utils/lessonDialogModel.js.
+// These lock in the CURRENT behavior of the lesson dialog helpers ahead of the
+// LessonInstanceDialog UI refactor. Where current behavior looks wrong, the test
+// still asserts it and carries a "CHARACTERIZATION NOTE" comment explaining why.
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  DEFAULT_BILLING_POLICY,
+  DEFAULT_INSTRUCTOR_EARNINGS_POLICY,
+  buildConflictLines,
+  buildRateSelectionKey,
+  buildSchedulingOverrideMetadata,
+  resolveEditClockChangeNotice,
+  getDisplayInstance,
+  getDisplayParticipants,
+  getImpactGroupMeta,
+  getParticipantStatusLabel,
+  hasAttendanceMarkChanged,
+  resolveExcuseRequestField,
+  absenceCompensationChoice,
+  absenceNeedsPayChoice,
+  withAbsenceWaiver,
+  readStoredAttendanceMark,
+  isCancellationStatus,
+  normalizeInstanceStatus,
+  pickMissingRateForSelection,
+  readMissingLessonRate,
+  resolveMutationError,
+  shortId,
+  describeStatusCharge,
+  shouldShowGraceWaiver,
+  toLocalDateString,
+  toUtcIsoString,
+} from '../src/features/calendar/utils/lessonDialogModel.js';
+import { formatDateDisplay, formatTimeDisplay } from '../src/features/calendar/utils/timeGrid.js';
+import { createSupportAwareApiError } from '../src/lib/error-support.js';
+
+// Mirrors decorateApiError() in src/lib/api-client.js: error.data = payload,
+// error.status = HTTP status, error.code = payload code, and error.message is the
+// (optionally COMMON_API_ERROR_MESSAGES-translated) code.
+function apiError(payload, status, { translatedMessage } = {}) {
+  const code = payload?.message || payload?.error || payload?.details || payload?.description || payload?.title || null;
+  const error = new Error(translatedMessage || code || `HTTP ${status}`);
+  error.status = status;
+  if (payload) {
+    error.data = payload;
+  }
+  if (code) {
+    error.code = code;
+    error.apiCode = code;
+  }
+  return error;
+}
+
+const GENERIC_409_MESSAGE = 'השיעור עודכן על ידי משתמש אחר. רעננו את התצוגה ונסו שוב.';
+const NO_VISIBLE_CHANGE_LINE = 'השיעור עודכן בינתיים בפרט שאינו מוצג כאן.';
+
+// ---------------------------------------------------------------------------
+// Constants and status helpers
+// ---------------------------------------------------------------------------
+import { suggestSchedulingOverrideReason } from '../src/features/calendar/utils/schedulingOverride.js';
+
+describe('lessonDialogModel: constants and status helpers', () => {
+  it('exposes the default billing and instructor earnings policies', () => {
+    assert.deepEqual(DEFAULT_BILLING_POLICY, {
+      attended: true,
+      no_show: false,
+      cancelled_student: false,
+      cancelled_clinic: false,
+    });
+    assert.deepEqual(DEFAULT_INSTRUCTOR_EARNINGS_POLICY, {
+      attended: true,
+      no_show: true,
+      cancelled_student: false,
+      cancelled_clinic: false,
+    });
+  });
+
+  it('normalizeInstanceStatus folds cancelled_* and no_show into "cancelled" and lowercases/trims', () => {
+    assert.equal(normalizeInstanceStatus('cancelled_student'), 'cancelled');
+    assert.equal(normalizeInstanceStatus('cancelled_clinic'), 'cancelled');
+    assert.equal(normalizeInstanceStatus('no_show'), 'cancelled');
+    assert.equal(normalizeInstanceStatus(' No_Show '), 'cancelled');
+    assert.equal(normalizeInstanceStatus('Completed '), 'completed');
+    assert.equal(normalizeInstanceStatus('scheduled'), 'scheduled');
+    assert.equal(normalizeInstanceStatus(null), '');
+    assert.equal(normalizeInstanceStatus(undefined), '');
+  });
+
+  it('isCancellationStatus follows the normalized status', () => {
+    assert.equal(isCancellationStatus('cancelled'), true);
+    assert.equal(isCancellationStatus('cancelled_clinic'), true);
+    assert.equal(isCancellationStatus('no_show'), true);
+    assert.equal(isCancellationStatus('scheduled'), false);
+  });
+
+  it('getParticipantStatusLabel maps known statuses and defaults to "scheduled"', () => {
+    assert.equal(getParticipantStatusLabel('attended'), 'נכח');
+    assert.equal(getParticipantStatusLabel('no_show'), 'לא הגיע');
+    assert.equal(getParticipantStatusLabel('cancelled'), 'בוטל');
+    assert.equal(getParticipantStatusLabel('cancelled_student'), 'ביטול ע"י הלקוח');
+    assert.equal(getParticipantStatusLabel('cancelled_clinic'), 'בוטל ע"י המכון');
+    assert.equal(getParticipantStatusLabel('completed'), 'הושלם');
+    assert.equal(getParticipantStatusLabel('scheduled'), 'מתוכנן');
+    // CHARACTERIZATION NOTE: any unknown status (e.g. 'requires_attention') is labelled "scheduled".
+    assert.equal(getParticipantStatusLabel('requires_attention'), 'מתוכנן');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// shouldShowGraceWaiver
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: shouldShowGraceWaiver', () => {
+  it('shows the waiver only for grace-eligible statuses that the billing policy charges', () => {
+    assert.equal(shouldShowGraceWaiver({ no_show: true }, 'no_show'), true);
+    assert.equal(shouldShowGraceWaiver({ cancelled_student: true }, 'cancelled_student'), true);
+    assert.equal(shouldShowGraceWaiver({ cancelled_clinic: true }, 'cancelled_clinic'), true);
+    assert.equal(shouldShowGraceWaiver({ no_show: true }, ' NO_SHOW '), true);
+  });
+
+  it('hides the waiver when the policy does not charge the status', () => {
+    assert.equal(describeStatusCharge({ no_show: true }, 'no_show'), 'יחויב לפי המדיניות');
+    assert.equal(describeStatusCharge({ no_show: false }, 'no_show'), 'ללא חיוב');
+    assert.equal(describeStatusCharge(null, 'no_show'), 'חיוב לפי המדיניות', 'a policy that was not loaded does not promise "no charge"');
+    assert.equal(shouldShowGraceWaiver(DEFAULT_BILLING_POLICY, 'no_show'), false);
+    assert.equal(shouldShowGraceWaiver(DEFAULT_BILLING_POLICY, 'cancelled_student'), false);
+    assert.equal(shouldShowGraceWaiver(undefined, 'no_show'), false);
+  });
+
+  it('never shows the waiver for non-grace statuses, even if the policy charges them', () => {
+    assert.equal(shouldShowGraceWaiver({ attended: true }, 'attended'), false);
+    assert.equal(shouldShowGraceWaiver({ cancelled: true }, 'cancelled'), false);
+    assert.equal(shouldShowGraceWaiver({ scheduled: true }, 'scheduled'), false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Date / time
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: toUtcIsoString / toLocalDateString', () => {
+  it('toUtcIsoString interprets date + time as local time and returns an ISO UTC string', () => {
+    assert.equal(toUtcIsoString('2026-09-14', '10:30'), new Date(2026, 8, 14, 10, 30, 0, 0).toISOString());
+    assert.equal(toUtcIsoString('2026-01-05', '00:00'), new Date(2026, 0, 5, 0, 0, 0, 0).toISOString());
+  });
+
+  it('toUtcIsoString returns null for missing or unparseable dates', () => {
+    assert.equal(toUtcIsoString('', '10:00'), null);
+    assert.equal(toUtcIsoString('2026-09-14', ''), null);
+    assert.equal(toUtcIsoString(null, '10:00'), null);
+    assert.equal(toUtcIsoString('2026-09-14', undefined), null);
+    assert.equal(toUtcIsoString('not-a-date', '10:00'), null);
+  });
+
+  it('toUtcIsoString silently coerces an unparseable time to midnight', () => {
+    // CHARACTERIZATION NOTE (suspicious): `hours || 0` turns NaN into 0, so an invalid
+    // time string does not return null; it becomes 00:00 local time on that date.
+    assert.equal(toUtcIsoString('2026-09-14', 'abc'), new Date(2026, 8, 14, 0, 0, 0, 0).toISOString());
+  });
+
+  it('toUtcIsoString lets out-of-range date parts roll over (no validation)', () => {
+    // CHARACTERIZATION NOTE: month 13 / day 40 are passed straight to new Date(), which rolls over.
+    assert.equal(toUtcIsoString('2026-13-40', '09:00'), new Date(2026, 12, 40, 9, 0, 0, 0).toISOString());
+  });
+
+  it('toLocalDateString formats a Date as a local YYYY-MM-DD string', () => {
+    assert.equal(toLocalDateString(new Date(2026, 0, 5, 23, 59)), '2026-01-05');
+    assert.equal(toLocalDateString(new Date(2026, 11, 31, 0, 0)), '2026-12-31');
+  });
+
+  it('toLocalDateString returns "" for invalid input', () => {
+    assert.equal(toLocalDateString(new Date('invalid')), '');
+    assert.equal(toLocalDateString('2026-09-14'), '');
+    assert.equal(toLocalDateString(null), '');
+    assert.equal(toLocalDateString(undefined), '');
+  });
+
+  it('toLocalDateString round-trips a value produced by toUtcIsoString', () => {
+    const iso = toUtcIsoString('2026-09-14', '23:45');
+    assert.equal(toLocalDateString(new Date(iso)), '2026-09-14');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildSchedulingOverrideMetadata
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: buildSchedulingOverrideMetadata', () => {
+  it('enables a one-time override with the preset reason label and a fresh created_at', () => {
+    const before = Date.now();
+    const result = buildSchedulingOverrideMetadata(
+      { source: 'import' },
+      { enabled: true, selectedReasonCode: 'holiday_or_special_activity', customReason: '' },
+    );
+    const after = Date.now();
+
+    assert.equal(result.source, 'import');
+    const { created_at: createdAt, ...rest } = result.scheduling_override;
+    assert.deepEqual(rest, {
+      type: 'one_time_exception',
+      reason: 'חג / פעילות מיוחדת',
+      reason_code: 'holiday_or_special_activity',
+      created_by_ui: true,
+    });
+    const createdTs = Date.parse(createdAt);
+    assert.ok(createdTs >= before && createdTs <= after, `created_at ${createdAt} should be "now"`);
+  });
+
+  it('a time outside the hours opens with the reason that fits it', () => {
+    const suggest = (startTime, day = 'sunday') => suggestSchedulingOverrideReason({
+      availabilityWindows: [{ day: 'sunday', start: '09:00', end: '12:00' }, { day: 'sunday', start: '14:00', end: '18:00' }], day, startTime, durationMinutes: 45,
+    });
+    assert.deepEqual(['08:30', '17:30', '18:00', '12:30'].map((time) => suggest(time)), ['early_start', 'late_finish', 'late_finish', 'temporary_instructor_window']);
+    assert.equal(suggest('10:00', 'monday'), 'temporary_instructor_window');
+  });
+
+  it('uses the trimmed custom reason for the "custom" code', () => {
+    const result = buildSchedulingOverrideMetadata(null, {
+      enabled: true,
+      selectedReasonCode: 'custom',
+      customReason: '  אירוע משפחתי  ',
+    });
+    assert.equal(result.scheduling_override.reason, 'אירוע משפחתי');
+    assert.equal(result.scheduling_override.reason_code, 'custom');
+  });
+
+  it('still writes an override with empty reason/code when the reason is invalid', () => {
+    // CHARACTERIZATION NOTE: the helper does not validate; the UI is expected to gate on
+    // hasValidSchedulingOverrideReason() before saving.
+    const emptyCustom = buildSchedulingOverrideMetadata({}, { enabled: true, selectedReasonCode: 'custom', customReason: '   ' });
+    assert.equal(emptyCustom.scheduling_override.reason, '');
+    assert.equal(emptyCustom.scheduling_override.reason_code, '');
+
+    const unknownCode = buildSchedulingOverrideMetadata({}, { enabled: true, selectedReasonCode: 'nope', customReason: '' });
+    assert.equal(unknownCode.scheduling_override.reason, '');
+    assert.equal(unknownCode.scheduling_override.reason_code, '');
+    assert.equal(unknownCode.scheduling_override.type, 'one_time_exception');
+  });
+
+  it('preserves an existing created_at when re-enabling/updating the override', () => {
+    const base = {
+      scheduling_override: {
+        type: 'one_time_exception',
+        reason: 'חג / פעילות מיוחדת',
+        reason_code: 'holiday_or_special_activity',
+        created_at: '2026-01-01T08:00:00.000Z',
+        legacy_field: 'dropped',
+      },
+    };
+    const result = buildSchedulingOverrideMetadata(base, {
+      enabled: true,
+      selectedReasonCode: 'urgent_schedule_adjustment',
+      customReason: '',
+    });
+    assert.deepEqual(result.scheduling_override, {
+      type: 'one_time_exception',
+      reason: 'שינוי תפעולי דחוף',
+      reason_code: 'urgent_schedule_adjustment',
+      created_by_ui: true,
+      created_at: '2026-01-01T08:00:00.000Z',
+    });
+  });
+
+  it('disabling removes only the scheduling_override key and keeps unrelated metadata', () => {
+    const base = {
+      notes: 'keep me',
+      nested: { a: 1 },
+      scheduling_override: { type: 'one_time_exception', created_at: '2026-01-01T08:00:00.000Z' },
+    };
+    const result = buildSchedulingOverrideMetadata(base, { enabled: false });
+    assert.deepEqual(result, { notes: 'keep me', nested: { a: 1 } });
+    assert.equal(result.nested, base.nested, 'shallow copy keeps nested references');
+  });
+
+  it('does not mutate the base metadata object', () => {
+    const base = { notes: 'x', scheduling_override: { created_at: '2026-01-01T08:00:00.000Z' } };
+    const snapshot = structuredClone(base);
+    buildSchedulingOverrideMetadata(base, { enabled: false });
+    buildSchedulingOverrideMetadata(base, { enabled: true, selectedReasonCode: 'custom', customReason: 'y' });
+    assert.deepEqual(base, snapshot);
+  });
+
+  it('treats null, arrays and primitives as empty metadata', () => {
+    assert.deepEqual(buildSchedulingOverrideMetadata(null, { enabled: false }), {});
+    assert.deepEqual(buildSchedulingOverrideMetadata(['a'], { enabled: false }), {});
+    assert.deepEqual(buildSchedulingOverrideMetadata('str', { enabled: false }), {});
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getDisplayInstance / getDisplayParticipants
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: getDisplayInstance / getDisplayParticipants', () => {
+  it('keeps the instance fields and does not mutate the input', () => {
+    const instance = { id: 'inst-1', status: 'cancelled_clinic', duration_minutes: 45 };
+    const display = getDisplayInstance(instance);
+    assert.equal(display.id, 'inst-1');
+    assert.equal(display.status, 'cancelled');
+    assert.equal(display.duration_minutes, 45);
+    assert.equal(instance.status, 'cancelled_clinic', 'input is not mutated');
+  });
+
+  it('normalizes cancelled_* and no_show to "cancelled"', () => {
+    assert.equal(getDisplayInstance({ status: 'cancelled_student' }).status, 'cancelled');
+    assert.equal(getDisplayInstance({ status: 'cancelled_clinic' }).status, 'cancelled');
+    assert.equal(getDisplayInstance({ status: 'no_show' }).status, 'cancelled');
+    assert.equal(getDisplayInstance({ status: ' Completed ' }).status, 'completed');
+  });
+
+  it('passes through nullish input and keeps a nullish status as-is', () => {
+    assert.equal(getDisplayInstance(null), null);
+    assert.equal(getDisplayInstance(undefined), undefined);
+    assert.equal(getDisplayInstance({ id: 'x', status: null }).status, null);
+    assert.equal(getDisplayInstance({ id: 'x' }).status, undefined);
+  });
+
+  it('returns the participants as they are (no_show stays no_show)', () => {
+    const participants = getDisplayParticipants({
+      participants: [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }],
+    });
+    assert.deepEqual(participants, [{ id: 'p1', participant_status: 'no_show' }, { id: 'p2', participant_status: 'scheduled' }]);
+  });
+
+  it('returns [] when there are no participants', () => {
+    assert.deepEqual(getDisplayParticipants(null), []);
+    assert.deepEqual(getDisplayParticipants({}), []);
+    assert.deepEqual(getDisplayParticipants({ participants: 'nope' }), []);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// readMissingLessonRate
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: readMissingLessonRate', () => {
+  it('reads who, what and when from the missing-rate refusal, with the marked server message', () => {
+    const message = 'לדנה כהן אין תעריף על "רכיבה".';
+    const error = apiError({
+      message,
+      message_kind: 'user',
+      code: 'instructor_rate_not_configured',
+      instructor_employee_id: 'dana',
+      service_id: 'riding',
+      rate_date: '2026-11-20',
+      next_rate_date: null,
+    }, 422);
+    assert.deepEqual(readMissingLessonRate(error), {
+      instructorEmployeeId: 'dana',
+      serviceId: 'riding',
+      rateDate: '2026-11-20',
+      message,
+    });
+    assert.equal(error.message, message, 'the plain error text is already the Hebrew explanation');
+  });
+
+  it('an unmarked server message is not shown: the refusal keeps its fields with the default text', () => {
+    const error = apiError({
+      message: 'DB detail: דוגמה פנימית',
+      code: 'instructor_rate_not_configured',
+      instructor_employee_id: 'dana',
+      service_id: 'riding',
+      rate_date: '2026-11-20',
+    }, 422);
+    assert.equal(readMissingLessonRate(error).message, 'למדריך/ה אין תעריף על השירות הזה בתאריך הזה.');
+  });
+
+  it('is null for any other error', () => {
+    assert.equal(readMissingLessonRate(apiError({ message: 'capacity_exceeded' }, 422)), null);
+    assert.equal(readMissingLessonRate(new Error('network')), null);
+    assert.equal(readMissingLessonRate(apiError({ message: 'x', code: 'instructor_rate_not_configured' }, 422)), null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The missing-rate notice follows the instructor, service and date it was refused for
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: missing-rate notice per selection', () => {
+  const missing = { instructorEmployeeId: 'dana', serviceId: 'riding', rateDate: '2026-11-20', message: 'אין תעריף' };
+  const refusedFor = buildRateSelectionKey({ instructorId: 'dana', serviceId: 'riding', date: '2026-11-20' });
+  const stored = { missingRate: missing, selectionKey: refusedFor };
+
+  it('shows while the form still holds the refused combination', () => {
+    assert.equal(pickMissingRateForSelection(stored, refusedFor), missing);
+  });
+
+  it('disappears once the instructor, service or date changes', () => {
+    for (const changed of [
+      { instructorId: 'omer', serviceId: 'riding', date: '2026-11-20' },
+      { instructorId: 'dana', serviceId: 'therapy', date: '2026-11-20' },
+      { instructorId: 'dana', serviceId: 'riding', date: '2026-11-21' },
+    ]) {
+      assert.equal(pickMissingRateForSelection(stored, buildRateSelectionKey(changed)), null, JSON.stringify(changed));
+    }
+  });
+
+  it('nothing stored shows nothing', () => {
+    assert.equal(pickMissingRateForSelection(null, refusedFor), null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveMutationError
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: resolveMutationError', () => {
+  it('capacity_exceeded with max_capacity mentions the number of seats', () => {
+    const error = apiError(
+      { message: 'capacity_exceeded', current_count: 4, max_capacity: 4 },
+      422,
+      { translatedMessage: 'השיעור מלא — אין מקום פנוי למשתתף/ת נוסף/ת.' },
+    );
+    assert.equal(resolveMutationError(error), 'השיעור מלא — כל 4 המקומות תפוסים. אפשר לפנות מקום אם משתתף/ת ביטל/ה.');
+  });
+
+  it('capacity_exceeded coerces a numeric-string max_capacity', () => {
+    const error = apiError({ message: 'capacity_exceeded', max_capacity: '6' }, 422);
+    assert.equal(resolveMutationError(error), 'השיעור מלא — כל 6 המקומות תפוסים. אפשר לפנות מקום אם משתתף/ת ביטל/ה.');
+  });
+
+  it('capacity_exceeded without a usable max_capacity uses the generic "full" message', () => {
+    const expected = 'השיעור מלא — אין מקום פנוי למשתתף/ת נוסף/ת.';
+    assert.equal(resolveMutationError(apiError({ message: 'capacity_exceeded' }, 422)), expected);
+    assert.equal(resolveMutationError(apiError({ message: 'capacity_exceeded', max_capacity: 0 }, 422)), expected);
+    assert.equal(resolveMutationError(apiError({ message: 'capacity_exceeded', max_capacity: 'x' }, 422)), expected);
+  });
+
+  it('a lesson on a leave day says so, not that someone else changed the lesson', () => {
+    const error = apiError({ code: 'leave_conflict', message: 'lesson_conflicts_with_leave' }, 409);
+    assert.match(resolveMutationError(error), /בחופשה/);
+  });
+
+  it('cancel_instance_requires_dedicated_action points to the dedicated cancel action', () => {
+    const error = apiError({ message: 'cancel_instance_requires_dedicated_action' }, 422);
+    assert.equal(resolveMutationError(error), 'ביטול שיעור נעשה דרך "ביטול השיעור" ולא דרך העריכה.');
+  });
+
+  it('maps instructor availability codes carried on error.message', () => {
+    assert.equal(
+      resolveMutationError(apiError({ message: 'missing_instructor_service_capability' }, 422)),
+      'למדריך/ה שנבחר/ה אין יכולת שירות פעילה עבור השירות הזה.',
+    );
+    assert.equal(
+      resolveMutationError(apiError({ message: 'outside_instructor_service_availability' }, 422)),
+      'המועד שנבחר נמצא מחוץ לחלונות הזמינות של השירות אצל המדריך/ה.',
+    );
+  });
+
+  it('423 means the lesson is locked for direct edits', () => {
+    const error = apiError({ message: 'instance_locked' }, 423);
+    assert.equal(resolveMutationError(error), 'השיעור נעול לשינוי ישיר. יש להשתמש בזרימת התיקון.');
+  });
+
+  it('409 means someone else updated the lesson', () => {
+    const error = apiError({ message: 'version_conflict', code: 'version_conflict' }, 409);
+    assert.equal(resolveMutationError(error), GENERIC_409_MESSAGE);
+  });
+
+  it('instance_cancelled_has_attended_participants lists attended names when not a 409', () => {
+    const error = apiError(
+      {
+        message: 'instance_cancelled_has_attended_participants',
+        attended_participants: [{ id: 'p1', name: 'דנה כהן' }, { id: 'p2', name: '' }, { id: 'p3', name: 'יוסי לוי' }],
+      },
+      400,
+    );
+    assert.equal(
+      resolveMutationError(error),
+      'לא ניתן לבטל שיעור שבו כבר סומנה נוכחות. יש להסדיר קודם את: דנה כהן, יוסי לוי.',
+    );
+  });
+
+  it('instance_cancelled_has_attended_participants falls back to error.attended_participants', () => {
+    const error = new Error('instance_cancelled_has_attended_participants');
+    error.attended_participants = [{ name: 'רותם' }];
+    assert.equal(resolveMutationError(error), 'לא ניתן לבטל שיעור שבו כבר סומנה נוכחות. יש להסדיר קודם את: רותם.');
+  });
+
+  it('instance_cancelled_has_attended_participants without names uses the nameless message', () => {
+    const error = apiError({ message: 'instance_cancelled_has_attended_participants', attended_participants: [] }, 400);
+    assert.equal(resolveMutationError(error), 'לא ניתן לבטל שיעור שבו כבר סומנה נוכחות לאחד המשתתפים.');
+  });
+
+  it('instance_cancelled_has_attended_participants as the API sends it (409) lists the attended names', () => {
+    // Regression: api/calendar/index.js returns this code with HTTP 409 (not a version conflict).
+    // It used to be swallowed by the generic 409 "updated by another user" message.
+    const error = apiError(
+      {
+        message: 'instance_cancelled_has_attended_participants',
+        attended_participants: [{ id: 'p1', name: 'דנה כהן' }],
+      },
+      409,
+    );
+    assert.equal(resolveMutationError(error), 'לא ניתן לבטל שיעור שבו כבר סומנה נוכחות. יש להסדיר קודם את: דנה כהן.');
+  });
+
+  it('a translated 409 (documented session report) shows its own message, not the version-conflict text', () => {
+    const translated = 'הודעה בעברית על הדיווח שנשמר.';
+    const error = apiError(
+      { message: 'report_has_documentation', documented_participant_ids: ['p1'] },
+      409,
+      { translatedMessage: translated },
+    );
+    assert.equal(resolveMutationError(error), translated);
+  });
+
+  it('an untranslated 409 code still falls back to the version-conflict text', () => {
+    assert.equal(resolveMutationError(apiError({ message: 'instance_not_in_reportable_state' }, 409)), GENERIC_409_MESSAGE);
+  });
+
+  it('a known code with a saved support code keeps its explanation; the support code is an extra field', () => {
+    // docs/project-rules/20 "Showing an error": the support code never replaces the explanation.
+    const error = createSupportAwareApiError(
+      { message: 'capacity_exceeded', error_id: 'ERR-20260914-ABC123' },
+      500,
+    );
+    assert.equal(resolveMutationError(error), 'השיעור מלא — אין מקום פנוי למשתתף/ת נוסף/ת. קוד תמיכה: ERR-20260914-ABC123');
+  });
+
+  it('passes a support code embedded in a plain error message through verbatim', () => {
+    const error = new Error('Something broke (ERR-20260101-ZZ99AA)');
+    assert.equal(resolveMutationError(error), 'Something broke (ERR-20260101-ZZ99AA)');
+  });
+
+  it('an unexplained error shows a general Hebrew message with its public code, status or nothing', () => {
+    // docs/project-rules/20 "Showing an error": never the raw code or English text as the only text.
+    assert.equal(resolveMutationError(apiError({ message: 'some_unmapped_code' }, 422)), 'הפעולה נכשלה. (some_unmapped_code)');
+    assert.equal(resolveMutationError(apiError({}, 500)), 'הפעולה נכשלה. (HTTP 500)');
+    assert.equal(resolveMutationError(new TypeError('Failed to fetch')), 'לא הצלחנו להתחבר לשרת. בדקו את החיבור לאינטרנט ונסו שוב.');
+    assert.equal(resolveMutationError(new Error('Network down')), 'הפעולה נכשלה.');
+    assert.equal(resolveMutationError(new Error('')), 'הפעולה נכשלה.');
+    assert.equal(resolveMutationError(null), 'הפעולה נכשלה.');
+    assert.equal(resolveMutationError(undefined), 'הפעולה נכשלה.');
+  });
+
+  it('returns error.message (possibly translated) rather than data.message for unmapped codes', () => {
+    // CHARACTERIZATION NOTE: the fallback reads error.message, so a COMMON_API_ERROR_MESSAGES
+    // translation from api-client wins over the raw payload code.
+    const error = apiError({ message: 'forbidden' }, 403, { translatedMessage: 'אין לכם הרשאה לבצע את הפעולה.' });
+    assert.equal(resolveMutationError(error), 'אין לכם הרשאה לבצע את הפעולה.');
+  });
+
+  it('an untracked 5xx (no support code) still gets its specific Hebrew message from the API code (F2)', () => {
+    // After F2, a 5xx whose tracking failed has no error_id and a Hebrew error.message, so the
+    // specific messages must come from the API code kept on the error, not from error.message.
+    const error = createSupportAwareApiError({ message: 'failed_to_load_service' }, 500);
+    assert.match(error.message, /[֐-׿]/);
+    assert.equal(resolveMutationError(error), 'לא ניתן היה לטעון את פרטי השירות כרגע. נסו שוב.');
+    const unmapped = createSupportAwareApiError({ message: 'failed_to_do_something_new' }, 500);
+    assert.equal(resolveMutationError(unmapped), 'הפעולה נכשלה. (failed_to_do_something_new)');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Preview impact groups / small formatters
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: impact groups / formatters', () => {
+  it('getImpactGroupMeta maps impact types to groups, defaulting to workflow', () => {
+    assert.equal(getImpactGroupMeta('billing_charge').key, 'billing');
+    assert.equal(getImpactGroupMeta('post_coverage_charge').key, 'billing');
+    assert.equal(getImpactGroupMeta('instructor_earning_update').key, 'payroll');
+    assert.equal(getImpactGroupMeta('instructor_attendance_update').key, 'attendance');
+    assert.equal(getImpactGroupMeta('hmo_split_detail').key, 'hmo');
+    assert.deepEqual(getImpactGroupMeta('something_else'), {
+      key: 'workflow',
+      label: 'זרימת שיעור',
+      borderClass: 'border-slate-200',
+      bgClass: 'bg-slate-50/70',
+    });
+  });
+
+  it('shortId keeps the last 8 characters', () => {
+    assert.equal(shortId('0123456789abcdef'), '89abcdef');
+    assert.equal(shortId('abc'), 'abc');
+    assert.equal(shortId(null), '');
+    assert.equal(shortId(''), '');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// buildConflictLines
+// ---------------------------------------------------------------------------
+describe('lessonDialogModel: buildConflictLines', () => {
+  const baseInstance = {
+    id: 'inst-1',
+    status: 'scheduled',
+    datetime_start: '2026-09-14T07:00:00.000Z',
+    duration_minutes: 45,
+    participants: [
+      { id: 'p1', participant_status: 'scheduled', student: { full_name: 'דנה כהן' }, metadata: { notes: '' } },
+      { id: 'p2', participant_status: 'scheduled', student: { first_name: 'יוסי', last_name: 'לוי' } },
+    ],
+  };
+
+  it('returns [] when there is no latest instance', () => {
+    assert.deepEqual(buildConflictLines(baseInstance, null), []);
+    assert.deepEqual(buildConflictLines(baseInstance, undefined, 'p1'), []);
+  });
+
+  it('returns the "no visible change" line when nothing visible changed', () => {
+    assert.deepEqual(buildConflictLines(baseInstance, structuredClone(baseInstance), 'p1'), [NO_VISIBLE_CHANGE_LINE]);
+  });
+
+  it('reports an instance status change using the normalized display status', () => {
+    const latest = { ...baseInstance, status: 'cancelled_clinic' };
+    assert.deepEqual(buildConflictLines(baseInstance, latest), ['סטטוס השיעור כעת הוא "בוטל" במקום "מתוכנן".']);
+  });
+
+  it('does not report a change between two statuses that both normalize to "cancelled"', () => {
+    // CHARACTERIZATION NOTE: no_show -> cancelled_student is invisible here because both
+    // normalize to 'cancelled', so only the fallback line appears.
+    const base = { ...baseInstance, status: 'no_show' };
+    const latest = { ...baseInstance, status: 'cancelled_student' };
+    assert.deepEqual(buildConflictLines(base, latest), [NO_VISIBLE_CHANGE_LINE]);
+  });
+
+  it('reports a time change using the calendar date/time formatters', () => {
+    const latest = { ...baseInstance, datetime_start: '2026-09-15T09:30:00.000Z' };
+    assert.deepEqual(buildConflictLines(baseInstance, latest), [
+      `מועד השיעור השתנה ל-${formatDateDisplay('2026-09-15T09:30:00.000Z')} ${formatTimeDisplay('2026-09-15T09:30:00.000Z')}.`,
+    ]);
+  });
+
+  it('reports a duration change, rendering a missing duration as 0', () => {
+    assert.deepEqual(
+      buildConflictLines(baseInstance, { ...baseInstance, duration_minutes: 60 }),
+      ['משך השיעור עודכן ל-60 דקות.'],
+    );
+    assert.deepEqual(
+      buildConflictLines(baseInstance, { ...baseInstance, duration_minutes: null }),
+      ['משך השיעור עודכן ל-0 דקות.'],
+    );
+  });
+
+  it('reports a participant status change with the participant name', () => {
+    const latest = structuredClone(baseInstance);
+    latest.participants[0].participant_status = 'attended';
+    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), ['דנה כהן מסומן כרגע כ-"נכח".']);
+  });
+
+  it('composes the name from first/last name and ignores other participants', () => {
+    const latest = structuredClone(baseInstance);
+    latest.participants[0].participant_status = 'attended';
+    latest.participants[1].participant_status = 'no_show';
+    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p2'), ['יוסי לוי מסומן כרגע כ-"לא הגיע".']);
+  });
+
+  it('falls back to the previous participant name, then to "הלקוח/ה"', () => {
+    const latestNoStudent = structuredClone(baseInstance);
+    latestNoStudent.participants[0] = { id: 'p1', participant_status: 'attended' };
+    assert.deepEqual(buildConflictLines(baseInstance, latestNoStudent, 'p1'), ['דנה כהן מסומן כרגע כ-"נכח".']);
+
+    const baseNoStudent = { ...baseInstance, participants: [{ id: 'p1', participant_status: 'scheduled' }] };
+    const latestNoStudentEither = { ...baseInstance, participants: [{ id: 'p1', participant_status: 'attended' }] };
+    assert.deepEqual(buildConflictLines(baseNoStudent, latestNoStudentEither, 'p1'), ['הלקוח/ה מסומן כרגע כ-"נכח".']);
+  });
+
+  it('ignores participant changes when no participantId is given', () => {
+    const latest = structuredClone(baseInstance);
+    latest.participants[0].participant_status = 'attended';
+    assert.deepEqual(buildConflictLines(baseInstance, latest), [NO_VISIBLE_CHANGE_LINE]);
+  });
+
+  it('reports a new participant note', () => {
+    const latest = structuredClone(baseInstance);
+    latest.participants[0].metadata = { notes: 'הגיע באיחור' };
+    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), ['הערת המשתתף עודכנה ל-"הגיע באיחור".']);
+  });
+
+  it('does not report a cleared note', () => {
+    // CHARACTERIZATION NOTE: clearing a note (non-empty -> empty) is not reported, so the
+    // conflict panel shows only the fallback line.
+    const base = structuredClone(baseInstance);
+    base.participants[0].metadata = { notes: 'הערה ישנה' };
+    const latest = structuredClone(baseInstance);
+    latest.participants[0].metadata = { notes: '' };
+    assert.deepEqual(buildConflictLines(base, latest, 'p1'), [NO_VISIBLE_CHANGE_LINE]);
+  });
+
+  it('does not report a participant removed on the server', () => {
+    // CHARACTERIZATION NOTE: if the participant no longer exists in the latest instance,
+    // nothing is reported for them.
+    const latest = { ...baseInstance, participants: [baseInstance.participants[1]] };
+    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), [NO_VISIBLE_CHANGE_LINE]);
+  });
+
+  it('emits lines in order: status, time, duration, participant, notes', () => {
+    const latest = structuredClone(baseInstance);
+    latest.status = 'completed';
+    latest.datetime_start = '2026-09-15T09:30:00.000Z';
+    latest.duration_minutes = 30;
+    latest.participants[0].participant_status = 'attended';
+    latest.participants[0].metadata = { notes: 'עודכן' };
+    assert.deepEqual(buildConflictLines(baseInstance, latest, 'p1'), [
+      'סטטוס השיעור כעת הוא "הושלם" במקום "מתוכנן".',
+      `מועד השיעור השתנה ל-${formatDateDisplay('2026-09-15T09:30:00.000Z')} ${formatTimeDisplay('2026-09-15T09:30:00.000Z')}.`,
+      'משך השיעור עודכן ל-30 דקות.',
+      'דנה כהן מסומן כרגע כ-"נכח".',
+      'הערת המשתתף עודכנה ל-"עודכן".',
+    ]);
+  });
+});
+
+describe('hasAttendanceMarkChanged', () => {
+  const storedAbsence = {
+    id: 'p1',
+    participant_status: 'no_show',
+    charge_waived_at: '2026-10-05T10:00:00Z',
+    metadata: {
+      notes: 'חולה',
+      workflow: { instructor_compensation: { decision: 'not_compensated' } },
+    },
+  };
+  const sameDraft = { status: 'no_show', notes: 'חולה', instructorCompensationDecision: 'not_compensated', isExcused: true };
+
+  it('reads the stored mark in the shape the save sends', () => {
+    assert.deepEqual(readStoredAttendanceMark(storedAbsence), {
+      status: 'no_show',
+      notes: 'חולה',
+      instructorCompensationDecision: 'not_compensated',
+      isExcused: true,
+    });
+    assert.deepEqual(readStoredAttendanceMark({}), {
+      status: 'scheduled',
+      notes: '',
+      instructorCompensationDecision: '',
+      isExcused: false,
+    });
+  });
+
+  it('is unchanged when the draft repeats the stored mark', () => {
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, sameDraft), false);
+  });
+
+  it('ignores surrounding spaces in notes and a missing notes field', () => {
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: '  חולה ' }), false);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: undefined }), false);
+  });
+
+  it('a waived absence always asks whether the instructor was there (payroll PD20)', () => {
+    const needs = { requires_instructor_compensation_decision: true };
+    assert.equal(absenceNeedsPayChoice(needs, false), true);
+    assert.equal(absenceNeedsPayChoice(needs, true), true);
+    assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, true), true);
+    assert.equal(absenceNeedsPayChoice({ requires_instructor_compensation_decision: false }, false), false);
+    assert.equal(absenceNeedsPayChoice(null, false), false);
+  });
+
+  it('ticking or clearing the waiver starts the pay choice again', () => {
+    const form = { status: 'no_show', notes: 'א', waiveFee: false, instructorCompensationDecision: 'compensated', compensationFromPolicy: true };
+    const waived = withAbsenceWaiver(form, true);
+    assert.deepEqual(waived, { ...form, waiveFee: true, instructorCompensationDecision: '', compensationFromPolicy: false });
+    assert.equal(absenceCompensationChoice(waived), null);
+    const early = withAbsenceWaiver(form, true, { lessonStarted: false });
+    assert.equal(absenceCompensationChoice(early), 'not_compensated', 'before the lesson nobody was there: no question to answer');
+    assert.equal(withAbsenceWaiver({ ...waived, instructorCompensationDecision: 'compensated' }, false).instructorCompensationDecision, '');
+  });
+
+  it('a waiver with no stored answer pays nothing, so it reads as "not_compensated"', () => {
+    const waived = { participant_status: 'no_show', charge_waived_at: '2026-10-05T10:00:00Z', metadata: {} };
+    assert.equal(readStoredAttendanceMark(waived).instructorCompensationDecision, 'not_compensated');
+    const draft = { status: 'no_show', notes: '', isExcused: true };
+    assert.equal(hasAttendanceMarkChanged(waived, { ...draft, instructorCompensationDecision: 'not_compensated' }), false);
+    assert.equal(hasAttendanceMarkChanged(waived, { ...draft, instructorCompensationDecision: 'compensated' }), true);
+  });
+
+  it('sends a pay choice only when a person made it, not the policy preset', () => {
+    assert.equal(absenceCompensationChoice({ instructorCompensationDecision: 'not_compensated', compensationFromPolicy: true }), null);
+    assert.equal(absenceCompensationChoice({ instructorCompensationDecision: 'compensated', compensationFromPolicy: false }), 'compensated');
+    assert.equal(absenceCompensationChoice({ instructorCompensationDecision: 'not_compensated' }), 'not_compensated', 'a stored choice reopened in the form');
+    assert.equal(absenceCompensationChoice({ instructorCompensationDecision: '' }), null);
+    assert.equal(absenceCompensationChoice(null), null);
+    // An untouched preset is not a change to a participant with no stored choice.
+    const unmarkedChoice = { participant_status: 'no_show', metadata: {} };
+    const preset = { instructorCompensationDecision: 'compensated', compensationFromPolicy: true };
+    assert.equal(hasAttendanceMarkChanged(unmarkedChoice, { status: 'no_show', instructorCompensationDecision: absenceCompensationChoice(preset) }), false);
+  });
+
+  it('treats no pay choice as no change', () => {
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, instructorCompensationDecision: '' }), false);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, instructorCompensationDecision: null }), false);
+  });
+
+  it('is changed by the status, the notes, the pay choice or the fee waiver', () => {
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, status: 'cancelled_student' }), true);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: 'חולה מאוד' }), true);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, notes: '' }), true);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, instructorCompensationDecision: 'compensated' }), true);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, { ...sameDraft, isExcused: false }), true);
+  });
+
+  it('treats a stored note of null like an empty note', () => {
+    const stored = { participant_status: 'attended', metadata: { notes: null } };
+    assert.equal(hasAttendanceMarkChanged(stored, { status: 'attended', notes: '' }), false);
+    assert.equal(hasAttendanceMarkChanged(stored, { status: 'no_show', notes: '' }), true);
+  });
+
+  it('a scheduled participant marked attended is a change', () => {
+    assert.equal(hasAttendanceMarkChanged({ participant_status: 'scheduled' }, { status: 'attended', notes: '' }), true);
+  });
+
+  it('counts a missing participant or draft as changed (nothing to compare with)', () => {
+    assert.equal(hasAttendanceMarkChanged(null, sameDraft), true);
+    assert.equal(hasAttendanceMarkChanged(storedAbsence, null), true);
+  });
+});
+
+describe('resolveEditClockChangeNotice', () => {
+  it('blocks a new start in the skipped hour and warns for a repeated one', () => {
+    const baseline = { date: '2026-03-26', time: '10:00' };
+    assert.equal(resolveEditClockChangeNotice({ date: '2026-03-27', time: '02:30' }, baseline)?.blocking, true);
+    assert.equal(resolveEditClockChangeNotice({ date: '2026-10-25', time: '01:30' }, baseline)?.kind, 'repeated');
+    assert.equal(resolveEditClockChangeNotice({ date: '2026-03-27', time: '03:30' }, baseline), null);
+  });
+
+  it('stays quiet when the date and time were not changed', () => {
+    const baseline = { date: '2026-10-25', time: '01:30' };
+    assert.equal(resolveEditClockChangeNotice({ date: '2026-10-25', time: '01:30' }, baseline), null);
+    assert.equal(resolveEditClockChangeNotice({ date: '', time: '' }, null), null);
+  });
+});
+
+describe('resolveExcuseRequestField', () => {
+  it('sends true to waive, false only to remove a stored waiver, and nothing otherwise', () => {
+    const waived = { charge_waived_at: '2026-10-05T10:00:00Z' };
+    assert.equal(resolveExcuseRequestField({}, true), true);
+    assert.equal(resolveExcuseRequestField(waived, true), true);
+    assert.equal(resolveExcuseRequestField(waived, false), false);
+    assert.equal(resolveExcuseRequestField({}, false), undefined);
+    assert.equal(resolveExcuseRequestField(null, undefined), undefined);
+  });
+});

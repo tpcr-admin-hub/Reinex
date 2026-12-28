@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSingleClient,
@@ -9,8 +10,10 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
+import { auditErrorCode } from '../_shared/audit-content.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
 import { analyzeLocalExport, applyLocalImport } from '../_shared/local-export-import.js';
+import { createActorClient } from '../_shared/history-actor.js';
 
 function getExportPayload(body) {
   return body?.export || body?.local_export || body?.payload || null;
@@ -27,7 +30,7 @@ export default async function handler(context, req) {
     supabase = createSingleClient(env);
   } catch (configError) {
     context.log?.error?.('local-import missing Supabase admin credentials', { message: configError?.message });
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'server_misconfigured', error: configError });
   }
   const authorization = resolveBearerAuthorization(req);
   if (!authorization?.token) {
@@ -58,7 +61,7 @@ export default async function handler(context, req) {
       orgId,
       userId: user.id,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -79,7 +82,7 @@ export default async function handler(context, req) {
       actionCategory: AUDIT_CATEGORIES.LOCAL_DATA_PORTABILITY,
       resourceType: 'local_import',
       resourceId: orgId,
-      details: { status: 'failed', mode, message: analysis.message },
+      details: { status: 'failed', mode, reason: analysis.message },
     });
     return respond(context, 400, { message: analysis.message });
   }
@@ -114,7 +117,9 @@ export default async function handler(context, req) {
   }
 
   try {
-    const result = await applyLocalImport(supabase, localExport, orgId, user.id);
+    // The imported rows carry the user to history_log (api/_shared/history-actor.js).
+    const importClient = createActorClient(env, { userId: user.id, requestId: context.invocationId });
+    const result = await applyLocalImport(importClient, localExport, orgId, user.id);
     await logAuditEvent(supabase, {
       orgId,
       userId: user.id,
@@ -134,11 +139,11 @@ export default async function handler(context, req) {
     });
 
     const status = result.success ? 200 : 207;
-    return respond(context, status, {
+    return respondWithTracking(context, req, supabase, status, {
       mode: 'apply',
       target_org_id: orgId,
       result,
-    });
+    }, { orgId });
   } catch (error) {
     context.log?.error?.('local-import apply failed', { message: error?.message, orgId });
     await logAuditEvent(supabase, {
@@ -150,8 +155,8 @@ export default async function handler(context, req) {
       actionCategory: AUDIT_CATEGORIES.LOCAL_DATA_PORTABILITY,
       resourceType: 'local_import',
       resourceId: orgId,
-      details: { status: 'failed', mode: 'apply', message: error?.message || 'unknown_error' },
+      details: { status: 'failed', mode: 'apply', reason: auditErrorCode(error) },
     });
-    return respond(context, 500, { message: 'local_import_failed' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'local_import_failed', error, orgId });
   }
 }

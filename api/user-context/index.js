@@ -1,7 +1,9 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { readEnv, respond as _respond } from '../_shared/org-bff.js';
+import { toPublicStorageProfile } from '../_shared/storage-profile-view.js';
 
 function respond(context, status, body, extraHeaders = {}) {
   return _respond(context, status, body, { 'Cache-Control': 'no-store', ...extraHeaders });
@@ -12,36 +14,12 @@ function mapOrganizationRecord(record, membership) {
     return null;
   }
 
-  // Strip sensitive credentials from storage profile for non-admin users
-  let storageProfile = record.storage_profile ?? null;
-  const userRole = membership?.role || 'member';
-  const isAdmin = userRole === 'admin' || userRole === 'owner';
-  
-  if (storageProfile && !isAdmin && storageProfile.mode === 'byos' && storageProfile.byos) {
-    // Non-admin: Remove sensitive credentials
-    storageProfile = {
-      ...storageProfile,
-      byos: {
-        provider: storageProfile.byos.provider,
-        endpoint: storageProfile.byos.endpoint,
-        bucket: storageProfile.byos.bucket,
-        region: storageProfile.byos.region,
-        validated_at: storageProfile.byos.validated_at,
-        // Credentials intentionally omitted for non-admin users
-      },
-    };
-    // Remove encrypted credentials marker if present
-    delete storageProfile.byos._encrypted;
-    delete storageProfile.byos._credentials;
-  }
-
   return {
     id: record.id,
     name: record.name,
     slug: record.slug || null,
     policy_links: Array.isArray(record.policy_links) ? record.policy_links : [],
     legal_settings: record.legal_settings || {},
-    verified_at: record.verified_at || null,
     created_at: record.created_at,
     updated_at: record.updated_at,
     membership: {
@@ -52,7 +30,7 @@ function mapOrganizationRecord(record, membership) {
       created_at: membership.created_at,
     },
     permissions: record.permissions ?? {},
-    storage_profile: storageProfile,
+    storage_profile: toPublicStorageProfile(record.storage_profile),
   };
 }
 
@@ -88,7 +66,7 @@ export default async function userContext(context, req) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     context.log?.error?.('user-context missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured', headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (String(req.method || 'GET').toUpperCase() !== 'GET') {
@@ -117,7 +95,8 @@ export default async function userContext(context, req) {
   }
 
   const userId = authResult.data.user.id;
-  const userEmail = typeof authResult.data.user.email === 'string'
+  // Invitations are listed only to the owner of the address: it must be confirmed.
+  const userEmail = authResult.data.user.email_confirmed_at && typeof authResult.data.user.email === 'string'
     ? authResult.data.user.email.toLowerCase()
     : null;
 
@@ -130,13 +109,13 @@ export default async function userContext(context, req) {
       .maybeSingle();
   } catch (error) {
     context.log?.error?.('user-context profile query failed', { message: error?.message, userId });
-    return respond(context, 500, { message: 'failed_to_load_profile' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_profile', error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (profileResponse.error) {
     const status = profileResponse.error.status || 500;
     context.log?.error?.('user-context profile query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_profile' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_profile' }, { error: profileResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const profile = profileResponse.data || {};
@@ -152,6 +131,7 @@ export default async function userContext(context, req) {
       .from('org_memberships')
       .select('id, org_id, user_id, role, created_at')
       .eq('user_id', userId)
+      .eq('is_active', true)
       .order('created_at', { ascending: true });
 
     if (userEmail) {
@@ -166,19 +146,19 @@ export default async function userContext(context, req) {
     }
   } catch (error) {
     context.log?.error?.('user-context primary queries failed', { message: error?.message, userId });
-    return respond(context, 500, { message: 'failed_to_load_memberships' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_memberships', error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (membershipsResponse.error) {
     const status = membershipsResponse.error.status || 500;
     context.log?.error?.('user-context memberships query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_memberships' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_memberships' }, { error: membershipsResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (invitesResponse.error) {
     const status = invitesResponse.error.status || 500;
     context.log?.error?.('user-context invites query error', { status, userId });
-    return respond(context, status, { message: 'failed_to_load_invitations' });
+    return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_invitations' }, { error: invitesResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const memberships = Array.isArray(membershipsResponse.data) ? membershipsResponse.data : [];
@@ -204,18 +184,18 @@ export default async function userContext(context, req) {
       organizationsResponse = await supabase
         .from('organizations')
         .select(
-          'id, name, slug, policy_links, legal_settings, verified_at, created_at, updated_at, permissions, storage_profile',
+          'id, name, slug, policy_links, legal_settings, created_at, updated_at, permissions, storage_profile',
         )
         .in('id', idsArray);
     } catch (error) {
       context.log?.error?.('user-context enrichment queries failed', { message: error?.message, userId });
-      return respond(context, 500, { message: 'failed_to_load_organizations' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_organizations', error, userId, headers: { 'Cache-Control': 'no-store' } });
     }
 
     if (organizationsResponse.error) {
       const status = organizationsResponse.error.status || 500;
       context.log?.error?.('user-context organizations query error', { status, userId });
-      return respond(context, status, { message: 'failed_to_load_organizations' });
+      return respondWithTracking(context, req, supabase, status, { message: 'failed_to_load_organizations' }, { error: organizationsResponse.error, userId, headers: { 'Cache-Control': 'no-store' } });
     }
   }
 

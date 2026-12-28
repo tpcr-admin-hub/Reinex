@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Clock, AlertCircle, Loader2, FileEdit } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Loader2, FileEdit } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { resolveApiErrorMessage } from '@/lib/error-support.js';
+import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
+import { withErrorContext } from '@/lib/error-support.js';
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import {
   buildSessionReportContinuationQueue,
@@ -35,9 +36,9 @@ function formatLessonDateTime(isoString) {
 }
 
 /**
- * Session Reports Phase 5 — instructor's own "pending reports" dashboard card.
+ * Session Reports Phase 5 — instructor's own "pending reports" card on the students page.
  *
- * "Pending" is redefined (see implementations/session-reports/implementation-plan.md,
+ * "Pending" is redefined (see docs/plans/session-reports/session-reports.md,
  * Phase 5) as lesson_participants on past lessons that still have no report —
  * driven by GET /api/session-reports?mode=pending&scope=mine, not the retired
  * loose-report workflow. Each item opens the same anchored report drawer
@@ -80,7 +81,7 @@ export default function MyPendingReportsCard({ onCountChange } = {}) {
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.error('Failed to load pending reports', err);
-      setError(resolveApiErrorMessage(err) || 'טעינת הדיווחים הממתינים נכשלה.');
+      setError(withErrorContext(err, { action: 'טעינת דיווחים ממתינים', fallback: 'טעינת הדיווחים הממתינים נכשלה.' }));
       setState(REQUEST_STATE.error);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,23 +130,24 @@ export default function MyPendingReportsCard({ onCountChange } = {}) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-end">הדיווחים הממתינים שלי</CardTitle>
+        <CardTitle>הדיווחים הממתינים שלי</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-neutral-600">
-            <Loader2 className="h-5 w-5 animate-spin" />
-            <span>טוען דיווחים...</span>
+          <div className="flex items-center justify-center gap-2 py-8 text-neutral-600" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <span>טוענים דיווחים...</span>
           </div>
         ) : hasError ? (
-          <div className="rounded-lg bg-red-50 p-4 text-sm text-red-700">
-            {error || 'טעינת הדיווחים נכשלה.'}
+          <div role="alert" className="flex flex-col items-start gap-2 rounded-lg bg-red-50 p-4 text-sm text-red-700">
+            <ErrorMessageText as="span" error={error} fallback="טעינת הדיווחים נכשלה." showDetails supportClassName="text-red-700" />
+            <Button type="button" variant="outline" size="sm" onClick={() => void loadPending()}>ניסיון חוזר</Button>
           </div>
         ) : items.length === 0 ? (
           <div className="text-center py-8 text-neutral-500">
-            <AlertCircle className="h-10 w-10 mx-auto mb-3 text-neutral-400" />
+            <CheckCircle2 className="h-10 w-10 mx-auto mb-3 text-emerald-600" aria-hidden="true" />
             <p className="text-sm font-medium">אין דיווחים ממתינים</p>
-            <p className="text-xs mt-1">כל המפגשים שלכם מתועדים.</p>
+            <p className="text-xs mt-1">כל המפגשים מתועדים.</p>
           </div>
         ) : (
           <>

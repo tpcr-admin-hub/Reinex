@@ -9,7 +9,7 @@ export default function SelectField({
   onChange,
   onOpenChange, // Mobile fix: track Select open/close state
   options = [],
-  placeholder = 'בחר אפשרות',
+  placeholder = 'בחירת אפשרות',
   required = false,
   disabled = false,
   description = '',

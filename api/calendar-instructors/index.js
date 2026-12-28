@@ -3,15 +3,16 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   readEnv,
   respond,
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 import { hasConfiguredAvailability } from '../_shared/instructor-availability.js';
-import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 /**
  * GET /api/calendar/instructors
@@ -27,7 +28,7 @@ export default async function (context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('calendar/instructors missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -74,7 +75,7 @@ export default async function (context, req) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
-  const isAdmin = isAdminRole(role);
+  const seesTheTeam = isAdminOrOffice(role);
 
   const query = req.query || {};
   const includeInactive = normalizeString(query.include_inactive).toLowerCase() === 'true';
@@ -88,8 +89,8 @@ export default async function (context, req) {
     instructorsQuery = instructorsQuery.eq('is_active', true);
   }
 
-  // Non-admin users can only see their own instructor record
-  if (!isAdmin) {
+  // An instructor gets only their own record.
+  if (!seesTheTeam) {
     instructorsQuery = instructorsQuery.eq('user_id', userId);
   }
 
@@ -114,12 +115,17 @@ export default async function (context, req) {
   // 3) has at least one instructor service capability row.
   const instructorIds = instructors.map(i => i.id);
   const [profilesResult, capabilitiesResult] = await Promise.all([
-    withOrgScope(supabase, 'instructor_profiles', orgId)
-      .select('employee_id')
-      .in('employee_id', instructorIds),
-    withOrgScope(supabase, 'instructor_service_capabilities', orgId)
-      .select('employee_id, service_id, max_students, base_rate, availability_windows, metadata')
-      .in('employee_id', instructorIds),
+    selectInChunks(
+      () => withOrgScope(supabase, 'instructor_profiles', orgId).select('employee_id'),
+      'employee_id',
+      instructorIds,
+    ),
+    selectInChunks(
+      () => withOrgScope(supabase, 'instructor_service_capabilities', orgId)
+        .select('employee_id, service_id, max_students, availability_windows, metadata'),
+      'employee_id',
+      instructorIds,
+    ),
   ]);
 
   if (profilesResult.error) {
@@ -168,7 +174,6 @@ export default async function (context, req) {
     capabilitiesMap.get(cap.employee_id).push({
       service_id: cap.service_id,
       max_students: cap.max_students,
-      base_rate: cap.base_rate,
       availability_windows: Array.isArray(cap.availability_windows) ? cap.availability_windows : [],
       setup_incomplete: !hasConfiguredAvailability(cap.availability_windows),
       metadata: cap.metadata,

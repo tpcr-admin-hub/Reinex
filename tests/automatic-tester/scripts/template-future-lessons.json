@@ -1,0 +1,673 @@
+{
+  "meta": {
+    "id": "template-future-lessons",
+    "name": "A changed template — keep the lessons already generated, or change them too",
+    "description": "Two Sunday templates, each with one lesson already generated from it. Moving a template to another hour asks what to do with that lesson: 'השארה ללא שינוי' leaves it where it was, 'עדכון השיעורים' moves it with the template. Adding a student asks the same, and 'הוספה גם לשיעורים' puts the student in the lesson. The templates and their lessons are removed at the end.",
+    "version": "1.0.0",
+    "last_validated_at": "2026-12-25T00:00:00Z",
+    "author": "claude-ai",
+    "dependencies": {
+      "routes": [
+        "/calendar/templates"
+      ],
+      "api_endpoints": [
+        "GET /api/services",
+        "POST /api/instructors",
+        "POST /api/students-list",
+        "POST /api/lesson-templates",
+        "PUT /api/lesson-templates",
+        "DELETE /api/lesson-templates"
+      ]
+    }
+  },
+  "config": {
+    "timeout_ms": 25000,
+    "screenshot_on_failure": true,
+    "continue_on_step_failure": false,
+    "continue_on_workflow_failure": true
+  },
+  "variables": {},
+  "workflows": [
+    {
+      "id": "login",
+      "name": "Login as Admin",
+      "steps": [
+        {
+          "id": "do-login",
+          "description": "Sign in with admin credentials",
+          "action": "login",
+          "role": "admin"
+        },
+        {
+          "id": "assert-calendar",
+          "description": "Confirm landing on the calendar",
+          "action": "assert",
+          "type": "url",
+          "pattern": "#/calendar"
+        }
+      ]
+    },
+    {
+      "id": "api-setup",
+      "name": "API – Service price, instructor and students",
+      "steps": [
+        {
+          "id": "get-service",
+          "action": "apiCall",
+          "description": "Fetch the first available service",
+          "method": "GET",
+          "endpoint": "/api/services?org_id={{TEST_ORG_ID}}",
+          "stores": [
+            {
+              "variable": "SERVICE_ID",
+              "field": "0.id"
+            },
+            {
+              "variable": "SERVICE_MINUTES",
+              "field": "0.duration_minutes"
+            }
+          ]
+        },
+        {
+          "id": "ensure-service-price",
+          "action": "apiCall",
+          "description": "The service costs ₪100 from 2000-01-01 (the same fixture as client-wallet)",
+          "method": "PUT",
+          "endpoint": "/api/services/{{SERVICE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "default_customer_charge_amount": 10000,
+            "price_effective_date": "2000-01-01",
+            "payment_model": "fixed_rate"
+          }
+        },
+        {
+          "id": "create-instructor",
+          "action": "apiCall",
+          "description": "Create an instructor of this scenario",
+          "method": "POST",
+          "endpoint": "/api/instructors",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "מדריך",
+            "last_name": "שיעורים קבועים",
+            "employee_id": "TEST-TFL-{{RUN_NUMERIC_ID}}",
+            "employee_type": "instructor"
+          },
+          "store": "INSTRUCTOR_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "instructor-capability",
+          "action": "apiCall",
+          "description": "The instructor teaches the service every day 06:00–22:00",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/instructor_service_capabilities",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "max_students": 3,
+            "availability_windows": [
+              {
+                "day": "sunday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "monday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "tuesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "wednesday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "thursday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "friday",
+                "start": "06:00",
+                "end": "22:00"
+              },
+              {
+                "day": "saturday",
+                "start": "06:00",
+                "end": "22:00"
+              }
+            ],
+            "metadata": {}
+          },
+          "ignoreStatus": [
+            409
+          ]
+        },
+        {
+          "id": "instructor-rate",
+          "action": "apiCall",
+          "description": "The instructor's lesson rate for the service from 2000-01-01",
+          "method": "POST",
+          "endpoint": "/api/employee-rates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "pay_basis": "lesson_hourly",
+            "rate": 10000,
+            "effective_date": "2000-01-01",
+            "replace_existing": true
+          }
+        },
+        {
+          "id": "create-keep-student-uuid",
+          "action": "apiCall",
+          "description": "Create the student 'נשאר <run>'",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "נשאר",
+            "last_name": "{{RUN_NUMERIC_ID}}",
+            "identity_number": "982{{RUN_NUMERIC_ID}}",
+            "phone": "0501234519"
+          },
+          "store": "KEEP_STUDENT_UUID",
+          "storeField": "id"
+        },
+        {
+          "id": "create-move-student-uuid",
+          "action": "apiCall",
+          "description": "Create the student 'עובר <run>'",
+          "method": "POST",
+          "endpoint": "/api/students-list",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "first_name": "עובר",
+            "last_name": "{{RUN_NUMERIC_ID}}",
+            "identity_number": "983{{RUN_NUMERIC_ID}}",
+            "phone": "0501234519"
+          },
+          "store": "MOVE_STUDENT_UUID",
+          "storeField": "id"
+        }
+      ]
+    },
+    {
+      "id": "api-templates",
+      "name": "API – Two templates with a generated lesson each",
+      "steps": [
+        {
+          "id": "create-template-keep",
+          "action": "apiCall",
+          "description": "A Sunday 10:00 template",
+          "method": "POST",
+          "endpoint": "/api/lesson-templates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{KEEP_STUDENT_UUID}}",
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "day_of_week": "sunday",
+            "time_of_day": "10:00",
+            "valid_from": "{{FUTURE_SUNDAY}}",
+            "acknowledge_required_form_warnings": true
+          },
+          "store": "KEEP_TEMPLATE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "profile-keep",
+          "action": "apiCall",
+          "description": "The student's client profile",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?id=eq.{{KEEP_STUDENT_UUID}}&select=client_profile_id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "store": "KEEP_PROFILE_ID",
+          "storeField": "0.client_profile_id"
+        },
+        {
+          "id": "lesson-keep",
+          "action": "apiCall",
+          "description": "The lesson that was generated from it (seeded directly, so other templates generate nothing)",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "template_id": "{{KEEP_TEMPLATE_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "datetime_start": "{{FUTURE_SUNDAY_10}}",
+            "duration_minutes": "{{SERVICE_MINUTES}}",
+            "status": "scheduled",
+            "created_source": "weekly_generation"
+          },
+          "store": "KEEP_LESSON_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "participant-keep",
+          "action": "apiCall",
+          "description": "Its participant",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "lesson_instance_id": "{{KEEP_LESSON_ID}}",
+            "student_id": "{{KEEP_STUDENT_UUID}}",
+            "client_profile_id": "{{KEEP_PROFILE_ID}}",
+            "participant_status": "scheduled"
+          }
+        },
+        {
+          "id": "create-template-move",
+          "action": "apiCall",
+          "description": "A Sunday 14:00 template",
+          "method": "POST",
+          "endpoint": "/api/lesson-templates",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "student_id": "{{MOVE_STUDENT_UUID}}",
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "day_of_week": "sunday",
+            "time_of_day": "14:00",
+            "valid_from": "{{FUTURE_SUNDAY}}",
+            "acknowledge_required_form_warnings": true
+          },
+          "store": "MOVE_TEMPLATE_ID",
+          "storeField": "id"
+        },
+        {
+          "id": "profile-move",
+          "action": "apiCall",
+          "description": "The student's client profile",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/students?id=eq.{{MOVE_STUDENT_UUID}}&select=client_profile_id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "store": "MOVE_PROFILE_ID",
+          "storeField": "0.client_profile_id"
+        },
+        {
+          "id": "lesson-move",
+          "action": "apiCall",
+          "description": "The lesson that was generated from it (seeded directly, so other templates generate nothing)",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=representation",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "template_id": "{{MOVE_TEMPLATE_ID}}",
+            "service_id": "{{SERVICE_ID}}",
+            "instructor_employee_id": "{{INSTRUCTOR_ID}}",
+            "datetime_start": "{{FUTURE_SUNDAY_14}}",
+            "duration_minutes": "{{SERVICE_MINUTES}}",
+            "status": "scheduled",
+            "created_source": "weekly_generation"
+          },
+          "store": "MOVE_LESSON_ID",
+          "storeField": "0.id"
+        },
+        {
+          "id": "participant-move",
+          "action": "apiCall",
+          "description": "Its participant",
+          "method": "POST",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}",
+            "Prefer": "return=minimal",
+            "x-reinex-actor": "system:tester_fixture"
+          },
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "lesson_instance_id": "{{MOVE_LESSON_ID}}",
+            "student_id": "{{MOVE_STUDENT_UUID}}",
+            "client_profile_id": "{{MOVE_PROFILE_ID}}",
+            "participant_status": "scheduled"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-keep",
+      "name": "UI – Move the template to 12:00: השארה ללא שינוי",
+      "steps": [
+        {
+          "id": "open-templates",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar/templates?view=day&day=sunday",
+          "description": "Open the templates of Sunday"
+        },
+        {
+          "id": "open-template",
+          "action": "click",
+          "selector": ".reinex-template-event-card:has-text('נשאר {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "Open the template"
+        },
+        {
+          "id": "edit",
+          "action": "click",
+          "selector": "[role='dialog'] button:text-is('עריכה')",
+          "description": "Edit it"
+        },
+        {
+          "id": "open-time",
+          "action": "click",
+          "selector": "[role='dialog'] #edit-time",
+          "description": "Open the hours"
+        },
+        {
+          "id": "pick-time",
+          "action": "click",
+          "selector": "[role='option']:has-text('12:00')",
+          "first": true,
+          "description": "Choose 12:00"
+        },
+        {
+          "id": "save",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירת השינויים')",
+          "description": "Save"
+        },
+        {
+          "id": "asked",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
+          "description": "The dialog asks about the generated lesson, and nothing was saved yet"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "choice-keep",
+          "description": "Capture the question"
+        },
+        {
+          "id": "answer",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('השארה ללא שינוי')",
+          "description": "Answer: השארה ללא שינוי"
+        },
+        {
+          "id": "closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden",
+          "description": "Saved"
+        },
+        {
+          "id": "template-moved",
+          "action": "apiCall",
+          "description": "The template is at 12:00",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates?id=eq.{{KEEP_TEMPLATE_ID}}&select=time_of_day",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.time_of_day": "12:00:00"
+          }
+        },
+        {
+          "id": "lesson-where",
+          "action": "apiCall",
+          "description": "The lesson stayed at 10:00",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?id=eq.{{KEEP_LESSON_ID}}&datetime_start=eq.{{FUTURE_SUNDAY_10}}&select=id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.id": "{{KEEP_LESSON_ID}}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-move",
+      "name": "UI – Move the template to 16:00: עדכון השיעורים",
+      "steps": [
+        {
+          "id": "open-templates",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar/templates?view=day&day=sunday",
+          "description": "Open the templates of Sunday"
+        },
+        {
+          "id": "open-template",
+          "action": "click",
+          "selector": ".reinex-template-event-card:has-text('עובר {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "Open the template"
+        },
+        {
+          "id": "edit",
+          "action": "click",
+          "selector": "[role='dialog'] button:text-is('עריכה')",
+          "description": "Edit it"
+        },
+        {
+          "id": "open-time",
+          "action": "click",
+          "selector": "[role='dialog'] #edit-time",
+          "description": "Open the hours"
+        },
+        {
+          "id": "pick-time",
+          "action": "click",
+          "selector": "[role='option']:has-text('16:00')",
+          "first": true,
+          "description": "Choose 16:00"
+        },
+        {
+          "id": "save",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('שמירת השינויים')",
+          "description": "Save"
+        },
+        {
+          "id": "asked",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
+          "description": "The dialog asks about the generated lesson, and nothing was saved yet"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "choice-move",
+          "description": "Capture the question"
+        },
+        {
+          "id": "answer",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('עדכון השיעורים')",
+          "description": "Answer: עדכון השיעורים"
+        },
+        {
+          "id": "closed",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']",
+          "state": "hidden",
+          "description": "Saved"
+        },
+        {
+          "id": "template-moved",
+          "action": "apiCall",
+          "description": "The template is at 16:00",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_templates?id=eq.{{MOVE_TEMPLATE_ID}}&select=time_of_day",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.time_of_day": "16:00:00"
+          }
+        },
+        {
+          "id": "lesson-where",
+          "action": "apiCall",
+          "description": "The lesson moved to 16:00",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_instances?id=eq.{{MOVE_LESSON_ID}}&datetime_start=eq.{{FUTURE_SUNDAY_16}}&select=id",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.id": "{{MOVE_LESSON_ID}}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ui-join",
+      "name": "UI – A student who joins enters the lesson",
+      "steps": [
+        {
+          "id": "open-templates",
+          "action": "navigate",
+          "url": "{{BASE_URL}}/#/calendar/templates?view=day&day=sunday",
+          "description": "Open the templates of Sunday"
+        },
+        {
+          "id": "open-template",
+          "action": "click",
+          "selector": ".reinex-template-event-card:has-text('עובר {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "Open the template"
+        },
+        {
+          "id": "add",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('הוספת משתתף')",
+          "description": "Add a participant"
+        },
+        {
+          "id": "search",
+          "action": "fill",
+          "selector": "[role='dialog'] [aria-label='חיפוש תלמיד לפי שם']",
+          "value": "נשאר {{RUN_NUMERIC_ID}}",
+          "description": "Search the student"
+        },
+        {
+          "id": "choose",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('נשאר {{RUN_NUMERIC_ID}}')",
+          "first": true,
+          "description": "Choose the student"
+        },
+        {
+          "id": "asked",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('מהשיעור הקבוע כבר נוצרו שיעור עתידי אחד')",
+          "description": "The dialog asks about the generated lesson, and nothing was saved yet"
+        },
+        {
+          "id": "shot",
+          "action": "screenshot",
+          "name": "choice-join",
+          "description": "Capture the question"
+        },
+        {
+          "id": "answer",
+          "action": "click",
+          "selector": "[role='dialog'] button:has-text('הוספה גם לשיעורים')",
+          "description": "Answer: הוספה גם לשיעורים"
+        },
+        {
+          "id": "answered",
+          "action": "waitForSelector",
+          "selector": "[role='dialog'] button:has-text('הוספה גם לשיעורים')",
+          "state": "hidden",
+          "description": "Saved"
+        },
+        {
+          "id": "in-lesson",
+          "action": "apiCall",
+          "description": "The student is in the generated lesson",
+          "method": "GET",
+          "endpoint": "{{SUPABASE_URL}}/rest/v1/lesson_participants?lesson_instance_id=eq.{{MOVE_LESSON_ID}}&student_id=eq.{{KEEP_STUDENT_UUID}}&select=participant_status",
+          "headers": {
+            "apikey": "{{SERVICE_ROLE_KEY}}",
+            "Authorization": "Bearer {{SERVICE_ROLE_KEY}}"
+          },
+          "expectedFields": {
+            "0.participant_status": "scheduled"
+          }
+        }
+      ]
+    },
+    {
+      "id": "api-cleanup",
+      "name": "API – End the templates and remove their lessons",
+      "steps": [
+        {
+          "id": "end-keep",
+          "action": "apiCall",
+          "description": "End the template and take its lesson off the calendar",
+          "method": "DELETE",
+          "endpoint": "/api/lesson-templates/{{KEEP_TEMPLATE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "template_id": "{{KEEP_TEMPLATE_ID}}",
+            "future_lessons": "apply"
+          }
+        },
+        {
+          "id": "end-move",
+          "action": "apiCall",
+          "description": "End the template and take its lesson off the calendar",
+          "method": "DELETE",
+          "endpoint": "/api/lesson-templates/{{MOVE_TEMPLATE_ID}}",
+          "body": {
+            "org_id": "{{TEST_ORG_ID}}",
+            "template_id": "{{MOVE_TEMPLATE_ID}}",
+            "future_lessons": "apply"
+          }
+        }
+      ]
+    }
+  ]
+}

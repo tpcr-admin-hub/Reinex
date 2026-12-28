@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { readMissingLessonRate } from '../utils/lessonDialogModel.js';
+import { useCalendarRows } from './useCalendar.js';
 
 /**
  * Hook for fetching all lesson templates (Template Manager grid view)
@@ -8,69 +10,40 @@ import { authenticatedFetch } from '@/lib/api-client.js';
  */
 export function useTemplates({ showInactive = false, instructorId = null } = {}) {
   const { activeOrgId } = useOrg();
-  const [templates, setTemplates] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [refetchTrigger, setRefetchTrigger] = useState(0);
 
-  const refetch = useCallback(() => {
-    setRefetchTrigger((prev) => prev + 1);
-  }, []);
+  const load = useCallback(() => authenticatedFetch('lesson-templates', {
+    params: {
+      org_id: activeOrgId,
+      all: 'true',
+      ...(showInactive ? { show_inactive: 'true' } : {}),
+      ...(instructorId ? { instructor_id: instructorId } : {}),
+    },
+  }), [activeOrgId, showInactive, instructorId]);
 
-  useEffect(() => {
-    if (!activeOrgId) {
-      return;
-    }
-
-    let cancelled = false;
-
-    async function fetchTemplates() {
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        const params = {
-          org_id: activeOrgId,
-          all: 'true',
-        };
-
-        if (showInactive) {
-          params.show_inactive = 'true';
-        }
-
-        if (instructorId) {
-          params.instructor_id = instructorId;
-        }
-
-        const data = await authenticatedFetch('lesson-templates', { params });
-
-        if (!cancelled) {
-          setTemplates(Array.isArray(data) ? data : []);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('Error fetching templates:', err);
-          setError(err?.message || 'Failed to load templates');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    fetchTemplates();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeOrgId, showInactive, instructorId, refetchTrigger]);
-
-  return { templates, isLoading, error, refetch };
+  const { rows, ...status } = useCalendarRows({
+    loadKey: activeOrgId ? `${activeOrgId}:${showInactive}:${instructorId || ''}` : null,
+    load,
+    fallback: 'טעינת השיעורים הקבועים נכשלה.',
+  });
+  return { templates: rows, ...status };
 }
 
 /**
- * Hook for template CRUD operations
+ * The counts of a 409 'future_lessons_choice_required': the change touches lessons that were already
+ * generated, nothing was saved, and the user has to choose. Null for any other error.
+ */
+export function readFutureLessonsChoice(error) {
+  if (error?.data?.message !== 'future_lessons_choice_required') return null;
+  return {
+    affected: Number(error.data.future_lessons?.affected_lesson_count) || 0,
+    kept: Number(error.data.future_lessons?.kept_lesson_count) || 0,
+  };
+}
+
+/**
+ * Hook for template CRUD operations. A failed call returns `error` (its text) and `cause` (the error
+ * itself, for resolveUserErrorMessage and readFutureLessonsChoice).
+ * `futureLessons` ('keep' or 'apply') answers 'future_lessons_choice_required'.
  */
 export function useTemplateMutations() {
   const { activeOrgId } = useOrg();
@@ -102,7 +75,7 @@ export function useTemplateMutations() {
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to create template' };
+        return { data: null, error: err?.message || 'Failed to create template', cause: err, missingRate: readMissingLessonRate(err) };
       } finally {
         finishSubmitting();
       }
@@ -124,7 +97,7 @@ export function useTemplateMutations() {
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to update template' };
+        return { data: null, error: err?.message || 'Failed to update template', cause: err, missingRate: readMissingLessonRate(err) };
       } finally {
         finishSubmitting();
       }
@@ -133,7 +106,7 @@ export function useTemplateMutations() {
   );
 
   const deleteTemplate = useCallback(
-    async (templateId) => {
+    async (templateId, { futureLessons } = {}) => {
       beginSubmitting();
       try {
         const data = await authenticatedFetch(`lesson-templates/${templateId}`, {
@@ -141,11 +114,12 @@ export function useTemplateMutations() {
           body: {
             template_id: templateId,
             org_id: activeOrgId,
+            future_lessons: futureLessons,
           },
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to delete template' };
+        return { data: null, error: err?.message || 'Failed to delete template', cause: err };
       } finally {
         finishSubmitting();
       }
@@ -166,7 +140,7 @@ export function useTemplateMutations() {
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to create template override' };
+        return { data: null, error: err?.message || 'Failed to create template override', cause: err };
       } finally {
         finishSubmitting();
       }
@@ -187,7 +161,7 @@ export function useTemplateMutations() {
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to delete template override' };
+        return { data: null, error: err?.message || 'Failed to delete template override', cause: err };
       } finally {
         finishSubmitting();
       }
@@ -196,7 +170,7 @@ export function useTemplateMutations() {
   );
 
   const addTemplateParticipant = useCallback(
-    async (templateId, studentId) => {
+    async (templateId, studentId, { futureLessons } = {}) => {
       beginSubmitting();
       try {
         const data = await authenticatedFetch(`lesson-templates/${templateId}`, {
@@ -205,11 +179,12 @@ export function useTemplateMutations() {
             template_id: templateId,
             org_id: activeOrgId,
             add_student_ids: [studentId],
+            future_lessons: futureLessons,
           },
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to add participant' };
+        return { data: null, error: err?.message || 'Failed to add participant', cause: err };
       } finally {
         finishSubmitting();
       }
@@ -218,7 +193,7 @@ export function useTemplateMutations() {
   );
 
   const removeTemplateParticipant = useCallback(
-    async (templateId, studentId) => {
+    async (templateId, studentId, { futureLessons } = {}) => {
       beginSubmitting();
       try {
         const data = await authenticatedFetch(`lesson-templates/${templateId}`, {
@@ -227,11 +202,12 @@ export function useTemplateMutations() {
             template_id: templateId,
             org_id: activeOrgId,
             remove_student_ids: [studentId],
+            future_lessons: futureLessons,
           },
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to remove participant' };
+        return { data: null, error: err?.message || 'Failed to remove participant', cause: err };
       } finally {
         finishSubmitting();
       }
@@ -240,7 +216,7 @@ export function useTemplateMutations() {
   );
 
   const matchWaitingEntryToTemplate = useCallback(
-    async (templateId, waitingListEntryId) => {
+    async (templateId, waitingListEntryId, { futureLessons } = {}) => {
       beginSubmitting();
       try {
         const data = await authenticatedFetch(`lesson-templates/${templateId}`, {
@@ -249,11 +225,12 @@ export function useTemplateMutations() {
             template_id: templateId,
             org_id: activeOrgId,
             waiting_list_entry_id: waitingListEntryId,
+            future_lessons: futureLessons,
           },
         });
         return { data, error: null };
       } catch (err) {
-        return { data: null, error: err?.message || 'Failed to assign waiting list entry' };
+        return { data: null, error: err?.message || 'Failed to assign waiting list entry', cause: err };
       } finally {
         finishSubmitting();
       }

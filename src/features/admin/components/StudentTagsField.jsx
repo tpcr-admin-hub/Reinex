@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Loader2, Plus } from 'lucide-react';
+import { publicErrorCode, resolveUserErrorMessage } from '@/lib/error-support.js';
 import { useStudentTags } from '@/features/students/hooks/useStudentTags.js';
 
 export default function StudentTagsField({ value, onChange, disabled = false, description }) {
@@ -71,6 +72,8 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
 
   const handleCreateTag = useCallback(async (event) => {
     event.preventDefault();
+    // The dialog opens from inside the student form, and React bubbles the submit up to it.
+    event.stopPropagation();
     const trimmed = newTagName.trim();
     if (!trimmed) {
       setDialogError('יש להזין שם תגית.');
@@ -92,11 +95,9 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
       setNewTagName('');
     } catch (error) {
       console.error('Failed to create student tag', error);
-      let message = error?.message || 'יצירת התגית נכשלה.';
-      if (message === 'tag_already_exists') {
-        message = 'תגית בשם זה כבר קיימת.';
-      }
-      setDialogError(message);
+      setDialogError(publicErrorCode(error) === 'tag_already_exists'
+        ? 'תגית בשם הזה כבר קיימת.'
+        : resolveUserErrorMessage(error, 'הוספת התגית נכשלה.'));
     } finally {
       setIsSavingTag(false);
     }
@@ -111,7 +112,7 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
       return description || '';
     }
     if (!loadingTags && tagOptions.length === 0) {
-      return 'לא קיימות תגיות זמינות. ניתן להוסיף תגית חדשה.';
+      return 'עדיין אין תגיות.';
     }
     return description || 'תגיות מסייעות בסינון וארגון תלמידים.';
   }, [tagsError, loadingTags, tagOptions.length, description]);
@@ -144,7 +145,7 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
     }
     const lookup = new Map(options.map((tag) => [tag.id, tag.name]));
     return selectedTags
-      .map((tagId) => lookup.get(tagId) || tagId)
+      .map((tagId) => lookup.get(tagId) || 'תגית לא מוכרת')
       .join(', ');
   }, [options, selectedTags]);
 
@@ -165,7 +166,7 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
                 className="w-full justify-between"
                 disabled={disabled || loadingTags}
               >
-                <span className="truncate">{loadingTags ? 'טוען תגיות...' : selectedLabels}</span>
+                <span className="truncate">{loadingTags ? 'טוענים תגיות...' : selectedLabels}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="min-w-[14rem]">
@@ -186,7 +187,7 @@ export default function StudentTagsField({ value, onChange, disabled = false, de
               )}
               <DropdownMenuSeparator />
               <DropdownMenuCheckboxItem checked={false} onCheckedChange={clearTags}>
-                נקה בחירה
+                ניקוי הבחירה
               </DropdownMenuCheckboxItem>
             </DropdownMenuContent>
           </DropdownMenu>

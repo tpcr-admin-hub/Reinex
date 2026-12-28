@@ -14,6 +14,10 @@ export function readEnv(context) {
   return process.env ?? {};
 }
 
+// The marker for Hebrew business copy in a 4xx body (see user-message.js); re-exported here so
+// endpoints import it next to `respond`.
+export { withUserMessage, USER_MESSAGE_KIND } from './user-message.js';
+
 export function respond(context, status, body, extraHeaders) {
   const response = json(status, body, extraHeaders);
   context.res = response;
@@ -94,24 +98,55 @@ export function isAdminOrOffice(role) {
   return isAdminRole(role) || isOfficeRole(role);
 }
 
-export async function ensureMembership(supabase, orgId, userId) {
-  const { data, error } = await supabase
-    .from('org_memberships')
-    .select('role')
-    .eq('org_id', orgId)
-    .eq('user_id', userId)
-    .eq('is_active', true)
-    .maybeSingle();
+let nextSupportSessionCheckAt = 0;
 
-  if (error) {
-    throw error;
+/**
+ * Ends the support sessions whose time is over, at most once a minute per process. An access token
+ * outlives its session's expires_at until the sign-in is deleted, so the deletion cannot wait for an
+ * admin to open the console. A failure is logged and tried again on the next check.
+ */
+async function endExpiredSupportSessions(supabase) {
+  const now = Date.now();
+  if (now < nextSupportSessionCheckAt) return;
+  nextSupportSessionCheckAt = now + 60_000;
+  try {
+    const { error } = await supabase.rpc('expire_impersonation_sessions');
+    if (error) throw error;
+  } catch (error) {
+    console.warn('failed to end expired support sessions', { message: error?.message });
+  }
+}
+
+/**
+ * The role of an active member of the org whose account is active, or null. Null means no access: the
+ * membership does not exist or is off (is_active), or the account is disabled (profiles.account_status).
+ */
+export async function ensureMembership(supabase, orgId, userId) {
+  await endExpiredSupportSessions(supabase);
+  const [membership, profile] = await Promise.all([
+    supabase
+      .from('org_memberships')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', userId)
+      .eq('is_active', true)
+      .maybeSingle(),
+    supabase
+      .from('profiles')
+      .select('account_status')
+      .eq('id', userId)
+      .maybeSingle(),
+  ]);
+
+  if (membership.error || profile.error) {
+    throw membership.error || profile.error;
   }
 
-  if (!data) {
+  if (!membership.data || profile.data?.account_status === 'disabled') {
     return null;
   }
 
-  return data.role || 'member';
+  return membership.data.role || 'member';
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +173,16 @@ function decodeJwtPayload(token) {
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const SUPABASE_URL_ENV_KEYS = ['SUPABASE_URL', 'APP_CONTROL_DB_URL', 'APP_SUPABASE_URL', 'VITE_APP_SUPABASE_URL', 'supabaseUrl'];
 
+/** True when the Supabase URL of this env is the local stack, so the API runs on a developer's machine or in CI. */
+export function isLocalSupabase(env) {
+  const supabaseUrl = SUPABASE_URL_ENV_KEYS.map((key) => normalizeString(env?.[key])).find(Boolean) || '';
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(supabaseUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Local development only: lets system-admin test accounts without an authenticator app into the
  * system-admin console without the MFA (AAL2) step. Every condition must hold, so a stray setting can
@@ -150,12 +195,7 @@ const SUPABASE_URL_ENV_KEYS = ['SUPABASE_URL', 'APP_CONTROL_DB_URL', 'APP_SUPABA
 export function isSystemAdminMfaBypassAllowed(env = process.env ?? {}) {
   if (normalizeString(env?.SYSTEM_ADMIN_ALLOW_WITHOUT_MFA).toLowerCase() !== 'true') return false;
   if (normalizeString(env?.AZURE_FUNCTIONS_ENVIRONMENT).toLowerCase() === 'production') return false;
-  const supabaseUrl = SUPABASE_URL_ENV_KEYS.map((key) => normalizeString(env?.[key])).find(Boolean) || '';
-  try {
-    return LOOPBACK_HOSTNAMES.has(new URL(supabaseUrl).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+  return isLocalSupabase(env);
 }
 
 /**

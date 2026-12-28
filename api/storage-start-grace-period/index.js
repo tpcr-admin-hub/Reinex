@@ -7,6 +7,7 @@
  * 
  * POST /api/storage-start-grace-period
  */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -17,7 +18,7 @@ import {
   respond,
   resolveOrgId,
 } from '../_shared/org-bff.js';
-import { AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
+import { AUDIT_ACTIONS, AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 
 export default async function (context, req) {
   context.log('storage-start-grace-period: function started');
@@ -30,7 +31,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log.error('storage-start-grace-period missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -71,7 +72,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -93,7 +94,7 @@ export default async function (context, req) {
     context.log.error('Failed to fetch grace period from registry', {
       message: registryError.message,
     });
-    return respond(context, 500, { message: 'failed_to_fetch_grace_period' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_grace_period', error: registryError, orgId, userId });
   }
 
   // Extract number from JSONB (stored as "30" in quotes)
@@ -103,7 +104,7 @@ export default async function (context, req) {
 
   if (isNaN(gracePeriodDays) || gracePeriodDays < 1) {
     context.log.error('Invalid grace period value', { value: registryEntry?.default_value });
-    return respond(context, 500, { message: 'invalid_grace_period_configuration' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'invalid_grace_period_configuration', orgId, userId });
   }
 
   // Calculate grace period end date
@@ -119,7 +120,7 @@ export default async function (context, req) {
 
   if (fetchError) {
     context.log.error('Failed to fetch org settings', { message: fetchError.message });
-    return respond(context, 500, { message: 'failed_to_fetch_organization_settings' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_fetch_organization_settings', error: fetchError, orgId, userId });
   }
 
   if (!orgSettings?.storage_profile?.mode) {
@@ -131,6 +132,11 @@ export default async function (context, req) {
     return respond(context, 400, { message: 'grace_period_only_for_managed_storage' });
   }
 
+  const currentAccessLevel = orgSettings.permissions?.storage_access_level;
+  const accessLevelBeforeGrace = currentAccessLevel === 'read_only_grace'
+    ? orgSettings.storage_profile.access_level_before_grace || 'managed_only'
+    : currentAccessLevel || false;
+
   // Update org settings to enter grace period
   const updatedPermissions = {
     ...(orgSettings.permissions || {}),
@@ -141,6 +147,11 @@ export default async function (context, req) {
     .from('organizations')
     .update({
       permissions: updatedPermissions,
+      // Read when the storage is connected again (org-settings-storage).
+      storage_profile: {
+        ...orgSettings.storage_profile,
+        access_level_before_grace: accessLevelBeforeGrace,
+      },
       storage_grace_ends_at: graceEndsAt.toISOString(),
       updated_at: new Date().toISOString(),
     })
@@ -151,7 +162,7 @@ export default async function (context, req) {
       message: updateError.message,
       orgId,
     });
-    return respond(context, 500, { message: 'failed_to_start_grace_period' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_start_grace_period', error: updateError, orgId, userId });
   }
 
   context.log('Grace period started successfully', {
@@ -162,16 +173,16 @@ export default async function (context, req) {
 
   // Log audit event
   try {
-    await supabase.rpc('log_audit_event', {
-      p_org_id: orgId,
-      p_user_id: userId,
-      p_user_email: authResult.data.user.email,
-      p_user_role: role,
-      p_action_type: AUDIT_ACTIONS.STORAGE_GRACE_STARTED,
-      p_action_category: AUDIT_CATEGORIES.STORAGE,
-      p_resource_type: 'storage_profile',
-      p_resource_id: orgId,
-      p_details: {
+    await logAuditEvent(supabase, {
+      orgId,
+      userId,
+      userEmail: authResult.data.user.email,
+      userRole: role,
+      actionType: AUDIT_ACTIONS.STORAGE_GRACE_STARTED,
+      actionCategory: AUDIT_CATEGORIES.STORAGE,
+      resourceType: 'storage_profile',
+      resourceId: orgId,
+      details: {
         grace_period_days: gracePeriodDays,
         grace_ends_at: graceEndsAt.toISOString(),
         storage_mode: orgSettings.storage_profile.mode,

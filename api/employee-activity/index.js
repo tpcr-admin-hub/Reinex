@@ -1,9 +1,11 @@
 /* eslint-env node */
+import { loadActorNames } from '../_shared/actor-names.js';
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   ensureMembership,
-  isAdminRole,
+  isAdminOrOffice,
   normalizeString,
   readEnv,
   respond,
@@ -36,12 +38,8 @@ function normalizeLimit(value) {
   return Math.min(Math.floor(parsed), MAX_LIMIT);
 }
 
-function getActor(entry) {
-  const email = normalizeString(entry?.actor_email);
-  if (!email) {
-    return 'מערכת';
-  }
-  return email;
+function getActor(entry, names) {
+  return names.get(entry?.actor_user_id) || normalizeString(entry?.actor_email) || 'מערכת';
 }
 
 function isRelevantEntry(entry, employeeId) {
@@ -89,24 +87,16 @@ function buildSubtitle(entry) {
     return [normalizeString(details?.action_label_he), dateTime].filter(Boolean).join(' • ');
   }
 
-  if (actionType === 'member.invited') {
-    return [normalizeString(details?.employee_name), normalizeString(details?.invited_email)].filter(Boolean).join(' • ');
-  }
-
-  if (actionType === 'member.linked_to_employee') {
-    return [normalizeString(details?.employee_name), normalizeString(details?.member_email || details?.member_name)].filter(Boolean).join(' • ');
-  }
-
   if (actionType === 'file.uploaded' || actionType === 'document.updated' || actionType === 'file.deleted') {
-    return normalizeString(details?.file_name) || 'מסמך עובד';
+    return 'מסמך עובד';
   }
 
-  if (actionType === 'instructor.updated') {
-    const fields = Array.isArray(details?.updated_fields) ? details.updated_fields : [];
-    return fields.length > 0 ? `שדות: ${fields.join(', ')}` : normalizeString(details?.instructor_name);
+  const fields = Array.isArray(details?.updated_fields) ? details.updated_fields : [];
+  if (actionType === 'instructor.updated' && fields.length > 0) {
+    return `שדות: ${fields.join(', ')}`;
   }
 
-  return normalizeString(details?.action_label_he) || normalizeString(details?.instructor_name) || '';
+  return normalizeString(details?.action_label_he);
 }
 
 export default async function (context, req) {
@@ -119,7 +109,7 @@ export default async function (context, req) {
   const adminConfig = readSupabaseAdminConfig(env);
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('employee-activity missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -159,7 +149,7 @@ export default async function (context, req) {
       orgId,
       userId,
     });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role) {
@@ -178,32 +168,39 @@ export default async function (context, req) {
 
   if (employeeError) {
     context.log?.error?.('employee-activity failed to load employee', { message: employeeError.message, employeeId });
-    return respond(context, 500, { message: 'failed_to_load_employee' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_employee', error: employeeError, orgId, userId });
   }
   if (!employee) {
     return respond(context, 404, { message: 'employee_not_found' });
   }
 
-  if (!isAdminRole(role) && employee.user_id !== userId) {
+  if (!isAdminOrOffice(role) && employee.user_id !== userId) {
     return respond(context, 403, { message: 'forbidden' });
   }
 
   const limit = normalizeLimit(req?.query?.limit || body?.limit);
   const { data: auditRows, error: auditError } = await supabase
     .from('audit_log')
-    .select('id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
+    .select('id, actor_user_id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
     .eq('org_id', orgId)
     .order('created_at', { ascending: false })
     .limit(limit * 4);
 
   if (auditError) {
     context.log?.error?.('employee-activity failed to query audit log', { message: auditError.message, employeeId });
-    return respond(context, 500, { message: 'failed_to_load_activity' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_activity', error: auditError, orgId, userId });
   }
 
-  const items = (auditRows || [])
+  const relevantRows = (auditRows || [])
     .filter((entry) => isRelevantEntry(entry, employeeId))
-    .slice(0, limit)
+    .slice(0, limit);
+  const { names, error: namesError } = await loadActorNames(supabase, relevantRows.map((entry) => entry.actor_user_id));
+  if (namesError) {
+    context.log?.error?.('employee-activity failed to load actor names', { message: namesError.message, employeeId });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_activity', error: namesError, orgId, userId });
+  }
+
+  const items = relevantRows
     .map((entry) => ({
       id: entry.id,
       event_family: mapFamily(entry),
@@ -211,12 +208,13 @@ export default async function (context, req) {
       occurred_at: entry.created_at,
       title: ACTION_TITLES[entry.event_type] || entry.event_type,
       subtitle: buildSubtitle(entry),
-      actor: getActor(entry),
+      actor: getActor(entry, names),
       metadata: {
         action_category: entry.action_category,
         resource_type: entry.resource_type,
         resource_id: entry.resource_id,
-        details: entry.details || {},
+        // Only what the timeline shows: the full details stay in the audit log.
+        details: Array.isArray(entry.details?.updated_fields) ? { updated_fields: entry.details.updated_fields } : {},
       },
     }));
 

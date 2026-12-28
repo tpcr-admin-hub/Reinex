@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, UserPlus } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.jsx';
@@ -6,17 +6,38 @@ import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
+import SafetyNoteField from './SafetyNoteField.jsx';
+import { birthDateError } from '@/features/students/utils/birth-date-error.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { resolveApiErrorMessage } from '@/lib/error-support.js';
+import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 
 const INITIAL_FORM = {
   firstName: '',
   middleName: '',
   lastName: '',
   identityNumber: '',
+  dateOfBirth: '',
   phone: '',
   email: '',
   defaultNotificationMethod: 'whatsapp',
+  safetyNote: '',
 };
+
+function formOf(client) {
+  if (!client) return INITIAL_FORM;
+  return {
+    firstName: client.first_name || '',
+    middleName: client.middle_name || '',
+    lastName: client.last_name || '',
+    identityNumber: client.identity_number || '',
+    dateOfBirth: client.date_of_birth || '',
+    phone: client.phone || '',
+    email: client.email || '',
+    defaultNotificationMethod: client.default_notification_method || 'whatsapp',
+    safetyNote: client.safety_note || '',
+  };
+}
 
 export default function CreateClientProfileDialog({
   open,
@@ -28,37 +49,34 @@ export default function CreateClientProfileDialog({
   clientProfileId = '',
   initialValues = null,
   createdFrom = 'ui',
-  title = 'יצירת לקוח/ה חד-פעמי/ת',
+  title = 'הוספת לקוח/ה חד-פעמי/ת',
   description = 'יוצרים כרטיס לקוח/ה שניתן לשייך לשיעורים חד-פעמיים, לטפסים ולהיסטוריה, בלי לפתוח כרטיס תלמיד/ה.',
 }) {
   const [formData, setFormData] = useState(INITIAL_FORM);
+  const [openedForm, setOpenedForm] = useState(INITIAL_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const isEditMode = mode === 'edit';
 
+  // Filled when the window opens; a refresh of the page behind it does not replace what was typed.
+  const openedFor = useRef('');
   useEffect(() => {
-    if (!open) {
-      setError('');
-      setIsSubmitting(false);
-      return;
-    }
-
-    if (isEditMode && initialValues) {
-      setFormData({
-        firstName: initialValues.first_name || '',
-        middleName: initialValues.middle_name || '',
-        lastName: initialValues.last_name || '',
-        identityNumber: initialValues.identity_number || '',
-        phone: initialValues.phone || '',
-        email: initialValues.email || '',
-        defaultNotificationMethod: initialValues.default_notification_method || 'whatsapp',
-      });
-      return;
-    }
-
-    setFormData(INITIAL_FORM);
+    const nextFor = open ? (isEditMode && clientProfileId) || 'new' : '';
+    if (openedFor.current === nextFor) return;
+    openedFor.current = nextFor;
     setError('');
-  }, [initialValues, isEditMode, open]);
+    setIsSubmitting(false);
+    if (!nextFor) return;
+    const initial = formOf(isEditMode ? initialValues : null);
+    setFormData(initial);
+    setOpenedForm(initial);
+  }, [clientProfileId, initialValues, isEditMode, open]);
+
+  const { requestClose, discardDialog } = useDiscardGuard({
+    isDirty: open && JSON.stringify(formData) !== JSON.stringify(openedForm),
+    busy: isSubmitting,
+    onClose: () => onOpenChange(false),
+  });
 
   const handleChange = (field) => (event) => {
     setFormData((prev) => ({ ...prev, [field]: event.target.value }));
@@ -80,6 +98,15 @@ export default function CreateClientProfileDialog({
       setError('יש להזין שם משפחה.');
       return;
     }
+    const birthDateProblem = birthDateError(formData.dateOfBirth);
+    if (birthDateProblem) {
+      setError(birthDateProblem);
+      return;
+    }
+    if (!formData.phone.trim() && !formData.email.trim()) {
+      setError('יש להזין טלפון או אימייל.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -89,9 +116,11 @@ export default function CreateClientProfileDialog({
         middle_name: formData.middleName.trim() || null,
         last_name: formData.lastName.trim(),
         identity_number: formData.identityNumber.trim() || null,
+        date_of_birth: formData.dateOfBirth || null,
         phone: formData.phone.trim() || null,
         email: formData.email.trim() || null,
         default_notification_method: formData.defaultNotificationMethod,
+        safety_note: formData.safetyNote.trim() || null,
       };
 
       const payload = isEditMode
@@ -117,16 +146,17 @@ export default function CreateClientProfileDialog({
       onSuccess?.(payload);
       onOpenChange(false);
     } catch (submitError) {
-      const message = submitError?.message || (isEditMode ? 'עדכון הלקוח/ה נכשל.' : 'יצירת הלקוח/ה נכשלה.');
-      setError(message);
-      toast.error(message);
+      const fallback = isEditMode ? 'עדכון הלקוח/ה נכשל.' : 'יצירת הלקוח/ה נכשלה.';
+      setError(resolveApiErrorMessage(submitError, fallback));
+      toast.apiError(submitError, { fallback });
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -180,7 +210,17 @@ export default function CreateClientProfileDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="client-phone">טלפון</Label>
+              <Label htmlFor="client-birth-date">תאריך לידה</Label>
+              <Input
+                id="client-birth-date"
+                type="date"
+                value={formData.dateOfBirth}
+                onChange={handleChange('dateOfBirth')}
+                disabled={isSubmitting}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="client-phone">טלפון (או אימייל)</Label>
               <Input
                 id="client-phone"
                 value={formData.phone}
@@ -190,7 +230,7 @@ export default function CreateClientProfileDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="client-email">אימייל</Label>
+              <Label htmlFor="client-email">אימייל (או טלפון)</Label>
               <Input
                 id="client-email"
                 type="email"
@@ -200,7 +240,7 @@ export default function CreateClientProfileDialog({
                 dir="ltr"
               />
             </div>
-            <div className="space-y-2 md:col-span-2">
+            <div className="space-y-2">
               <Label htmlFor="client-notification-method">אמצעי קשר מועדף</Label>
               <Select
                 value={formData.defaultNotificationMethod}
@@ -218,13 +258,22 @@ export default function CreateClientProfileDialog({
             </div>
           </div>
 
+          <SafetyNoteField
+            id="client-safety-note"
+            value={formData.safetyNote}
+            onChange={(safetyNote) => setFormData((prev) => ({ ...prev, safetyNote }))}
+            orgId={orgId}
+            clientProfileId={isEditMode ? clientProfileId : ''}
+            disabled={isSubmitting}
+          />
+
           <DialogFooter className="sm:justify-start">
-            <div className="flex w-full flex-row-reverse gap-2">
+            <div className="flex w-full gap-2 max-sm:[&>button]:flex-1 sm:justify-end">
               <Button type="submit" disabled={isSubmitting} className="gap-2">
                 {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                {isEditMode ? 'שמור שינויים' : 'צור לקוח/ה'}
+                {isEditMode ? 'שמירת השינויים' : 'הוספת לקוח/ה'}
               </Button>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="outline" disabled={isSubmitting} onClick={requestClose}>
                 ביטול
               </Button>
             </div>
@@ -232,5 +281,7 @@ export default function CreateClientProfileDialog({
         </form>
       </DialogContent>
     </Dialog>
+    {discardDialog}
+    </>
   );
 }

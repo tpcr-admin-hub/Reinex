@@ -1,20 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import { roundTo2 } from '@/lib/round.js';
+import { Card, CardHeader, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { toast } from '@/lib/toast.jsx';
-import { FileText, Upload, Download, Trash2, ChevronDown, ChevronUp, Loader2, AlertCircle, CheckCircle2, Eye, ArrowUpDown, ArrowUp, ArrowDown, Calendar, CalendarX, CheckCircle, Edit } from 'lucide-react';
+import { reportDuplicateCheckFailure } from '@/features/students/api/duplicate-check-result.js';
+import { FileText, Upload, Download, Trash2, Loader2, AlertCircle, CheckCircle2, Eye, ArrowUpDown, ArrowUp, ArrowDown, Calendar, CalendarX, CheckCircle, Edit } from 'lucide-react';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
 import { format, parseISO, isBefore, startOfDay } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { getAuthClient } from '@/lib/supabase-manager.js';
-import { useDocuments } from '@/hooks/useDocuments';
+import { refusedFilesText, useDocuments } from '@/hooks/useDocuments';
 import { checkDocumentDuplicate } from '@/features/students/api/documents-check.js';
-import { createSupportAwareApiError, extractSupportCode } from '@/lib/error-support.js';
+import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { createSupportAwareApiError } from '@/lib/error-support.js';
 import {
   Dialog,
   DialogContent,
@@ -39,10 +42,7 @@ const REQUEST_STATE = {
   error: 'error',
 };
 
-async function readDocumentActionError(response, fallback) {
-  const errorData = await response.json().catch(() => ({}));
-  return createSupportAwareApiError(errorData, response.status, fallback);
-}
+
 
 function formatFileDate(dateString) {
   if (!dateString) return '';
@@ -59,7 +59,7 @@ function formatFileSize(bytes) {
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  const size = Math.round((bytes / Math.pow(k, i)) * 100) / 100;
+  const size = roundTo2(bytes / Math.pow(k, i));
   return `${size} ${sizes[i]}`;
 }
 
@@ -108,10 +108,8 @@ function EditFileDialog({ file, onConfirm, onCancel }) {
     <Dialog open={!!file} onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle className="text-end">עריכת מסמך</DialogTitle>
-          <DialogDescription className="text-end">
-            ערוך את פרטי המסמך
-          </DialogDescription>
+          <DialogTitle>עריכת מסמך</DialogTitle>
+          <DialogDescription>השם והתאריכים של המסמך.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
@@ -134,7 +132,7 @@ function EditFileDialog({ file, onConfirm, onCancel }) {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-relevant-date" className="flex items-center gap-2 justify-end">
+            <Label htmlFor="edit-relevant-date" className="flex items-center gap-2">
               <span>תאריך רלוונטי</span>
               <Calendar className="h-4 w-4" />
             </Label>
@@ -148,7 +146,7 @@ function EditFileDialog({ file, onConfirm, onCancel }) {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-expiration-date" className="flex items-center gap-2 justify-end">
+            <Label htmlFor="edit-expiration-date" className="flex items-center gap-2">
               <span>תאריך תפוגה</span>
               <CalendarX className="h-4 w-4" />
             </Label>
@@ -164,7 +162,7 @@ function EditFileDialog({ file, onConfirm, onCancel }) {
 
         <div className="flex gap-2 flex-row-reverse">
           <Button onClick={handleConfirm} disabled={!name.trim()}>
-            שמור שינויים
+            שמירה
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -175,9 +173,6 @@ function EditFileDialog({ file, onConfirm, onCancel }) {
   );
 }
 
-/**
- * Pre-upload dialog for editing file metadata before uploading
- */
 /**
  * Multi-file pre-upload dialog - allows reviewing and configuring multiple files before upload
  */
@@ -209,17 +204,13 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
 
   return (
     <Dialog open={files.length > 0} onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="sm:max-w-[700px] max-h-[80vh]">
+      <DialogContent className="sm:max-w-[700px]">
         <DialogHeader>
-          <DialogTitle className="text-end">
-            הגדרות {filesData.length} קבצים
-          </DialogTitle>
-          <DialogDescription className="text-end">
-            ערוך את פרטי המסמכים לפני ההעלאה. שדות שאינם מסומנים ב-* הם אופציונליים
-          </DialogDescription>
+          <DialogTitle>{filesData.length === 1 ? 'העלאת קובץ' : `העלאת ${filesData.length} קבצים`}</DialogTitle>
+          <DialogDescription>השם חובה, התאריכים לא.</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4 overflow-y-auto max-h-[50vh]">
+        <div className="space-y-4 py-4">
           {filesData.map((fileData, index) => (
             <Card key={fileData.id} className="p-4">
               <div className="space-y-3">
@@ -247,7 +238,7 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-2">
-                    <Label htmlFor={`relevant-${fileData.id}`} className="flex items-center gap-1 justify-end text-xs">
+                    <Label htmlFor={`relevant-${fileData.id}`} className="flex items-center gap-1 text-xs">
                       <span>תאריך רלוונטי</span>
                       <Calendar className="h-3 w-3" />
                     </Label>
@@ -262,7 +253,7 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor={`expiration-${fileData.id}`} className="flex items-center gap-1 justify-end text-xs">
+                    <Label htmlFor={`expiration-${fileData.id}`} className="flex items-center gap-1 text-xs">
                       <span>תאריך תפוגה</span>
                       <CalendarX className="h-3 w-3" />
                     </Label>
@@ -284,7 +275,7 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
         <div className="flex gap-2 flex-row-reverse border-t pt-4">
           <Button onClick={handleConfirm} disabled={!allNamesValid}>
             <Upload className="h-4 w-4 ms-2" />
-            העלה {filesData.length} קבצים
+            העלאה
           </Button>
           <Button onClick={onCancel} variant="outline">
             ביטול
@@ -295,116 +286,7 @@ function BulkPreUploadDialog({ files, definitionName, onConfirm, onCancel }) {
   );
 }
 
-/**
- * Single-file pre-upload dialog (kept for backward compatibility)
- */
-function PreUploadDialog({ file, definitionName, onConfirm, onCancel }) {
-  const [name, setName] = useState(file?.name || '');
-  const [relevantDate, setRelevantDate] = useState('');
-  const [expirationDate, setExpirationDate] = useState('');
-
-  useEffect(() => {
-    if (file) {
-      // For files with definition, use definition name; otherwise remove extension
-      if (definitionName) {
-        setName(definitionName);
-      } else {
-        const nameParts = file.name.split('.');
-        if (nameParts.length > 1) {
-          nameParts.pop();
-        }
-        setName(nameParts.join('.'));
-      }
-    }
-  }, [file, definitionName]);
-
-  const handleConfirm = () => {
-    onConfirm({
-      file: file,
-      name: name.trim() || file.name,
-      relevantDate: relevantDate || null,
-      expirationDate: expirationDate || null,
-    });
-  };
-
-  if (!file) return null;
-
-  return (
-    <Dialog open={!!file} onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="sm:max-w-[500px]">
-        <DialogHeader>
-          <DialogTitle className="text-end">הגדרות מסמך</DialogTitle>
-          <DialogDescription className="text-end">
-            ערוך את פרטי המסמך לפני ההעלאה
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
-            <Label htmlFor="doc-name" className="block">
-              שם המסמך <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="doc-name"
-             
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="לדוגמה: אישור רפואי"
-              disabled={!!definitionName}
-            />
-            <p className="text-xs text-muted-foreground">
-              {definitionName ? `שם מוגדר מראש: ${definitionName}` : `קובץ מקורי: ${file.name}`}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="relevant-date" className="flex items-center gap-2 justify-end">
-              <span>תאריך רלוונטי</span>
-              <Calendar className="h-4 w-4" />
-            </Label>
-            <Input
-              id="relevant-date"
-              type="date"
-              dir="ltr"
-              value={relevantDate}
-              onChange={(e) => setRelevantDate(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              תאריך הנפקה, אישור וכדומה
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="expiration-date" className="flex items-center gap-2 justify-end">
-              <span>תאריך תפוגה</span>
-              <CalendarX className="h-4 w-4" />
-            </Label>
-            <Input
-              id="expiration-date"
-              type="date"
-              dir="ltr"
-              value={expirationDate}
-              onChange={(e) => setExpirationDate(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              המסמך יסומן כפג תוקף לאחר תאריך זה
-            </p>
-          </div>
-        </div>
-
-        <div className="flex gap-2 flex-row-reverse">
-          <Button onClick={handleConfirm} disabled={!name.trim()}>
-            <Upload className="h-4 w-4 ms-2" />
-            העלה
-          </Button>
-          <Button onClick={onCancel} variant="outline">
-            ביטול
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
+const PREVIEWABLE_TYPES = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
 
 export default function StudentDocumentsSection({ student, session, orgId, onRefresh }) {
   const { activeOrg } = useOrg();
@@ -412,15 +294,19 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
   // Use polymorphic Documents table hook for fetching documents
   const {
     documents,
-    loading: _documentsLoading,
-    error: _documentsError,
-    fetchDocuments
+    loading: documentsLoading,
+    error: documentsError,
+    fetchDocuments,
+    updateDocument,
+    deleteDocument,
+    getDownloadUrl,
   } = useDocuments('student', student?.id);
   
-  const [loadState, setLoadState] = useState(REQUEST_STATE.idle);
+  const [loadState, setLoadState] = useState(REQUEST_STATE.loading);
+  const [definitionsError, setDefinitionsError] = useState(null);
+  const [definitionsVersion, setDefinitionsVersion] = useState(0);
   const [deleteState, setDeleteState] = useState(REQUEST_STATE.idle);
   const [definitions, setDefinitions] = useState([]);
-  const [isOpen, setIsOpen] = useState(false);
   const [uploadingDefId, setUploadingDefId] = useState(null);
   const [uploadingAdhoc, setUploadingAdhoc] = useState(false);
   const [backgroundUploads, setBackgroundUploads] = useState([]); // Active background uploads
@@ -438,7 +324,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
   // Permission check: member role can only preview files (no download/delete)
   const membershipRole = activeOrg?.membership?.role || 'member';
   const canDownloadFiles = membershipRole === 'admin' || membershipRole === 'owner';
-  const canDeleteFiles = membershipRole === 'admin' || membershipRole === 'owner';
+  const canDeleteFiles = isAdminOrOffice(membershipRole);
   
   // Filter definitions to show only those relevant to this student's tags
   const relevantDefinitions = definitions.filter(def => {
@@ -453,7 +339,10 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
   });
   
   // For mandatory check: only check definitions that are both relevant AND have matching files
-  const hasMissingMandatory = relevantDefinitions.some(
+  // A failed load says nothing about what is missing.
+  const loadError = documentsError || definitionsError;
+  const isLoadingFirst = loadState === REQUEST_STATE.loading || (documentsLoading && documents.length === 0);
+  const hasMissingMandatory = !loadError && !isLoadingFirst && relevantDefinitions.some(
     (def) => def.is_mandatory && !studentFiles.find((f) => f.definition_id === def.id)
   );
 
@@ -475,8 +364,10 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
   useEffect(() => {
     if (!session || !orgId) return;
 
+    let isCurrent = true;
     const loadDefinitions = async () => {
       setLoadState(REQUEST_STATE.loading);
+      setDefinitionsError(null);
       try {
         const { value } = await fetchSettingsValue({
           session,
@@ -484,27 +375,26 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           key: 'document_definitions',
         });
 
+        if (!isCurrent) return;
         const parsed = Array.isArray(value) ? value : [];
         setDefinitions(parsed);
         setLoadState(REQUEST_STATE.idle);
-        
-        // Note: Auto-open logic will run via hasMissingMandatory which uses relevantDefinitions
-        // No need to duplicate filtering here
       } catch (error) {
+        if (!isCurrent) return;
         console.error('Error loading document definitions:', error);
-        setLoadState(REQUEST_STATE.error);
+        setDefinitionsError(error);
+        setLoadState(REQUEST_STATE.idle);
       }
     };
 
-    loadDefinitions();
-  }, [session, orgId, student?.id]);
+    void loadDefinitions();
+    return () => { isCurrent = false; };
+  }, [session, orgId, student?.id, definitionsVersion]);
 
-  // Auto-open section if there are missing mandatory files (runs when definitions or tags change)
-  useEffect(() => {
-    if (hasMissingMandatory) {
-      setIsOpen(true);
-    }
-  }, [hasMissingMandatory]);
+  const retryLoad = () => {
+    if (documentsError) void fetchDocuments();
+    if (definitionsError) setDefinitionsVersion((version) => version + 1);
+  };
 
   const checkForDuplicates = useCallback(
     async (file) => {
@@ -513,7 +403,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
       const token = session.access_token;
       if (!token) {
         console.error('Session missing access_token', session);
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
+        toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
         return { has_duplicates: false, duplicates: [] };
       }
 
@@ -528,244 +418,13 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
         return result;
       } catch (error) {
         console.error('Duplicate check error:', error);
-        
-        const errorMessage = error?.message || '';
-        if (errorMessage.includes('401') || errorMessage.includes('Unauthorized')) {
-          toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        } else if (errorMessage.includes('403') || errorMessage.includes('Forbidden')) {
-          toast.error('אין לך הרשאה לבצע בדיקה זו');
-        } else if (extractSupportCode(error)) {
-          toast.error(errorMessage);
-        } else if (!errorMessage.includes('AbortError')) {
-          console.warn('Duplicate check error details:', error);
-        }
-        return { has_duplicates: false, duplicates: [] };
+        // Silent on cancel; 401/403 keep their messages; anything else says the check did not
+        // complete, with details and a support copy. check_failed lets the caller tell it apart.
+        return reportDuplicateCheckFailure(error, { toast, forbiddenMessage: 'אין הרשאה לבדיקה הזו.' });
       }
     },
     [session, orgId, student?.id]
   );
-
-  // DEPRECATED: handleFileUpload - replaced by handleBulkFileUpload for efficiency
-  // Kept commented out for reference during migration
-  /*
-  const handleFileUpload = useCallback(
-    async (file, definitionId = null, customName = null, relevantDate = null, expirationDate = null) => {
-      if (!orgId || !student?.id) return;
-
-      // Get fresh session token right before upload
-      let token;
-      try {
-        const authClient = getAuthClient();
-        const { data, error } = await authClient.auth.getSession();
-        
-        if (error || !data?.session?.access_token) {
-          console.error('Failed to get fresh session:', error);
-          toast.error('ההרשאה פגה. נא לרענן את הדף ולהתחבר מחדש', {
-            duration: 5000,
-            action: {
-              label: 'רענן',
-              onClick: () => window.location.reload(),
-            },
-          });
-          return;
-        }
-        
-        token = data.session.access_token;
-      } catch (error) {
-        console.error('Session refresh error:', error);
-        toast.error('שגיאה בקבלת הרשאה. נא לרענן את הדף', {
-          duration: 5000,
-          action: {
-            label: 'רענן',
-            onClick: () => window.location.reload(),
-          },
-        });
-        return;
-      }
-
-      // Validate file size
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(`הקובץ גדול מדי. הגודל המקסימלי הוא 10MB`);
-        return;
-      }
-
-      // Validate file type
-      if (!ALLOWED_TYPES.includes(file.type)) {
-        toast.error(`סוג קובץ לא נתמך. אנא העלה PDF, תמונה, או מסמך Word/Excel`);
-        return;
-      }
-
-      // Check for duplicates BEFORE uploading
-      const duplicateCheck = await checkForDuplicates(file);
-      if (duplicateCheck.has_duplicates) {
-        const duplicateList = duplicateCheck.duplicates
-          .map(d => `• ${d.file_name} (${d.student_name})`)
-          .join('\n');
-        
-        const confirmMessage = `הקובץ "${file.name}" כבר קיים במערכת:\n\n${duplicateList}\n\nהאם להעלות בכל זאת?`;
-        
-        if (!duplicateUploadApproved) {
-          toast.info('העלאת הקובץ בוטלה');
-          return;
-        }
-      }
-
-      // Generate upload ID for tracking
-      const uploadId = crypto.randomUUID();
-      const uploadInfo = {
-        id: uploadId,
-        fileName: file.name,
-        definitionId,
-        progress: 0,
-        status: 'uploading',
-      };
-
-      // Add to background uploads
-      setBackgroundUploads(prev => [...prev, uploadInfo]);
-
-      // Show toast with upload starting
-      const toastId = toast.loading(`מעלה: ${file.name}...`, {
-        description: '0%',
-      });
-
-      // Start upload immediately (background)
-      if (definitionId) {
-        setUploadingDefId(definitionId);
-      } else {
-        setUploadingAdhoc(true);
-      }
-
-      return new Promise((resolve) => {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('entity_type', 'student');
-        formData.append('entity_id', student.id);
-        formData.append('org_id', orgId);
-        if (definitionId) {
-          formData.append('definition_id', definitionId);
-        }
-        if (customName) {
-          formData.append('custom_name', customName);
-        }
-        if (relevantDate) {
-          formData.append('relevant_date', relevantDate);
-        }
-        if (expirationDate) {
-          formData.append('expiration_date', expirationDate);
-        }
-
-        const xhr = new XMLHttpRequest();
-
-        // Track upload progress
-        xhr.upload.addEventListener('progress', (e) => {
-          if (e.lengthComputable) {
-            const percentComplete = Math.round((e.loaded / e.total) * 100);
-            setBackgroundUploads(prev => 
-              prev.map(u => u.id === uploadId ? { ...u, progress: percentComplete } : u)
-            );
-            toast.loading(`מעלה: ${file.name}...`, {
-              id: toastId,
-              description: `${percentComplete}%`,
-            });
-          }
-        });
-
-        // Handle completion
-        xhr.addEventListener('load', async () => {
-          setUploadingDefId(null);
-          setUploadingAdhoc(false);
-          setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-
-          if (xhr.status >= 200 && xhr.status < 300) {
-            toast.success(`הקובץ ${file.name} הועלה בהצלחה!`, {
-              id: toastId,
-            });
-
-            // Refresh documents from hook only if student still exists
-            if (student?.id) {
-              await fetchDocuments();
-            }
-            
-            // Also refresh parent if callback provided
-            if (onRefresh) {
-              await onRefresh();
-            }
-            resolve(true);
-          } else {
-            try {
-              const errorData = JSON.parse(xhr.responseText);
-              let errorMsg = 'העלאת הקובץ נכשלה';
-              
-              if (xhr.status === 401 || errorData.message === 'invalid_or_expired_token' || errorData.message === 'missing_bearer') {
-                errorMsg = 'ההרשאה פגה במהלך ההעלאה';
-                toast.error(errorMsg, { 
-                  id: toastId,
-                  duration: 5000,
-                  action: {
-                    label: 'רענן',
-                    onClick: () => window.location.reload(),
-                  },
-                });
-              } else if (errorData.message === 'file_too_large') {
-                errorMsg = 'הקובץ גדול מדי (מקסימום 10MB)';
-                toast.error(errorMsg, { id: toastId });
-              } else if (errorData.message === 'invalid_file_type') {
-                errorMsg = 'סוג קובץ לא נתמך';
-                toast.error(errorMsg, { id: toastId });
-              } else if (errorData.details) {
-                errorMsg = errorData.details;
-                toast.error(errorMsg, { id: toastId });
-              } else {
-                toast.error(errorMsg, { id: toastId });
-              }
-            } catch {
-              if (xhr.status === 401) {
-                toast.error('ההרשאה פגה במהלך ההעלאה', { 
-                  id: toastId,
-                  duration: 5000,
-                  action: {
-                    label: 'רענן',
-                    onClick: () => window.location.reload(),
-                  },
-                });
-              } else {
-                toast.error(`העלאת הקובץ נכשלה (שגיאה ${xhr.status})`, { id: toastId });
-              }
-            }
-            resolve(false);
-          }
-        });
-
-        // Handle errors
-        xhr.addEventListener('error', () => {
-          setUploadingDefId(null);
-          setUploadingAdhoc(false);
-          setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-          toast.error(`שגיאת רשת בהעלאת ${file.name}`, { id: toastId });
-          resolve(false);
-        });
-
-        // Handle abort
-        xhr.addEventListener('abort', () => {
-          setUploadingDefId(null);
-          setUploadingAdhoc(false);
-          setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-          toast.info(`העלאת ${file.name} בוטלה`, { id: toastId });
-          resolve(false);
-        });
-
-        // Send request
-        xhr.open('POST', '/api/documents');
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-        xhr.setRequestHeader('X-Supabase-Authorization', `Bearer ${token}`);
-        xhr.setRequestHeader('x-supabase-authorization', `Bearer ${token}`);
-        xhr.setRequestHeader('x-supabase-auth', `Bearer ${token}`);
-        xhr.send(formData);
-      });
-    },
-    [orgId, student?.id, onRefresh, checkForDuplicates, ALLOWED_TYPES, MAX_FILE_SIZE, fetchDocuments]
-  );
-  */
 
   /**
    * Bulk upload multiple files in a single HTTP request
@@ -780,7 +439,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
         const authClient = getAuthClient();
         const { data, error } = await authClient.auth.getSession();
         if (error || !data?.session?.access_token) {
-          toast.error('ההרשאה פגה. נא לרענן את הדף');
+          toast.error('פג תוקף ההתחברות. יש להתחבר מחדש.');
           return;
         }
         token = data.session.access_token;
@@ -798,7 +457,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
 
       setBackgroundUploads(prev => [...prev, uploadInfo]);
 
-      const toastId = toast.loading(`מעלה ${filesData.length} קבצים...`, {
+      const toastId = toast.loading(`מעלים ${filesData.length} קבצים...`, {
         description: '0%',
       });
 
@@ -815,12 +474,9 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
         filesData.forEach(fileData => {
           formData.append('file', fileData.file);
           formData.append('custom_name', fileData.name);
-          if (fileData.relevantDate) {
-            formData.append('relevant_date', fileData.relevantDate);
-          }
-          if (fileData.expirationDate) {
-            formData.append('expiration_date', fileData.expirationDate);
-          }
+          // The server matches the dates to the files by their order, so an empty date is sent too.
+          formData.append('relevant_date', fileData.relevantDate || '');
+          formData.append('expiration_date', fileData.expirationDate || '');
         });
 
         // Append common metadata
@@ -835,11 +491,12 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
 
         xhr.upload.addEventListener('progress', (e) => {
           if (e.lengthComputable) {
+            // eslint-disable-next-line no-restricted-syntax -- not money: upload progress percentage
             const percentComplete = Math.round((e.loaded / e.total) * 100);
             setBackgroundUploads(prev =>
               prev.map(u => u.id === uploadId ? { ...u, progress: percentComplete } : u)
             );
-            toast.loading(`מעלה ${filesData.length} קבצים...`, {
+            toast.loading(`מעלים ${filesData.length} קבצים...`, {
               id: toastId,
               description: `${percentComplete}%`,
             });
@@ -860,15 +517,15 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                 toast.warning(`הועלו ${summary.uploaded} מתוך ${summary.total} קבצים`, {
                   id: toastId,
                   duration: 5000,
-                  description: `${summary.failed} קבצים נכשלו`
+                  description: refusedFilesText(result),
                 });
               } else {
-                toast.success(`${summary.uploaded} קבצים הועלו בהצלחה!`, {
+                toast.success(`${summary.uploaded} קבצים הועלו`, {
                   id: toastId,
                 });
               }
             } catch {
-              toast.success(`${filesData.length} קבצים הועלו בהצלחה!`, {
+              toast.success(`${filesData.length} קבצים הועלו`, {
                 id: toastId,
               });
             }
@@ -883,9 +540,9 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           } else {
             try {
               const errorData = JSON.parse(xhr.responseText);
-              toast.error(createSupportAwareApiError(errorData, xhr.status, 'העלאת הקבצים נכשלה').message, { id: toastId });
+              toast.apiError(createSupportAwareApiError(errorData, xhr.status), { fallback: 'העלאת הקבצים נכשלה.', id: toastId });
             } catch {
-              toast.error(`העלאת הקבצים נכשלה (שגיאה ${xhr.status})`, { id: toastId });
+              toast.error('העלאת הקבצים נכשלה.', { id: toastId });
             }
             resolve(false);
           }
@@ -895,7 +552,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           setUploadingDefId(null);
           setUploadingAdhoc(false);
           setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-          toast.error('שגיאת רשת בהעלאת הקבצים', { id: toastId });
+          toast.error('העלאת הקבצים נכשלה. יש לבדוק את החיבור לאינטרנט ולנסות שוב.', { id: toastId });
           resolve(false);
         });
 
@@ -918,53 +575,19 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     [orgId, student?.id, session, onRefresh, fetchDocuments]
   );
 
-  const handleFileDelete = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
-      }
-
-      setDeleteState(REQUEST_STATE.loading);
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Delete failed');
-        }
-
-        toast.success('הקובץ נמחק בהצלחה!');
-        setDeleteState(REQUEST_STATE.idle);
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('File delete failed', error);
-        toast.error(`מחיקת הקובץ נכשלה: ${error?.message || 'שגיאה לא ידועה'}`);
-        setDeleteState(REQUEST_STATE.error);
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
+  const handleFileDelete = useCallback(async (fileId) => {
+    setDeleteState(REQUEST_STATE.loading);
+    try {
+      await deleteDocument(fileId);
+      toast.success('הקובץ נמחק');
+      setDeleteState(REQUEST_STATE.idle);
+      await onRefresh?.();
+    } catch (error) {
+      console.error('File delete failed', error);
+      toast.apiError(error, { action: 'מחיקת קובץ', fallback: 'מחיקת הקובץ נכשלה.' });
+      setDeleteState(REQUEST_STATE.error);
+    }
+  }, [deleteDocument, onRefresh]);
 
   const requestFileDelete = useCallback((file) => {
     setDeleteDialogFile(file);
@@ -977,206 +600,62 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     await handleFileDelete(fileId);
   }, [deleteDialogFile, handleFileDelete]);
 
-  const handleToggleResolved = useCallback(
-    async (fileId, currentResolved) => {
-      if (!session || !orgId) return;
+  const handleToggleResolved = useCallback(async (fileId, currentResolved) => {
+    const newResolved = !currentResolved;
+    const toastId = toast.loading(newResolved ? 'מסמנים כטופל...' : 'מבטלים את הסימון...');
+    try {
+      await updateDocument(fileId, { resolved: newResolved });
+      toast.success(newResolved ? 'המסמך סומן כטופל' : 'הסימון בוטל', { id: toastId });
+      await onRefresh?.();
+    } catch (error) {
+      console.error('Toggle resolved failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
+    }
+  }, [updateDocument, onRefresh]);
 
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
+  const handleEditFile = useCallback(async ({ fileId, name, relevantDate, expirationDate }) => {
+    const toastId = toast.loading('מעדכנים את המסמך...');
+    try {
+      await updateDocument(fileId, { name, relevant_date: relevantDate, expiration_date: expirationDate });
+      toast.success('המסמך עודכן', { id: toastId });
+      setEditingFile(null);
+      await onRefresh?.();
+    } catch (error) {
+      console.error('Edit file failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'עדכון מסמך', fallback: 'עדכון המסמך נכשל.' });
+    }
+  }, [updateDocument, onRefresh]);
+
+  const handleFileDownload = useCallback(async (fileId) => {
+    const toastId = toast.loading('מכינים להורדה...');
+    try {
+      window.location.href = await getDownloadUrl(fileId); // Opening the address starts the download
+      toast.success('ההורדה התחילה', { id: toastId });
+    } catch (error) {
+      console.error('File download failed', error);
+      toast.dismiss(toastId);
+      toast.apiError(error, { action: 'הורדת קובץ', fallback: 'הורדת הקובץ נכשלה.' });
+    }
+  }, [getDownloadUrl]);
+
+  const handleFilePreview = useCallback(async (fileId) => {
+    const type = studentFiles.find((file) => file.id === fileId)?.type || '';
+    if (!PREVIEWABLE_TYPES.includes(type)) {
+      toast.info('תצוגה מקדימה זמינה רק עבור PDF ותמונות');
+      return;
+    }
+    try {
+      const previewWindow = window.open(await getDownloadUrl(fileId, true), '_blank');
+      if (!previewWindow) {
+        toast.error('הדפדפן חסם את הצפייה. יש לאפשר חלונות קופצים לאתר.');
       }
-
-      const newResolved = !currentResolved;
-      const toastId = toast.loading(newResolved ? 'מסמן כטופל...' : 'מבטל סימון...');
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            resolved: newResolved,
-          }),
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Update failed');
-        }
-
-        toast.success(newResolved ? 'המסמך סומן כטופל!' : 'הסימון בוטל!', { id: toastId });
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('Toggle resolved failed', error);
-        toast.error(`עדכון המסמך נכשל: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
-
-  const handleEditFile = useCallback(
-    async ({ fileId, name, relevantDate, expirationDate }) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        console.error('Session missing access_token');
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
-      }
-
-      const toastId = toast.loading('מעדכן מסמך...');
-
-      try {
-        const response = await fetch(`/api/documents/${fileId}?org_id=${orgId}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'X-Supabase-Authorization': `Bearer ${token}`,
-            'x-supabase-authorization': `Bearer ${token}`,
-            'x-supabase-auth': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            name: name,
-            relevant_date: relevantDate,
-            expiration_date: expirationDate,
-          }),
-        });
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Update failed');
-        }
-
-        toast.success('המסמך עודכן בהצלחה!', { id: toastId });
-        setEditingFile(null);
-        
-        // Refresh documents from hook
-        await fetchDocuments();
-        
-        // Also refresh parent if callback provided
-        if (onRefresh) {
-          await onRefresh();
-        }
-      } catch (error) {
-        console.error('Edit file failed', error);
-        toast.error(`עדכון המסמך נכשל: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
-      }
-    },
-    [session, orgId, onRefresh, fetchDocuments]
-  );
-
-  const handleFileDownload = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
-      }
-
-      const toastId = toast.loading('מכין להורדה...');
-
-      try {
-        // Get download URL
-        const response = await fetch(
-          `/api/documents-download?document_id=${encodeURIComponent(fileId)}&org_id=${encodeURIComponent(orgId)}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'X-Supabase-Authorization': `Bearer ${token}`,
-              'x-supabase-authorization': `Bearer ${token}`,
-              'x-supabase-auth': `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Failed to get download URL');
-        }
-
-        const { url } = await response.json();
-        window.location.href = url; // Navigate to URL to trigger download
-        
-        toast.success('קובץ הורד בהצלחה', { id: toastId });
-      } catch (error) {
-        console.error('File download failed', error);
-        toast.error(`הורדת הקובץ נכשלה: ${error?.message || 'שגיאה לא ידועה'}`, { id: toastId });
-      }
-    },
-    [session, orgId]
-  );
-
-  const handleFilePreview = useCallback(
-    async (fileId) => {
-      if (!session || !orgId) return;
-
-      const token = session.access_token;
-      if (!token) {
-        toast.error('שגיאת הרשאה. נא להתחבר מחדש');
-        return;
-      }
-
-      try {
-        // Get presigned preview URL from polymorphic documents endpoint
-        const response = await fetch(
-          `/api/documents-download?document_id=${encodeURIComponent(fileId)}&org_id=${encodeURIComponent(orgId)}&preview=true`,
-          {
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'X-Supabase-Authorization': `Bearer ${token}`,
-              'x-supabase-authorization': `Bearer ${token}`,
-              'x-supabase-auth': `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw await readDocumentActionError(response, 'Failed to get preview URL');
-        }
-
-        const { url, contentType } = await response.json();
-        
-        // For supported preview types, open in iframe or new tab
-        const previewableTypes = [
-          'application/pdf',
-          'image/jpeg',
-          'image/jpg', 
-          'image/png',
-          'image/gif',
-        ];
-
-        if (previewableTypes.some(type => contentType?.includes(type))) {
-          // Open in new window for preview (browser will render it)
-          const previewWindow = window.open(url, '_blank');
-          if (!previewWindow) {
-            toast.error('נא לאפשר חלונות קופצים כדי לצפות בקובץ');
-          }
-        } else {
-          // For non-previewable types, show message
-          toast.info('תצוגה מקדימה זמינה רק עבור PDF ותמונות');
-        }
-      } catch (error) {
-        console.error('File preview failed', error);
-        toast.error(`תצוגה מקדימה נכשלה: ${error?.message || 'שגיאה לא ידועה'}`);
-      }
-    },
-    [session, orgId]
-  );
+    } catch (error) {
+      console.error('File preview failed', error);
+      toast.apiError(error, { action: 'צפייה בקובץ', fallback: 'פתיחת הקובץ נכשלה.' });
+    }
+  }, [studentFiles, getDownloadUrl]);
 
   const handleFileInputChange = useCallback(
     async (event, definitionId = null) => {
@@ -1204,6 +683,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           return {
             file,
             hasDuplicates: result.has_duplicates,
+            checkFailed: result.check_failed === true,
             duplicates: result.duplicates || []
           };
         })
@@ -1227,7 +707,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
             {
               description: duplicateInfo,
               action: {
-                label: 'כן, העלה בכל זאת',
+                label: 'העלאה בכל זאת',
                 onClick: () => resolve(true),
               },
               cancel: {
@@ -1349,14 +829,6 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
     return file.definition_id && !definitions.find(def => def.id === file.definition_id);
   };
 
-  // Get definition name for a file (current name if definition exists, stored name if orphaned)
-  const _getDefinitionNameForFile = (file) => {
-    if (!file.definition_id) return null;
-    const currentDef = definitions.find(def => def.id === file.definition_id);
-    return currentDef?.name || file.definition_name || null;
-  };
-  void _getDefinitionNameForFile; // Mark as intentionally unused
-
   return (
     <>
       <BulkPreUploadDialog
@@ -1376,49 +848,42 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
           <AlertDialogHeader>
             <AlertDialogTitle>מחיקת קובץ</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteDialogFile ? `האם למחוק את הקובץ "${deleteDialogFile.name}"? פעולה זו אינה ניתנת לביטול.` : ''}
+              {deleteDialogFile ? `הקובץ "${deleteDialogFile.name}" יימחק ולא יהיה אפשר לשחזר אותו.` : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleteState === REQUEST_STATE.loading}>ביטול</AlertDialogCancel>
             <AlertDialogAction onClick={confirmFileDelete} disabled={deleteState === REQUEST_STATE.loading}>
               {deleteState === REQUEST_STATE.loading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-              מחק
+              מחיקה
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <Card className="border-slate-200">
-        <CollapsibleTrigger asChild>
-          <CardHeader className="cursor-pointer hover:bg-slate-50 transition-colors">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <FileText className="h-5 w-5 text-amber-600" />
-                <CardTitle className="text-lg font-semibold">מסמכים וקבצים</CardTitle>
+          <CardHeader>
+            <div className="flex w-full items-center">
+              <span className="flex flex-wrap items-center gap-3">
+                <FileText className="h-5 w-5 text-amber-600" aria-hidden="true" />
+                <span className="text-lg font-semibold">מסמכים וקבצים</span>
                 {hasMissingMandatory && (
                   <Badge variant="destructive" className="gap-1">
                     <AlertCircle className="h-3 w-3" />
                     חסרים מסמכים
                   </Badge>
                 )}
-              </div>
-              <Button variant="ghost" size="sm">
-                {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-              </Button>
+              </span>
             </div>
           </CardHeader>
-        </CollapsibleTrigger>
 
-        <CollapsibleContent>
           <CardContent className="space-y-6 pt-4">
             {/* Background Upload Indicator */}
             {backgroundUploads.length > 0 && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-2">
                 <div className="flex items-center gap-2 text-sm font-medium text-blue-900">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  מעלה {backgroundUploads.length} קבצים ברקע
+                  העלאת קבצים ברקע
                 </div>
                 {backgroundUploads.map(upload => (
                   <div key={upload.id} className="text-xs text-blue-800">
@@ -1437,14 +902,18 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
               </div>
             )}
 
-            {loadState === REQUEST_STATE.loading && (
-              <div className="text-center py-8">
+            {isLoadingFirst && !loadError && (
+              <div className="text-center py-8" role="status">
                 <Loader2 className="h-8 w-8 animate-spin mx-auto mb-2 text-slate-400" />
-                <p className="text-sm text-slate-600">טוען מסמכים...</p>
+                <p className="text-sm text-slate-600">טוענים מסמכים...</p>
               </div>
             )}
 
-            {loadState === REQUEST_STATE.idle && (
+            {loadError && (
+              <LoadFailedNotice message="טעינת המסמכים נכשלה." error={loadError} onRetry={retryLoad} retrying={documentsLoading || loadState === REQUEST_STATE.loading} />
+            )}
+
+            {!isLoadingFirst && !loadError && (
               <>
                 {/* Upload Guidelines */}
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm">
@@ -1478,7 +947,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                   {file && canDownloadFiles ? (
                                     <button
                                       onClick={() => handleFilePreview(file.id)}
-                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer text-end"
+                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer text-start"
                                     >
                                       {def.name}
                                     </button>
@@ -1541,7 +1010,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                         onClick={() => handleFileDownload(file.id)}
                                       >
                                         <Download className="h-4 w-4" />
-                                        הורד
+                                        הורדה
                                       </Button>
                                     ) : (
                                       <Button
@@ -1563,12 +1032,12 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                         {file.resolved ? (
                                           <>
                                             <CheckCircle2 className="h-4 w-4" />
-                                            בטל סימון
+                                            ביטול הסימון
                                           </>
                                         ) : (
                                           <>
                                             <CheckCircle2 className="h-4 w-4" />
-                                            סמן כטופל
+                                            סימון כטופל
                                           </>
                                         )}
                                       </Button>
@@ -1581,11 +1050,12 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                           onClick={() => setEditingFile(file)}
                                         >
                                           <Edit className="h-4 w-4" />
-                                          ערוך
+                                          עריכה
                                         </Button>
                                         <Button
                                           size="sm"
                                           variant="ghost"
+                                          aria-label="מחיקת הקובץ"
                                           onClick={() => requestFileDelete(file)}
                                           disabled={deleteState === REQUEST_STATE.loading}
                                         >
@@ -1683,7 +1153,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                   {canDownloadFiles ? (
                                     <button
                                       onClick={() => handleFilePreview(file.id)}
-                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer text-end"
+                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline cursor-pointer text-start"
                                     >
                                       {displayName}
                                     </button>
@@ -1744,7 +1214,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                   onClick={() => handleFileDownload(file.id)}
                                 >
                                   <Download className="h-4 w-4" />
-                                  הורד
+                                  הורדה
                                 </Button>
                               ) : (
                                 <Button
@@ -1766,12 +1236,12 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                   {file.resolved ? (
                                     <>
                                       <CheckCircle2 className="h-4 w-4" />
-                                      בטל סימון
+                                      ביטול הסימון
                                     </>
                                   ) : (
                                     <>
                                       <CheckCircle2 className="h-4 w-4" />
-                                      סמן כטופל
+                                      סימון כטופל
                                     </>
                                   )}
                                 </Button>
@@ -1784,11 +1254,12 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
                                     onClick={() => setEditingFile(file)}
                                   >
                                     <Edit className="h-4 w-4" />
-                                    ערוך
+                                    עריכה
                                   </Button>
                                   <Button
                                     size="sm"
                                     variant="ghost"
+                                    aria-label="מחיקת הקובץ"
                                     onClick={() => requestFileDelete(file)}
                                     disabled={deleteState === REQUEST_STATE.loading}
                                   >
@@ -1839,9 +1310,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
               </>
             )}
           </CardContent>
-        </CollapsibleContent>
       </Card>
-    </Collapsible>
     </>
   );
 }

@@ -7,6 +7,7 @@
  */
 
 import { authenticatedFetch } from '../../../lib/api-client.js';
+import { fetchWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 /**
  * Request a pre-signed R2 PUT URL from the Azure gatekeeper endpoint.
@@ -269,9 +270,11 @@ export async function createRelationCandidate(workspaceId, { customerCandidateId
 export async function searchLinkTargets({ identityNumber, query, entityType } = {}) {
   const params = new URLSearchParams();
   if (identityNumber) params.set('identity_number', identityNumber);
-  if (query) params.set('query', query);
   if (entityType) params.set('entity_type', entityType);
-  return authenticatedFetch(`/api/import-link-search?${params}`);
+  return fetchWithLayoutFix(query, (text) => {
+    if (text) params.set('query', text);
+    return authenticatedFetch(`/api/import-link-search?${params}`);
+  }, (payload) => !payload?.results?.length);
 }
 
 /**

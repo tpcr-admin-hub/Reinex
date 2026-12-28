@@ -21,7 +21,7 @@
     --muted-foreground: 215.4 16.3% 46.9%;
     --accent: 210 40% 96.1%;
     --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 72% 45%;
     --destructive-foreground: 210 40% 98%;
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
@@ -84,7 +84,11 @@
   body {
     @apply bg-background text-foreground;
   }
-  html { font-size: calc(16px * var(--a11y-font-scale, 1)); }
+  html { font-size: calc(16px * var(--a11y-font-scale, 1)); --card-space: 1.5rem; --card-title: 1.5rem; }
+  /* The inner space and the title of a card (components/ui/card.jsx) on a phone. */
+  @media (max-width: 639px) {
+    html { --card-space: 0.875rem; --card-title: 1.125rem; }
+  }
   th, td {
     text-align: start;
   }
@@ -179,4 +183,52 @@
 /* Respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
+/* The pay printouts are laid out in their own hidden iframe; their styles are in
+   src/features/finance/components/pay-print-styles.js. */
+
+/* Settings on a phone: a card is one row with its title, and the whole row is its button. The button
+   keeps its name for assistive technology and its focus ring. */
+@media (max-width: 639px) {
+  .settings-tiles > * {
+    flex-direction: row;
+    align-items: center;
+    display: flex;
+    min-height: 3.5rem;
+  }
+  .settings-tiles > *::after {
+    content: '‹';
+    margin-inline: auto 1rem;
+    font-size: 1.5rem;
+    line-height: 1;
+    color: rgb(100 116 139);
+  }
+  .settings-tiles > * > :first-child {
+    flex: 1;
+    padding-block: 0.625rem;
+  }
+  .settings-tiles > * > :first-child > :first-child {
+    align-items: center;
+  }
+  .settings-tiles > * > :first-child > :not(:first-child) {
+    display: none;
+  }
+  .settings-tiles > * > :last-child {
+    position: static;
+    margin: 0;
+    padding: 0;
+  }
+  .settings-tiles button {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    border-color: transparent;
+    border-radius: inherit;
+    background: transparent;
+    font-size: 0;
+    box-shadow: none;
+  }
+  .settings-tiles button > svg {
+    display: none;
+  }
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { roundTo2 } from '@/lib/round.js';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -40,7 +41,7 @@ function formatFileSize(bytes) {
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  const size = Math.round((bytes / Math.pow(k, i)) * 100) / 100;
+  const size = roundTo2(bytes / Math.pow(k, i));
   return `${size} ${sizes[i]}`;
 }
 
@@ -78,8 +79,6 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       try {
         setLoading(true);
         
-        // Load instructor record (filtered to current user by backend)
-        console.log('[MyInstructorDocuments] Loading instructor data for userId:', userId, 'orgId:', orgId);
         const instructors = await authenticatedFetch(
           `instructors?org_id=${orgId}`,
           {
@@ -87,12 +86,12 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
             method: 'GET',
           }
         );
-        console.log('[MyInstructorDocuments] Instructors loaded:', instructors);
 
-        const myInstructor = Array.isArray(instructors) && instructors.length > 0 ? instructors[0] : null;
+        // An admin or the office gets every employee here, so the row is found by the user.
+        const myInstructor = Array.isArray(instructors) ? instructors.find((employee) => employee.user_id === userId) : null;
         
         if (!myInstructor) {
-          toast.error('לא נמצא רשומת מדריך עבור המשתמש');
+          toast.error('לא נמצא כרטיס עובד/ת למשתמש הזה');
           setLoading(false);
           return;
         }
@@ -110,7 +109,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
         setDefinitions(parsed);
       } catch (error) {
         console.error('[MyInstructorDocuments] Failed to load data:', error);
-        toast.error(`טעינת נתונים נכשלה: ${error.message}`);
+        toast.apiError(error, { fallback: 'טעינת נתונים נכשלה.' });
       } finally {
         setLoading(false);
       }
@@ -162,7 +161,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       await fetchDocuments();
     } catch (error) {
       setBackgroundUploads(prev => prev.filter(u => u.id !== uploadId));
-      toast.error(error.message || 'העלאת הקובץ נכשלה');
+      toast.apiError(error, { fallback: 'העלאת הקובץ נכשלה' });
     } finally {
       if (definitionId) {
         setUploadingDefId(null);
@@ -190,27 +189,22 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     ];
 
-    console.log('🔵 [UPLOAD] Validating file', { size: file.size, type: file.type, maxSize: MAX_FILE_SIZE_BYTES });
 
     // Validate file size
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      console.log('❌ [UPLOAD] File too large', { size: file.size, max: MAX_FILE_SIZE_BYTES });
       toast.error('הקובץ גדול מדי. גודל מקסימלי: 10MB');
       return;
     }
 
     // Validate file type
     if (!ALLOWED_MIME_TYPES.includes(file.type)) {
-      console.log('❌ [UPLOAD] Invalid file type', { type: file.type, allowed: ALLOWED_MIME_TYPES });
       toast.error('סוג קובץ לא נתמך. נא להעלות PDF, תמונה, Word או Excel');
       return;
     }
     
-    console.log('✅ [UPLOAD] File validation passed');
 
     // Check for duplicates before upload
     try {
-      console.log('🔍 [UPLOAD] Checking for duplicates...');
       
       const response = await checkDocumentDuplicate({
         entityType: 'instructor',
@@ -220,10 +214,8 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
         sessionToken: session?.access_token,
       });
 
-      console.log('✅ [UPLOAD] Duplicate check response:', response);
       
       if (response.has_duplicates && response.duplicates.length > 0) {
-        console.log('⚠️ [UPLOAD] Duplicates found, showing dialog', response.duplicates);
         // Show duplicate confirmation dialog
         setDuplicateDialog({
           file,
@@ -232,7 +224,6 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
           duplicates: response.duplicates,
         });
       } else {
-        console.log('✅ [UPLOAD] No duplicates, proceeding with upload');
         // No duplicates, proceed with upload
         performUpload(file, definitionId, definitionName);
       }
@@ -262,14 +253,13 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
       
       if (url) {
         window.location.href = url; // Navigate to presigned URL to trigger download
-        toast.success('קובץ הורד בהצלחה', { id: toastId });
+        toast.success('ההורדה הושלמה', { id: toastId });
       } else {
         throw new Error('No download URL in response');
       }
     } catch (error) {
       console.error('Download error:', error);
-      console.error('Error details:', error.message, error.data);
-      toast.error(`הורדת הקובץ נכשלה: ${error.message || 'שגיאה לא ידועה'}`, { id: toastId });
+      toast.apiError(error, { fallback: 'הורדת הקובץ נכשלה.', id: toastId });
     }
   }, [instructor, getDownloadUrl]);
 
@@ -368,7 +358,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
                 performUpload(file, definitionId, definitionName);
               }}
             >
-              העלה בכל זאת
+              העלאה בכל זאת
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -517,7 +507,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
                       ) : (
                         <>
                           <Upload className="h-4 w-4 ms-2" />
-                          {files.length > 0 ? 'העלה קובץ נוסף' : 'העלה קובץ'}
+                          {files.length > 0 ? 'העלאת קובץ נוסף' : 'העלאת קובץ'}
                         </>
                       )}
                     </Button>
@@ -561,7 +551,7 @@ export default function MyInstructorDocuments({ session, orgId, userId }) {
               ) : (
                 <>
                   <Upload className="h-4 w-4 ms-2" />
-                  העלה קובץ
+                  העלאת קובץ
                 </>
               )}
             </Button>

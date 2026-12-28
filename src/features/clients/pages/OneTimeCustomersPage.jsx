@@ -1,3 +1,4 @@
+import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageLayout from '@/components/ui/PageLayout.jsx';
@@ -9,10 +10,11 @@ import { Loader2, Search, UserRound, Phone, Mail } from 'lucide-react';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useClientProfiles } from '@/hooks/useOrgData.js';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import CreateClientProfileDialog from '@/features/clients/components/CreateClientProfileDialog.jsx';
-import ClientBillingWorkspace from '@/features/clients/components/ClientBillingWorkspace.jsx';
+import ClientWalletWorkspace from '@/features/finance/components/ClientWalletWorkspace.jsx';
 import DetailTabsShell from '@/components/ui/DetailTabsShell.jsx';
 import OneTimeCustomerHeader from '@/features/clients/components/OneTimeCustomerHeader.jsx';
 import OneTimeCustomerOverviewTab from '@/features/clients/components/OneTimeCustomerOverviewTab.jsx';
@@ -51,8 +53,11 @@ export default function OneTimeCustomersPage() {
     [...clientProfiles].sort((left, right) => renderDisplayName(left).localeCompare(renderDisplayName(right), 'he'))
   ), [clientProfiles]);
 
+  const latestDetail = useLatestRequest();
   const loadDetailProfile = useCallback(async () => {
     if (!clientProfileId || !canFetch) return;
+    // A late answer for a client the page has left is dropped.
+    const isCurrent = latestDetail.begin();
     setDetailState('loading');
     setDetailError('');
     try {
@@ -60,25 +65,33 @@ export default function OneTimeCustomersPage() {
         session,
         params: { org_id: activeOrgId },
       });
+      if (!isCurrent()) return;
+      // The client is a student: their card is the student's.
+      if (profile?.student_id) {
+        navigate(`/students/${profile.student_id}`, { replace: true });
+        return;
+      }
       setDetailProfile(profile || null);
       setDetailState('idle');
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load one-time customer profile', error);
       setDetailProfile(null);
       setDetailState('error');
       setDetailError(error?.message || 'טעינת כרטיס הלקוח/ה נכשלה.');
     }
-  }, [activeOrgId, canFetch, clientProfileId, session]);
+  }, [activeOrgId, canFetch, clientProfileId, latestDetail, navigate, session]);
 
   useEffect(() => {
     if (clientProfileId && canFetch) {
       void loadDetailProfile();
     } else {
+      latestDetail.cancel();
       setDetailProfile(null);
       setDetailState('idle');
       setDetailError('');
     }
-  }, [canFetch, clientProfileId, loadDetailProfile]);
+  }, [canFetch, clientProfileId, latestDetail, loadDetailProfile]);
 
   if (!canManage) {
     return (
@@ -102,7 +115,7 @@ export default function OneTimeCustomersPage() {
       {
         key: 'financial',
         label: 'כספים',
-        content: <ClientBillingWorkspace clientProfile={detailProfile} />,
+        content: <ClientWalletWorkspace clientProfileId={detailProfile?.id || ''} />,
       },
       {
         key: 'forms',
@@ -169,14 +182,14 @@ export default function OneTimeCustomersPage() {
       subtitle="לקוחות עם היסטוריה של טפסים או מפגשים חד-פעמיים, בלי להפוך אותם אוטומטית לתלמידים."
       actions={(
         <Button type="button" onClick={() => setCreateOpen(true)}>
-          צור לקוח/ה חד-פעמי/ת
+          הוספת לקוח/ה
         </Button>
       )}
     >
       <div className="space-y-6">
         <Card className="border-border/70 shadow-sm">
           <CardHeader className="pb-3">
-            <CardTitle className="text-lg">חיפוש וגילוי</CardTitle>
+            <CardTitle className="text-lg">חיפוש</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="relative max-w-xl">
@@ -189,7 +202,7 @@ export default function OneTimeCustomersPage() {
               />
             </div>
             <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
-              <div>{sortedProfiles.length} פרופילים זמינים בתצוגה זו</div>
+              <div>{sortedProfiles.length === 1 ? 'לקוח אחד' : `${sortedProfiles.length} לקוחות`}</div>
               <Button type="button" variant="outline" size="sm" onClick={() => refetchClientProfiles()}>
                 רענון
               </Button>
@@ -217,7 +230,9 @@ export default function OneTimeCustomersPage() {
           {!loadingClientProfiles && !clientProfilesError && sortedProfiles.length === 0 ? (
             <Card className="md:col-span-2 xl:col-span-3">
               <CardContent className="py-12 text-center text-muted-foreground">
-                לא נמצאו לקוחות חד-פעמיים לפי הסינון הנוכחי.
+                {search.trim()
+                  ? 'לא נמצאו לקוחות חד-פעמיים לפי החיפוש.'
+                  : 'אין עדיין לקוחות חד-פעמיים.'}
               </CardContent>
             </Card>
           ) : null}
@@ -232,7 +247,7 @@ export default function OneTimeCustomersPage() {
                       {profile.identity_number || 'ללא תעודת זהות'}
                     </div>
                   </div>
-                  <Badge variant="secondary">חד-פעמי/ת</Badge>
+                  <Badge variant={profile.is_active === false ? 'outline' : 'secondary'}>{profile.is_active === false ? 'לא פעיל/ה' : 'חד-פעמי/ת'}</Badge>
                 </div>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
@@ -250,12 +265,12 @@ export default function OneTimeCustomersPage() {
                 </div>
                 {profile.guardian ? (
                   <div className="rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-                    איש קשר: {renderDisplayName(profile.guardian)}{profile.guardian.relationship ? ` • ${profile.guardian.relationship}` : ''}
+                    איש קשר: {renderDisplayName(profile.guardian)}{profile.guardian.relationship ? ` • ${guardianRelationshipLabel(profile.guardian.relationship)}` : ''}
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <Button asChild variant="outline" size="sm">
-                    <Link to={`/one-time-customers/${profile.id}/overview`}>פתח כרטיס</Link>
+                    <Link to={`/one-time-customers/${profile.id}/overview`}>פתיחת הכרטיס</Link>
                   </Button>
                   {Array.isArray(profile.tags) && profile.tags.length > 0 ? (
                     <div className="flex flex-wrap justify-end gap-2">

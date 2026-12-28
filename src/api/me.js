@@ -1,6 +1,6 @@
 import { authenticatedFetch } from '@/lib/api-client.js';
 
-function normalizeAccount(record) {
+function normalizeAccount(record, suggestions = null) {
   if (!record || typeof record !== 'object') {
     return null;
   }
@@ -20,6 +20,10 @@ function normalizeAccount(record) {
     canSelfDeactivate: Boolean(record.can_self_deactivate),
     canSelfReactivate: Boolean(record.can_self_reactivate),
     needsSetup: Boolean(record.needs_setup),
+    // What the inviting farm wrote; fills only empty fields of the setup form.
+    setupSuggestions: suggestions
+      ? { firstName: suggestions.first_name || '', lastName: suggestions.last_name || '', phone: suggestions.phone || '' }
+      : null,
   };
 }
 
@@ -28,7 +32,7 @@ export async function fetchMyAccount(options = {}) {
     method: 'GET',
     ...options,
   });
-  return normalizeAccount(response?.account);
+  return normalizeAccount(response?.account, response?.setup_suggestions);
 }
 
 export async function updateMyAccount(payload, options = {}) {

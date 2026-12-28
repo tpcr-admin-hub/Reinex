@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { SETUP_SQL_SCRIPT } from '../src/lib/setup-sql.js';
+import { SETUP_SQL_SCRIPT } from '../database/setup-sql.js';
 
 const root = process.cwd();
 const setupSql = String(SETUP_SQL_SCRIPT || '');
@@ -11,10 +11,14 @@ const JS_FILE_PATTERN = /\.js$/i;
 
 const EXPECTED_CONFLICTS_BY_TABLE = {
   Settings: ['org_id,key'],
-  grace_cancellation_requests: ['org_id,lesson_participant_id'],
+  SettingsHistory: ['org_id,key,employee_id,effective_date'],
+  client_settings_history: ['org_id,client_profile_id,setting_key,effective_date'],
+  service_price_history: ['org_id,service_id,effective_date'],
+  hmo_track_price_history: ['org_id,track_id,effective_date'],
   instructor_service_capabilities: ['org_id,employee_id,service_id'],
   instructor_profiles: ['employee_id'],
   client_guardians: ['org_id,client_profile_id,guardian_id'],
+  instructor_breaks: ['org_id,break_template_id,template_occurrence_date'],
   import_rows: ['workspace_id,source_reference,row_index'],
   import_candidates: ['workspace_id,entity_type,import_key'],
 };
@@ -254,11 +258,71 @@ function validateConflictIndexesExistInSql() {
   return errs;
 }
 
+// Tables that carry an org_id column in setup-sql.js: rows that belong to one organisation.
+function collectTenantTables(sqlText) {
+  const tables = new Set();
+  const createPattern = /CREATE TABLE IF NOT EXISTS\s+public\.("?)(\w+)\1\s*\(([\s\S]*?)\n\);/gi;
+  let match;
+  while ((match = createPattern.exec(sqlText)) !== null) {
+    if (/^\s*"?org_id"?\s+uuid/im.test(match[3])) {
+      tables.add(match[2]);
+    }
+  }
+  return tables;
+}
+
+// Reads in api/_shared that are deliberately not filtered by the request's org, with the reason.
+const UNSCOPED_SHARED_READS_ALLOWED = new Map([
+  // Public invite links: the row is found by its secret token and carries its own org_id.
+  ['api/_shared/form-routing.js:active_routing', 'control-plane routing looked up by an unguessable token'],
+  // The hourly limit on refused attempts from outside an org counts rows that have no org_id.
+  ['api/_shared/tenant-audit.js:audit_log', 'counts one user\'s entries that belong to no org'],
+  // The invited person has no org yet: the rows are found by their own confirmed address.
+  ['api/_shared/pending-invitation.js:org_invitations', 'the open invitations of the signed-in user\'s own address'],
+]);
+
+/**
+ * The API uses the service-role client, so RLS does not protect tenant rows: every read of a
+ * tenant table in api/_shared must go through withOrgScope(...) or filter .eq('org_id', ...) in the
+ * same statement. Without that, an id of another organisation passed in by a caller is found.
+ */
+function validateSharedTenantReadsAreScoped() {
+  const errors = [];
+  const tenantTables = collectTenantTables(setupSql);
+  const sharedDir = path.join(API_DIR, '_shared');
+  const rawFromPattern = /\.from\(\s*['"](\w+)['"]\s*\)/g;
+
+  for (const file of walkJsFiles(sharedDir)) {
+    if (/\.test\.js$/i.test(file)) continue;
+    const text = readFile(file);
+    const relativePath = readRelative(file);
+    let match;
+    while ((match = rawFromPattern.exec(text)) !== null) {
+      const table = match[1];
+      if (!tenantTables.has(table)) continue;
+      // `.storage.from(bucket)` is a storage bucket, not a table.
+      if (/storage\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index))) continue;
+      const statementEnd = text.indexOf(';', match.index);
+      const statement = text.slice(match.index, statementEnd === -1 ? undefined : statementEnd);
+      // Only reads: `.from(t).select(...)`. A write with `.select()` after it returns its own rows.
+      if (!/^\.from\([^)]*\)\s*\.select\(/.test(statement)) continue;
+      if (/\.eq\(\s*['"]org_id['"]/.test(statement)) continue;
+      if (UNSCOPED_SHARED_READS_ALLOWED.has(`${relativePath}:${table}`)) continue;
+      errors.push(
+        `${relativePath}:${lineNumberAt(text, match.index)}: read of tenant table '${table}' is not scoped to an organisation; use withOrgScope(client, '${table}', orgId)`,
+      );
+    }
+  }
+
+  return errors;
+}
+
 const errors = [
   ...validateWithOrgScopeUpserts(),
   ...validateClientGuardiansUpsert(),
   ...validateLeaveLedgerWritesAreScoped(),
   ...validateConflictIndexesExistInSql(),
+  ...validateSharedTenantReadsAreScoped(),
 ];
 
 if (errors.length > 0) {

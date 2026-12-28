@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { AlertTriangle, Download, FileJson, Loader2, ShieldCheck, Upload } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { utcFileStamp } from '@/lib/local-time.js';
 
 const REQUEST = {
   idle: 'idle',
@@ -16,7 +17,7 @@ const REQUEST = {
 };
 
 function formatDateForFile(date = new Date()) {
-  return date.toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  return utcFileStamp(date);
 }
 
 function downloadJson(payload, orgId) {
@@ -109,7 +110,7 @@ export default function LocalExportImportManager({ session, orgId }) {
       setExportState(REQUEST.idle);
     } catch (error) {
       console.error('Local export failed', error);
-      toast.error(error?.message || 'יצירת הייצוא המקומי נכשלה');
+      toast.apiError(error, { fallback: 'יצירת הייצוא המקומי נכשלה' });
       setExportState(REQUEST.error);
     }
   }, [canAct, orgId]);
@@ -144,8 +145,11 @@ export default function LocalExportImportManager({ session, orgId }) {
       toast.success('הקובץ נבדק. אפשר לעבור על הספירה לפני ייבוא.');
     } catch (error) {
       console.error('Local import analyze failed', error);
-      const message = error?.message === 'invalid_json' ? 'קובץ ה-JSON אינו תקין.' : (error?.message || 'ניתוח הקובץ נכשל');
-      toast.error(message);
+      if (error?.message === 'invalid_json') {
+        toast.error('הקובץ אינו קובץ ייצוא תקין.');
+      } else {
+        toast.apiError(error, { fallback: 'בדיקת הקובץ נכשלה' });
+      }
       setImportState(REQUEST.error);
     }
   }, [canAct, orgId]);
@@ -175,7 +179,7 @@ export default function LocalExportImportManager({ session, orgId }) {
       }
     } catch (error) {
       console.error('Local import apply failed', error);
-      toast.error(error?.message || 'הייבוא המקומי נכשל');
+      toast.apiError(error, { fallback: 'הייבוא המקומי נכשל' });
       setImportState(REQUEST.error);
     }
   }, [canAct, confirmed, orgId, pendingExport]);
@@ -218,7 +222,7 @@ export default function LocalExportImportManager({ session, orgId }) {
           </div>
           <Button onClick={handleExport} disabled={!canAct || exportState === REQUEST.loading} className="gap-xs">
             {exportState === REQUEST.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            צור/י ייצוא מקומי
+            יצירת ייצוא מקומי
           </Button>
         </section>
 
@@ -236,11 +240,11 @@ export default function LocalExportImportManager({ session, orgId }) {
           <div className="grid gap-sm sm:grid-cols-[1fr_auto] sm:items-end">
             <div className="space-y-2">
               <Label className="text-slate-700">קובץ ייצוא מקומי JSON</Label>
-              <Input ref={fileInputRef} type="file" accept="application/json,.json" />
+              <Input aria-label="קובץ ייצוא מקומי JSON" ref={fileInputRef} type="file" accept="application/json,.json" />
             </div>
             <Button onClick={handleAnalyze} disabled={!canAct || importState === REQUEST.loading} variant="outline" className="gap-xs">
               {importState === REQUEST.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileJson className="h-4 w-4" />}
-              בדוק קובץ
+              בדיקת הקובץ
             </Button>
           </div>
 
@@ -284,7 +288,7 @@ export default function LocalExportImportManager({ session, orgId }) {
 
               <Button onClick={handleApply} disabled={!confirmed || !pendingExport || importState === REQUEST.loading} className="gap-xs">
                 {importState === REQUEST.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                אשר/י וייבא רשומות חדשות
+                אישור וייבוא רשומות חדשות
               </Button>
             </div>
           ) : null}

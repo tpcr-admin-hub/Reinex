@@ -1,4 +1,5 @@
 /* eslint-env node */
+import { respondWithTracking, respondTrackedError } from '../_shared/error-events.js';
 import { randomUUID } from 'node:crypto';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { logAuditEvent } from '../_shared/audit-log.js';
@@ -55,7 +56,7 @@ export default async function systemAdminUserOrgActions(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('system-admin-user-org-actions: missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
   const authorization = resolveBearerAuthorization(req);
@@ -69,7 +70,7 @@ export default async function systemAdminUserOrgActions(context, req) {
   try {
     admin = await ensureSystemAdmin(req, supabase, authorization, { context });
   } catch (error) {
-    return respond(context, error?.statusCode || 403, { message: error?.message || 'forbidden' });
+    return respondWithTracking(context, req, supabase, error?.statusCode || 403, { message: error?.message || 'forbidden' }, { error });
   }
 
   let body = {};
@@ -125,7 +126,6 @@ export default async function systemAdminUserOrgActions(context, req) {
       details: {
         request_id: requestPayload.request_id,
         reason,
-        target_user_email: targetUserEmail || null,
       },
       metadata: {
         source: 'system-admin-user-org-actions',
@@ -146,6 +146,6 @@ export default async function systemAdminUserOrgActions(context, req) {
       actionType,
       orgId,
     });
-    return respond(context, 500, { message: 'failed_to_queue_system_admin_action' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_queue_system_admin_action', error, orgId });
   }
 }

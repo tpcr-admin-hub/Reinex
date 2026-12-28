@@ -7,6 +7,7 @@ import {
   timeToMinutes,
 } from './instructor-availability.js';
 import { daySortValue, normalizeDayToken } from './day-of-week.js';
+import { localDateKey } from './local-time.js';
 import {
   ceilClockTimeToGrid,
   ceilMinutesToGrid,
@@ -31,17 +32,6 @@ const DAY_LABELS = Object.freeze({
 export function normalizeMatchMode(value, fallback = 'capacity') {
   const normalized = normalizeString(value).toLowerCase();
   return WAITING_LIST_MATCH_MODES.has(normalized) ? normalized : fallback;
-}
-
-export function parseIsoDateInTimezone(date = new Date(), timeZone = 'Asia/Jerusalem') {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
-  const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${map.year}-${map.month}-${map.day}`;
 }
 
 export function buildWaitingListEntrySelect() {
@@ -210,8 +200,21 @@ function buildCandidateBase({ entry, mode, score, matchType, instructor, instruc
   };
 }
 
+/**
+ * The students who have a place in a template on this day: its participants, except one whose last day
+ * (`valid_until`) has passed, or the single student of a template without participants.
+ */
+function templateStudentIds(template, today) {
+  const participants = (template?.participants || []).filter((participant) => participant?.student_id);
+  if (participants.length === 0) return template?.student_id ? [template.student_id] : [];
+  return participants
+    .filter((participant) => !participant.valid_until || participant.valid_until >= today)
+    .map((participant) => participant.student_id);
+}
+
 function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap, validTemplates, now = new Date() }) {
   const groupedTemplates = new Map();
+  const today = localDateKey(now);
 
   validTemplates.forEach((template) => {
     const key = [
@@ -237,10 +240,11 @@ function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap,
     if (!hasConfiguredAvailability(capability.availability_windows)) continue;
 
     const maxStudents = Number(capability.max_students) || 1;
-    const currentStudents = templates.length;
+    const placedStudentIds = new Set(templates.flatMap((template) => templateStudentIds(template, today)));
+    const currentStudents = placedStudentIds.size;
     const availableSeats = maxStudents - currentStudents;
     if (availableSeats <= 0) continue;
-    if (entry.student_id && templates.some((template) => template.student_id === entry.student_id)) continue;
+    if (entry.student_id && placedStudentIds.has(entry.student_id)) continue;
 
     const roundedStartTime = ceilClockTimeToGrid(anchor.time_of_day);
     const startMinutes = timeToMinutes(roundedStartTime);
@@ -282,7 +286,7 @@ function buildCapacitySuggestionsForEntry({ entry, capabilityMap, instructorMap,
       capacity: maxStudents,
       source_template_id: anchor.id,
       source_template_ids: templates.map((template) => template.id).filter(Boolean),
-      match_reason: `${buildReasonPrefix(matchType)}. בתבנית הקיימת יש כרגע ${currentStudents} מתוך ${maxStudents} תלמידים, ונשארו ${availableSeats} מקומות פנויים.`,
+      match_reason: `${buildReasonPrefix(matchType)}. בשיעור הקבוע הקיים יש כרגע ${currentStudents} מתוך ${maxStudents} תלמידים, ונשארו ${availableSeats} מקומות פנויים.`,
     });
   }
 
@@ -380,7 +384,7 @@ function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMa
             capacity: Number(capability.max_students) || 1,
             source_template_id: null,
             source_template_ids: [],
-            match_reason: `${buildReasonPrefix(matchType)}. נמצא חלון פנוי בלוח התבניות של ${formatWaitingListPersonName(instructor)} בתוך חלון הזמינות שהוגדר לשירות.`,
+            match_reason: `${buildReasonPrefix(matchType)}. נמצא חלון פנוי בלוח השיעורים הקבועים של ${formatWaitingListPersonName(instructor)} בתוך חלון הזמינות שהוגדר לשירות.`,
           });
         }
       });

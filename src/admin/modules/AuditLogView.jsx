@@ -1,6 +1,7 @@
 import React from 'react';
 import { Download, EyeOff, Eye } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { csvCell } from '@/lib/csv-cell.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,6 +12,7 @@ import StatusBadge from '../ui/StatusBadge.jsx';
 import Drawer from '../ui/Drawer.jsx';
 import MetricCard from '../ui/MetricCard.jsx';
 import { useAdminModuleView, captureAdminEvent } from '../lib/admin-analytics.js';
+import { utcFileStamp } from '@/lib/local-time.js';
 
 /**
  * Audit Log — read-only surface over the audit_log table.
@@ -156,20 +158,15 @@ export default function AuditLogView() {
       'org_id', 'actor_user_id', 'actor_email', 'actor_role',
       'resource_type', 'resource_id', 'correlation_id',
     ];
-    const escape = (value) => {
-      const s = value === null || value === undefined ? '' : String(value);
-      if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-      return s;
-    };
     const lines = [header.join(',')];
     rows.forEach((row) => {
-      lines.push(header.map((k) => escape(row?.[k])).join(','));
+      lines.push(header.map((k) => csvCell(row?.[k])).join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `audit-log-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+    a.download = `audit-log-${utcFileStamp()}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();

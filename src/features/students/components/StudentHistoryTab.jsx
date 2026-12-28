@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Loader2, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
+import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import { toast } from '@/lib/toast.jsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import {
@@ -75,6 +78,7 @@ export default function StudentHistoryTab({ studentId, student }) {
   const [nextCursor, setNextCursor] = useState(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
+  const latest = useLatestRequest();
 
   const activeOrgId = activeOrg?.id;
 
@@ -93,6 +97,7 @@ export default function StudentHistoryTab({ studentId, student }) {
     if (!studentId || !activeOrgId) return;
 
     const isFirst = !cursor;
+    const isCurrent = latest.begin();
     if (isFirst) setIsLoading(true);
     else setIsLoadingMore(true);
     setError(null);
@@ -100,12 +105,14 @@ export default function StudentHistoryTab({ studentId, student }) {
     try {
       const params = {
         resource_id: studentId,
+        changes_only: 'true',
         org_id: activeOrgId,
         limit: 50,
       };
       if (cursor) params.before = cursor;
 
       const data = await authenticatedFetch('audit-log', { session, params });
+      if (!isCurrent()) return;
       const logs = Array.isArray(data?.logs) ? data.logs : [];
       const pagination = data?.pagination || {};
 
@@ -118,13 +125,17 @@ export default function StudentHistoryTab({ studentId, student }) {
       setHasMore(Boolean(pagination.has_more));
       setNextCursor(pagination.next_cursor || null);
     } catch (err) {
+      if (!isCurrent()) return;
       console.error('Failed to load audit log', err);
-      setError(err?.message || 'טעינת היסטוריה נכשלה');
+      if (isFirst) setError(err);
+      else toast.apiError(err, { action: 'טעינת היסטוריה', fallback: 'טעינת המשך ההיסטוריה נכשלה.' });
     } finally {
-      setIsLoading(false);
-      setIsLoadingMore(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
     }
-  }, [studentId, activeOrgId, session]);
+  }, [studentId, activeOrgId, latest, session]);
 
   useEffect(() => {
     void fetchAuditLog();
@@ -211,10 +222,7 @@ export default function StudentHistoryTab({ studentId, student }) {
             ))}
           </div>
         ) : error ? (
-          <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
+          <LoadFailedNotice message="טעינת ההיסטוריה נכשלה." error={error} onRetry={() => fetchAuditLog()} />
         ) : entries.length > 0 ? (
           <>
             {/* Timeline */}
@@ -236,6 +244,7 @@ export default function StudentHistoryTab({ studentId, student }) {
                       <button
                         type="button"
                         className="w-full rounded-md border px-3 py-3 text-start hover:bg-neutral-50/50 transition-colors"
+                        aria-expanded={isExpanded}
                         onClick={() => toggleExpanded(entry.id)}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -287,10 +296,10 @@ export default function StudentHistoryTab({ studentId, student }) {
                   {isLoadingMore ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin ms-2" />
-                      טוען...
+                      טוענים...
                     </>
                   ) : (
-                    'טען עוד'
+                    'טעינת עוד'
                   )}
                 </Button>
               </div>

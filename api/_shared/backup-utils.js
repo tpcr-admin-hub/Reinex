@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
-import { withOrgScope } from './org-bff.js';
+import { readAllOrgRows } from './org-table-reader.js';
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -13,8 +13,9 @@ const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
 
 // Platform/control tables are intentionally excluded from tenant backups.
-// Update this set whenever platform tables are added in src/lib/setup-sql.js.
+// Update this set whenever platform tables are added in database/setup-sql.js.
 const SYSTEM_TABLES = new Set([
+  'schema_migrations',
   'organizations',
   'profiles',
   'org_memberships',
@@ -30,8 +31,17 @@ const SYSTEM_TABLES = new Set([
 ]);
 
 /**
- * Read the server-managed backup encryption key from env.
+ * The backup format. 3.0 (stage 7): the status and the prices are dated (migrations 0008, 0010,
+ * 0013) and grace_cancellation_requests is gone. 3.1: the claim batches are gone (migration 0015).
+ * 3.2: commitments, the lesson locks, the corrections, dashboard_tasks and the old ledger and lesson
+ * columns are gone (migration 0020). 3.3: a backup is complete and says how many rows each table has;
+ * an older one may be cut at 1000 rows per table.
+ * Any other format is refused before anything is written, rather than converted: the old shapes
+ * are not supported.
  */
+export const BACKUP_FORMAT_VERSION = '3.3';
+
+/** Read the server-managed backup encryption key from env. */
 export function keyFromEnv(env = process.env ?? {}) {
   const hex = env?.BACKUP_ENCRYPTION_KEY;
   if (!hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
@@ -88,22 +98,29 @@ export async function decryptBackup(encryptedData, env = process.env ?? {}) {
 }
 
 /**
- * Tenant backup allow-list, ordered parent-first for restore.
+ * Tenant backup allow-list, ordered parent-first for restore: a table comes after every table it
+ * references. backup-utils.test.js checks the order against the foreign keys in setup-sql.js.
  * Includes all org-scoped business tables from setup-sql.js and excludes
  * control/system/auth-managed tables such as organizations, profiles,
  * org_memberships, audit_log, and the other platform-only tables.
  */
 export const EXPORT_TABLES = [
   'Settings',
+  // Before Services: a service references its report form.
+  'forms',
   'Services',
+  // After Services: a version references its service.
+  'service_price_history',
   'Employees',
+  // After Employees: an employee's own version references its employee.
+  'SettingsHistory',
   'hmo_providers',
   'guardians',
   'client_profiles',
-  'payroll_runs',
-  'claim_batches',
-  'dashboard_tasks',
-  'forms',
+  // After client_profiles: the dated status and personal price of a client.
+  'client_settings_history',
+  // After client_profiles: the encrypted copies of a sealed client's records.
+  'sealed_client_records',
   'shared_form_blocks',
   'Documents',
   'instructor_profiles',
@@ -112,6 +129,7 @@ export const EXPORT_TABLES = [
   'instructor_breaks',
   'RateHistory',
   'hmo_provider_tracks',
+  'hmo_track_price_history',
   'client_guardians',
   'students',
   'form_shared_block_links',
@@ -121,65 +139,71 @@ export const EXPORT_TABLES = [
   'employee_leave_balance_events',
   'finance_corrections',
   'otp_challenges',
-  'form_submissions',
   'hmo_authorizations',
-  'waiting_list_entries',
-  'commitments',
   'ledger_transactions',
   'lesson_templates',
   'lesson_template_overrides',
   'lesson_template_participants',
   'lesson_instances',
   'lesson_participants',
-  'lesson_earnings',
-  'grace_cancellation_requests',
-  'instance_locks',
-  'participant_locks',
-  'calendar_instance_corrections',
+  // After lesson_participants: a session report references its participant.
+  'form_submissions',
+  // After form_submissions: an entry references its latest submission.
+  'waiting_list_entries',
+  // After waiting_list_entries: the calls made about a free place.
+  'one_off_offer_contacts',
   'ledger_accounts',
-  'hmo_invoice_batches',
-  'hmo_invoice_batch_items',
+  // After lesson_participants and hmo_authorizations, which it references.
+  'insurance_submissions',
+  // After hmo_providers, which it references.
+  'hmo_month_closures',
   'import_workspaces',
   'import_rows',
   'import_candidates',
   'import_commit_ledger',
+  // Last: its rows name lessons, participants, HMO authorizations and client profiles. Restoring
+  // those tables above also adds history rows of the restore itself.
+  'history_log',
 ];
 
-async function assertBackupTableCoverage(tenantClient) {
-  const { data: liveTableRows, error: liveTablesError } = await tenantClient
-    .rpc('get_public_base_tables');
 
-  if (liveTablesError) {
-    throw new Error(`Backup aborted: get_public_base_tables RPC failed: ${liveTablesError.message}`);
+/** The tenant tables that exist in the database now. */
+export async function loadLiveTenantTables(client) {
+  const { data, error } = await client.rpc('get_public_base_tables');
+
+  if (error) {
+    throw new Error(`Backup aborted: get_public_base_tables RPC failed: ${error.message}`);
   }
 
-  if (!Array.isArray(liveTableRows)) {
+  if (!Array.isArray(data)) {
     throw new Error('Backup aborted: get_public_base_tables RPC returned an invalid payload');
   }
 
-  const livePublicTables = new Set(
-    (liveTableRows || [])
+  return new Set(
+    data
       .map((row) => row?.table_name)
-      .filter((tableName) => typeof tableName === 'string' && tableName.length > 0)
+      .filter((tableName) => typeof tableName === 'string' && tableName.length > 0 && !SYSTEM_TABLES.has(tableName))
   );
+}
 
-  const liveTenantTableSet = new Set(
-    [...livePublicTables].filter((tableName) => !SYSTEM_TABLES.has(tableName))
-  );
-
-  const backupTableSet = new Set(EXPORT_TABLES);
-  const missingFromBackup = [...liveTenantTableSet]
-    .filter((tableName) => !backupTableSet.has(tableName))
+/**
+ * Throws when the database has a tenant table the backup does not know. Returns the listed tables that
+ * the database does not have (a migration that has not run yet), which the export skips and names.
+ */
+async function assertBackupTableCoverage(tenantClient) {
+  const liveTables = await loadLiveTenantTables(tenantClient);
+  const missingFromBackup = [...liveTables]
+    .filter((tableName) => !EXPORT_TABLES.includes(tableName))
     .sort((a, b) => a.localeCompare(b));
 
   if (missingFromBackup.length > 0) {
     throw new Error(
-      `Backup aborted: the following tables exist in the schema but are not included in the backup list: [${missingFromBackup.join(', ')}]. Update exportTenantData in backup-utils.js to include them.`
+      `Backup aborted: the following tables exist in the schema but are not included in the backup list: [${missingFromBackup.join(', ')}]. Update EXPORT_TABLES in backup-utils.js to include them.`
     );
   }
 
   const missingFromLive = EXPORT_TABLES
-    .filter((tableName) => !liveTenantTableSet.has(tableName))
+    .filter((tableName) => !liveTables.has(tableName))
     .sort((a, b) => a.localeCompare(b));
 
   if (missingFromLive.length > 0) {
@@ -187,50 +211,68 @@ async function assertBackupTableCoverage(tenantClient) {
       `[backup] The backup table list includes tables that are missing from the live schema (likely pending migration): [${missingFromLive.join(', ')}]`
     );
   }
+
+  return missingFromLive;
 }
 
 /**
- * Export all tenant tables to a structured manifest
+ * Export every row of every tenant table of one org. Any table that cannot be read in full throws, so a
+ * backup is either complete or it does not exist.
  *
- * @param {object} tenantClient - Supabase server-role client using ensureMembership or org mapping
+ * @param {object} tenantClient - Supabase service-role client
  * @returns {Promise<object>} - Backup manifest
  */
 export async function exportTenantData(tenantClient, orgId) {
-  await assertBackupTableCoverage(tenantClient);
+  const missingTables = await assertBackupTableCoverage(tenantClient);
 
-  const manifest = {
-    version: '2.0',
+  const tables = {};
+  // Children first: a row added during the export is then never backed up without its parent.
+  for (const table of [...EXPORT_TABLES].reverse()) {
+    tables[table] = missingTables.includes(table) ? [] : await readAllOrgRows(tenantClient, table, orgId);
+  }
+
+  const tableCounts = Object.fromEntries(EXPORT_TABLES.map((table) => [table, tables[table].length]));
+  return {
+    version: BACKUP_FORMAT_VERSION,
     schema_version: 'reinex_v2',
     org_id: orgId,
     exported_at: new Date().toISOString(),
-    tables: {},
+    tables: Object.fromEntries(EXPORT_TABLES.map((table) => [table, tables[table]])),
     metadata: {
-      total_records: 0,
+      total_records: Object.values(tableCounts).reduce((sum, count) => sum + count, 0),
+      table_counts: tableCounts,
+      missing_tables: missingTables,
     },
   };
-
-  for (const table of EXPORT_TABLES) {
-    try {
-      const { data, error } = await withOrgScope(tenantClient, table, orgId).select('*');
-
-      if (error) {
-        throw new Error(`Failed to export ${table}: ${error.message}`);
-      }
-
-      manifest.tables[table] = data || [];
-      manifest.metadata.total_records += (data || []).length;
-    } catch (err) {
-      // Log but continue with other tables
-      manifest.tables[table] = [];
-      manifest.metadata[`${table}_error`] = err.message;
-    }
-  }
-
-  return manifest;
 }
 
 /**
- * Validate backup manifest structure
+ * Exports one org, encrypts it, uploads it and reads the stored file back. Returns what
+ * organizations.backup_history records about it; throws unless the stored file is byte for byte what
+ * was written.
+ */
+export async function createVerifiedBackup({ client, storageDriver, env, orgId, filename }) {
+  const manifest = await exportTenantData(client, orgId);
+  const encrypted = await encryptBackup(manifest, env);
+  await storageDriver.upload(filename, encrypted, 'application/octet-stream');
+  const stored = await storageDriver.getFile(filename);
+  if (!Buffer.isBuffer(stored) || !stored.equals(encrypted)) {
+    throw new Error('backup_verification_failed: the stored file differs from the backup');
+  }
+  return {
+    type: 'backup',
+    status: 'completed',
+    verified: true,
+    timestamp: new Date().toISOString(),
+    filename,
+    size_bytes: encrypted.length,
+    total_records: manifest.metadata.total_records,
+  };
+}
+
+/**
+ * Validate backup manifest structure: the current format, only known tables, and every table with the
+ * number of rows the export counted.
  * @param {object} manifest - Parsed backup JSON
  * @returns {{ valid: boolean, error?: string }}
  */
@@ -243,54 +285,17 @@ export function validateBackupManifest(manifest) {
     return { valid: false, error: 'missing_required_fields' };
   }
 
-  if (manifest.version !== '2.0') {
+  if (manifest.version !== BACKUP_FORMAT_VERSION) {
     return { valid: false, error: 'unsupported_manifest_version' };
   }
 
-  return { valid: true };
-}
-
-/**
- * Restore data from backup manifest into tenant DB
- * @param {object} tenantClient - Supabase tenant client
- * @param {object} manifest - Validated backup manifest
- * @param {object} options - { clearExisting: boolean }
- * @returns {Promise<{ restored: number, errors: array }>}
- */
-export async function restoreTenantData(tenantClient, manifest, { clearExisting = false } = {}) {
-  const results = {
-    restored: 0,
-    errors: [],
-  };
-
-  const tablesToRestore = EXPORT_TABLES;
-
-  for (const table of tablesToRestore) {
-    const rows = manifest.tables[table] || [];
-    if (!rows.length) continue;
-
-    try {
-      if (clearExisting) {
-        const { error: deleteError } = await withOrgScope(tenantClient, table, manifest.org_id).delete();
-
-        if (deleteError) {
-          results.errors.push({ table, operation: 'clear', message: deleteError.message });
-          continue;
-        }
-      }
-
-      const { error: insertError } = await withOrgScope(tenantClient, table, manifest.org_id)
-        .upsert(rows, { onConflict: 'id' });
-
-      if (insertError) {
-        results.errors.push({ table, operation: 'upsert', message: insertError.message });
-      } else {
-        results.restored += rows.length;
-      }
-    } catch (err) {
-      results.errors.push({ table, operation: 'restore', message: err.message });
-    }
+  const counts = manifest.metadata?.table_counts ?? {};
+  const complete = EXPORT_TABLES.every((table) => (
+    Array.isArray(manifest.tables[table]) && manifest.tables[table].length === counts[table]
+  ));
+  if (!complete || Object.keys(manifest.tables).some((table) => !EXPORT_TABLES.includes(table))) {
+    return { valid: false, error: 'incomplete_backup' };
   }
 
-  return results;
+  return { valid: true };
 }

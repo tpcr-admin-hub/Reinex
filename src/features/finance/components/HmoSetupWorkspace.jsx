@@ -25,12 +25,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox.jsx';
 import { useMedicalProviders } from '@/features/students/hooks/useMedicalProviders.js';
 import {
   HMO_PAYMENT_MODE_OPTIONS,
   HMO_SUGGESTION_OPTIONS,
 } from '@/features/finance/constants/hmoOptions.js';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
+import DatedSettingFields from '@/features/settings/components/DatedSettingFields.jsx';
+import { todayKey } from '@/lib/local-time.js';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import { toShekel, toAgorot, formatCurrency } from '@/lib/currency.js';
 
 function buildEmptyProviderForm() {
@@ -38,7 +42,15 @@ function buildEmptyProviderForm() {
     id: '',
     name: '',
     is_active: true,
+    requires_authorization_reference: false,
   };
+}
+
+function describeTrackPriceVersion(version) {
+  const amounts = version?.settings_value || {};
+  const parts = [`לקוח ${formatCurrency(amounts.customer_charge_amount)}`, `גורם מממן ${formatCurrency(amounts.insurer_claim_amount)}`];
+  if (amounts.post_coverage_customer_charge_amount != null) parts.push(`המשך ${formatCurrency(amounts.post_coverage_customer_charge_amount)}`);
+  return parts.join(' · ');
 }
 
 function buildEmptyTrackForm(providerId = '') {
@@ -53,6 +65,10 @@ function buildEmptyTrackForm(providerId = '') {
     defaultPostCoveragePolicy: 'service_default',
     defaultPostCoverageCustomerChargeAmount: '',
     defaultWorkflowNotes: '',
+    // The amounts are dated (hmo_track_price_history): an edit applies from priceEffectiveDate.
+    priceVersions: [],
+    priceEffectiveDate: todayKey(),
+    savedAmounts: null,
     is_active: true,
     suggestionId: 'custom',
   };
@@ -111,6 +127,27 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
 
   const [providerForm, setProviderForm] = useState(() => buildEmptyProviderForm());
   const [trackForm, setTrackForm] = useState(() => buildEmptyTrackForm());
+  // The open authorizations the last saved track price does not reach (they have amounts of their own).
+  const [notFollowing, setNotFollowing] = useState([]);
+  const editedTrackAmounts = {
+    customer: trackForm.paymentMode === 'fully_paid_by_hmo' ? 0 : toAgorot(trackForm.defaultCustomerChargeAmount),
+    insurer: trackForm.paymentMode === 'fully_paid_by_customer' ? 0 : toAgorot(trackForm.defaultInsurerClaimAmount),
+    after: trackForm.defaultPostCoveragePolicy === 'explicit_customer_charge' ? toAgorot(trackForm.defaultPostCoverageCustomerChargeAmount) : null,
+  };
+  const trackPriceChanged = Boolean(trackForm.id && trackForm.savedAmounts) && (
+    editedTrackAmounts.customer !== trackForm.savedAmounts.customer
+    || editedTrackAmounts.insurer !== trackForm.savedAmounts.insurer
+    || (editedTrackAmounts.after ?? null) !== (trackForm.defaultPostCoveragePolicy === 'explicit_customer_charge' ? trackForm.savedAmounts.after : null)
+  );
+  const trackPriceVersions = useMemo(
+    () => trackForm.priceVersions.map((version) => ({
+      effective_date: version.effective_date,
+      settings_value: version,
+      notes: version.notes,
+      created_at: version.created_at,
+    })),
+    [trackForm.priceVersions],
+  );
   const [saving, setSaving] = useState(false);
   const [deleteProviderTargetId, setDeleteProviderTargetId] = useState('');
   const [deleteTrackTargetId, setDeleteTrackTargetId] = useState('');
@@ -131,6 +168,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       id: provider.id,
       name: provider.name || '',
       is_active: provider.is_active !== false,
+      requires_authorization_reference: provider.requires_authorization_reference === true,
     });
   }
 
@@ -152,7 +190,15 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       defaultWorkflowNotes: track.default_workflow_notes || '',
       is_active: track.is_active !== false,
       suggestionId: 'custom',
+      priceVersions: Array.isArray(track.price_versions) ? track.price_versions : [],
+      priceEffectiveDate: todayKey(),
+      savedAmounts: {
+        customer: track.default_customer_charge_amount ?? null,
+        insurer: track.default_insurer_claim_amount ?? null,
+        after: track.default_post_coverage_customer_charge_amount ?? null,
+      },
     });
+    setNotFollowing([]);
   }
 
   function startTrackCreate(providerId = '') {
@@ -191,7 +237,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       await refreshAfterChange();
     } catch (error) {
       console.error('Failed to save provider', error);
-      toast.error(error?.message || 'שמירת הגורם המממן נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת הגורם המממן נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -208,7 +254,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('הגורם המממן נמחק.');
     } catch (error) {
       console.error('Failed to delete provider', error);
-      toast.error(error?.message || 'מחיקת הגורם המממן נכשלה.');
+      toast.apiError(error, { fallback: 'מחיקת הגורם המממן נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -239,6 +285,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
 
       const payload = {
         id: trackForm.id || undefined,
+        ...(trackForm.id ? { price_effective_date: trackForm.priceEffectiveDate || todayKey() } : {}),
         provider_id: trackForm.providerId,
         service_id: trackForm.serviceId,
         name: trackForm.name.trim(),
@@ -263,7 +310,9 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       }
 
       if (trackForm.id) {
-        await updateTrack(payload);
+        const response = await updateTrack(payload);
+        const notReached = Array.isArray(response?.authorizations_not_following) ? response.authorizations_not_following : [];
+        setNotFollowing(notReached);
         toast.success('המסלול עודכן.');
       } else {
         await createTrack(payload);
@@ -273,7 +322,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       await refreshAfterChange();
     } catch (error) {
       console.error('Failed to save provider track', error);
-      toast.error(error?.message || 'שמירת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'שמירת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -290,7 +339,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('המסלול נמחק.');
     } catch (error) {
       console.error('Failed to delete provider track', error);
-      toast.error(error?.message || 'מחיקת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'מחיקת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -299,16 +348,14 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
   async function handleDisableTrack(track) {
     setSaving(true);
     try {
+      // Without amounts: disabling a track writes no price version.
       await updateTrack({
         id: track.id,
         provider_id: track.provider_id,
         service_id: track.service_id,
         name: track.name,
         payment_mode: track.payment_mode,
-        default_customer_charge_amount: track.default_customer_charge_amount,
-        default_insurer_claim_amount: track.default_insurer_claim_amount,
         default_post_coverage_policy: track.default_post_coverage_policy,
-        default_post_coverage_customer_charge_amount: track.default_post_coverage_customer_charge_amount,
         default_workflow_notes: track.default_workflow_notes,
         is_active: false,
         metadata: track.metadata,
@@ -317,7 +364,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.success('המסלול הושבת.');
     } catch (error) {
       console.error('Failed to disable provider track', error);
-      toast.error(error?.message || 'השבתת המסלול נכשלה.');
+      toast.apiError(error, { fallback: 'השבתת המסלול נכשלה.' });
     } finally {
       setSaving(false);
     }
@@ -335,13 +382,13 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
         <AlertDialogHeader>
           <AlertDialogTitle>מחיקת גורם מממן</AlertDialogTitle>
           <AlertDialogDescription>
-            פעולה זו תמחק את הגורם המממן לצמיתות. לא ניתן לשחזר. האם להמשיך?
+            פעולה זו תמחק את הגורם המממן לצמיתות, ואי אפשר לשחזר אותו.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>ביטול</AlertDialogCancel>
           <AlertDialogAction onClick={() => { handleDeleteProvider(deleteProviderTargetId); setDeleteProviderTargetId(''); }}>
-            מחק
+            מחיקה
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -358,7 +405,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
         <AlertDialogFooter>
           <AlertDialogCancel>ביטול</AlertDialogCancel>
           <AlertDialogAction onClick={() => { handleDeleteTrack(deleteTrackTargetId); setDeleteTrackTargetId(''); }}>
-            מחק
+            מחיקה
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -405,14 +452,14 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     {canManageProviders ? (
                       <>
                         <Button type="button" size="sm" variant="outline" onClick={() => startProviderEdit(provider)} disabled={saving}>
-                          ערוך
+                          עריכה
                         </Button>
                         <Button type="button" size="sm" variant="outline" onClick={() => startTrackCreate(provider.id)} disabled={saving}>
                           מסלול חדש
                         </Button>
                         {provider.tracks.length === 0 ? (
                           <Button type="button" size="sm" variant="outline" onClick={() => setDeleteProviderTargetId(provider.id)} disabled={saving}>
-                            מחק
+                            מחיקה
                           </Button>
                         ) : null}
                       </>
@@ -438,15 +485,15 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                           {canManageProviders ? (
                             <>
                               <Button type="button" size="sm" variant="outline" onClick={() => startTrackEdit(provider, track)} disabled={saving}>
-                                ערוך
+                                עריכה
                               </Button>
                               {track.in_use ? (
                                 <Button type="button" size="sm" variant="outline" onClick={() => handleDisableTrack(track)} disabled={saving || track.is_active === false}>
-                                  השבת
+                                  השבתה
                                 </Button>
                               ) : (
                                 <Button type="button" size="sm" variant="outline" onClick={() => setDeleteTrackTargetId(track.id)} disabled={saving}>
-                                  מחק
+                                  מחיקה
                                 </Button>
                               )}
                             </>
@@ -473,6 +520,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                           </div>
                         </div>
                       </div>
+                      {track.price_next_on && track.price_next ? (
+                        <div className="mt-2 text-xs text-slate-600">
+                          {`ישתנה ב-${formatDateKey(track.price_next_on)}: ${describeTrackPriceVersion({ settings_value: track.price_next })}`}
+                        </div>
+                      ) : null}
                       {track.default_workflow_notes ? (
                         <div className="mt-2 text-xs text-muted-foreground">{track.default_workflow_notes}</div>
                       ) : null}
@@ -515,7 +567,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setProviderForm((current) => ({ ...current, is_active: value === 'active' }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="סטטוס">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -524,14 +576,26 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="hmo-provider-requires-reference"
+                  checked={providerForm.requires_authorization_reference === true}
+                  onCheckedChange={(checked) => setProviderForm((current) => ({ ...current, requires_authorization_reference: checked === true }))}
+                  disabled={!canManageProviders || saving}
+                />
+                <Label htmlFor="hmo-provider-requires-reference" className="text-sm leading-5">
+                  חובה מספר אישור בהגשה
+                  <span className="block text-xs font-normal text-slate-500">שיעור בלי מספר אישור יופיע כחריג ולא יוגש.</span>
+                </Label>
+              </div>
               {canManageProviders ? (
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" onClick={handleSaveProvider} disabled={saving}>
                     {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-                    {providerForm.id ? 'עדכן גורם מממן' : 'צור גורם מממן'}
+                    {providerForm.id ? 'עדכון הגורם המממן' : 'יצירת גורם מממן'}
                   </Button>
                   <Button type="button" variant="outline" onClick={() => setProviderForm(buildEmptyProviderForm())} disabled={saving}>
-                    נקה
+                    ניקוי
                   </Button>
                 </div>
               ) : null}
@@ -548,11 +612,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, providerId: value === '__none__' ? '' : value }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר גורם מממן" />
+                  <SelectTrigger aria-label="גורם מממן">
+                    <SelectValue placeholder="בחירת גורם מממן" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">בחר גורם מממן</SelectItem>
+                    <SelectItem value="__none__">בחירת גורם מממן</SelectItem>
                     {activeProviders.map((provider) => (
                       <SelectItem key={provider.id} value={provider.id}>{provider.name}</SelectItem>
                     ))}
@@ -567,11 +631,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, serviceId: value === '__none__' ? '' : value }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="בחר שירות" />
+                  <SelectTrigger aria-label="שירות המסלול">
+                    <SelectValue placeholder="בחירת שירות" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__none__">בחר שירות</SelectItem>
+                    <SelectItem value="__none__">בחירת שירות</SelectItem>
                     {services.map((service) => (
                       <SelectItem key={service.id} value={service.id}>{service.service_name || service.name}</SelectItem>
                     ))}
@@ -582,7 +646,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
               <div className="space-y-2">
                 <Label className="text-xs text-slate-600">הצעה להתחלה</Label>
                 <Select value={trackForm.suggestionId} onValueChange={applySuggestion} disabled={!canManageProviders || saving}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="הצעה להתחלה">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -610,7 +674,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => withTrackPaymentMode(current, value))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="מודל תשלום">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -634,7 +698,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   <p className="text-xs text-muted-foreground">
                     {trackForm.paymentMode === 'fully_paid_by_hmo'
                       ? 'ננעל על ₪0.00 כי במסלול זה הלקוח לא מחויב.'
-                      : 'המחיר הזה יועתק כברירת מחדל לאישורי תלמידים חדשים. החיוב בפועל נקבע מתוך האישור, לא מחישוב נגזר.'}
+                      : 'אישור שלא הוזן בו סכום משלו עוקב אחרי המחיר הזה, לפי תאריך כל שיעור.'}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -649,7 +713,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   <p className="text-xs text-muted-foreground">
                     {trackForm.paymentMode === 'fully_paid_by_customer'
                       ? 'ננעל על ₪0.00 כי במסלול זה אין חיוב לגורם מממן.'
-                      : 'זהו ערך ברירת מחדל למסלול. הוא יועתק לאישור התלמיד ואפשר יהיה לחרוג ממנו שם.'}
+                      : 'אישור שלא הוזן בו סכום משלו עוקב אחרי הסכום הזה, לפי תאריך כל שיעור.'}
                   </p>
                 </div>
               </div>
@@ -662,7 +726,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     onValueChange={(value) => setTrackForm((current) => ({ ...current, defaultPostCoveragePolicy: value }))}
                     disabled={!canManageProviders || saving}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="מדיניות אחרי מיצוי זכאות">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -689,6 +753,35 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                 </div>
               </div>
 
+              {trackForm.id && (trackPriceChanged || trackForm.priceVersions.length > 1) ? (
+                <DatedSettingFields
+                  idPrefix="track-price"
+                  effectiveDate={trackForm.priceEffectiveDate}
+                  onEffectiveDateChange={(value) => setTrackForm((current) => ({ ...current, priceEffectiveDate: value }))}
+                  versions={trackPriceVersions}
+                  describeVersion={describeTrackPriceVersion}
+                  changed={trackPriceChanged}
+                  pastDateWarning="המחיר יחול על שיעורים שכבר היו מהתאריך הזה, והחיוב שלהם יחושב לפיו."
+                  historyLabel="היסטוריית מחירים"
+                  disabled={!canManageProviders || saving}
+                />
+              ) : null}
+
+              {notFollowing.length > 0 ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-track-not-following>
+                  <div className="font-semibold">המחיר החדש לא חל על {notFollowing.length === 1 ? 'אישור אחד' : `${notFollowing.length} אישורים`} עם סכום משלהם:</div>
+                  <ul className="mt-1 list-disc ps-5">
+                    {notFollowing.map((row) => (
+                      <li key={row.id}>
+                        {row.student_name || 'תלמיד'}
+                        {row.authorization_reference ? ` · אישור ${row.authorization_reference}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-1 text-xs">כדי שיעקבו אחרי המסלול, מוחקים את הסכום באישור שבכרטיס התלמיד.</div>
+                </div>
+              ) : null}
+
               <div className="space-y-2">
                 <Label htmlFor="track-workflow-notes">הסבר ועוגן תפעולי</Label>
                 <Input
@@ -706,7 +799,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   onValueChange={(value) => setTrackForm((current) => ({ ...current, is_active: value === 'active' }))}
                   disabled={!canManageProviders || saving}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="סטטוס">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -720,10 +813,10 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" onClick={handleSaveTrack} disabled={saving}>
                     {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
-                    {trackForm.id ? 'עדכן מסלול' : 'צור מסלול'}
+                    {trackForm.id ? 'עדכון המסלול' : 'יצירת מסלול'}
                   </Button>
                   <Button type="button" variant="outline" onClick={() => setTrackForm(buildEmptyTrackForm(trackForm.providerId))} disabled={saving}>
-                    נקה
+                    ניקוי
                   </Button>
                 </div>
               ) : null}

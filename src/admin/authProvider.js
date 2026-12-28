@@ -49,7 +49,7 @@ export const adminAuthProvider = {
 
   logout: async () => {
     const authClient = getAuthClient();
-    await authClient.auth.signOut();
+    await authClient.auth.signOut({ scope: 'local' });
     return {
       success: true,
       redirectTo: '/login',
@@ -97,15 +97,19 @@ export const adminAuthProvider = {
     const pathname = typeof params?.pathname === 'string' ? params.pathname : '';
     const isMfaRoute = pathname.startsWith('/system-admin/mfa');
 
-    if (currentLevel !== 'aal2' && !isMfaRoute && !(await isSystemAdminMfaOptional())) {
+    const mfaVerified = currentLevel === 'aal2' || (await isSystemAdminMfaOptional());
+
+    if (!mfaVerified && !isMfaRoute) {
       return {
         authenticated: true,
+        mfaVerified: false,
         redirectTo: '/system-admin/mfa',
       };
     }
 
     return {
       authenticated: true,
+      mfaVerified,
     };
   },
 

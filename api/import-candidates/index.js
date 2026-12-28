@@ -21,9 +21,12 @@ import {
   coerceIdentityNumber,
   coerceEmail,
   coerceOptionalText,
-  coerceOptionalDate,
+  coerceBirthDate,
   coerceBooleanFlag,
 } from '../_shared/student-validation.js';
+import { findClientProfileByIdentityNumber } from '../_shared/client-profiles.js';
+import { readAllPages } from '../_shared/query-chunks.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { normalizeFieldSource } from '../_shared/import-mapping.js';
 import { buildRelationGroups } from '../_shared/import-relations.js';
 
@@ -164,24 +167,9 @@ function normalizeRelatedCandidate(candidate) {
 }
 
 function normalizeRelationship(raw) {
-  const value = coerceOptionalText(raw).value;
-  if (!value) return { value: null, valid: true };
-  const normalized = value.trim().toLowerCase();
-  const map = {
-    אבא: 'father',
-    אב: 'father',
-    father: 'father',
-    אמא: 'mother',
-    אם: 'mother',
-    mother: 'mother',
-    עצמי: 'self',
-    self: 'self',
-    מטפל: 'caretaker',
-    caretaker: 'caretaker',
-    אחר: 'other',
-    other: 'other',
-  };
-  if (map[normalized]) return { value: map[normalized], valid: true };
+  if (!normalizeString(raw)) return { value: null, valid: true };
+  const code = readGuardianRelationship(raw);
+  if (code) return { value: code, valid: true };
   return { value: 'other', valid: false };
 }
 
@@ -227,7 +215,7 @@ function normalizeCandidateDataPatch(entityType, existingData, patch) {
       normalizedValue = result.valid ? result.value : rawValue;
       valid = result.valid;
     } else if (field === 'date_of_birth') {
-      const result = coerceOptionalDate(rawValue);
+      const result = coerceBirthDate(rawValue);
       normalizedValue = result.valid ? result.value : rawValue;
       valid = result.valid;
     } else if (field === 'datetime_start') {
@@ -342,10 +330,11 @@ async function hasRelatedGuardianContactForCustomer(supabase, orgId, { workspace
   const customerContext = { sourceRowId, identityNumber };
   if (isRelatedGuardianContactCandidate(customerContext, extraGuardianCandidate)) return true;
 
-  const { data, error } = await withOrgScope(supabase, 'import_candidates', orgId)
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
     .select('id, source_row_id, entity_type, candidate_data, status')
     .eq('workspace_id', workspaceId)
-    .in('entity_type', ['guardian', 'guardian_link']);
+    .in('entity_type', ['guardian', 'guardian_link'])
+    .order('id'));
   if (error) throw error;
 
   return (data || []).some((candidate) => {
@@ -399,12 +388,11 @@ async function recomputeCustomerContactIssue(supabase, orgId, customerCandidate,
 
 async function refreshRelatedCustomerContactIssues(supabase, orgId, guardianCandidate) {
   const identityNumber = normalizeString(guardianCandidate?.candidate_data?.identity_number);
-  const query = withOrgScope(supabase, 'import_candidates', orgId)
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
     .select('id, workspace_id, source_row_id, entity_type, status, candidate_data, issues')
     .eq('workspace_id', guardianCandidate.workspace_id)
-    .eq('entity_type', 'customer');
-
-  const { data, error } = await query;
+    .eq('entity_type', 'customer')
+    .order('id'));
   if (error) throw error;
 
   const relatedCustomers = (data || []).filter((candidate) => (
@@ -440,10 +428,11 @@ async function refreshGuardianPrimaryIssues(supabase, orgId, workspaceId, option
   );
   if (!identityNumber) return [];
 
-  const { data, error } = await withOrgScope(supabase, 'import_candidates', orgId)
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
     .select('id, status, candidate_data, issues')
     .eq('workspace_id', workspaceId)
-    .eq('entity_type', 'guardian_link');
+    .eq('entity_type', 'guardian_link')
+    .order('id'));
   if (error) throw error;
 
   const candidates = (data || [])
@@ -496,10 +485,11 @@ async function refreshRelatedDuplicateIssues(supabase, orgId, workspaceId, ident
   const targets = [...new Set((identityNumbers || []).map(normalizeString).filter(Boolean))];
   if (!workspaceId || targets.length === 0) return;
 
-  const { data, error } = await withOrgScope(supabase, 'import_candidates', orgId)
+  const { data, error } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
     .select('id, status, candidate_data, issues, decisions')
     .eq('workspace_id', workspaceId)
-    .eq('entity_type', 'customer');
+    .eq('entity_type', 'customer')
+    .order('id'));
   if (error) throw error;
 
   const DUPLICATE_CODES = new Set(['duplicate_identity_number', 'duplicate_identity_in_file']);
@@ -558,10 +548,7 @@ async function generateDuplicateIssues(supabase, orgId, candidateData, decisions
 
   // DB duplicate — only cleared by skip / link_to_existing.
   if (identityNumber && !hasResolvedDuplicateIdentityDecision(decisions)) {
-    const { data, error } = await withOrgScope(supabase, 'client_profiles', orgId)
-      .select('id, first_name, middle_name, last_name')
-      .eq('identity_number', identityNumber)
-      .maybeSingle();
+    const { data, error } = await findClientProfileByIdentityNumber(supabase, identityNumber, { orgId });
     if (error) throw error;
     if (data?.id) {
       const duplicateName = compactName([data.first_name, data.middle_name, data.last_name]);
@@ -575,10 +562,11 @@ async function generateDuplicateIssues(supabase, orgId, candidateData, decisions
   // In-file duplicate — also cleared by create_as_new ("keep this copy"). The user
   // picks which copy to keep; commit de-duplicates so only one client is created.
   if (identityNumber && workspaceId && !hasResolvedInFileDuplicateDecision(decisions)) {
-    const { data: importCandidates, error: importError } = await withOrgScope(supabase, 'import_candidates', orgId)
+    const { data: importCandidates, error: importError } = await readAllPages(() => withOrgScope(supabase, 'import_candidates', orgId)
       .select('id, candidate_data, status')
       .eq('workspace_id', workspaceId)
-      .eq('entity_type', 'customer');
+      .eq('entity_type', 'customer')
+      .order('id'));
     if (importError) throw importError;
     const duplicateNames = (importCandidates || [])
       .filter((candidate) => (
@@ -604,6 +592,7 @@ async function generateDuplicateIssues(supabase, orgId, candidateData, decisions
     const { data, error } = await withOrgScope(supabase, 'client_profiles', orgId)
       .select('id')
       .eq('email', email)
+      .limit(1)
       .maybeSingle();
     if (error) throw error;
     if (data?.id) {
@@ -686,6 +675,7 @@ export default async function importCandidates(context, req) {
           .select('id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at')
           .eq('workspace_id', workspaceId)
           .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
           .range(from, from + RELATIONS_PAGE - 1);
 
         if (allError) {
@@ -729,23 +719,21 @@ export default async function importCandidates(context, req) {
       ? 'id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at, import_rows!inner(source_reference)'
       : 'id, entity_type, status, candidate_data, issues, blocking_issues_count, decisions, source_row_id, merged_from_row_ids, depends_on_candidate_id, created_at, updated_at';
 
-    let query = withOrgScope(supabase, 'import_candidates', orgId)
-      .select(selectColumns, { count: 'exact' })
-      .eq('workspace_id', workspaceId)
-      .order('created_at', { ascending: true })
-      .range(from, to);
+    // The rows of one import share a creation time, so the id completes the order between pages.
+    const buildQuery = (options) => {
+      let query = withOrgScope(supabase, 'import_candidates', orgId)
+        .select(selectColumns, { count: 'exact', ...options })
+        .eq('workspace_id', workspaceId);
 
-    if (sourceReference) {
-      query = query.eq('import_rows.source_reference', sourceReference);
-    }
-    if (entityType && ALLOWED_ENTITY_TYPES.has(entityType)) {
-      query = query.eq('entity_type', entityType);
-    }
-    if (status && ALLOWED_CANDIDATE_STATUSES.has(status)) {
-      query = query.eq('status', status);
-    }
+      if (sourceReference) query = query.eq('import_rows.source_reference', sourceReference);
+      if (entityType && ALLOWED_ENTITY_TYPES.has(entityType)) query = query.eq('entity_type', entityType);
+      if (status && ALLOWED_CANDIDATE_STATUSES.has(status)) query = query.eq('status', status);
+      return query;
+    };
 
-    const { data, error, count } = await query;
+    let { data, error, count } = await buildQuery().order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to);
+    // A page past the end: its rows were approved a moment ago. It is empty, and the total is the real one.
+    if (error?.code === 'PGRST103') ({ data, error, count } = await buildQuery({ head: true }));
 
     if (error) {
       context.log?.error?.('import-candidates: list failed', { message: error.message });

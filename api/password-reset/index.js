@@ -1,9 +1,26 @@
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import { normalizeString, readEnv, respond } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { buildPublicAppHashRouteUrl } from '../_shared/public-app-url.js';
 import { deliverPasswordResetEmail } from '../_shared/password-reset-email.js';
+
+// More requests for the same address inside the window get the same answer, and no mail is sent.
+const MAX_MAILS_PER_ADDRESS = 3;
+const WINDOW_MS = 60 * 60 * 1000;
+
+async function isOverMailLimit(supabase, email) {
+  const { count, error } = await supabase
+    .from('email_log')
+    .select('id', { count: 'exact', head: true })
+    .eq('email_type', 'password_reset')
+    .eq('to_email', email)
+    .eq('status', 'sent')
+    .gte('sent_at', new Date(Date.now() - WINDOW_MS).toISOString());
+  if (error) throw error;
+  return count >= MAX_MAILS_PER_ADDRESS;
+}
 
 function normalizeEmail(value) {
   const trimmed = normalizeString(value).toLowerCase();
@@ -21,14 +38,15 @@ export default async function passwordReset(context, req) {
 
   if (!adminConfig.supabaseUrl || !adminConfig.serviceRoleKey) {
     context.log?.error?.('password-reset missing supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
+  // A public, unauthenticated endpoint: the size is a real limit, not only a log line.
   let body = {};
   try {
-    body = await parseJsonBodyWithLimit(req, { maxBytes: 16 * 1024 });
-  } catch {
-    return respond(context, 400, { message: 'invalid_json_body' });
+    body = parseJsonBodyWithLimit(req, 16 * 1024, { mode: 'enforce', context, endpoint: 'password-reset' });
+  } catch (error) {
+    return respond(context, error?.status === 413 ? 413 : 400, { message: error?.status === 413 ? 'payload_too_large' : 'invalid_json_body' });
   }
 
   const email = normalizeEmail(body?.email);
@@ -37,11 +55,12 @@ export default async function passwordReset(context, req) {
   }
 
   const supabase = createSupabaseAdminClient(adminConfig);
-  const redirectTo = buildPublicAppHashRouteUrl(req, env, '/update-password', {
-    fallback: 'https://reinex.thepcrunners.com',
-  });
+  const redirectTo = buildPublicAppHashRouteUrl(req, env, '/update-password');
 
   try {
+    if (await isOverMailLimit(supabase, email)) {
+      return respond(context, 200, { message: 'password_reset_requested' });
+    }
     await deliverPasswordResetEmail({
       supabase,
       env,
@@ -54,7 +73,7 @@ export default async function passwordReset(context, req) {
       email,
       message: error?.message,
     });
-    return respond(context, 502, { message: 'failed_to_send_password_reset' });
+    return respondTrackedError(context, req, supabase, { status: 502, message: 'failed_to_send_password_reset', error });
   }
 
   return respond(context, 200, { message: 'password_reset_requested' });

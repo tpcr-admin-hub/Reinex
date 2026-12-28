@@ -2,8 +2,8 @@
 // session-reports — internal, tokenless report write path (Session Reports Phase 2/4/5)
 // A "report" is a form_submissions row: source='internal', is_legacy=false, bound to
 // exactly one lesson_participant_id. See
-// implementations/session-reports/implementation-plan.md (Invariants block) and
-// implementations/session-reports/phase0-delta-audit.md (§2, §3).
+// docs/plans/session-reports/session-reports.md (Invariants block) and
+// docs/plans/session-reports/session-reports/phase0-delta-audit.md (§2, §3).
 //
 // GET   /api/session-reports?student_id=:id
 // GET   /api/session-reports?lesson_instance_id=:id
@@ -14,7 +14,8 @@
 // POST  /api/session-reports                body: { lesson_participant_id, answers, notes? }
 // POST  /api/session-reports/preanswers     body: { field_key, answers } (Phase 4 — caller's
 //         own Employees.metadata.report_preanswers bank; narrow, self-row-only)
-// PATCH /api/session-reports/{reportId}     body: { answers?, notes?, mark_reviewed? }
+// PATCH /api/session-reports/{reportId}     body: { answers?, notes?, mark_reviewed?, expected_last_edited_at? }
+//         the author or the office corrects a report; or { void: true, reason } by the office only.
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   UUID_PATTERN,
@@ -29,6 +30,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTracked } from '../_shared/error-events.js';
+import { createActorClient } from '../_shared/history-actor.js';
 import { logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { ensureOrgPermissions } from '../_shared/permissions-utils.js';
 import {
@@ -45,6 +47,8 @@ import {
 
 const NON_ARRIVAL_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
 const PENDING_PAGE_SIZE = 50;
+const DOCUMENTED_UNCONFIRMED_LIMIT = 200;
+const VOID_REASON_MAX_LENGTH = 300;
 
 function respondReportsError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, { error, metadata });
@@ -258,6 +262,7 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
     .select('id')
     .eq('lesson_participant_id', lessonParticipantId)
     .eq('is_legacy', false)
+    .is('voided_at', null)
     .maybeSingle();
 
   if (existingReportError) {
@@ -357,8 +362,8 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
       // Rendering contract: the report must always render against the exact
       // schema it was filled with, even after the form is edited/republished
       // later. `forms` only keeps the CURRENT schema, so snapshot it here,
-      // untrimmed, at create time. See implementations/session-reports/
-      // implementation-plan.md ("The report entity" section).
+      // untrimmed, at create time. See docs/plans/session-reports/
+      // session-reports.md ("The report entity" section).
       form_schema_snapshot: formSchema,
       visibility_rules_snapshot: publicFormState.visibility_rules,
       alert_rules_snapshot: publicFormState.alert_rules,
@@ -392,17 +397,14 @@ async function createReport(context, req, { supabase, orgId, userId, role }) {
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'session_report',
       resourceId: created.id,
-      beforeState: null,
-      afterState: {
+      details: {
+        origin: 'api/session-reports',
         lesson_participant_id: lessonParticipantId,
         lesson_instance_id: participant.lesson_instance_id,
         form_id: form.id,
         form_version: insertPayload.form_version,
         service_id: serviceId,
         student_id: participant.student_id,
-      },
-      details: {
-        origin: 'api/session-reports',
         authored_role: role,
         has_red_flags: Boolean(alertFlags?.has_red_flags),
       },
@@ -428,7 +430,7 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
   const body = parseRequestBody(req);
 
   const { data: report, error: reportError } = await withOrgScope(supabase, 'form_submissions', orgId)
-    .select('id, form_id, answers, alert_flags, metadata, locked_at, is_legacy, source, lesson_participant_id, reviewed_by, reviewed_at')
+    .select('id, form_id, answers, alert_flags, metadata, locked_at, is_legacy, source, lesson_participant_id, reviewed_by, reviewed_at, voided_at')
     .eq('id', reportId)
     .eq('source', 'internal')
     .not('lesson_participant_id', 'is', null)
@@ -447,6 +449,9 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
   if (report.locked_at) {
     return respond(context, 409, { message: 'report_locked' });
   }
+  if (report.voided_at) {
+    return respond(context, 409, { message: 'report_voided' });
+  }
 
   const currentMetadata = normalizeJsonObject(report.metadata, {});
   const authoredBy = normalizeString(currentMetadata.authored_by);
@@ -456,11 +461,31 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     return respond(context, 403, { message: 'forbidden' });
   }
 
+  const previousEdit = currentMetadata.last_edited_at || null;
+  if (body && Object.prototype.hasOwnProperty.call(body, 'expected_last_edited_at')
+    && (body.expected_last_edited_at || null) !== previousEdit) {
+    return respond(context, 409, { message: 'report_changed' });
+  }
+
   const updates = {};
   const nowIso = new Date().toISOString();
   let nextMetadata = { ...currentMetadata };
 
-  if (Object.prototype.hasOwnProperty.call(body || {}, 'answers')) {
+  const isVoid = body?.void === true;
+  if (isVoid) {
+    if (!isAdminOrOffice(role)) {
+      return respond(context, 403, { message: 'forbidden' });
+    }
+    const reason = normalizeString(body.reason).slice(0, VOID_REASON_MAX_LENGTH);
+    if (!reason) {
+      return respond(context, 400, { message: 'void_reason_required' });
+    }
+    updates.voided_at = nowIso;
+    updates.voided_by = userId;
+    nextMetadata.void_reason = reason;
+  }
+
+  if (!isVoid && Object.prototype.hasOwnProperty.call(body || {}, 'answers')) {
     const answersInput = normalizeJsonObject(body.answers, {});
     const schemaSnapshot = normalizeJsonObject(currentMetadata.form_schema_snapshot, null);
     if (schemaSnapshot && !report.is_legacy) {
@@ -503,11 +528,15 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
 
   updates.metadata = nextMetadata;
 
-  const { data: updated, error: updateError } = await withOrgScope(supabase, 'form_submissions', orgId)
+  // Saved only over the version that was read: of two people who save together, the second is told.
+  let updateQuery = withOrgScope(supabase, 'form_submissions', orgId)
     .update(updates)
     .eq('id', reportId)
-    .select()
-    .single();
+    .is('voided_at', null);
+  updateQuery = previousEdit
+    ? updateQuery.eq('metadata->>last_edited_at', previousEdit)
+    : updateQuery.is('metadata->>last_edited_at', null);
+  const { data: updated, error: updateError } = await updateQuery.select().maybeSingle();
 
   if (updateError) {
     context.log?.error?.('session-reports: failed to update report', { message: updateError.message });
@@ -517,6 +546,10 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     });
   }
 
+  if (!updated) {
+    return respond(context, 409, { message: 'report_changed' });
+  }
+
   const wasReviewed = body?.mark_reviewed === true;
   const answersChanged = Object.prototype.hasOwnProperty.call(updates, 'answers');
   const notesChanged = Object.prototype.hasOwnProperty.call(body || {}, 'notes');
@@ -524,22 +557,15 @@ async function updateReport(context, req, { supabase, orgId, userId, role, repor
     await logTenantAuditEvent(supabase, {
       orgId,
       actorUserId: userId,
-      eventType: wasReviewed ? 'session_report.reviewed' : 'session_report.updated',
+      eventType: isVoid ? 'session_report.voided' : (wasReviewed ? 'session_report.reviewed' : 'session_report.updated'),
       retentionCategory: TENANT_AUDIT_RETENTION.STANDARD,
       resourceType: 'session_report',
       resourceId: reportId,
-      beforeState: {
-        answers: report.answers,
-        reviewed_by: report.reviewed_by ?? null,
-        reviewed_at: report.reviewed_at ?? null,
-      },
-      afterState: {
-        answers: updated.answers,
-        reviewed_by: updated.reviewed_by ?? null,
-        reviewed_at: updated.reviewed_at ?? null,
-      },
       details: {
         origin: 'api/session-reports',
+        previous_reviewed_by: report.reviewed_by ?? null,
+        reviewed_by: updated.reviewed_by ?? null,
+        reviewed_at: updated.reviewed_at ?? null,
         actor_role: role,
         actor_is_author: isAuthor,
         answers_changed: answersChanged,
@@ -701,6 +727,7 @@ async function resolveReportContext(context, req, { supabase, orgId, userId, rol
     .select('id')
     .eq('lesson_participant_id', lessonParticipantId)
     .eq('is_legacy', false)
+    .is('voided_at', null)
     .maybeSingle();
 
   if (existingReportError) {
@@ -779,9 +806,9 @@ async function resolveReportContext(context, req, { supabase, orgId, userId, rol
 // non-admin/office callers) restricts to lessons where the caller is the
 // instructor; scope=all is admin/office only.
 //
-// Also returns documented_unconfirmed (E7 drift signal, admin/office only): the
-// inverse join — participants that DO have a non-legacy report but whose
-// participant_status is still 'scheduled' (attendance never confirmed).
+// Also returns documented_unconfirmed (admin/office only): the inverse — participants that
+// DO have a non-legacy report but whose participant_status is still 'scheduled' (attendance
+// never confirmed). The latest DOCUMENTED_UNCONFIRMED_LIMIT, and documented_unconfirmed_total.
 // ---------------------------------------------------------------------------
 async function resolvePendingReports(context, req, { supabase, orgId, userId, role }) {
   const requestedScope = normalizeString(req.query?.scope).toLowerCase();
@@ -824,6 +851,7 @@ async function resolvePendingReports(context, req, { supabase, orgId, userId, ro
     return respond(context, 200, {
       items: [],
       documented_unconfirmed: [],
+      documented_unconfirmed_total: 0,
       page,
       page_size: PENDING_PAGE_SIZE,
       total: 0,
@@ -852,146 +880,32 @@ async function resolvePendingReports(context, req, { supabase, orgId, userId, ro
     Object.entries(row).filter(([key]) => key !== 'total_count'),
   ));
 
-  // For the E7 drift signal (documented_unconfirmed), we need a broader set:
-  // ALL scheduled participants on in-scope lessons (not just this page), so it
-  // isn't silently paginated away. Admin/office only, and only computed once
-  // (page 1) to avoid repeating an unbounded scan per page.
-  let documentedUnconfirmed = [];
+  // Every page lists the same signal, so only the first one computes it.
+  let documentedUnconfirmed = { total: 0, rows: [] };
   if (callerIsAdminOrOffice && page === 1) {
-    const { data: services, error: servicesError } = await withOrgScope(supabase, 'Services', orgId)
-      .select('id, name, report_form_id')
-      .not('report_form_id', 'is', null);
-
-    if (servicesError) {
-      context.log?.error?.('session-reports: failed to load services for drift signal', { message: servicesError.message });
-      return respondReportsError(context, 500, 'failed_to_load_services', servicesError, { action: 'load_services_drift' });
-    }
-    const serviceMap = new Map((services || []).map((service) => [service.id, service]));
-    const serviceIds = Array.from(serviceMap.keys());
-    const nowIso = new Date().toISOString();
-
-    let lessons = [];
-    if (serviceIds.length) {
-      let lessonsQuery = withOrgScope(supabase, 'lesson_instances', orgId)
-        .select('id, datetime_start, status, instructor_employee_id, service_id, metadata')
-        .in('service_id', serviceIds)
-        .neq('status', 'cancelled')
-        .lte('datetime_start', nowIso)
-        .order('datetime_start', { ascending: false });
-      if (!scopeIsAll && instructorEmployeeId) {
-        lessonsQuery = lessonsQuery.eq('instructor_employee_id', instructorEmployeeId);
-      }
-      const lessonsResult = await lessonsQuery;
-      if (lessonsResult.error) {
-        context.log?.error?.('session-reports: failed to load lessons for drift signal', { message: lessonsResult.error.message });
-        return respondReportsError(context, 500, 'failed_to_load_lessons', lessonsResult.error, { action: 'load_lessons_drift' });
-      }
-      lessons = (lessonsResult.data || []).filter((lesson) => (
-        normalizeJsonObject(lesson.metadata, {}).import?.exclude_from_pending_reports !== true
-      ));
-    }
-
-    const lessonMap = new Map(lessons.map((lesson) => [lesson.id, lesson]));
-    const lessonIds = lessons.map((lesson) => lesson.id);
-    if (!lessonIds.length) {
-      return respond(context, 200, {
-        items,
-        documented_unconfirmed: [],
-        page,
-        page_size: PENDING_PAGE_SIZE,
-        total: totalCount,
-        has_more: from + items.length < totalCount,
+    const { data, error } = await supabase.rpc('list_documented_unconfirmed_reports', {
+      p_org_id: orgId,
+      p_instructor_employee_id: scopeIsAll ? null : instructorEmployeeId,
+      p_limit: DOCUMENTED_UNCONFIRMED_LIMIT,
+    });
+    if (error) {
+      context.log?.error?.('session-reports: failed to load documented unconfirmed reports', { message: error.message });
+      return respondReportsError(context, 500, 'failed_to_load_participants', error, {
+        action: 'list_documented_unconfirmed_reports',
+        scope: scopeIsAll ? 'all' : 'mine',
       });
     }
-
-    const { data: scheduledParticipants, error: scheduledError } = await withOrgScope(supabase, 'lesson_participants', orgId)
-      .select('id, lesson_instance_id, client_profile_id, student_id, participant_status')
-      .in('lesson_instance_id', lessonIds)
-      .eq('participant_status', 'scheduled');
-
-    if (scheduledError) {
-      context.log?.error?.('session-reports: failed to load scheduled participants for drift signal', { message: scheduledError.message });
-    } else if (scheduledParticipants?.length) {
-      const scheduledIds = scheduledParticipants.map((row) => row.id);
-      const { data: reportedRows, error: reportedError } = await withOrgScope(supabase, 'form_submissions', orgId)
-        .select('id, lesson_participant_id, submitted_at')
-        .in('lesson_participant_id', scheduledIds)
-        .eq('is_legacy', false)
-        .eq('source', 'internal');
-
-      if (reportedError) {
-        context.log?.error?.('session-reports: failed to load reports for drift signal', { message: reportedError.message });
-      } else {
-        const reportByParticipant = new Map((reportedRows || []).map((row) => [row.lesson_participant_id, row]));
-        const driftParticipants = scheduledParticipants.filter((row) => reportByParticipant.has(row.id));
-        documentedUnconfirmed = await enrichParticipants(supabase, orgId, driftParticipants, lessonMap, serviceMap, {
-          reportByParticipant,
-        });
-      }
-    }
+    documentedUnconfirmed = data;
   }
 
   return respond(context, 200, {
     items,
-    documented_unconfirmed: documentedUnconfirmed,
+    documented_unconfirmed: documentedUnconfirmed.rows,
+    documented_unconfirmed_total: documentedUnconfirmed.total,
     page,
     page_size: PENDING_PAGE_SIZE,
     total: totalCount,
     has_more: from + items.length < totalCount,
-  });
-}
-
-// Shared enrichment: attaches student display name, service name, instructor
-// display name, and lesson datetime to a list of lesson_participants rows for
-// the pending-reports UI.
-async function enrichParticipants(supabase, orgId, participantRows, lessonMap, serviceMap, { reportByParticipant } = {}) {
-  if (!participantRows?.length) return [];
-
-  const clientProfileIds = Array.from(new Set(participantRows.map((row) => row.client_profile_id).filter(Boolean)));
-  let clientProfileMap = new Map();
-  if (clientProfileIds.length) {
-    const { data: clientProfiles, error: clientProfilesError } = await withOrgScope(supabase, 'client_profiles', orgId)
-      .select('id, first_name, last_name')
-      .in('id', clientProfileIds);
-    if (!clientProfilesError && clientProfiles) {
-      clientProfileMap = new Map(clientProfiles.map((row) => [row.id, row]));
-    }
-  }
-
-  const instructorIds = Array.from(new Set(
-    participantRows
-      .map((row) => lessonMap.get(row.lesson_instance_id)?.instructor_employee_id)
-      .filter(Boolean),
-  ));
-  let employeeMap = new Map();
-  if (instructorIds.length) {
-    const { data: employees, error: employeesError } = await withOrgScope(supabase, 'Employees', orgId)
-      .select('id, first_name, last_name')
-      .in('id', instructorIds);
-    if (!employeesError && employees) {
-      employeeMap = new Map(employees.map((row) => [row.id, row]));
-    }
-  }
-
-  return participantRows.map((participant) => {
-    const lesson = lessonMap.get(participant.lesson_instance_id) || null;
-    const service = lesson ? serviceMap.get(lesson.service_id) || null : null;
-    const clientProfile = clientProfileMap.get(participant.client_profile_id) || null;
-    const instructor = lesson?.instructor_employee_id ? employeeMap.get(lesson.instructor_employee_id) || null : null;
-    const report = reportByParticipant?.get(participant.id) || null;
-    return {
-      lesson_participant_id: participant.id,
-      participant_status: participant.participant_status,
-      student_id: participant.student_id,
-      student_name: clientProfile ? [clientProfile.first_name, clientProfile.last_name].filter(Boolean).join(' ') : null,
-      lesson_instance_id: participant.lesson_instance_id,
-      lesson_datetime_start: lesson?.datetime_start || null,
-      instructor_employee_id: lesson?.instructor_employee_id || null,
-      instructor_name: instructor ? [instructor.first_name, instructor.last_name].filter(Boolean).join(' ') : null,
-      service_id: service?.id || null,
-      service_name: service?.name || null,
-      ...(report ? { report_id: report.id, report_submitted_at: report.submitted_at } : {}),
-    };
   });
 }
 
@@ -1023,14 +937,17 @@ async function listReports(context, req, { supabase, orgId, userId, role }) {
     instructorEmployeeId = actingEmployee.id;
   }
 
-  const selectColumns = 'id, form_id, form_version, answers, submitted_at, metadata, lesson_participant_id, student_id, client_profile_id, service_id, is_legacy, reviewed_by, reviewed_at, locked_at';
+  const selectColumns = 'id, form_id, form_version, answers, submitted_at, metadata, lesson_participant_id, student_id, client_profile_id, service_id, is_legacy, reviewed_by, reviewed_at, locked_at, voided_at';
 
   if (studentId) {
+    // The office also reads a voided report whose participant was taken out of the lesson
+    // (remove_lesson_participant): it has no participant any more. An instructor's reports are theirs by the lesson.
+    const join = instructorEmployeeId ? '!inner' : '';
     let query = withOrgScope(supabase, 'form_submissions', orgId)
-      .select(`${selectColumns}, lesson_participants!inner(id, lesson_instance_id, lesson_instances!inner(id, datetime_start, instructor_employee_id))`)
+      .select(`${selectColumns}, lesson_participants${join}(id, lesson_instance_id, lesson_instances${join}(id, datetime_start, instructor_employee_id))`)
       .eq('student_id', studentId)
       .eq('source', 'internal')
-      .not('lesson_participant_id', 'is', null)
+      .or('lesson_participant_id.not.is.null,voided_at.not.is.null')
       .order('submitted_at', { ascending: false });
 
     if (instructorEmployeeId) {
@@ -1110,10 +1027,10 @@ export default async function sessionReports(context, req) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const supabase = createSingleClient(env);
+  const authClient = createSingleClient(env);
   let authResult;
   try {
-    authResult = await supabase.auth.getUser(authorization.token);
+    authResult = await authClient.auth.getUser(authorization.token);
   } catch (err) {
     context.log?.error?.('session-reports: auth failed', { message: err?.message });
     return respond(context, 401, { message: 'invalid_or_expired_token' });
@@ -1122,6 +1039,8 @@ export default async function sessionReports(context, req) {
     return respond(context, 401, { message: 'invalid_or_expired_token' });
   }
   const userId = authResult.data.user.id;
+  // Edits of a submitted report are recorded in history_log with this user.
+  const supabase = createActorClient(env, { userId, requestId: context.invocationId });
 
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { SelectField, TextField } from '@/components/ui/forms-ui';
 import { Loader2, Plus } from 'lucide-react';
+import { publicErrorCode, resolveUserErrorMessage } from '@/lib/error-support.js';
 import { useMedicalProviders } from '@/features/students/hooks/useMedicalProviders.js';
 
 const NONE_VALUE = '__none__';
@@ -81,6 +82,8 @@ export default function MedicalProviderField({ value, onChange, disabled = false
 
   const handleCreateProvider = useCallback(async (event) => {
     event.preventDefault();
+    // The dialog opens from inside the student form, and React bubbles the submit up to it.
+    event.stopPropagation();
     const trimmed = newProviderName.trim();
     if (!trimmed) {
       setDialogError('יש להזין שם קופת חולים.');
@@ -102,11 +105,9 @@ export default function MedicalProviderField({ value, onChange, disabled = false
       setNewProviderName('');
     } catch (error) {
       console.error('Failed to create medical provider', error);
-      let message = error?.message || 'יצירת קופת החולים נכשלה.';
-      if (message === 'provider_already_exists') {
-        message = 'קופת חולים בשם זה כבר קיימת.';
-      }
-      setDialogError(message);
+      setDialogError(publicErrorCode(error) === 'provider_already_exists'
+        ? 'קופת חולים בשם הזה כבר קיימת.'
+        : resolveUserErrorMessage(error, 'הוספת קופת החולים נכשלה.'));
     } finally {
       setIsSavingProvider(false);
     }
@@ -117,7 +118,7 @@ export default function MedicalProviderField({ value, onChange, disabled = false
     return [{ value: NONE_VALUE, label: 'ללא קופת חולים' }, ...base];
   }, [providers]);
 
-  const placeholder = loadingProviders ? 'טוען קופות חולים...' : 'בחר קופת חולים';
+  const placeholder = loadingProviders ? 'טוענים קופות חולים...' : 'בחירת קופת חולים';
   const fieldDescription = useMemo(() => {
     if (providersError) {
       return description || '';
@@ -125,7 +126,7 @@ export default function MedicalProviderField({ value, onChange, disabled = false
     if (!loadingProviders && providers.length === 0) {
       return providersNotice || (canManageProviders
         ? 'עדיין לא הוגדרו קופות חולים. אפשר ללחוץ על הפלוס ולהוסיף קופה חדשה.'
-        : 'עדיין לא הוגדרו קופות חולים בארגון. בקשו ממנהל להוסיף קופה חדשה.');
+        : 'עדיין לא הוגדרו קופות חולים בארגון. אפשר לבקש ממנהל להוסיף קופה.');
     }
     return description || 'בחירת קופת חולים לתלמיד.';
   }, [providersError, providersNotice, loadingProviders, providers.length, description, canManageProviders]);
@@ -185,7 +186,7 @@ export default function MedicalProviderField({ value, onChange, disabled = false
             <DialogHeader>
               <DialogTitle>הוספת קופת חולים</DialogTitle>
               <DialogDescription>
-                צרו קופת חולים חדשה לשימוש חוזר עבור תלמידים בארגון.
+                הקופה תופיע ברשימה אצל כל התלמידים.
               </DialogDescription>
             </DialogHeader>
             <form id="medical-provider-create-form" onSubmit={handleCreateProvider} className="space-y-4">

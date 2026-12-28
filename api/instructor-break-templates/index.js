@@ -1,9 +1,12 @@
 /* eslint-env node */
+import { logTenantAuditEvent } from '../_shared/tenant-audit.js';
+import { findIdenticalRow } from '../_shared/identical-row.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
   UUID_PATTERN,
   ensureMembership,
+  isAdminOrOffice,
   parseRequestBody,
   readEnv,
   respond,
@@ -11,6 +14,9 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { attachErrorTracking, respondTrackedError } from '../_shared/error-events.js';
+import { resolveActorInstructorId } from '../_shared/calendar-editing.js';
+import { rowExistsInOrg } from '../_shared/org-row.js';
+import { isRecordDateKey } from '../_shared/local-time.js';
 
 const VALID_BREAK_TYPES = ['break', 'meeting', 'unavailable', 'personal'];
 const VALID_DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -61,7 +67,12 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     metadata: { endpoint: 'instructor-break-templates' },
   });
 
-  const membership = await ensureMembership(client, orgId, user.id);
+  let membership;
+  try {
+    membership = await ensureMembership(client, orgId, user.id);
+  } catch (membershipError) {
+    return respondTrackedError(context, req, client, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId });
+  }
   if (!membership) {
     return respond(context, 403, { message: 'forbidden' });
   }
@@ -86,7 +97,17 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       query = query.eq('is_active', true);
     }
 
-    if (instructorId && UUID_PATTERN.test(instructorId)) {
+    if (!isAdminOrOffice(membership)) {
+      // An instructor reads only their own breaks, whatever was asked for.
+      const { instructorId: ownId, error: ownIdError } = await resolveActorInstructorId(client, orgId, user.id);
+      if (ownIdError) {
+        return respondTrackedError(context, req, client, {
+          status: 500, message: 'failed_to_list_break_templates', orgId, userId: user.id, error: ownIdError,
+        });
+      }
+      if (!ownId) return respond(context, 200, []);
+      query = query.eq('instructor_employee_id', ownId);
+    } else if (instructorId && UUID_PATTERN.test(instructorId)) {
       query = query.eq('instructor_employee_id', instructorId);
     }
 
@@ -108,8 +129,14 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // ---------------------------------------------------------------
   // POST — create a break template (admin/owner only)
   // ---------------------------------------------------------------
+  // Who changed an instructor's breaks (90, "The audit log").
+  const audit = (action, row) => logTenantAuditEvent(client, {
+    orgId, actorUserId: user.id, eventType: `calendar.break_template.${action}`, actionCategory: 'calendar', resourceType: 'instructor', resourceId: row.instructor_employee_id,
+    details: { day_of_week: row.day_of_week, time_of_day: row.time_of_day, duration_minutes: row.duration_minutes },
+  });
+
   if (method === 'POST') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -132,24 +159,39 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     if (!timeOfDay) {
       return respond(context, 400, { message: 'time_of_day_required' });
     }
-    if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+    if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
       return respond(context, 400, { message: 'invalid_duration_minutes' });
     }
 
+    if ([validFrom, validUntil].some((date) => date && !isRecordDateKey(date))) {
+      return respond(context, 400, { message: 'invalid_date' });
+    }
+
+    const values = {
+      instructor_employee_id: instructorEmployeeId,
+      day_of_week: dayOfWeek,
+      time_of_day: timeOfDay,
+      duration_minutes: durationMinutes,
+      break_type: breakType,
+      note,
+      valid_from: validFrom,
+      valid_until: validUntil,
+      is_active: true,
+    };
+    try {
+      if (!await rowExistsInOrg(client, 'Employees', orgId, instructorEmployeeId)) {
+        return respond(context, 404, { message: 'instructor_not_found' });
+      }
+      const saved = await findIdenticalRow(client, orgId, 'instructor_break_templates', values);
+      if (saved) return respond(context, 200, saved);
+    } catch (lookupError) {
+      return respondTrackedError(context, req, client, {
+        status: 500, message: 'failed_to_create_break_template', orgId, userId: user.id, error: lookupError,
+      });
+    }
+
     const { data, error } = await withOrgScope(client, 'instructor_break_templates', orgId)
-      .insert({
-        org_id: orgId,
-        instructor_employee_id: instructorEmployeeId,
-        day_of_week: dayOfWeek,
-        time_of_day: timeOfDay,
-        duration_minutes: durationMinutes,
-        break_type: breakType,
-        note,
-        valid_from: validFrom || null,
-        valid_until: validUntil || null,
-        is_active: true,
-        created_by: user.id,
-      })
+      .insert({ org_id: orgId, ...values, created_by: user.id })
       .select(
         'id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until, is_active, created_by, created_at, updated_at, metadata'
       )
@@ -166,6 +208,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       });
     }
 
+    await audit('created', data);
     return respond(context, 201, data);
   }
 
@@ -173,7 +216,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // PUT — update a break template (admin/owner only)
   // ---------------------------------------------------------------
   if (method === 'PUT') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -197,7 +240,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     }
     if (body?.duration_minutes != null) {
       const durationMinutes = Number(body.duration_minutes);
-      if (!Number.isFinite(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
+      if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 720) {
         return respond(context, 400, { message: 'invalid_duration_minutes' });
       }
       updates.duration_minutes = durationMinutes;
@@ -213,6 +256,9 @@ export default async function instructorBreakTemplatesHandler(context, req) {
     }
     if ('valid_until' in body) {
       updates.valid_until = normalizeString(body.valid_until || '') || null;
+    }
+    if ([updates.valid_from, updates.valid_until].some((date) => date && !isRecordDateKey(date))) {
+      return respond(context, 400, { message: 'invalid_date' });
     }
     if (body?.is_active != null) {
       updates.is_active = Boolean(body.is_active);
@@ -233,7 +279,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       .select(
         'id, instructor_employee_id, day_of_week, time_of_day, duration_minutes, break_type, note, valid_from, valid_until, is_active, created_by, created_at, updated_at, metadata'
       )
-      .single();
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {
@@ -249,6 +295,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 404, { message: 'break_template_not_found' });
     }
 
+    await audit('updated', data);
     return respond(context, 200, data);
   }
 
@@ -256,7 +303,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
   // DELETE — soft-deactivate (admin/owner only)
   // ---------------------------------------------------------------
   if (method === 'DELETE') {
-    if (!['admin', 'owner'].includes(membership)) {
+    if (!isAdminOrOffice(membership)) {
       return respond(context, 403, { message: 'forbidden' });
     }
 
@@ -265,9 +312,11 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       return respond(context, 400, { message: 'invalid_template_id' });
     }
 
-    const { error } = await withOrgScope(client, 'instructor_break_templates', orgId)
+    const { data, error } = await withOrgScope(client, 'instructor_break_templates', orgId)
       .update({ is_active: false, updated_at: new Date().toISOString() })
-      .eq('id', templateId);
+      .eq('id', templateId)
+      .select('instructor_employee_id, day_of_week, time_of_day, duration_minutes')
+      .maybeSingle();
 
     if (error) {
       return respondTrackedError(context, req, client, {
@@ -280,6 +329,7 @@ export default async function instructorBreakTemplatesHandler(context, req) {
       });
     }
 
+    if (data) await audit('removed', data);
     return respond(context, 204, null);
   }
 

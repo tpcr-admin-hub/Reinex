@@ -9,6 +9,7 @@ const PHASE_COPY = {
 };
 
 export function ProgressOrchestrator({ processing, onRetry }) {
+  // eslint-disable-next-line no-restricted-syntax -- not money: import progress percentage
   const pct = Math.round((processing.progress || 0) * 100);
   const isRunning = processing.status === 'running';
   const isDone = processing.status === 'done' && processing.phase === 'done';
@@ -57,7 +58,7 @@ export function ProgressOrchestrator({ processing, onRetry }) {
         <div className="space-y-2 rounded bg-destructive/10 px-3 py-2 text-xs text-destructive">
           <p>{processing.error}</p>
           <button type="button" className="font-medium underline underline-offset-2" onClick={onRetry}>
-            נסה שוב
+            ניסיון חוזר
           </button>
         </div>
       )}

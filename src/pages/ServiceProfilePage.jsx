@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ArrowRight, CalendarClock, Clock, Users } from 'lucide-react';
+import { ArrowRight, CalendarClock, Clock, Pencil, Users } from 'lucide-react';
+import { formatDateKey } from '@/lib/date-key-format.js';
 import PageLayout from '@/components/ui/PageLayout.jsx';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { isAdminRole } from '@/features/students/utils/endpoints.js';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
@@ -12,22 +15,13 @@ import { dayLabel, daySortValue } from '@/lib/day-of-week.js';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { useCalendarInstructors } from '@/features/calendar/hooks/useCalendar.js';
 import { useTemplates } from '@/features/calendar/hooks/useTemplates.js';
+import { PAYMENT_MODEL_LABEL, paymentModelLabel } from '@/features/services/lib/service-form.js';
 
 const REQUEST_STATE = Object.freeze({
   idle: 'idle',
   loading: 'loading',
   error: 'error',
 });
-
-function getPaymentModelLabel(paymentModel) {
-  if (paymentModel === 'fixed_rate') {
-    return 'תעריף קבוע';
-  }
-  if (paymentModel === 'per_student') {
-    return 'תעריף לתלמיד';
-  }
-  return 'לא הוגדר';
-}
 
 function formatEmployeeName(employee) {
   const fullName = employee?.full_name
@@ -42,10 +36,19 @@ function formatTemplateTime(template) {
   return duration > 0 ? `${day}, ${time} (${duration} דק׳)` : `${day}, ${time}`;
 }
 
+function participantNames(template) {
+  return (template?.participants || [])
+    .map((participant) => participant.student)
+    .filter(Boolean)
+    .map((student) => [student.first_name, student.last_name].filter(Boolean).join(' '))
+    .join(', ');
+}
+
 export default function ServiceProfilePage() {
   const { id } = useParams();
   const serviceId = typeof id === 'string' ? id : '';
-  const { activeOrgId } = useOrg();
+  const { activeOrg, activeOrgId } = useOrg();
+  const canEditService = isAdminRole(activeOrg?.membership?.role);
   const { session } = useSupabase();
 
   const [serviceState, setServiceState] = useState(REQUEST_STATE.idle);
@@ -140,7 +143,7 @@ export default function ServiceProfilePage() {
   const activeStudentCount = useMemo(() => {
     const ids = new Set(
       serviceTemplates
-        .map((template) => template?.student_id)
+        .flatMap((template) => (template?.participants || []).map((participant) => participant.student_id))
         .filter(Boolean),
     );
     return ids.size;
@@ -175,10 +178,15 @@ export default function ServiceProfilePage() {
 
   return (
     <PageLayout title="שירות" description={headerDescription}>
-      <div className="space-y-lg">
+      <div className="space-y-sm sm:space-y-lg">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex-row items-center justify-between space-y-0">
             <CardTitle className="text-base">מידע בסיסי</CardTitle>
+            {service && canEditService ? (
+              <Button asChild size="sm" variant="outline">
+                <Link to={`/services?edit=${service.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /> עריכה</Link>
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent>
             {serviceState === REQUEST_STATE.loading ? (
@@ -191,18 +199,17 @@ export default function ServiceProfilePage() {
               <div className="flex flex-col gap-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-foreground">{service.name}</span>
-                  <Badge variant="secondary">מזהה: {service.id}</Badge>
                 </div>
                 <div>משך: {service.duration_minutes ? `${service.duration_minutes} דק׳` : 'לא הוגדר'}</div>
-                <div>מודל תשלום: {getPaymentModelLabel(service.payment_model)}</div>
-                <div>מחיר לקוח חד-פעמי: {service.default_customer_charge_amount == null ? 'לא הוגדר' : formatCurrency(service.default_customer_charge_amount)}</div>
+                <div>{PAYMENT_MODEL_LABEL}: {paymentModelLabel(service.payment_model)}</div>
+                <div>
+                  מחיר לשיעור: {service.default_customer_charge_amount == null ? 'לא הוגדר' : formatCurrency(service.default_customer_charge_amount)}
+                  {service.price_next_on ? ` (ישתנה ב-${formatDateKey(service.price_next_on)} ל-${formatCurrency(service.price_next)})` : null}
+                </div>
                 <div className="flex items-center gap-2">
                   <span>צבע:</span>
                   {service.color ? (
-                    <span className="inline-flex items-center gap-2">
-                      <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
-                      {service.color}
-                    </span>
+                    <span className="h-4 w-4 rounded-full border" style={{ backgroundColor: service.color }} />
                   ) : (
                     'לא הוגדר'
                   )}
@@ -212,10 +219,10 @@ export default function ServiceProfilePage() {
           </CardContent>
         </Card>
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-3 gap-2 md:gap-3">
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <Users className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
@@ -225,23 +232,23 @@ export default function ServiceProfilePage() {
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <CalendarClock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <div className="text-xs text-neutral-500">תבניות פעילות</div>
+                <div className="text-xs text-neutral-500">שיעורים קבועים פעילים</div>
                 <div className="text-xl font-semibold">{serviceTemplates.length}</div>
               </div>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="rounded-lg bg-primary/10 p-2 text-primary">
+            <CardContent className="flex h-full items-center gap-3 p-3 md:p-4">
+              <span className="hidden rounded-lg bg-primary/10 p-2 text-primary md:inline">
                 <Clock className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <div className="text-xs text-neutral-500">תלמידים בתבניות</div>
+                <div className="text-xs text-neutral-500">תלמידים קבועים</div>
                 <div className="text-xl font-semibold">{activeStudentCount}</div>
               </div>
             </CardContent>
@@ -297,14 +304,14 @@ export default function ServiceProfilePage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">תבניות פעילות לשירות</CardTitle>
+              <CardTitle className="text-base">שיעורים קבועים פעילים לשירות</CardTitle>
             </CardHeader>
             <CardContent>
               {relatedLoading ? (
-                <div className="text-sm text-neutral-500">טוען תבניות...</div>
+                <div className="text-sm text-neutral-500">טוען שיעורים קבועים...</div>
               ) : serviceTemplates.length === 0 ? (
                 <div className="rounded-md border border-dashed border-neutral-200 p-4 text-sm text-neutral-500">
-                  אין כרגע תבניות פעילות שמשתמשות בשירות הזה.
+                  אין כרגע שיעורים קבועים פעילים שמשתמשים בשירות הזה.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -313,9 +320,7 @@ export default function ServiceProfilePage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-medium text-foreground">{formatTemplateTime(template)}</div>
                         <Badge variant="secondary">
-                          {template.student?.first_name || template.student?.last_name
-                            ? [template.student.first_name, template.student.last_name].filter(Boolean).join(' ')
-                            : 'ללא תלמיד'}
+                          {participantNames(template) || 'ללא תלמיד'}
                         </Badge>
                       </div>
                       <div className="mt-2 text-xs text-neutral-600">
@@ -325,7 +330,7 @@ export default function ServiceProfilePage() {
                   ))}
                   {serviceTemplates.length > 8 ? (
                     <div className="text-xs text-neutral-500">
-                      מוצגות 8 תבניות מתוך {serviceTemplates.length}. לניהול מלא עברו לעמוד התבניות.
+                      מוצגים 8 שיעורים קבועים מתוך {serviceTemplates.length}. לניהול מלא עברו לעמוד השיעורים הקבועים.
                     </div>
                   ) : null}
                 </div>
@@ -334,7 +339,7 @@ export default function ServiceProfilePage() {
           </Card>
         </div>
 
-        <Link to="/services" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+        <Link to="/services" className="inline-flex min-h-10 items-center gap-1 text-sm text-primary hover:underline">
           חזרה לשירותים
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>

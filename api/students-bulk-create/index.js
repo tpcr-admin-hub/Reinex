@@ -1,5 +1,6 @@
 // @ts-check
 /* eslint-env node */
+import { respondTrackedError } from '../_shared/error-events.js';
 import { resolveBearerAuthorization } from '../_shared/http.js';
 import { createSupabaseAdminClient, readSupabaseAdminConfig } from '../_shared/supabase-admin.js';
 import {
@@ -11,6 +12,7 @@ import {
   respond,
   resolveOrgId,
   withOrgScope,
+  withUserMessage,
 } from '../_shared/org-bff.js';
 import {
   coerceBooleanFlag,
@@ -21,8 +23,10 @@ import {
   coerceIdentityNumber,
 } from '../_shared/student-validation.js';
 import { parseCsv } from '../_shared/csv.js';
+import { readGuardianRelationship } from '../_shared/guardian-relationship.js';
 import { logAuditEvent, AUDIT_ACTIONS, AUDIT_CATEGORIES } from '../_shared/audit-log.js';
-import { createOrReuseClientProfile, createOrReuseGuardianByParts, upsertClientGuardianLink } from '../_shared/client-profiles.js';
+import { createActorClient } from '../_shared/history-actor.js';
+import { selectInChunks } from '../_shared/query-chunks.js';
 
 const MAX_ROWS = 500;
 
@@ -97,32 +101,6 @@ const COLUMN_MAP = {
   'guardianrelationship': 'guardian_relationship',
 };
 
-// Hebrew → English relationship values
-const RELATIONSHIP_MAP = {
-  'אב': 'father',
-  'אבא': 'father',
-  'father': 'father',
-  'dad': 'father',
-  'אם': 'mother',
-  'אמא': 'mother',
-  'mother': 'mother',
-  'mom': 'mother',
-  'עצמי': 'self',
-  'עצמית': 'self',
-  'self': 'self',
-  'מטפל': 'caretaker',
-  'מטפלת': 'caretaker',
-  'caretaker': 'caretaker',
-  'אחר': 'other',
-  'אחרת': 'other',
-  'other': 'other',
-};
-
-function normalizeRelationship(raw) {
-  const normalized = normalizeString(raw).toLowerCase();
-  return RELATIONSHIP_MAP[normalized] || null;
-}
-
 function normalizeTagsInput(raw) {
   if (typeof raw !== 'string') return raw;
   return raw.replace(/[;|]/g, ',');
@@ -144,23 +122,37 @@ function namesMatch(a, b) {
   return normalizeString(a).toLowerCase() === normalizeString(b).toLowerCase();
 }
 
+/** The guardian of a row for create_student: the existing one by id, or a new one by phone. */
+function guardianForCreate(candidate, resolution) {
+  if (!candidate.guardianPhone) return null;
+  const names = { first_name: candidate.guardianFirstName, last_name: candidate.guardianLastName };
+  if (!candidate.existingGuardianId) {
+    return { ...names, phone: candidate.guardianPhone, relationship: candidate.guardianRelationship };
+  }
+  return {
+    id: candidate.existingGuardianId,
+    relationship: candidate.guardianRelationship,
+    ...(candidate.guardianAction === 'conflict' && resolution === 'use_csv' ? names : {}),
+  };
+}
+
 export default async function handler(context, req) {
   const env = readEnv(context);
   const supabaseAdminConfig = readSupabaseAdminConfig(env);
 
   if (!supabaseAdminConfig.supabaseUrl || !supabaseAdminConfig.serviceRoleKey) {
     context.log?.error?.('students-bulk-create missing Supabase admin credentials');
-    return respond(context, 500, { message: 'server_misconfigured' });
+    return respondTrackedError(context, req, null, { status: 500, message: 'server_misconfigured' });
   }
 
-  const supabase = createSupabaseAdminClient(supabaseAdminConfig);
+  const authClient = createSupabaseAdminClient(supabaseAdminConfig);
 
   const authorization = resolveBearerAuthorization(req);
   if (!authorization?.token) {
     return respond(context, 401, { message: 'missing_bearer' });
   }
 
-  const authResult = await supabase.auth.getUser(authorization.token).catch((authError) => {
+  const authResult = await authClient.auth.getUser(authorization.token).catch((authError) => {
     context.log?.error?.('students-bulk-create failed to validate token', { message: authError?.message });
     return { error: authError, data: null };
   });
@@ -169,6 +161,8 @@ export default async function handler(context, req) {
   }
 
   const userId = authResult.data.user.id;
+  // Writes carry the user to history_log (api/_shared/history-actor.js).
+  const supabase = createActorClient(supabaseAdminConfig, { userId, requestId: context.invocationId });
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
 
@@ -181,7 +175,7 @@ export default async function handler(context, req) {
     role = await ensureMembership(supabase, orgId, userId);
   } catch (membershipError) {
     context.log?.error?.('students-bulk-create failed to verify membership', { message: membershipError?.message, orgId, userId });
-    return respond(context, 500, { message: 'failed_to_verify_membership' });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_verify_membership', error: membershipError, orgId, userId });
   }
 
   if (!role || !isAdminRole(role)) {
@@ -208,6 +202,9 @@ export default async function handler(context, req) {
   }
 
   const parsed = parseCsv(csvText);
+  if (parsed.malformed) {
+    return respond(context, 400, { message: 'malformed_csv' });
+  }
   if (!parsed.columns.length || !parsed.rows.length) {
     return respond(context, 400, { message: 'empty_csv' });
   }
@@ -230,12 +227,12 @@ export default async function handler(context, req) {
 
   if (unrecognizedColumns.length > 0) {
     const hebrewCols = Object.keys(COLUMN_MAP).filter((k) => /[\u0590-\u05FF]/.test(k));
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'unrecognized_columns',
       message: `עמודות לא מוכרות: ${unrecognizedColumns.join(', ')}`,
       columns: unrecognizedColumns,
       hint: `עמודות חוקיות: ${hebrewCols.join(', ')}`,
-    });
+    }));
   }
 
   const coveredFields = new Set(columnToField.values());
@@ -243,29 +240,32 @@ export default async function handler(context, req) {
   const hasGuardianColumns = coveredFields.has('guardian_first_name') || coveredFields.has('guardian_phone') || coveredFields.has('guardian_relationship');
 
   if (!hasStudentPhone && !hasGuardianColumns) {
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'missing_required_columns',
       message: 'חסרה עמודת טלפון (לתלמיד) או עמודות אפוטרופוס (שם פרטי אפוטרופוס, טלפון אפוטרופוס, קשר לתלמיד)',
       missing_fields: ['phone'],
-    });
+    }));
   }
 
   const ALWAYS_REQUIRED = ['first_name', 'last_name', 'identity_number'];
   const missingBase = ALWAYS_REQUIRED.filter((f) => !coveredFields.has(f));
   if (missingBase.length > 0) {
     const LABELS = { first_name: 'שם פרטי', last_name: 'שם משפחה', identity_number: 'מספר זהות' };
-    return respond(context, 400, {
+    return respond(context, 400, withUserMessage({
       code: 'missing_required_columns',
       message: `חסרות עמודות חובה: ${missingBase.map((f) => LABELS[f] || f).join(', ')}`,
       missing_fields: missingBase,
-    });
+    }));
   }
 
   // Load tags catalog
-  const { data: tagsSettings } = await withOrgScope(supabase, 'Settings', orgId)
+  const { data: tagsSettings, error: tagsError } = await withOrgScope(supabase, 'Settings', orgId)
     .select('settings_value')
     .eq('key', 'student_tags')
     .maybeSingle();
+  if (tagsError) {
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_load_tags', error: tagsError, orgId, userId });
+  }
 
   const tagByName = new Map();
   const tagById = new Map();
@@ -356,7 +356,7 @@ export default async function handler(context, req) {
         continue;
       }
 
-      guardianRelationship = normalizeRelationship(fields.guardian_relationship);
+      guardianRelationship = readGuardianRelationship(fields.guardian_relationship);
       if (!guardianRelationship) {
         failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_guardian_relationship', message: `קשר לתלמיד "${fields.guardian_relationship}" אינו חוקי. ערכים חוקיים: אבא, אמא, מטפל, מטפלת, עצמי, אחר` }));
         continue;
@@ -416,7 +416,7 @@ export default async function handler(context, req) {
     if (fields.is_active) {
       const isActiveResult = coerceBooleanFlag(fields.is_active, { defaultValue: true, allowUndefined: true });
       if (!isActiveResult.valid) {
-        failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_is_active', message: `ערך "${fields.is_active}" אינו חוקי לסטטוס. השתמש ב: כן, לא, true, false, 1, 0` }));
+        failures.push(formatFailure({ lineNumber, name: displayName, code: 'invalid_is_active', message: `ערך "${fields.is_active}" אינו חוקי לסטטוס. הערכים האפשריים: כן, לא, true, false, 1, 0` }));
         continue;
       }
       isActiveValue = isActiveResult.value !== false;
@@ -469,15 +469,15 @@ export default async function handler(context, req) {
   const existingIdSet = new Set();
 
   if (idsToCheck.length > 0) {
-    const { data: existingProfiles, error: profileLookupError } = await supabase
-      .from('client_profiles')
-      .select('identity_number')
-      .eq('org_id', orgId)
-      .in('identity_number', idsToCheck);
+    const { data: existingProfiles, error: profileLookupError } = await selectInChunks(
+      () => withOrgScope(supabase, 'client_profiles', orgId).select('identity_number'),
+      'identity_number',
+      idsToCheck,
+    );
 
     if (profileLookupError) {
       context.log?.error?.('students-bulk-create failed to check existing identity numbers', { message: profileLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_validate_identity_numbers' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_validate_identity_numbers', error: profileLookupError, orgId, userId });
     }
 
     for (const row of existingProfiles || []) {
@@ -506,17 +506,22 @@ export default async function handler(context, req) {
 
   const existingGuardiansByPhone = new Map();
   if (guardianPhonesNeeded.size > 0) {
-    const { data: guardians, error: guardianLookupError } = await withOrgScope(supabase, 'guardians', orgId)
-      .select('id, first_name, last_name, phone')
-      .in('phone', Array.from(guardianPhonesNeeded));
+    const { data: guardians, error: guardianLookupError } = await selectInChunks(
+      () => withOrgScope(supabase, 'guardians', orgId)
+        .select('id, first_name, last_name, phone')
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true }),
+      'phone',
+      Array.from(guardianPhonesNeeded),
+    );
 
     if (guardianLookupError) {
       context.log?.error?.('students-bulk-create failed to look up guardians', { message: guardianLookupError.message, orgId });
-      return respond(context, 500, { message: 'failed_to_lookup_guardians' });
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_lookup_guardians', error: guardianLookupError, orgId, userId });
     }
 
     for (const g of guardians || []) {
-      if (g.phone) {
+      if (g.phone && !existingGuardiansByPhone.has(g.phone)) {
         existingGuardiansByPhone.set(g.phone, {
           id: g.id,
           fullName: buildGuardianFullName(g.first_name, g.last_name),
@@ -586,102 +591,53 @@ export default async function handler(context, req) {
     (c) => !guardianResolutionMap.has(c.line_number),
   );
   if (unresolvedConflicts.length > 0) {
-    return respond(context, 409, {
+    return respond(context, 409, withUserMessage({
       code: 'unresolved_guardian_name_conflicts',
       message: 'יש התנגשויות שמות אפוטרופוס שלא נפתרו.',
       guardian_name_conflicts: unresolvedConflicts,
-    });
+    }));
   }
 
   // --- Live run: create students ---
+  // Each row is created whole (profile, student, status, guardian) or not at all (create_students).
   const successes = [];
-  const createdAt = new Date().toISOString();
-
-  for (const candidate of actionableCandidates) {
-    const { payload, lineNumber, displayName } = candidate;
-
-    let clientProfileResult;
-    try {
-      clientProfileResult = await createOrReuseClientProfile(supabase, {
-        org_id: orgId,
-        ...payload,
-        metadata: {
-          created_by: userId,
-          created_at: createdAt,
-          created_role: role,
-          source: 'students_bulk_create',
-        },
-      });
-    } catch (profileError) {
-      context.log?.error?.('students-bulk-create failed to create client profile', { message: profileError?.message, orgId });
-      failures.push(formatFailure({ lineNumber, name: displayName, code: 'profile_create_failed', message: 'יצירת פרופיל לקוח נכשלה.' }));
-      continue;
+  const createdBy = { created_by: userId, created_at: new Date().toISOString(), created_role: role };
+  let outcomes = [];
+  if (actionableCandidates.length > 0) {
+    const { data, error: createError } = await supabase.rpc('create_students', {
+      p_org_id: orgId,
+      p_actor_user_id: userId,
+      p_students: actionableCandidates.map((candidate) => {
+        const { notes_internal: notesInternal, is_active: isActive, ...profile } = candidate.payload;
+        return {
+          profile: { ...profile, metadata: { ...createdBy, source: 'students_bulk_create' } },
+          student: { notes_internal: notesInternal, metadata: createdBy },
+          is_active: isActive,
+          special_rate: null,
+          guardian: guardianForCreate(candidate, guardianResolutionMap.get(candidate.lineNumber)),
+        };
+      }),
+    });
+    if (createError) {
+      return respondTrackedError(context, req, supabase, { status: 500, message: 'failed_to_create_students', error: createError, orgId, userId });
     }
-
-    const { error: insertError } = await withOrgScope(supabase, 'students', orgId)
-      .insert([{
-        client_profile_id: clientProfileResult.clientProfileId,
-        notes_internal: payload.notes_internal,
-        metadata: { created_by: userId, created_at: createdAt, created_role: role },
-      }]);
-
-    if (insertError) {
-      context.log?.error?.('students-bulk-create failed to insert student', { message: insertError.message, orgId });
-      failures.push(formatFailure({ lineNumber, name: displayName, code: 'student_create_failed', message: 'יצירת תלמיד נכשלה.' }));
-      continue;
-    }
-
-    // Handle guardian linking
-    if (candidate.guardianPhone) {
-      let guardianId = null;
-
-      if (candidate.guardianAction === 'create') {
-        // createOrReuseGuardianByParts does a phone lookup before inserting, so
-        // if a previous row in this batch already created this guardian it is
-        // reused automatically — no duplicate inserts possible.
-        try {
-          const result = await createOrReuseGuardianByParts(supabase, {
-            orgId,
-            firstName: candidate.guardianFirstName,
-            lastName: candidate.guardianLastName,
-            phone: candidate.guardianPhone,
-          });
-          guardianId = result.guardianId;
-        } catch (guardianCreateError) {
-          context.log?.error?.('students-bulk-create failed to create guardian', { message: guardianCreateError?.message, orgId });
-          failures.push(formatFailure({ lineNumber, name: displayName, code: 'guardian_create_failed', message: 'יצירת אפוטרופוס נכשלה.' }));
-          continue;
-        }
-
-      } else if (candidate.guardianAction === 'link_existing') {
-        guardianId = candidate.existingGuardianId;
-
-      } else if (candidate.guardianAction === 'conflict') {
-        guardianId = candidate.existingGuardianId;
-        const resolution = guardianResolutionMap.get(lineNumber);
-        if (resolution === 'use_csv') {
-          await withOrgScope(supabase, 'guardians', orgId)
-            .update({ first_name: candidate.guardianFirstName, last_name: candidate.guardianLastName })
-            .eq('id', guardianId);
-        }
-      }
-
-      if (guardianId) {
-        try {
-          await upsertClientGuardianLink(supabase, {
-            orgId,
-            clientProfileId: clientProfileResult.clientProfileId,
-            guardianId,
-            relationship: candidate.guardianRelationship,
-          });
-        } catch (linkError) {
-          context.log?.error?.('students-bulk-create failed to link guardian', { message: linkError?.message, orgId });
-        }
-      }
-    }
-
-    successes.push({ line_number: lineNumber, name: displayName, identity_number: payload.identity_number });
+    outcomes = data;
   }
+
+  actionableCandidates.forEach((candidate, index) => {
+    const { payload, lineNumber, displayName } = candidate;
+    const outcome = outcomes[index];
+    if (outcome?.student_id) {
+      successes.push({ line_number: lineNumber, name: displayName, identity_number: payload.identity_number });
+      return;
+    }
+    if (outcome?.error === 'duplicate_identity_number') {
+      failures.push(formatFailure({ lineNumber, name: displayName, code: 'duplicate_identity_number', message: `מספר זהות ${payload.identity_number} כבר קיים במערכת.` }));
+      return;
+    }
+    context.log?.error?.('students-bulk-create failed to create a row', { lineNumber, orgId, code: outcome?.code, message: outcome?.error });
+    failures.push(formatFailure({ lineNumber, name: displayName, code: 'student_create_failed', message: 'יצירת התלמיד נכשלה. שום פרט מהשורה לא נשמר.' }));
+  });
 
   if (successes.length > 0) {
     await logAuditEvent(supabase, {
