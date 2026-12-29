@@ -166,6 +166,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/instructor-capabilities.test.js`](../../tests/instructor-capabilities.test.js) | Editing one service keeps the instructor's other services as they were. |
 | [`tests/integration/employee-create.test.js`](../../tests/integration/employee-create.test.js) | A new employee is saved with their services and break time, or not at all. |
 | [`tests/integration/create-retry.test.js`](../../tests/integration/create-retry.test.js) | A service, a general form and a client: when a write or a read in the middle fails, a second attempt does not make a duplicate. |
+| [`tests/employee-number-errors.test.js`](../../tests/employee-number-errors.test.js) | A wrong or taken identity or employee number is shown at its field; any other error stays a message. |
 | [`tests/employee-overview.test.js`](../../tests/employee-overview.test.js) | The employee overview's scope and working days. |
 | [`tests/attendance-month-grid.test.js`](../../tests/attendance-month-grid.test.js) | The attendance month grid. |
 | [`api/_shared/rate-history.test.js`](../../api/_shared/rate-history.test.js) | Dated rates: their validation and which one is cancelable. |

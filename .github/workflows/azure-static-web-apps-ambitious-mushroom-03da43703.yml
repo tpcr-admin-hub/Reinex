@@ -89,7 +89,11 @@ jobs:
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           MIGRATION_DATABASE_CA: ${{ secrets.MIGRATION_DATABASE_CA }}
-        run: node scripts/migrate.js --list
+        run: |
+          set -o pipefail
+          node scripts/migrate.js --list 2>&1 | tee "$RUNNER_TEMP/list.txt"
+          # The counts and the state of the snapshot; the whole list stays in the log.
+          tail -n 2 "$RUNNER_TEMP/list.txt" >> "$GITHUB_STEP_SUMMARY"
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         if: steps.list.outputs.work == 'true'
         with:
@@ -311,7 +315,9 @@ jobs:
       - name: Wait for the readiness check
         env:
           APP_API_BASE_URL: ${{ secrets.APP_API_BASE_URL }}
-        run: node scripts/release-database.js ready
+        run: |
+          set -o pipefail
+          node scripts/release-database.js ready 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   close_pull_request_job:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'

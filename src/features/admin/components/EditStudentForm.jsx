@@ -1,3 +1,4 @@
+import { isIdentityNumber } from '@/lib/identity-number.js';
 import { formatStudentName } from '@/features/students/utils/name-utils.js';
 import { GUARDIAN_RELATIONSHIP_OPTIONS } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,7 +29,6 @@ import { formatDateKey } from '@/lib/date-key-format.js';
 import { useIdentityNumberGuard } from '@/features/admin/hooks/useStudentDeduplication.js';
 import { validateIsraeliPhone } from '@/components/ui/helpers/phone.js';
 
-const IDENTITY_NUMBER_PATTERN = /^\d{5,12}$/;
 
 export default function EditStudentForm({ 
   student, 
@@ -64,7 +64,7 @@ export default function EditStudentForm({
   const trimmedIdentityNumber = values.identityNumber.trim();
   const isIdentityNumberFormatValid = useMemo(() => {
     if (!trimmedIdentityNumber) return true;
-    return IDENTITY_NUMBER_PATTERN.test(trimmedIdentityNumber);
+    return isIdentityNumber(trimmedIdentityNumber);
   }, [trimmedIdentityNumber]);
 
   // Phone is required when no guardian is linked
@@ -164,7 +164,7 @@ export default function EditStudentForm({
       return;
     }
 
-    if (!IDENTITY_NUMBER_PATTERN.test(trimmedIdentityNumberInner)) {
+    if (!isIdentityNumber(trimmedIdentityNumberInner)) {
       return;
     }
 

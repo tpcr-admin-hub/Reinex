@@ -30,7 +30,16 @@ function getActor(entry, names) {
   return names.get(entry?.actor_user_id) || normalizeString(entry?.actor_email) || 'מערכת';
 }
 
-function isRelevantEntry(entry, employeeId) {
+/** The entries that may be about the employee: by the card, or by its account for a change of role. */
+function entriesAbout(employee) {
+  return [
+    `resource_id.eq.${employee.id}`,
+    ...['instructor_employee_id', 'entity_id', 'employee_id', 'link_to_employee_id'].map((key) => `details->>${key}.eq.${employee.id}`),
+    ...(employee.user_id ? [`details->>target_user_id.eq.${employee.user_id}`] : []),
+  ].join(',');
+}
+
+function isRelevantEntry(entry, { id: employeeId, user_id: accountId }) {
   const details = entry?.details && typeof entry.details === 'object' ? entry.details : {};
   const resourceType = normalizeString(entry?.resource_type).toLowerCase();
   const resourceId = normalizeString(entry?.resource_id);
@@ -53,7 +62,8 @@ function isRelevantEntry(entry, employeeId) {
   if (actionCategory === 'membership') {
     return normalizeString(details?.employee_id) === employeeId
       || normalizeString(details?.link_to_employee_id) === employeeId
-      || resourceId === employeeId;
+      || resourceId === employeeId
+      || Boolean(accountId && details?.target_user_id === accountId);
   }
 
   return false;
@@ -166,6 +176,7 @@ export default async function (context, req) {
     .from('audit_log')
     .select('id, actor_user_id, actor_email, actor_role, event_type, action_category, resource_type, resource_id, details, created_at')
     .eq('org_id', orgId)
+    .or(entriesAbout(employee))
     .order('created_at', { ascending: false })
     .limit(limit * 4);
 
@@ -175,7 +186,7 @@ export default async function (context, req) {
   }
 
   const relevantRows = (auditRows || [])
-    .filter((entry) => isRelevantEntry(entry, employeeId))
+    .filter((entry) => isRelevantEntry(entry, employee))
     .slice(0, limit);
   const { names, error: namesError } = await loadActorNames(supabase, relevantRows.map((entry) => entry.actor_user_id));
   if (namesError) {
@@ -196,7 +207,8 @@ export default async function (context, req) {
         resource_type: entry.resource_type,
         resource_id: entry.resource_id,
         // Only what the timeline shows: the full details stay in the audit log.
-        details: Array.isArray(entry.details?.updated_fields) ? { updated_fields: entry.details.updated_fields } : {},
+        details: Object.fromEntries(['updated_fields', 'old_role', 'new_role', 'teaches']
+          .filter((key) => entry.details?.[key] !== undefined).map((key) => [key, entry.details[key]])),
       },
     }));
 

@@ -172,7 +172,7 @@ export async function waitUntilReady(env, { fetchImpl = fetch, attempts = 12, pa
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await fetchImpl(`${env.APP_API_BASE_URL.replace(/\/+$/, '')}/api/health/ready`, { signal: AbortSignal.timeout(30 * 1000) });
-      const code = String((await response.json())?.code ?? '');
+      const code = String((await response.json())?.message ?? '');
       last = /^[a-z_]{1,40}$/.test(code) ? code : `HTTP status ${response.status}`;
     } catch {
       last = 'no answer';

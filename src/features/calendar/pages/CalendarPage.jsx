@@ -506,14 +506,31 @@ export default function CalendarPage() {
     }
   }, [handleFixAvailabilityIssue, handleOpenBlankCreateLesson, navigate, workspaceSummary.availabilityIssues, workspaceSummary.emptyState]);
 
+  // The date shares the row only where all fits beside the open side menu (256px), so opening the menu never
+  // moves the buttons; a narrower screen gives it a row of its own. Without the scheduling buttons there is
+  // room much earlier. With them, a laptop at 125% (1536px) fits once the title and the long label give way.
+  const oneRow = canManageSchedule
+    ? {
+        row: 'min-[1520px]:flex-nowrap',
+        date: 'min-[1520px]:order-none min-[1520px]:flex-1 min-[1520px]:basis-0 min-[1520px]:min-w-0',
+        text: 'min-[1520px]:sr-only min-[1660px]:not-sr-only',
+        icon: 'lg:hidden min-[1520px]:block min-[1660px]:hidden',
+      }
+    : {
+        row: 'min-[1100px]:flex-nowrap',
+        date: 'min-[1100px]:order-none min-[1100px]:flex-1 min-[1100px]:basis-0 min-[1100px]:min-w-0',
+        text: '',
+        icon: 'lg:hidden',
+      };
+
   return (
     <div className="flex h-full flex-col overflow-y-auto lg:overflow-hidden">
       {/* Compact top bar: page title + action buttons + date navigator + view toggle */}
       <div className="flex-shrink-0 border-b border-slate-100 bg-background px-2 py-1.5 lg:px-4 lg:py-3">
         <div className="mx-auto lg:max-w-[min(1680px,calc(100vw-1.5rem))]">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 lg:gap-3 min-[1660px]:flex-nowrap">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="sr-only shrink-0 text-lg lg:not-sr-only font-semibold text-neutral-900">יומן</h1>
+          <div className={`flex flex-wrap items-center justify-between gap-1.5 lg:gap-3 ${oneRow.row}`}>
+            <div className="flex shrink-0 flex-wrap items-center gap-3 max-lg:shrink">
+              <h1 className={`sr-only shrink-0 text-lg lg:not-sr-only font-semibold text-neutral-900 ${oneRow.text}`}>יומן</h1>
               {canManageSchedule ? <>
               {/* Split button: primary = new lesson, dropdown = new break */}
               <div className="flex">
@@ -557,13 +574,11 @@ export default function CalendarPage() {
               </> : null}
             </div>
 
-            {/* The date shares the row only when all fits beside the open side menu (256px); a narrower screen
-                gives it a row of its own, so opening the menu never moves the buttons. */}
-            <div className="order-first flex basis-full justify-center lg:order-last min-[1660px]:order-none min-[1660px]:flex-1 min-[1660px]:basis-auto">
+            <div className={`order-first flex basis-full justify-center lg:order-last ${oneRow.date}`}>
               <DateNavigator currentDate={currentDate} onDateChange={setCurrentDate} onNavigate={handleCalendarNavigate} viewMode={viewMode} />
             </div>
 
-            <div className="flex items-center justify-end gap-1.5 lg:gap-2">
+            <div className="flex shrink-0 items-center justify-end gap-1.5 lg:gap-2">
               <Button
                 variant={viewMode === 'day' ? 'default' : 'outline'}
                 size="sm"
@@ -583,9 +598,9 @@ export default function CalendarPage() {
               {workspaceSummary.attentionCount > 0 ? (
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button variant="outline" size="sm" className="rounded-full border-slate-200 bg-slate-50 text-xs text-slate-700">
-                      <TriangleAlert className="text-amber-600 lg:hidden" aria-hidden="true" />
-                      <span className="sr-only lg:not-sr-only">דורש תשומת לב:</span> {workspaceSummary.attentionCount}
+                    <Button variant="outline" size="sm" title="דורש תשומת לב" className="rounded-full border-slate-200 bg-slate-50 text-xs text-slate-700">
+                      <TriangleAlert className={`text-amber-600 ${oneRow.icon}`} aria-hidden="true" />
+                      <span className={`sr-only lg:not-sr-only ${oneRow.text}`}>דורש תשומת לב:</span> {workspaceSummary.attentionCount}
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1rem))] p-3">

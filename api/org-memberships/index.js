@@ -104,7 +104,7 @@ async function handleDelete(context, req, supabase, membershipId){
   if (target.user_id === authUser.id){ respond(context,403,{message: 'cannot_remove_yourself'}); return; }
   // The employee file stays, without the account: only then can the person be invited again from it.
   // First, so that a failure leaves a member who can be removed again.
-  const unlinked = await withOrgScope(supabase, 'Employees', target.org_id).update({ user_id: null }).eq('user_id', target.user_id);
+  const unlinked = await withOrgScope(supabase, 'Employees', target.org_id).update({ user_id: null }).eq('user_id', target.user_id).select('id');
   if (unlinked.error){
     await respondTrackedMembershipError(context,500,'failed_to_remove_member',unlinked.error,{
       action: 'unlink_employee_file',
@@ -142,7 +142,7 @@ async function handleDelete(context, req, supabase, membershipId){
     actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
     resourceType: 'membership',
     resourceId: membershipId,
-    details: { removed_user_id: target.user_id, removed_role: targetRole },
+    details: { removed_user_id: target.user_id, removed_role: targetRole, employee_id: unlinked.data?.[0]?.id ?? null },
   });
   
   respond(context,200,{ message: 'removed' });
@@ -178,10 +178,11 @@ async function handlePatch(context, req, supabase, membershipId){
     // Whoever works as an instructor gives lessons; for the office and an admin it is asked. Before the role,
     // so that a refusal saves nothing.
     const teaches = role === 'member' ? true : body.teaches;
+    let teaching = { changed: false, employeeId: null };
     if (teaches !== undefined){
       try {
-        const { refusal } = await setAccountTeaches(supabase, target.org_id, target.user_id, teaches);
-        if (refusal){ respond(context,409,refusal); return; }
+        teaching = await setAccountTeaches(supabase, target.org_id, target.user_id, teaches);
+        if (teaching.refusal){ respond(context,409,teaching.refusal); return; }
       } catch (teachesError){
         await respondTrackedMembershipError(context,500,'failed_to_update_role',teachesError,{
           action: 'set_account_teaches',
@@ -222,7 +223,19 @@ async function handlePatch(context, req, supabase, membershipId){
         actionCategory: AUDIT_CATEGORIES.MEMBERSHIP,
         resourceType: 'membership',
         resourceId: membershipId,
-        details: { target_user_id: target.user_id, old_role: targetRole, new_role: role },
+        details: { target_user_id: target.user_id, old_role: targetRole, new_role: role, ...(teaching.changed ? { teaches } : {}) },
+      });
+    } else if (teaching.changed){
+      await logAuditEvent(supabase, {
+        orgId: target.org_id,
+        userId: authUser.id,
+        userEmail: authUser.email || '',
+        userRole: actor.role,
+        actionType: AUDIT_ACTIONS.INSTRUCTOR_UPDATED,
+        actionCategory: AUDIT_CATEGORIES.INSTRUCTORS,
+        resourceType: 'instructor',
+        resourceId: teaching.employeeId,
+        details: { updated_fields: ['teaches'], teaches },
       });
     }
   }

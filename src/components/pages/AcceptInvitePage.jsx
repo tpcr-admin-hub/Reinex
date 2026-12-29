@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useAccount } from '@/account/AccountContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { acceptInvitation, declineInvitation, getInvitationByToken } from '@/api/invitations.js';
@@ -164,7 +165,7 @@ export default function AcceptInvitePage() {
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (message) => {
     setActionError('');
     setSigningOut(true);
     try {
@@ -174,7 +175,7 @@ export default function AcceptInvitePage() {
         replace: true,
         state: {
           from: { pathname: '/accept-invite', search },
-          message: 'יש להתחבר עם החשבון שאליו נשלחה ההזמנה.',
+          message,
         },
       });
     } catch (error) {
@@ -230,7 +231,7 @@ export default function AcceptInvitePage() {
       </div>
       <button
         type="button"
-        onClick={handleSignOut}
+        onClick={() => handleSignOut('יש להתחבר עם החשבון שאליו נשלחה ההזמנה.')}
         className="w-full bg-white border border-slate-200 text-slate-700 py-3 rounded-xl font-semibold shadow-sm hover:shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-60"
         disabled={signingOut}
       >
@@ -273,6 +274,20 @@ export default function AcceptInvitePage() {
           <XCircle className="w-5 h-5" />
           <span>{actionState === 'declining' ? 'דוחים...' : 'דחיית הזמנה'}</span>
         </button>
+      </div>
+      {/* Signing out leaves the invitation open; declining closes it. */}
+      <div className="flex flex-wrap items-center justify-center gap-x-2 border-t border-slate-100 pt-4 text-sm text-slate-600">
+        <span>החשבון המחובר: <bdi className="break-all font-medium">{session?.user?.email}</bdi></span>
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="px-1"
+          onClick={() => handleSignOut('יש להתחבר כדי לאשר את ההזמנה לארגון.')}
+          disabled={signingOut || actionState !== 'idle'}
+        >
+          {signingOut ? 'מתנתקים...' : 'זה לא החשבון שלי, התנתקות'}
+        </Button>
       </div>
     </div>
   );

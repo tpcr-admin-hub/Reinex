@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { authenticatedFetch } from '@/lib/api-client';
-import { formatAuditDetailValue, getAuditActionLabel } from '@/lib/audit-log-ui.js';
+import { describeRoleChange, formatAuditDetailValue, getAuditActionLabel } from '@/lib/audit-log-ui.js';
 import { cn } from '@/lib/utils';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
 
@@ -154,7 +154,10 @@ export default function EmployeeActivityTimeline({ employeeId, orgId, session, e
                           </Badge>
                         </div>
                         {item.subtitle ? <div className="mt-1 text-xs text-slate-500">{item.subtitle}</div> : null}
-                        {item.event_type === 'instructor.updated' && item.metadata?.details?.updated_fields?.length ? (
+                        {describeRoleChange(item.metadata?.details) ? (
+                          <div className="mt-1 text-xs text-slate-500">{describeRoleChange(item.metadata.details)}</div>
+                        ) : null}
+                        {item.event_type === 'instructor.updated' && !describeRoleChange(item.metadata?.details) && item.metadata?.details?.updated_fields?.length ? (
                           <div className="mt-1 text-xs text-slate-500">עודכנו: {formatAuditDetailValue(item.metadata.details.updated_fields, 'updated_fields')}</div>
                         ) : null}
                         <div className="mt-2 text-[11px] text-slate-400">

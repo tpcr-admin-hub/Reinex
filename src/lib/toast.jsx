@@ -80,10 +80,12 @@ export const toast = Object.assign(
       const { action = '', fallback = '', message = '', ...data } = options;
       const described = describeError(error, { action, fallback });
       const details = message ? { ...described, message } : described;
-      const id = baseToast.error(details.message, {
+      // Sonner measures a message when its content is given, so opening the details gives it again.
+      const show = (current) => baseToast.error(details.message, {
         duration: Infinity,
         closeButton: true,
         ...data,
+        ...current,
         description: (
           <span dir="rtl" className="block">
             {details.supportCode ? (
@@ -91,10 +93,11 @@ export const toast = Object.assign(
                 קוד תמיכה: <span dir="ltr">{details.supportCode}</span>
               </span>
             ) : null}
-            <ErrorDetails details={details} className="mt-1" />
+            <ErrorDetails details={details} className="mt-1" onResize={() => show({ id })} />
           </span>
         ),
       });
+      const id = show();
       if (!details.supportCode) openRefusals.add(id);
       return id;
     },
