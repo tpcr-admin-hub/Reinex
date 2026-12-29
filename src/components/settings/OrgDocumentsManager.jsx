@@ -32,6 +32,7 @@ import { format, parseISO, isBefore, startOfDay } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { fetchSettingsValue, upsertSetting } from '@/features/settings/api/settings.js';
 import { useDocuments } from '@/hooks/useDocuments';
+import { isAdminOrOffice, isAdminRole } from '@/features/students/utils/endpoints.js';
 import { checkDocumentDuplicate } from '@/features/students/api/documents-check.js';
 import {
   Dialog,
@@ -472,7 +473,9 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const [duplicateDialogState, setDuplicateDialogState] = useState({ open: false, message: '', onConfirm: null, onCancel: null });
   const [deleteDialogDocument, setDeleteDialogDocument] = useState(null);
 
-  const canManage = membershipRole === 'admin' || membershipRole === 'owner';
+  // The office reads and adds; changing the details, deleting and opening to the instructors is for management.
+  const canManage = isAdminRole(membershipRole);
+  const canUpload = isAdminOrOffice(membershipRole);
   
   // Handle document loading errors (visibility restriction)
   useEffect(() => {
@@ -517,7 +520,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
         console.error('Duplicate check error:', error);
         // Silent on cancel; 401/403 keep their messages; anything else says the check did not
         // complete, with details and a support copy. check_failed lets the caller tell it apart.
-        return reportDuplicateCheckFailure(error, { toast, forbiddenMessage: 'רק בעלי/ות הרשאות מנהל יכולים/ות להעלות מסמכים ארגוניים' });
+        return reportDuplicateCheckFailure(error, { toast, forbiddenMessage: 'העלאת מסמכים ארגוניים פתוחה להנהלה ולמשרד בלבד' });
       }
     },
     [session, orgId]
@@ -558,7 +561,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
         key: 'org_documents_member_visibility',
         value: enabled,
       });
-      toast.success(enabled ? 'גישת חברים הופעלה' : 'גישת חברים הוסרה');
+      toast.success(enabled ? 'המסמכים פתוחים לצוות ההדרכה' : 'המסמכים סגורים לצוות ההדרכה');
     } catch (error) {
       console.error('Failed to save visibility setting:', error);
       toast.apiError(error, { fallback: 'שמירת ההגדרה נכשלה.' });
@@ -902,6 +905,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           {!visibilityRestricted && (
             <>
               {/* Upload Guidelines */}
+              {canUpload && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 sm:p-4 text-sm">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0 text-blue-700" />
@@ -910,16 +914,17 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
                     <ul className="list-disc list-inside space-y-0.5 text-xs text-blue-800">
                       <li>גודל מקסימלי: 10MB</li>
                       <li>PDF, תמונות, Word, Excel</li>
-                      <li>ניתן לערוך שם, תאריכים ופרטים לפני ואחרי ההעלאה</li>
+                      <li>{canManage ? 'ניתן לערוך שם, תאריכים ופרטים לפני ואחרי ההעלאה' : 'שם ותאריכים ממלאים לפני ההעלאה. שינוי אחריה נעשה ע"י ההנהלה'}</li>
                     </ul>
                   </div>
                 </div>
               </div>
+              )}
 
           {/* Member Visibility Toggle (Admin Only) */}
           {canManage && visibilityError && (
             <LoadFailedNotice
-              message='טעינת ההגדרה "אפשר צפייה לכלל חברי הצוות" נכשלה.'
+              message='טעינת ההגדרה "צפייה גם לצוות ההדרכה" נכשלה.'
               error={visibilityError}
               onRetry={loadVisibilitySetting}
               className="rounded-lg border border-slate-200 bg-slate-50 py-4"
@@ -929,16 +934,16 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 sm:p-4">
               <div className="flex items-start sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs sm:text-sm font-medium text-slate-900">אפשר צפייה לכלל חברי הצוות</p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-900">צפייה גם לצוות ההדרכה</p>
                   <p className="text-xs text-slate-600 mt-0.5 leading-snug">
-                    חברי צוות שאינם מנהלים יוכלו לצפות ולהוריד <span className="hidden sm:inline">(ללא העלאה/מחיקה)</span>
+                    צפייה והורדה בלבד. למשרד יש תמיד צפייה והעלאה.
                   </p>
                 </div>
                 <Switch
                   checked={memberVisibility === true}
                   onCheckedChange={handleVisibilityToggle}
                   disabled={savingVisibility || memberVisibility === null}
-                  aria-label="החלפת אפשרות צפייה לכלל חברי הצוות"
+                  aria-label="צפייה גם לצוות ההדרכה"
                   className="shrink-0"
                 />
               </div>
@@ -946,7 +951,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           )}
 
           {/* Upload Button */}
-          {canManage && (
+          {canUpload && (
             <div>
               <input
                 type="file"
