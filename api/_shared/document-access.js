@@ -1,4 +1,4 @@
-import { UUID_PATTERN, isAdminOrOffice, isAdminRole, withOrgScope } from './org-bff.js';
+import { UUID_PATTERN, isAdminOrOffice, withOrgScope } from './org-bff.js';
 import { fetchStudentIdsForSignedInInstructor } from './instructor-student-scope.js';
 
 // Who may do what with the documents of a student, an employee or the organisation. Every document
@@ -28,8 +28,8 @@ async function readOne(query) {
  *                 details of a document ('edit') and deleting it: admin and office.
  *   instructor    admin and office: every employee of the org. Others: their own, to read and write.
  *                 Delete: admin and office.
- *   organization  admin; the office reads and adds ('write'), without 'edit' and 'delete'; others only
- *                 read, and only when the org shows its documents to members.
+ *   organization  admin and office: everything. Others only read, and only when the org shows its
+ *                 documents to members.
  *
  * The entity must exist in the org. Throws when the database cannot answer.
  *
@@ -41,10 +41,8 @@ export async function checkDocumentAccess(client, { orgId, userId, role, entityT
 
   if (entityType === 'organization') {
     if (entityId !== orgId) return refuse(404, 'entity_not_found');
-    if (isAdminRole(role)) return allow();
-    if (isAdminOrOffice(role) && action === 'write') return allow();
-    if (action !== 'read' && action !== 'open') return refuse(403, 'admin_required');
     if (isAdminOrOffice(role)) return allow();
+    if (action !== 'read' && action !== 'open') return refuse(403, 'admin_required');
     const setting = await readOne(withOrgScope(client, 'Settings', orgId)
       .select('settings_value')
       .eq('key', 'org_documents_member_visibility'));

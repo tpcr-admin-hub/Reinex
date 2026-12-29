@@ -473,9 +473,9 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
   const [duplicateDialogState, setDuplicateDialogState] = useState({ open: false, message: '', onConfirm: null, onCancel: null });
   const [deleteDialogDocument, setDeleteDialogDocument] = useState(null);
 
-  // The office reads and adds; changing the details, deleting and opening to the instructors is for management.
-  const canManage = isAdminRole(membershipRole);
-  const canUpload = isAdminOrOffice(membershipRole);
+  // The office manages the documents too; opening them to the instructors is for management.
+  const canManage = isAdminOrOffice(membershipRole);
+  const canOpenToInstructors = isAdminRole(membershipRole);
   
   // Handle document loading errors (visibility restriction)
   useEffect(() => {
@@ -528,7 +528,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
 
   // Load member visibility setting
   const loadVisibilitySetting = useCallback(async () => {
-    if (!session || !orgId || !canManage) return;
+    if (!session || !orgId || !canOpenToInstructors) return;
 
     const isCurrent = latestVisibility.begin();
     setMemberVisibility(null);
@@ -545,7 +545,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
       console.error('Failed to load visibility setting:', error);
       setVisibilityError(error);
     }
-  }, [session, orgId, canManage, latestVisibility]);
+  }, [session, orgId, canOpenToInstructors, latestVisibility]);
 
   // Save member visibility setting
   const handleVisibilityToggle = useCallback(async (enabled) => {
@@ -905,7 +905,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           {!visibilityRestricted && (
             <>
               {/* Upload Guidelines */}
-              {canUpload && (
+              {canManage && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 sm:p-4 text-sm">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0 text-blue-700" />
@@ -914,7 +914,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
                     <ul className="list-disc list-inside space-y-0.5 text-xs text-blue-800">
                       <li>גודל מקסימלי: 10MB</li>
                       <li>PDF, תמונות, Word, Excel</li>
-                      <li>{canManage ? 'ניתן לערוך שם, תאריכים ופרטים לפני ואחרי ההעלאה' : 'שם ותאריכים ממלאים לפני ההעלאה. שינוי אחריה נעשה ע"י ההנהלה'}</li>
+                      <li>ניתן לערוך שם, תאריכים ופרטים לפני ואחרי ההעלאה</li>
                     </ul>
                   </div>
                 </div>
@@ -922,7 +922,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
               )}
 
           {/* Member Visibility Toggle (Admin Only) */}
-          {canManage && visibilityError && (
+          {canOpenToInstructors && visibilityError && (
             <LoadFailedNotice
               message='טעינת ההגדרה "צפייה גם לצוות ההדרכה" נכשלה.'
               error={visibilityError}
@@ -930,13 +930,13 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
               className="rounded-lg border border-slate-200 bg-slate-50 py-4"
             />
           )}
-          {canManage && !visibilityError && (
+          {canOpenToInstructors && !visibilityError && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 sm:p-4">
               <div className="flex items-start sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex-1 min-w-0">
                   <p className="text-xs sm:text-sm font-medium text-slate-900">צפייה גם לצוות ההדרכה</p>
                   <p className="text-xs text-slate-600 mt-0.5 leading-snug">
-                    צפייה והורדה בלבד. למשרד יש תמיד צפייה והעלאה.
+                    צפייה והורדה בלבד. המשרד תמיד צופה ומנהל.
                   </p>
                 </div>
                 <Switch
@@ -951,7 +951,7 @@ export default function OrgDocumentsManager({ session, orgId, membershipRole }) 
           )}
 
           {/* Upload Button */}
-          {canUpload && (
+          {canManage && (
             <div>
               <input
                 type="file"
