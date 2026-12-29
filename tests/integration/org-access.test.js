@@ -306,6 +306,21 @@ describe('the role in the org', () => {
     assert.equal((await give({ role: 'admin', teaches: true })).status, 200);
     assert.deepEqual(await state(), ['admin', 'instructor', true]);
     assert.equal((await give({ role: 'office', teaches: 'yes' })).status, 400);
+
+    // The card and the org's log both say what changed, and by whom.
+    const { error: nameError } = await db.from('profiles').upsert([
+      { id: people.admin.id, first_name: 'מנהל', last_name: 'בדיקה' }, { id: people.both.id, first_name: 'עובד', last_name: 'בדיקה' },
+    ], { onConflict: 'id' });
+    if (nameError) throw nameError;
+    const activity = await call(employeeActivity, 'GET', { person: people.admin, org, query: { org_id: org.id, employee_id: employee.id } });
+    assert.deepEqual(activity.body.items.map((item) => [item.event_type, item.actor, item.metadata.details]), [
+      ['member.role_changed', 'מנהל בדיקה', { old_role: 'office', new_role: 'admin', teaches: true }],
+      ['instructor.updated', 'מנהל בדיקה', { updated_fields: ['teaches'], teaches: false }],
+      ['member.role_changed', 'מנהל בדיקה', { old_role: 'member', new_role: 'office' }],
+    ]);
+    const log = await call(auditLog, 'GET', { person: people.admin, org, query: { org_id: org.id } });
+    const change1 = log.body.logs.find((entry) => entry.action_type === 'member.role_changed');
+    assert.deepEqual([change1.user_name, change1.subject_name], ['מנהל בדיקה', 'עובד בדיקה']);
   });
 
   it('an address without a domain is not invited, and an employee number belongs to one employee', async () => {

@@ -53,7 +53,8 @@ import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
 import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
-import { accountIdentityDiffers, availabilityFacts, employeeWorkLabel } from './employee-overview.js';
+import { getWeekRangeDateStrings } from '@/features/calendar/utils/localDate.js';
+import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel } from './employee-overview.js';
 import TeachesChoice from './TeachesChoice.jsx';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
@@ -87,12 +88,6 @@ const FILTERS = [
   { key: FILTER_OFFICE, label: 'משרד' },
   { key: FILTER_NO_USER, label: 'ללא משתמש' },
 ];
-
-function shiftDate(dateString, deltaDays) {
-  const date = new Date(`${dateString}T00:00:00`);
-  date.setDate(date.getDate() + deltaDays);
-  return dateKeyFromCalendarDate(date);
-}
 
 function startOfMonth(date) {
   return new Date(date.getFullYear(), date.getMonth(), 1);
@@ -478,10 +473,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
   // Both loads belong to a key, and a failed one is unknown: the counters show "—" and the lists say so.
   const loadOverview = useCallback(async () => {
-    const today = todayKey();
+    const week = getWeekRangeDateStrings(todayKey());
     const payload = await authenticatedFetch('calendar/instances', {
       session: authSession,
-      params: { org_id: orgId, start_date: today, end_date: shiftDate(today, 6) },
+      params: { org_id: orgId, start_date: week.start, end_date: week.end },
     });
     return Array.isArray(payload) ? payload : [];
   }, [authSession, orgId]);
@@ -555,19 +550,8 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const summary = useMemo(() => ({
     activeEmployees: instructors.filter((employee) => employee.is_active).length,
     missingUser: instructors.filter((employee) => employee.is_active && !employee.user_id).length,
-    upcomingLessons: overviewInstances.filter((instance) => instance.status === 'scheduled').length,
-  }), [instructors, overviewInstances]);
-
-  const employeeActivities = useMemo(() => {
-    const map = new Map();
-    overviewInstances.forEach((instance) => {
-      const current = map.get(instance.instructor_employee_id) || { scheduled: 0, completed: 0 };
-      if (instance.status === 'scheduled') current.scheduled += 1;
-      if (instance.status === 'completed') current.completed += 1;
-      map.set(instance.instructor_employee_id, current);
-    });
-    return map;
-  }, [overviewInstances]);
+  }), [instructors]);
+  const weekLessons = useMemo(() => countLessons(overviewInstances), [overviewInstances]);
 
   const todayStart = useMemo(() => {
     const date = new Date();
@@ -819,10 +803,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
               <DenseStat label="חסרי משתמש" value={summary.missingUser} accent="amber" />
             </div>
             <div className="hidden lg:block">
-              <DenseStat label="שיעורים השבוע" value={overview.ready ? summary.upcomingLessons : '—'} accent="emerald" />
+              <DenseStat label="שיעורים השבוע" value={overview.ready ? weekLessons.total : '—'} accent="emerald" />
             </div>
             <p className="text-xs text-slate-600 lg:hidden">
-              {summary.activeEmployees} פעילים · {summary.missingUser} חסרי משתמש · {overview.ready ? summary.upcomingLessons : '—'} שיעורים השבוע
+              {summary.activeEmployees} פעילים · {summary.missingUser} חסרי משתמש · {overview.ready ? weekLessons.total : '—'} שיעורים השבוע
             </p>
             {canManage ? (
             <div className="lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-2 lg:shadow-sm">
@@ -875,7 +859,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
             )}
             {filteredEmployees.map((employee) => {
               const isSelected = employee.id === (currentEmployee?.id ?? null);
-              const activity = employeeActivities.get(employee.id);
+              const lessonsThisWeek = weekLessons.byEmployee.get(employee.id);
               const primaryService = (employee.service_capabilities || [])[0];
               const primaryServiceName = primaryService ? getServiceName(services, primaryService.service_id) : null;
 
@@ -912,9 +896,9 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                         {primaryServiceName}
                       </span>
                     ) : null}
-                    {activity?.scheduled ? (
+                    {lessonsThisWeek ? (
                       <span className="rounded-full bg-emerald-100/90 px-2 py-px text-xs font-bold text-emerald-700">
-                        השבוע {activity.scheduled}
+                        השבוע {lessonsThisWeek}
                       </span>
                     ) : null}
                     {(employee.service_capabilities || []).length > 1 ? (
@@ -1051,7 +1035,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
               </section>
 
               <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-                <DenseStat label="שיעורים השבוע" value={overview.ready ? employeeActivities.get(currentEmployee.id)?.scheduled ?? 0 : '—'} accent="blue" />
+                <DenseStat label="שיעורים השבוע" value={overview.ready ? weekLessons.byEmployee.get(currentEmployee.id) ?? 0 : '—'} accent="blue" />
                 <DenseStat label="שיעורים עתידיים" value={lessonCount(upcomingInstances.length)} accent="emerald" />
                 <DenseStat label="שיעורי עבר" value={lessonCount(historyInstances.length)} accent="slate" />
                 <Popover>

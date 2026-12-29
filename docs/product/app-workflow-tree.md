@@ -46,10 +46,13 @@ Intended as the skeleton for the user guide page post-shadow deployment.
     └── Returning user → /calendar (the home page)
 
 /accept-invite
-└── Accept org invitation → complete registration → /calendar
+├── Accept org invitation → complete registration → /calendar
+├── [דחיית הזמנה] → the invitation is closed
+└── [זה לא החשבון שלי, התנתקות] → /login; the invitation stays open
 
 /complete-registration
-└── Set name + password after invite
+├── Set a password after an invite → /accept-invite
+└── [זה לא אני, מעבר לכניסה] → /login; the invitation stays as it is
 
 /verify
 └── Email verification step (post-signup)

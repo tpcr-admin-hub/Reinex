@@ -61,6 +61,11 @@ function sanitizeValue(value) {
   return value;
 }
 
+/** The account that an entry on a membership is about: the membership itself may be gone. */
+const memberAccount = (entry) => (entry.resource_type === 'membership'
+  ? entry.details?.target_user_id || entry.details?.removed_user_id || null
+  : null);
+
 export default async function auditLog(context, req) {
   const method = String(req.method || 'GET').toUpperCase();
   if (method !== 'GET') {
@@ -172,7 +177,7 @@ export default async function auditLog(context, req) {
   const rows = Array.isArray(data) ? data : [];
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const { names, error: namesError } = await loadActorNames(supabase, pageRows.map((entry) => entry.actor_user_id));
+  const { names, error: namesError } = await loadActorNames(supabase, pageRows.flatMap((entry) => [entry.actor_user_id, memberAccount(entry)]));
   if (namesError) {
     context.log?.error?.('audit-log failed to load actor names', { message: namesError.message, orgId });
     return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: namesError });
@@ -193,7 +198,7 @@ export default async function auditLog(context, req) {
     action_category: entry.action_category || null,
     resource_type: entry.resource_type || null,
     resource_id: entry.resource_id || null,
-    subject_name: subjects.get(`${entry.resource_type}:${entry.resource_id}`) || null,
+    subject_name: subjects.get(`${entry.resource_type}:${entry.resource_id}`) || names.get(memberAccount(entry)) || null,
     details: sanitizeValue(entry.details),
     performed_at: entry.created_at || null,
   }));

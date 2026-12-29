@@ -1,4 +1,5 @@
 import TeachesChoice from './TeachesChoice.jsx';
+import { employeeNumberProblems, employeeNumberRefusal } from './employee-number-errors.js';
 import { publicErrorCode } from '@/lib/error-support.js';
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -23,6 +24,8 @@ const EMPTY_FORM = { employeeId: '', identityNumber: '', role: 'member', teaches
 export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice = false, orgId, session, onSuccess }) {
   const [step, setStep] = useState(STEPS.DETAILS);
   const [formData, setFormData] = useState(EMPTY_FORM);
+  // What is wrong with a field is written under it, not in a message over the dialog.
+  const [fieldErrors, setFieldErrors] = useState({});
   const [inviteEmail, setInviteEmail] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdEmployeeId, setCreatedEmployeeId] = useState(null);
@@ -31,6 +34,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
   const handleReset = () => {
     setStep(STEPS.DETAILS);
     setFormData(EMPTY_FORM);
+    setFieldErrors({});
     setInviteEmail('');
     setCreatedEmployeeId(null);
     setPendingInviteConflict(null);
@@ -52,15 +56,22 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
 
   const handleChange = (field) => (e) => {
     setFormData(prev => ({ ...prev, [field]: e.target.value }));
+    setFieldErrors((prev) => ({ ...prev, [field]: '' }));
+  };
+
+  const showFieldErrors = (errors) => {
+    setFieldErrors(errors);
+    document.getElementById(Object.keys(errors)[0])?.focus();
   };
 
   const handleCreateEmployee = async () => {
-    if (!formData.firstName.trim()) {
-      toast.error('שם פרטי הוא שדה חובה.');
-      return;
-    }
-    if (formData.role === 'office' && formData.teaches === null) {
-      toast.error('יש לבחור אם העובד/ת מעביר/ה שיעורים.');
+    const problems = {
+      ...(formData.firstName.trim() ? {} : { firstName: 'שם פרטי הוא שדה חובה.' }),
+      ...(formData.role === 'office' && formData.teaches === null ? { teaches: 'יש לבחור אם העובד/ת מעביר/ה שיעורים.' } : {}),
+      ...employeeNumberProblems(formData),
+    };
+    if (Object.keys(problems).length > 0) {
+      showFieldErrors(problems);
       return;
     }
 
@@ -88,7 +99,9 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
       setStep(STEPS.INVITE_OPTION);
     } catch (error) {
       console.error('Failed to create employee', error);
-      toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
+      const refused = employeeNumberRefusal(error);
+      if (refused) showFieldErrors(refused);
+      else toast.apiError(error, { fallback: 'יצירת העובד נכשלה.' });
     } finally {
       setIsSubmitting(false);
     }
@@ -163,7 +176,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                 <Label className="text-end">הרשאה במערכת</Label>
                 <Select
                   value={formData.role}
-                  onValueChange={(value) => setFormData(prev => ({ ...prev, role: value, teaches: null }))}
+                  onValueChange={(value) => { setFormData(prev => ({ ...prev, role: value, teaches: null })); setFieldErrors((prev) => ({ ...prev, teaches: '' })); }}
                 >
                   <SelectTrigger aria-label="הרשאה במערכת">
                     <SelectValue />
@@ -174,8 +187,9 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                   </SelectContent>
                 </Select>
                 {formData.role === 'office' ? (
-                  <TeachesChoice value={formData.teaches} onChange={(teaches) => setFormData((prev) => ({ ...prev, teaches }))} disabled={isSubmitting} />
+                  <TeachesChoice value={formData.teaches} onChange={(teaches) => { setFormData((prev) => ({ ...prev, teaches })); setFieldErrors((prev) => ({ ...prev, teaches: '' })); }} disabled={isSubmitting} />
                 ) : null}
+                {fieldErrors.teaches ? <p role="alert" className="text-sm text-red-600">{fieldErrors.teaches}</p> : null}
               </div>
               ) : null}
               
@@ -185,6 +199,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                   label="שם פרטי"
                   value={formData.firstName}
                   onChange={handleChange('firstName')}
+                  error={fieldErrors.firstName}
                   required
                   disabled={isSubmitting}
                 />
@@ -203,6 +218,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                   label="תעודת זהות (אופציונלי)"
                   value={formData.identityNumber}
                   onChange={handleChange('identityNumber')}
+                  error={fieldErrors.identityNumber}
                   disabled={isSubmitting}
                   inputMode="numeric"
                   dir="ltr"
@@ -212,6 +228,7 @@ export default function EmployeeWizardDialog({ open, onOpenChange, canAddOffice 
                   label="מספר עובד (אופציונלי)"
                   value={formData.employeeId}
                   onChange={handleChange('employeeId')}
+                  error={fieldErrors.employeeId}
                   placeholder="אוטומטי"
                   disabled={isSubmitting}
                 />

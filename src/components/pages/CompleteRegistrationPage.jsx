@@ -215,7 +215,7 @@ export default function CompleteRegistrationPage() {
         </div>
 
         <p className="text-sm text-slate-600 leading-relaxed">
-          יש להזין סיסמה חדשה כדי לאשר את הבעלות על הכתובת <bdi className="break-all font-semibold">{invitationEmail}</bdi> ולהשלים את ההצטרפות לארגון.
+          יש לבחור סיסמה כדי לאשר שהכתובת הזו שלך ולהשלים את ההצטרפות לארגון.
         </p>
 
         {verifyError ? (
@@ -283,6 +283,15 @@ export default function CompleteRegistrationPage() {
         >
           {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" /> : <ShieldCheck className="w-5 h-5" aria-hidden="true" />}
           <span>{isSubmitting ? 'שומרים...' : 'אישור, אימות וסיום'}</span>
+        </button>
+        {/* Nobody is signed in to this invitation yet, so there is nothing to sign out of; it stays as it is. */}
+        <button
+          type="button"
+          onClick={() => navigate('/login', { replace: true })}
+          disabled={isSubmitting}
+          className="mx-auto block text-sm text-slate-500 underline hover:text-slate-700 disabled:opacity-60"
+        >
+          זה לא אני, מעבר לכניסה
         </button>
       </form>
     );

@@ -12,11 +12,12 @@ const formatTime = (iso) => formatLocalDateTime(iso) || iso;
  * "פירוט השגיאה" and "העתקה לשליחה לתמיכה" for a caught error (docs/project-rules/20, "Showing an
  * error"). The rows on screen and the copied text come from the same fields, so the user sees
  * exactly what they send. Copying works with or without a support code.
+ * `onResize` is called after the content grew or shrank, for a container of a measured height.
  *
  * Pass either `error` (with optional `action`) or precomputed `details` from describeError. Pass
  * `message` when the screen shows its own wording, so the copied text matches what the user reads.
  */
-export default function ErrorDetails({ error = null, details: givenDetails = null, action = '', fallback = '', message = '', defaultOpen = false, className = '' }) {
+export default function ErrorDetails({ error = null, details: givenDetails = null, action = '', fallback = '', message = '', defaultOpen = false, className = '', onResize = null }) {
   const details = React.useMemo(() => {
     const base = givenDetails || describeError(error, { action, fallback });
     return message ? { ...base, message } : base;
@@ -24,6 +25,12 @@ export default function ErrorDetails({ error = null, details: givenDetails = nul
   const [open, setOpen] = React.useState(defaultOpen);
   const [copied, setCopied] = React.useState(false);
   const panelId = React.useId();
+  const shown = React.useRef({ open, copied });
+  React.useEffect(() => {
+    if (shown.current.open === open && shown.current.copied === copied) return;
+    shown.current = { open, copied };
+    onResize?.();
+  }, [open, copied, onResize]);
   const rows = errorDetailRows(details, { formatTime });
 
   async function handleCopy() {
