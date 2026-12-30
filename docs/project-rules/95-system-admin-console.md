@@ -108,6 +108,7 @@ Operational support/debug events are stored in `error_events` via `respondTracke
 
 - `api/system-admin-impersonation-start` records the session and signs in as the target user on the server; `bind_impersonation_session` ties that sign-in (`impersonation_sessions.auth_session_id`) to the record and stops its renewal at `expires_at`.
 - End a session only through `end_impersonation_session` (exit, revoke) or `expire_impersonation_sessions` (the start and list endpoints call it, and `ensureMembership` at most once a minute per process). **Why:** they delete the sign-in with it, so the target's token is refused on the next request. Changing `status` alone leaves the token working.
+- A session opened for an org (`target_org_id`) needs a user with active access to it (`ensureMembership`; else 409 `target_not_in_org`), and the tab shows that org only (`organizationsInSession`). Opened from the user's page it names no org. **Why:** the record and the banner say which farm was opened.
 - The browser restores the admin's session first and then calls the exit endpoint; if the admin's session cannot be restored, the tab is signed out.
 - What the admin does in the session is logged under the target user; the session row says who, when and why.
 

@@ -88,7 +88,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/config/index.test.js`](../../api/config/index.test.js) | `/api/config` returns the public config. |
 | [`api/contact-request/index.test.js`](../../api/contact-request/index.test.js) | The public contact form: a request is saved and mailed once, a flood is saved without mails, and a large body is refused. |
 | [`api/_shared/public-app-url.test.js`](../../api/_shared/public-app-url.test.js) | The links the product sends use the configured or an allow-listed address only. |
-| [`tests/integration/support-session.test.js`](../../tests/integration/support-session.test.js) | A support (impersonation) session: its sign-in works while it is open and is refused after exit, revoke and expiry; the user's own sign-in is not touched. |
+| [`tests/integration/support-session.test.js`](../../tests/integration/support-session.test.js) | A support (impersonation) session: its sign-in works while it is open and is refused after exit, revoke and expiry; the user's own sign-in is not touched. A session for an org opens only for a user with active access to it. |
 | [`tests/integration/org-access.test.js`](../../tests/integration/org-access.test.js) | Only an active member with an active account gets into an org; what the organisation, invitation, account and password-reset endpoints allow and tell; which role an invitation and an admin give; the audit log names who did it; identity numbers are unique inside an org. |
 | [`tests/supabase-client.test.js`](../../tests/supabase-client.test.js) | The shared Supabase auth client is a singleton. |
 | [`api/_shared/system-admin-mfa-bypass.test.js`](../../api/_shared/system-admin-mfa-bypass.test.js) | The MFA bypass works only locally, with its flag. |
@@ -316,6 +316,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/admin/admin-gate.test.js`](../../src/admin/admin-gate.test.js) | No admin page shows before the second factor is approved for the current user. |
+| [`src/admin/impersonation/session-stash.test.js`](../../src/admin/impersonation/session-stash.test.js) | A support session for one org shows that org only. |
+| [`src/auth/mfa.test.js`](../../src/auth/mfa.test.js) | A code from any connected authenticator app is accepted, connecting one never drops a working one, and who still owes a code. |
 | [`api/_shared/email-log.test.js`](../../api/_shared/email-log.test.js) | A sent email is logged. |
 | [`api/_shared/org-features.test.js`](../../api/_shared/org-features.test.js) | The features catalog matches the registry, an available feature is read by code, values are checked by kind, and a write keeps a concurrent change and is audited. |
 | [`api/_shared/audit-log.test.js`](../../api/_shared/audit-log.test.js) | A system action (no user) is audited as the Reinex system, and a failed audit write is saved as an error event. |

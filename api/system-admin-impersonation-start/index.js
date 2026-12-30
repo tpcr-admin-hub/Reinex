@@ -7,13 +7,13 @@ import {
   readSupabaseAdminConfig,
 } from '../_shared/supabase-admin.js';
 import { buildAccountDisplayName } from '../_shared/account-profile.js';
-import { ensureSystemAdmin, normalizeString, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
+import { ensureMembership, ensureSystemAdmin, isValidOrgId, normalizeString, parseRequestBody, readEnv, respond } from '../_shared/org-bff.js';
 
 /**
  * POST /api/system-admin-impersonation-start
  *
  * Body: { target_email: string, reason: string, duration_minutes?: number,
- *         target_org_id?: string }
+ *         target_org_id?: string }. The user must have access to the org that is named.
  *
  * Response: { session_id, access_token, refresh_token, target_user_id, target_email,
  *             target_name, target_org_id, target_org_name, started_at, expires_at }
@@ -100,13 +100,9 @@ async function lookupTargetUser(supabase, email) {
 }
 
 async function lookupOrg(supabase, orgId) {
-  if (!orgId) return null;
-  const { data } = await supabase
-    .from('organizations')
-    .select('id, name')
-    .eq('id', orgId)
-    .maybeSingle();
-  return data || null;
+  const { data, error } = await supabase.from('organizations').select('id, name').eq('id', orgId).maybeSingle();
+  if (error) throw error;
+  return data;
 }
 
 /** The id of the sign-in a token belongs to (the claim Supabase Auth checks on every request). */
@@ -199,7 +195,23 @@ export default async function adminImpersonationStart(context, req) {
     return respond(context, 404, { message: 'target_user_not_found' });
   }
 
-  const org = await lookupOrg(supabase, targetOrgId).catch(() => null);
+  if (targetOrgId && !isValidOrgId(targetOrgId)) {
+    return respond(context, 400, { message: 'invalid_org_id' });
+  }
+  // The session is recorded and shown as one of the named org, so the user must have access there.
+  let org = null;
+  try {
+    if (targetOrgId) {
+      org = await lookupOrg(supabase, targetOrgId);
+      if (!org) return respond(context, 404, { message: 'target_org_not_found' });
+      if (!await ensureMembership(supabase, org.id, targetUser.id)) {
+        return respond(context, 409, { message: 'target_not_in_org' });
+      }
+    }
+  } catch (error) {
+    context.log?.error?.('system-admin-impersonation-start: org lookup failed', { message: error?.message });
+    return respondTrackedError(context, req, supabase, { status: 500, message: 'target_org_lookup_failed', error });
+  }
 
   const expired = await supabase.rpc('expire_impersonation_sessions');
   if (expired.error) {

@@ -26,6 +26,7 @@ const RUN_ID = `support-${Date.now()}-${randomBytes(3).toString('hex')}`;
 const PASSWORD = `Test-${randomUUID()}`;
 const db = createActorClient({ supabaseUrl: SUPABASE_URL, serviceRoleKey: SUPABASE_SERVICE_ROLE_KEY }, { system: 'test_seed' });
 const people = {};
+const orgIds = [];
 
 const browser = () => createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { autoRefreshToken: false, persistSession: false } });
 
@@ -73,7 +74,7 @@ before(async () => {
 
 after(async () => {
   await db.from('impersonation_sessions').delete().eq('admin_user_id', people.admin.id);
-  await cleanupTestOrgs({ orgIds: [], userIds: Object.values(people).map((person) => person.id) });
+  await cleanupTestOrgs({ orgIds, userIds: Object.values(people).map((person) => person.id) });
 });
 
 test('the sign-in works while the session is open, and exit ends it without touching the user\'s own', async () => {
@@ -89,6 +90,34 @@ test('the sign-in works while the session is open, and exit ends it without touc
 
   const again = await call(exitSession, 'POST', people.admin.token, { body: { session_id: session.session_id } });
   assert.deepEqual([again.status, again.body.status], [200, 'already_ended']);
+});
+
+test('a session for an org opens only when the user has access to it', async () => {
+  const orgs = {};
+  for (const key of ['own', 'foreign', 'left']) {
+    const { data, error } = await db.from('organizations')
+      .insert({ name: `${RUN_ID} ${key}`, slug: `${RUN_ID}-${key}`, created_by: people.admin.id }).select('id, name').single();
+    if (error) throw error;
+    orgs[key] = data;
+    orgIds.push(data.id);
+  }
+  const { error } = await db.from('org_memberships').insert([
+    { org_id: orgs.own.id, user_id: people.target.id, role: 'member', is_active: true },
+    { org_id: orgs.left.id, user_id: people.target.id, role: 'member', is_active: false },
+  ]);
+  if (error) throw error;
+  const openAt = (orgId) => call(startSession, 'POST', people.admin.token, {
+    body: { target_email: people.target.email, reason: 'support test', target_org_id: orgId },
+  });
+  const answers = await Promise.all([orgs.foreign.id, orgs.left.id, randomUUID(), 'x'].map(openAt));
+  assert.deepEqual(answers.map(({ status, body }) => [status, body.message]), [
+    [409, 'target_not_in_org'], [409, 'target_not_in_org'], [404, 'target_org_not_found'], [400, 'invalid_org_id'],
+  ]);
+  assert.equal(answers.some(({ body }) => body.access_token), false);
+
+  const opened = await openAt(orgs.own.id);
+  assert.deepEqual([opened.status, opened.body.target_org_id, opened.body.target_org_name], [200, orgs.own.id, orgs.own.name]);
+  assert.equal((await call(exitSession, 'POST', people.admin.token, { body: { session_id: opened.body.session_id } })).status, 200);
 });
 
 test('a revoke from the queue ends the sign-in', async () => {

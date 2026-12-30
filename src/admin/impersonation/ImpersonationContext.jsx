@@ -1,5 +1,6 @@
 import React from 'react';
-import { exitImpersonation, readStash, reloadAt } from './impersonation-client.js';
+import { exitImpersonation, reloadAt } from './impersonation-client.js';
+import { readStash } from './session-stash.js';
 
 /**
  * Provides impersonation state to the rest of the admin shell + app.
