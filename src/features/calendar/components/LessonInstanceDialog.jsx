@@ -68,6 +68,7 @@ import { localDateKey } from '@/lib/local-time.js';
 import { useHasStarted } from '../hooks/useHasStarted.js';
 import {
   useAbsenceRequirements,
+  useMarkAmounts,
   useLessonFinancePolicies,
   useLessonSessionReports,
   useLessonVersions,
@@ -193,6 +194,13 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     participantId: absenceForm?.participantId,
     status: absenceForm?.status,
     onError: (loadError) => setAbsenceFormError(resolveMutationError(loadError, 'לא ניתן היה לטעון את דרישות אי-ההגעה.')),
+  });
+  const absenceAmounts = useMarkAmounts({
+    enabled: canManageAll && absenceForm?.reviewing === true,
+    orgId: org?.id,
+    instanceId: instance?.id,
+    participantId: absenceForm?.participantId,
+    status: displayParticipants.find((entry) => entry.id === absenceForm?.participantId)?.participant_status,
   });
   // { participantId, targetStatus } of the one-line confirm strip currently shown under a row.
   const [attendancePreviewTarget, setAttendancePreviewTarget] = useState(null);
@@ -764,7 +772,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         requestedStatus: status,
         notes: typeof notes === 'string' ? notes : '',
         instructorCompensationDecision: options.instructorCompensationDecision || null,
-        isExcused: options.isExcused === true,
+        isExcused: options.isExcused,
       });
       if (!handled) {
         const resolvedError = resolveMutationError(err, 'עדכון הסטטוס נכשל.');
@@ -1732,6 +1740,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           setAbsenceForm={setAbsenceForm}
           absenceFormError={absenceFormError}
           absenceRequirements={absenceRequirements}
+          absenceAmounts={absenceAmounts}
           absenceRequirementsLoading={absenceRequirementsLoading}
           billingPolicy={billingPolicy}
           earningsPolicy={instructorEarningsPolicy}

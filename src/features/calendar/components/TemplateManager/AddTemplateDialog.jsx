@@ -1,3 +1,4 @@
+import { formatPersonName } from '@/lib/format-name.js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -372,7 +373,7 @@ export function AddTemplateDialog({
   const addStudentResults = useMemo(() => {
     const free = (students || []).filter((s) => !selectedStudentIdSet.has(s.id));
     return findWithLayoutFix(addStudentQuery.trim().toLowerCase(), (query) => free.filter((s) => (
-      `${s.first_name || ''} ${s.middle_name || ''} ${s.last_name || ''} ${s.identity_number || ''}`.toLowerCase().includes(query)
+      `${formatPersonName(s)} ${s.identity_number || ''}`.toLowerCase().includes(query)
     ))).slice(0, 12);
   }, [students, selectedStudentIdSet, addStudentQuery]);
 

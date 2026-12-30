@@ -14,6 +14,7 @@ import {
   resolveEditClockChangeNotice,
   getDisplayInstance,
   getDisplayParticipants,
+  describeMarkAmounts,
   getImpactGroupMeta,
   getParticipantStatusLabel,
   hasAttendanceMarkChanged,
@@ -819,6 +820,18 @@ describe('resolveEditClockChangeNotice', () => {
   });
 });
 
+describe('describeMarkAmounts', () => {
+  const text = (projected) => describeMarkAmounts(projected).replace(/[\u200e\u200f\u00a0 ]+/g, ' ');
+  it('says what the client is charged and what the lesson pays', () => {
+    assert.match(text({ billing_amount_after: 10000, instructor_earning_after: 6000 }), /^חיוב: .*100.* · שכר על השיעור: .*60/);
+    assert.equal(text({ billing_amount_after: 0, instructor_earning_after: 0 }), 'ללא חיוב · ללא תוספת לשכר');
+  });
+  it('names the claim to the fund, a charge that needs a check and a missing rate', () => {
+    assert.match(text({ billing_amount_after: 3000, hmo_split_applied: true, hmo_insurer_claim_amount: 9000 }), /30.*תביעה לגורם המממן: .*90/);
+    assert.equal(text({ coverage_reason: 'missing_service_price', instructor_missing_rate: true }), 'החיוב דורש בדיקה · שכר: לא הוגדר תעריף');
+  });
+});
+
 describe('resolveExcuseRequestField', () => {
   it('sends true to waive, false only to remove a stored waiver, and nothing otherwise', () => {
     const waived = { charge_waived_at: '2026-10-05T10:00:00Z' };
@@ -827,5 +840,6 @@ describe('resolveExcuseRequestField', () => {
     assert.equal(resolveExcuseRequestField(waived, false), false);
     assert.equal(resolveExcuseRequestField({}, false), undefined);
     assert.equal(resolveExcuseRequestField(null, undefined), undefined);
+    assert.equal(resolveExcuseRequestField(waived, undefined), undefined, 'approving an absence as it is keeps its waiver');
   });
 });

@@ -800,6 +800,7 @@ async function handleGetInstances(context, req, dbContext, userId, canManageAll)
             reminder_seen: p.reminder_seen,
             attendance_confirmed_at: p.attendance_confirmed_at,
             ...(canManageAll ? {
+              charge_waived_at: p.charge_waived_at ?? null,
               absence_awaits_office: p.participant_status === 'no_show'
                 && Boolean(p.attendance_confirmed_by) && !officeUserIds.has(p.attendance_confirmed_by),
             } : { mark_closed_by_office: isMarkedByOffice(p, officeUserIds) }),

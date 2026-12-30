@@ -11,6 +11,7 @@ import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { describeUnmarkedIncluded } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
+import { findNextLesson } from '@/features/students/utils/next-lesson.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { ageOn } from '@/lib/birth-date.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
@@ -192,14 +193,7 @@ export default function StudentOverviewTab({ student }) {
       if (!isCurrent()) return;
       setLessonTemplates(Array.isArray(templates) ? templates.filter((template) => template?.is_active !== false) : []);
 
-      const now = new Date();
-      const upcoming = (Array.isArray(instances) ? instances : [])
-        .filter((item) => {
-          const start = new Date(item?.datetime_start);
-          return !Number.isNaN(start.getTime()) && start > now;
-        })
-        .sort((a, b) => new Date(a.datetime_start).getTime() - new Date(b.datetime_start).getTime());
-      setNextLesson(upcoming[0] || null);
+      setNextLesson(findNextLesson(instances, studentId));
     } catch (err) {
       if (!isCurrent()) return;
       console.error('Failed to load overview data', err);

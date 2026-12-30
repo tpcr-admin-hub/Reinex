@@ -100,6 +100,22 @@ export function describeStatusCharge(policy, status) {
   return policy[status] ? 'יחויב לפי המדיניות' : 'ללא חיוב';
 }
 
+/**
+ * What the lesson costs the client and adds to the pay as it is marked now, for the office's approval of an
+ * absence. `projected` is the server's preview of the same status; the pay is of the whole lesson.
+ */
+export function describeMarkAmounts(projected) {
+  const charge = Number(projected.billing_amount_after) || 0;
+  const pay = Number(projected.instructor_earning_after) || 0;
+  const parts = [];
+  if (projected.coverage_reason) parts.push('החיוב דורש בדיקה');
+  else parts.push(charge > 0 ? `חיוב: ${formatAgorotCompact(charge)}` : 'ללא חיוב');
+  if (projected.hmo_split_applied) parts.push(`תביעה לגורם המממן: ${formatAgorotCompact(projected.hmo_insurer_claim_amount)}`);
+  if (projected.instructor_missing_rate) parts.push('שכר: לא הוגדר תעריף');
+  else parts.push(pay > 0 ? `שכר על השיעור: ${formatAgorotCompact(pay)}` : 'ללא תוספת לשכר');
+  return parts.join(' · ');
+}
+
 /** What a status means for the instructor's pay, in the same way as `describeStatusCharge`. */
 export function describeStatusPay(policy, status) {
   if (!policy) return 'שכר לפי המדיניות';
@@ -318,11 +334,12 @@ export function readStoredAttendanceMark(participant) {
 
 /**
  * The is_excused field a save sends: true to waive the charge, false to remove a stored waiver, and
- * nothing when there is no waiver to remove, so a save that does not touch the waiver leaves it.
+ * nothing when there is no waiver to remove or the caller did not say (`undefined`: an absence approved as
+ * it is), so a save that does not touch the waiver leaves it.
  */
 export function resolveExcuseRequestField(participant, isExcused) {
   if (isExcused === true) return true;
-  return participant?.charge_waived_at ? false : undefined;
+  return isExcused === false && participant?.charge_waived_at ? false : undefined;
 }
 
 /**

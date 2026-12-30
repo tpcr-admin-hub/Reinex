@@ -144,6 +144,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/invitation-renew.test.js`](../../tests/integration/invitation-renew.test.js) | Inviting a person again renews an expired invitation and mails the link that is saved; two open invitations do not stop the next one; accepting keeps a member's role, closes the other invitations, and links one employee file; a removed member is invited back; one employee has one open invitation, and a cancelled one opens nothing; a disabled file opens nothing; only a confirmed address is listed and accepted. |
 | [`tests/integration/student-history.test.js`](../../tests/integration/student-history.test.js) | A student's history lists changes only; the full log also keeps who opened the record. |
 | [`tests/student-update.test.js`](../../tests/student-update.test.js) | An edit sends only the changed fields with the loaded version, and a refused save reads in Hebrew. |
+| [`src/features/students/utils/next-lesson.test.js`](../../src/features/students/utils/next-lesson.test.js) | "השיעור הבא" skips a cancelled lesson and a lesson the student was cancelled from. |
 | [`tests/return-follow-up.test.js`](../../tests/return-follow-up.test.js) | What the list after a return from suspension says about full, overlapping and missing lessons. |
 | [`tests/hmo-authorization-form.test.js`](../../tests/hmo-authorization-form.test.js) | An HMO authorization draft is kept only when edited, and never over newer data. |
 | [`tests/csv-import-error.test.js`](../../tests/csv-import-error.test.js) | A failed CSV import shows the file problem in Hebrew and never a raw code. |
@@ -152,6 +153,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/guardian-relationship.test.js`](../../api/_shared/guardian-relationship.test.js) | A guardian relationship is read from Hebrew words, and every option the screens offer has a code. |
 | [`src/lib/csv-decode.test.js`](../../src/lib/csv-decode.test.js) | The plain CSV of a Hebrew Excel is read as Hebrew, and UTF-8 as it is. |
 | [`src/lib/csv-cell.test.js`](../../src/lib/csv-cell.test.js) | A CSV cell written in the browser is quoted and is not run as a formula. |
+| [`src/features/import-workspaces/lib/commit-outcome.test.js`](../../src/features/import-workspaces/lib/commit-outcome.test.js) | What an import left behind, by reason; imported and skipped records are not counted. |
 | [`src/features/import-workspaces/lib/spreadsheetValues.test.js`](../../src/features/import-workspaces/lib/spreadsheetValues.test.js) | An imported Excel sheet loses nothing quietly: columns of one name, dates, times, links, phones and identity numbers. |
 | [`student-lifecycle`](../../tests/automatic-tester/scripts/student-lifecycle.json) (scenario) | A student with a waiting-list entry, in the roster and on their profile; closing an entry asks first. |
 | [`tests/integration/client-leaving.test.js`](../../tests/integration/client-leaving.test.js) | A leaving from a date: lessons until it are created, the ones after go, the place and the hour are free, the waiting list closes, for a student and for a client of single lessons; a return before the date takes it back, a later one lists the places that are gone. |
@@ -176,6 +178,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 ### Calendar, templates, attendance and sessions ([`60`](60-calendar-and-sessions.md))
 | Test | What it proves |
 |---|---|
+| [`src/features/calendar/utils/generationReviewStorage.test.js`](../../src/features/calendar/utils/generationReviewStorage.test.js) | A preview of the saved items of "מילוי היומן" keeps the list. |
 | [`tests/lesson-dialog-model.test.js`](../../tests/lesson-dialog-model.test.js) | The lesson dialog's pure helpers: statuses, labels, errors, conflicts, impact groups. |
 | [`src/features/calendar/hooks/drag-edge-scroll.test.js`](../../src/features/calendar/hooks/drag-edge-scroll.test.js) | A drag near an edge of the calendar scrolls toward it, faster near the edge, and a lesson picked up beside an edge does not run away. |
 | [`src/features/calendar/utils/participantDisplay.test.js`](../../src/features/calendar/utils/participantDisplay.test.js) | A cancelled participant is not counted on the lesson's card. |
@@ -199,7 +202,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/calendar-generate-break-templates.test.js`](../../tests/calendar-generate-break-templates.test.js) | Which dates a break template generates. |
 | [`tests/calendar-generate-hmo-warning.test.js`](../../tests/calendar-generate-hmo-warning.test.js) | The generation's HMO warning from the live coverage decision. |
 | [`tests/finance-preview-contract.test.js`](../../tests/finance-preview-contract.test.js) | Restoring a lesson to scheduled records the status, charge and pay changes. |
-| [`tests/integration/attendance-lesson-status.test.js`](../../tests/integration/attendance-lesson-status.test.js) | Marking attendance moves the lesson's own status; a lesson sent to a fund does not go back to unmarked. |
+| [`tests/integration/attendance-lesson-status.test.js`](../../tests/integration/attendance-lesson-status.test.js) | Marking attendance moves the lesson's own status; a lesson sent to a fund does not go back to unmarked; the office sees a waived charge, and what an absence charges before it approves it. |
 | [`tests/integration/remove-participant.test.js`](../../tests/integration/remove-participant.test.js) | A participant added by mistake is taken out by the office only; a mark, a report, a fund line or being the only one refuses it; a voided report stays in the file. |
 | [`tests/integration/whole-org-exports.test.js`](../../tests/integration/whole-org-exports.test.js) | The students file and the ZIP of files hold every row of an org with more than 1000; a failed read gives an error, not empty columns; a sealed client's files are left out. |
 | [`tests/integration/lesson-create.test.js`](../../tests/integration/lesson-create.test.js) | A lesson is created once per request key, with ids of the org only, without an unseen overlap or a suspended client, at the typed price, which stays with that lesson when it moves or changes service; long ranges are read whole; marks made at once are all kept; the pay answer of a waiver. |
