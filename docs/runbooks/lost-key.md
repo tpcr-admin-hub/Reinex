@@ -14,6 +14,8 @@
 | `SYSTEM_R2_ACCESS_KEY`, `SYSTEM_R2_SECRET_KEY` | Files and backups | No: the storage provider issues new ones |
 | `BREVO_API_KEY` | Email | No: Brevo issues a new one |
 
+| The authenticator app of the system admin | The system admin console | No: see below |
+
 After every change: open `/api/health/ready`, and store the new key outside Azure too.
 
 ## `STUDENT_PII_ENCRYPTION_KEY`
@@ -32,6 +34,14 @@ Set the same new value in the Azure settings and in the GitHub secret, and run "
 
 ## The private key of the release backups
 Make a new pair and set its public key in GitHub ([`go-live.md`](go-live.md) "Once, before the first time", step 7). Lost: the next release has a backup that opens again. Leaked: also delete the files under `database-dumps/` in R2.
+
+## The authenticator app of the system admin
+Connect two apps on two devices in `/system-admin/mfa`, so that this is rarely needed: a code from either opens the console, and the lost one is disconnected there.
+1. No app left: sign in to the Supabase dashboard → Authentication → Users → the user → "Remove MFA factors".
+2. Sign in to Reinex at once and connect a new app in `/system-admin/mfa`. **Why at once:** until then the password alone is enough to connect one.
+3. Connect a second app.
+
+The Supabase account itself is protected by its own second factor. **Why there and not in Reinex:** a reset by password or email would open the console to whoever holds them.
 
 ## Keys of Supabase, the storage and Brevo
 1. Create a new key at the provider, without cancelling the old one.
