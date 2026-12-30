@@ -1270,7 +1270,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     startTime: formData.time,
     durationMinutes: formData.duration_minutes,
   });
-  const activeServices = services?.filter(s => s.is_active) || [];
+  // The lesson's own service stays in the list when it was disabled.
+  const selectableServices = (services || []).filter((s) => s.is_active || s.id === displayInstance?.service_id);
   const selectedEditService = useMemo(
     () => (services || []).find((service) => String(service.id) === String(formData.service_id || '')) || null,
     [formData.service_id, services],
@@ -1799,8 +1800,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
               <SelectValue placeholder="בחרו שירות" />
             </SelectTrigger>
             <SelectContent>
-              {activeServices.map((service) => (
-                <SelectItem key={service.id} value={service.id}>{service.service_name}</SelectItem>
+              {selectableServices.map((service) => (
+                <SelectItem key={service.id} value={service.id}>{service.service_name}{service.is_active ? '' : ' (הושבת)'}</SelectItem>
               ))}
             </SelectContent>
           </Select>

@@ -291,7 +291,9 @@ export default function StudentScheduleTab({ studentId }) {
                       )}
                     </div>
                   </div>
-                  <Badge variant="secondary" className="ms-2">פעיל</Badge>
+                  {template.service?.is_active === false
+                    ? <Badge className="ms-2 border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-100">השירות הושבת</Badge>
+                    : <Badge variant="secondary" className="ms-2">פעיל</Badge>}
                 </div>
               ))}
             </div>

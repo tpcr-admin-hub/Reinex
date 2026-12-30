@@ -77,8 +77,6 @@ function getIssueTypeLabel(type) {
       return 'חפיפה למדריך/ה';
     case 'instructor_inactive':
       return 'כרטיס העובד/ת מושבת';
-    case 'service_inactive':
-      return 'השירות מושבת';
     case 'instructor_on_leave':
       return 'היעדרות של המדריך/ה';
     case 'student_overlap':
@@ -547,6 +545,15 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                 )}
                 <div className="rounded border bg-white p-2">שיעורים שנכשלו: <span className="font-medium">{result.summary?.apply_errors ?? 0}</span></div>
               </div>
+
+              {(result.stopped_services || []).length > 0 && (
+                <p className="rounded border bg-white p-2 text-sm">
+                  לא נוצרים כי השירות הושבת:{' '}
+                  {result.stopped_services.map((service) => (
+                    `${service.service_name} (${service.templates === 1 ? 'שיעור קבוע אחד' : `${service.templates} שיעורים קבועים`})`
+                  )).join(', ')}.
+                </p>
+              )}
 
               {(result.summary?.hmo_coverage_warnings ?? 0) > 0 && (
                 <Alert className="border-amber-300 bg-amber-50 text-amber-950">

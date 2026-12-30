@@ -417,7 +417,10 @@ export default function StudentOverviewTab({ student }) {
                     <tr key={template.id} className="border-b border-border/60 hover:bg-gray-50/50 transition">
                       <td className="py-3 pe-2 font-medium">{formatDayOfWeek(template.day_of_week)}</td>
                       <td className="py-3">{formatTemplateTime(template.time_of_day)}</td>
-                      <td className="py-3">{getServiceName(template)}</td>
+                      <td className="py-3">
+                        {getServiceName(template)}
+                        {template.service?.is_active === false ? <span className="block text-xs font-medium text-amber-700">השירות הושבת</span> : null}
+                      </td>
                       <td className="py-3">{getInstructorFullName(template)}</td>
                     </tr>
                   ))}

@@ -136,6 +136,17 @@ export default async function waitingListSuggestions(context, req) {
     return respond(context, 400, { message: 'waiting_list_entry_missing_service' });
   }
 
+  // No weekly lesson can be saved for a disabled service (api/lesson-templates).
+  if (entry.service?.is_active === false) {
+    return respond(context, 200, {
+      mode,
+      entry_id: entry.id,
+      suggestions: [],
+      blocking_reason: 'service_inactive',
+      fix_availability_targets: [],
+    });
+  }
+
   const today = todayKey();
 
   const { data: instructorRows, error: instructorError } = await withOrgScope(supabase, 'Employees', orgId)

@@ -397,6 +397,8 @@ function mapWaitingListSuggestionsErrorMessage(code) {
 
 function mapWaitingListSuggestionsBlockingReason(code) {
   switch (String(code || '').trim()) {
+    case 'service_inactive':
+      return 'השירות המבוקש הושבת, ולכן אין הצעות שיבוץ. אפשר לבחור שירות אחר בפנייה, או להפעיל את השירות.';
     case 'missing_service_availability':
       return 'לא נמצאה זמינות שירות מוגדרת עבור המדריכים/ות שיכולים לספק את השירות הזה.';
     case 'missing_service_capability':
@@ -500,8 +502,10 @@ export default function WaitingListPage() {
   const studentOptions = useMemo(() => clientProfiles.map(buildStudentOption), [clientProfiles]);
 
   const serviceOptions = useMemo(
-    () => (services || []).map((service) => ({ value: service.id, label: service.name })),
-    [services]
+    () => (services || [])
+      .filter((service) => service.is_active !== false || service.id === formValues.serviceId)
+      .map((service) => ({ value: service.id, label: service.is_active === false ? `${service.name} (הושבת)` : service.name })),
+    [services, formValues.serviceId]
   );
   const waitingListFormOptions = useMemo(
     () => (waitingListForms || []).map((form) => ({ value: form.id, label: form.name })),

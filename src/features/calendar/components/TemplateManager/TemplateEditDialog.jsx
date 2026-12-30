@@ -196,13 +196,14 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
   const instructorName = getPersonName(template?.instructor);
   const serviceName = template?.service?.name || '—';
   const dayLabel = DAY_OPTIONS.find((d) => d.value === normalizeDayToken(template?.day_of_week))?.label || '—';
-  const activeServices = useMemo(
-    () => (services || []).filter((s) => s?.is_active === true),
-    [services],
+  // The template's own service stays in the list when it was disabled, so its other details can change.
+  const selectableServices = useMemo(
+    () => (services || []).filter((s) => s?.is_active === true || s?.id === template?.service_id),
+    [services, template?.service_id],
   );
   const selectedService = useMemo(
-    () => activeServices.find((service) => String(service.id) === String(formData.service_id || '')) || null,
-    [activeServices, formData.service_id],
+    () => selectableServices.find((service) => String(service.id) === String(formData.service_id || '')) || null,
+    [selectableServices, formData.service_id],
   );
   const selectedServiceDurationMinutes = Number(selectedService?.duration_minutes) || 0;
   const selectedServiceHasValidDuration = selectedServiceDurationMinutes > 0;
@@ -683,9 +684,13 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               <span className="font-medium">{template.valid_until || 'ללא הגבלה'}</span>
 
               <span className="text-gray-500">סטטוס:</span>
-              <span className={template.is_active ? 'text-green-600 font-medium' : 'text-red-500 font-medium'}>
-                {template.is_active ? 'פעיל' : 'לא פעיל'}
-              </span>
+              {template.is_active && template.service?.is_active === false ? (
+                <span className="font-medium text-amber-700">השירות הושבת, לא נוצרים שיעורים חדשים</span>
+              ) : (
+                <span className={template.is_active ? 'text-green-600 font-medium' : 'text-red-500 font-medium'}>
+                  {template.is_active ? 'פעיל' : 'לא פעיל'}
+                </span>
+              )}
             </div>
 
             <div className="border rounded-md p-3 space-y-3 bg-gray-50/70">
@@ -975,9 +980,9 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                     <SelectValue placeholder="בחירת שירות" />
                   </SelectTrigger>
                   <SelectContent>
-                    {activeServices.map((svc) => (
+                    {selectableServices.map((svc) => (
                       <SelectItem key={svc.id} value={svc.id}>
-                        {svc.name}
+                        {svc.name}{svc.is_active === false ? ' (הושבת)' : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>

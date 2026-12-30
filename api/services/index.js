@@ -18,6 +18,7 @@ import {
   resolveOrgId,
   withOrgScope,
 } from '../_shared/org-bff.js';
+import { loadServiceUsage } from '../_shared/service-usage.js';
 import { withoutServiceMoney } from '../_shared/member-view.js';
 import { staleFields, whereUnchanged } from '../_shared/expected-values.js';
 import { todayKey } from '../_shared/local-time.js';
@@ -279,6 +280,18 @@ export default async function services(context, req) {
 
   const isAdmin = isAdminRole(role);
   const seesMoney = isAdminOrOffice(role);
+
+  if (method === 'GET' && normalizeString(req?.query?.view) === 'usage') {
+    if (!isAdmin) return respond(context, 403, { message: 'forbidden' });
+    const usageServiceId = normalizeString(context?.bindingData?.serviceId);
+    if (!UUID_PATTERN.test(usageServiceId)) return respond(context, 400, { message: 'invalid_service_id' });
+    try {
+      return respond(context, 200, await loadServiceUsage(supabase, orgId, usageServiceId));
+    } catch (usageError) {
+      context.log?.error?.('services failed to load usage', { message: usageError?.message });
+      return respondServicesError(context, 500, 'failed_to_load_service_usage', usageError, { service_id: usageServiceId });
+    }
+  }
 
   if (method === 'GET') {
     const { data, error } = await withOrgScope(supabase, 'Services', orgId)

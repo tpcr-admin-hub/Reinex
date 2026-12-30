@@ -151,7 +151,7 @@ describe('calendar generation', () => {
     assert.deepEqual(result.applied.createdInstances.length, 1);
   });
 
-  it('a disabled instructor or service, or a full leave day of the instructor, is reported and gets no lesson', async () => {
+  it('a disabled instructor or service, or a full leave day of the instructor, gets no lesson and is reported', async () => {
     const org = await seedOrg('unavailable', { instructors: 5 });
     const [works, disabled, away, halfDay, stopped] = org.employeeIds;
     const students = await seedStudents(org, 5);
@@ -177,8 +177,10 @@ describe('calendar generation', () => {
     for (const run of [preview, applied]) {
       assert.deepEqual(
         Object.fromEntries(run.actionable_issues.map((issue) => [issue.template_id, issue.issue_type])),
-        { [templateOf(disabled)]: 'instructor_inactive', [templateOf(away)]: 'instructor_on_leave', [templateOf(stopped)]: 'service_inactive' },
+        { [templateOf(disabled)]: 'instructor_inactive', [templateOf(away)]: 'instructor_on_leave' },
       );
+      // Disabling a service is a decision, so it is one line per service and not an issue to repair.
+      assert.deepEqual(run.stopped_services, [{ service_id: service.id, service_name: 'שירות שהופסק', templates: 1 }]);
       assert.ok(run.actionable_issues.every((issue) => issue.retry_item && issue.student_name));
     }
     const created = async () => (await readRows('lesson_instances', org.orgId)).map((row) => row.instructor_employee_id).sort();
@@ -186,9 +188,9 @@ describe('calendar generation', () => {
 
     assert.deepEqual((await readRows('instructor_breaks', org.orgId)).map((row) => row.instructor_employee_id), [works]);
 
-    // Next week the leave is over; the other two still get nothing.
+    // Next week the leave is over; the disabled instructor and service still get nothing.
     const next = await generate(org, { start_date: '2027-06-13', end_date: '2027-06-19' });
-    assert.deepEqual([next.summary.applied_instances, next.summary.conflicts], [3, 2]);
+    assert.deepEqual([next.summary.applied_instances, next.summary.conflicts], [3, 1]);
   });
 
   it('a lesson whose participants cannot be saved is not created, is reported, and a retry completes it', async () => {

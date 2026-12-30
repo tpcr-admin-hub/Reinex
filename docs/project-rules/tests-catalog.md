@@ -190,6 +190,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/lesson-impact-strip.test.js`](../../tests/lesson-impact-strip.test.js) | The dialog's money strip, participant links and status labels. |
 | [`api/_shared/lesson-history.test.js`](../../api/_shared/lesson-history.test.js) | The lesson history tab from `history_log`. |
 | [`tests/integration/calendar-generation.test.js`](../../tests/integration/calendar-generation.test.js) | A month of 500 templates is generated in a safe time; one lesson per template and week after a rerun, two runs at once, a move or a template change; a student who cancelled another lesson gets theirs; a disabled instructor or service and a full leave day are reported and get no lesson; a lesson is saved with all its participants or not at all; breaks once. |
+| [`tests/integration/service-disabled.test.js`](../../tests/integration/service-disabled.test.js) | What the question before disabling a service counts; after it the weekly lessons stay and can be changed, and the waiting list neither offers the service nor takes new people for it. |
 | [`tests/integration/schedule-stays-true.test.js`](../../tests/integration/schedule-stays-true.test.js) | Random office work from a seed (`SCHEDULE_SEED`): templates start, move, change students and end, students are suspended, leave and return, generation overlaps, some presses doubled. After each round the calendar holds exactly the lessons and students that the templates and statuses say, with nobody in two lessons at one time. |
 | [`tests/integration/template-changes.test.js`](../../tests/integration/template-changes.test.js) | A template change asks about generated lessons, applies the choice and keeps marked and documented ones; a student who joins enters the open lessons that have room; a waiting-list assignment is all or nothing; one instructor has one template at a time. |
 | [`tests/integration/template-access.test.js`](../../tests/integration/template-access.test.js) | An instructor reads templates of their own students only; every id in a template write is of the org. |
@@ -287,6 +288,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/features/services/lib/service-form.test.js`](../../src/features/services/lib/service-form.test.js) | The service form's values, its request body and what changed in it. |
+| [`src/features/services/lib/disable-summary.test.js`](../../src/features/services/lib/disable-summary.test.js) | What the user is told before a service is disabled. |
 | [`tests/storage-config.test.js`](../../tests/storage-config.test.js) | Own-storage (BYOS) configuration is validated. |
 | [`api/_shared/org-table-reader.test.js`](../../api/_shared/org-table-reader.test.js) | A table over 1000 rows is read in full, and missing rows or a failed read is an error. |
 | [`api/_shared/backup-utils.test.js`](../../api/_shared/backup-utils.test.js) | An org backup is complete or fails, is read back after the upload, and lists its tables in restore order with their real keys. |

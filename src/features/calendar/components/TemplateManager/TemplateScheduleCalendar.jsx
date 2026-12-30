@@ -411,6 +411,7 @@ function TemplateEventContent({ event }) {
 
   const participants = getVisibleParticipants(template);
   const serviceColor = getServiceColor(template);
+  const serviceStopped = template?.is_active !== false && template?.service?.is_active === false;
 
   const card = (
     <div
@@ -434,6 +435,7 @@ function TemplateEventContent({ event }) {
           ) : null}
         </div>
       </div>
+      {serviceStopped ? <div className="text-[0.7rem] font-semibold leading-tight text-amber-700">השירות הושבת</div> : null}
       <div className="reinex-template-event-card__service">{getServiceName(template)}</div>
       <div className="reinex-template-event-card__time">
         <Clock className="h-3 w-3" />

@@ -256,7 +256,7 @@ Services
 └── Service row actions
     ├── Edit → Edit Service Dialog
     │   └── Name, duration, price, HMO eligibility, capacity
-    ├── Activate / Deactivate (toggle `is_active`)
+    ├── Activate / Deactivate (toggle `is_active`); [השבתה] first shows how many weekly lessons, lessons ahead and waiting entries use the service
     └── Service detail → `/services/:id`
         └── Linked templates, billing rules
 ```

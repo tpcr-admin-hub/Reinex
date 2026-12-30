@@ -49,7 +49,7 @@ export function buildWaitingListEntrySelect() {
     'metadata',
     'student:students(id, client_profile_id)',
     'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email)',
-    'service:Services(id, name, duration_minutes)',
+    'service:Services(id, name, duration_minutes, is_active)',
   ].join(',');
 }
 
