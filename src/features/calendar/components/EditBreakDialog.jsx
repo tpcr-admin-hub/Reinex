@@ -9,7 +9,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { localDateKey, localDateTimeToUtc, localTime } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
-import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
+import { BREAK_TYPE_OPTIONS, breakOverLessonsText } from '../utils/breakOptions.js';
 import { BreakDurationField } from './BreakDurationField.jsx';
 
 export default function EditBreakDialog({ open, onClose, breakItem, instructorName = '', onSuccess }) {
@@ -47,7 +47,7 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
     const datetimeStart = localDateTimeToUtc(date, startTime);
     setIsSaving(true);
     try {
-      await authenticatedFetch('instructor-breaks', {
+      const saved = await authenticatedFetch('instructor-breaks', {
         method: 'PUT',
         body: {
           id: breakItem.id,
@@ -57,7 +57,9 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
           note: note.trim() || null,
         },
       });
-      toast.success('ההפסקה עודכנה בהצלחה.');
+      const overLessons = breakOverLessonsText(saved);
+      if (overLessons) toast.warning(overLessons, { duration: 10000 });
+      else toast.success('ההפסקה עודכנה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {

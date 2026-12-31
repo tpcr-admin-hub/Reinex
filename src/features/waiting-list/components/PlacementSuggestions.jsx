@@ -76,6 +76,25 @@ function PlaceCard({ joins, seatsLabel, instructorName, when, note, children }) 
   );
 }
 
+const PLACES_AT_FIRST = 12;
+
+/** The first places, and the rest on request: a client with no preferred days fits dozens. */
+function PlaceList({ items, render }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, PLACES_AT_FIRST);
+  const rest = items.length - shown.length;
+  return (
+    <>
+      {shown.map(render)}
+      {rest > 0 ? (
+        <Button type="button" variant="outline" className="w-full" onClick={() => setAll(true)}>
+          {rest === 1 ? 'הצגת הצעה נוספת' : `הצגת עוד ${rest} הצעות`}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 /** `load` runs again when `loadKey` changes; an answer for an earlier key is dropped. */
 function useLoaded(loadKey, load) {
   const [state, setState] = useState({ key: null, data: null, error: null });
@@ -109,7 +128,7 @@ function RegularPlaces({ entry, onOpen, onFixAvailability }) {
   const suggestions = data.suggestions || [];
   const fixTargets = data.fix_availability_targets || [];
   if (suggestions.length > 0) {
-    return suggestions.map((suggestion) => {
+    return <PlaceList items={suggestions} render={(suggestion) => {
       const joins = suggestion.mode === 'capacity';
       return (
         <PlaceCard
@@ -126,7 +145,7 @@ function RegularPlaces({ entry, onOpen, onFixAvailability }) {
           </Button>
         </PlaceCard>
       );
-    });
+    }} />;
   }
   return (
     <Notice>
@@ -170,7 +189,7 @@ function OneOffPlaces({ entry }) {
 
   const places = listOneOffPlaces(data);
   if (places.length === 0) return <Notice>אין מקום פנוי מתאים ביומן בשבועיים הקרובים.</Notice>;
-  return places.map((place) => (
+  return <PlaceList items={places} render={(place) => (
     <PlaceCard
       key={place.key}
       joins={place.joins}
@@ -186,7 +205,7 @@ function OneOffPlaces({ entry }) {
         </Link>
       </Button>
     </PlaceCard>
-  ));
+  )} />;
 }
 
 /**
@@ -205,11 +224,11 @@ export default function PlacementSuggestions({ entry, onOpenRegular, onFixAvaila
   else if (status === 'pending_form') content = <Notice>הצעות שיבוץ יהיו זמינות לאחר מילוי טופס רשימת ההמתנה.</Notice>;
   else if (tab === 'one_off') {
     content = ['new', 'open', 'matched'].includes(status)
-      ? <OneOffPlaces entry={entry} />
+      ? <OneOffPlaces key={entry.id} entry={entry} />
       : <Notice>הרשומה סגורה, ולכן אין לה הצעות.</Notice>;
   } else if (!wantsRegular) content = <Notice>הרשומה מבקשת מפגשים מזדמנים בלבד, בלי מקום קבוע.</Notice>;
   else if (!['new', 'open'].includes(status)) content = <Notice>הצעות לשיעור קבוע מוצגות רק לרשומות חדשות או פתוחות.</Notice>;
-  else content = <RegularPlaces entry={entry} onOpen={onOpenRegular} onFixAvailability={onFixAvailability} />;
+  else content = <RegularPlaces key={entry.id} entry={entry} onOpen={onOpenRegular} onFixAvailability={onFixAvailability} />;
 
   return (
     <Card className="xl:min-h-[70vh]" data-testid="placement-suggestions">
