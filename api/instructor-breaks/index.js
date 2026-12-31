@@ -127,14 +127,14 @@ export default async function instructorBreaksHandler(context, req) {
   });
 
   // The break is saved either way; the lessons in its time are told to the office.
-  const respondSaved = async (status, row) => {
+  const withLessonsUnder = async (row) => {
     let lessonHours = [];
     try {
       lessonHours = await findLessonsUnderBreak(client, orgId, row);
     } catch (overlapError) {
       context.log?.warn?.('instructor-breaks failed to read the lessons under the break', { message: overlapError?.message });
     }
-    return respond(context, status, { ...row, overlapping_lesson_hours: lessonHours });
+    return { ...row, overlapping_lesson_hours: lessonHours };
   };
 
   if (method === 'POST') {
@@ -174,7 +174,7 @@ export default async function instructorBreaksHandler(context, req) {
         return respond(context, 404, { message: 'instructor_not_found' });
       }
       const saved = await findIdenticalRow(client, orgId, 'instructor_breaks', values, BREAK_COLUMNS);
-      if (saved) return await respondSaved(200, saved);
+      if (saved) return respond(context, 200, await withLessonsUnder(saved));
     } catch (lookupError) {
       return respondTrackedError(context, req, client, {
         status: 500, message: 'failed_to_create_instructor_break', orgId, userId: user.id, error: lookupError,
@@ -198,7 +198,7 @@ export default async function instructorBreaksHandler(context, req) {
     }
 
     await audit('created', data);
-    return respondSaved(201, data);
+    return respond(context, 201, await withLessonsUnder(data));
   }
 
   // ---------------------------------------------------------------
@@ -267,7 +267,7 @@ export default async function instructorBreaksHandler(context, req) {
     }
 
     await audit('updated', data);
-    return respondSaved(200, data);
+    return respond(context, 200, await withLessonsUnder(data));
   }
 
   // ---------------------------------------------------------------
