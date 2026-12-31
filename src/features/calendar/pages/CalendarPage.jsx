@@ -16,7 +16,7 @@ import { useCalendarAutoRefresh } from '../hooks/useCalendarAutoRefresh.js';
 import { useCalendarInstances, useCalendarInstructors, useInstructorBreaks, useOneOffOffers } from '../hooks/useCalendar';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import OneOffOffersDialog from '../components/OneOffOffersDialog.jsx';
-import { contactBody, groupOffers, offerBooking, offerKey, stopOffersChange } from '../utils/oneOffOffers.js';
+import { contactBody, groupOffers, isLessonOfPerson, offerBooking, offerKey, stopOffersChange } from '../utils/oneOffOffers.js';
 import AddBreakDialog from '../components/AddBreakDialog';
 import EditBreakDialog from '../components/EditBreakDialog';
 import ReinexFullCalendar from '../components/ReinexFullCalendar';
@@ -83,6 +83,8 @@ export default function CalendarPage() {
   const [pendingSlotSelection, setPendingSlotSelection] = useState(null);
   const [pendingServiceId, setPendingServiceId] = useState('');
   const [pendingParticipant, setPendingParticipant] = useState(null);
+  // The one-off offer the new lesson window was opened from; its answer is recorded once the lesson is saved.
+  const [pendingOffer, setPendingOffer] = useState(null);
   // The instructor and day whose offers are open: { instructorId, date }.
   const [openOffers, setOpenOffers] = useState(null);
   const [busyOfferEntryId, setBusyOfferEntryId] = useState('');
@@ -240,6 +242,12 @@ export default function CalendarPage() {
 
   useEffect(() => {
     if (!searchParams.has('date') && !searchParams.has('lesson')) return;
+    // A link from the waiting list opens the one-off offers of an instructor on the day.
+    const offersInstructorId = canManageSchedule ? searchParams.get('offers') : '';
+    if (offersInstructorId) {
+      if (!offers && !offersError) return;
+      setOpenOffers({ instructorId: offersInstructorId, date: linkedDate });
+    }
     const lessonId = pendingLinkedLessonRef.current;
     if (lessonId) {
       if (!activeOrgId || instancesLoading || instancesError) return;
@@ -253,7 +261,7 @@ export default function CalendarPage() {
       }
     }
     setSearchParams({}, { replace: true });
-  }, [activeOrgId, instances, instancesError, instancesLoading, searchParams, setSearchParams]);
+  }, [activeOrgId, canManageSchedule, instances, instancesError, instancesLoading, linkedDate, offers, offersError, searchParams, setSearchParams]);
 
   const handleInstanceClick = (instance) => {
     setPendingSlotSelection(null);
@@ -271,9 +279,12 @@ export default function CalendarPage() {
     setShowAddDialog(true);
   }, []);
 
-  const handleAddSuccess = () => {
+  const handleAddSuccess = (lesson) => {
     refetchInstances();
-    void refetchOffers({ silent: true });
+    // The office may have changed the client in the window: then nobody accepted this offer.
+    if (pendingOffer && isLessonOfPerson(lesson, pendingOffer.person)) void recordOfferAnswer(pendingOffer);
+    else void refetchOffers({ silent: true });
+    setPendingOffer(null);
     setPendingSlotSelection(null);
     setPendingServiceId('');
     setPendingParticipant(null);
@@ -318,15 +329,17 @@ export default function CalendarPage() {
     });
   };
 
-  // The answer is saved first, so a colleague sees that this person is being booked.
+  // "Accepted" is recorded only once the lesson is saved: an answer with no lesson behind it would tell
+  // the office that the person is booked.
   const handleOfferBook = async ({ slot, candidate, person, time }) => {
-    if (!(await recordOfferAnswer({ slot, candidate, time, outcome: 'accepted' }))) return;
+    const accepted = { slot, candidate, person, time, outcome: 'accepted' };
     if (slot.kind === 'free') {
       const booking = offerBooking({ slot, person, time });
       setOpenOffers(null);
       setPendingSlotSelection(booking.selection);
       setPendingServiceId(booking.serviceId);
       setPendingParticipant(booking.participant);
+      setPendingOffer(accepted);
       setShowAddDialog(true);
       return;
     }
@@ -339,6 +352,7 @@ export default function CalendarPage() {
       toast.success(`${person.name} נוסף/ה לשיעור.`);
       setOpenOffers(null);
       refetchInstances();
+      await recordOfferAnswer(accepted);
     } catch (error) {
       toast.apiError(error, { fallback: 'ההוספה לשיעור נכשלה.' });
     } finally {
@@ -411,8 +425,6 @@ export default function CalendarPage() {
       start,
       end,
       resourceId: String(resourceId),
-      startStr: start.toISOString(),
-      endStr: end.toISOString(),
     });
     setShowAddDialog(true);
   }, []);
@@ -726,6 +738,7 @@ export default function CalendarPage() {
           setShowAddDialog(false);
           setPendingServiceId('');
           setPendingParticipant(null);
+          setPendingOffer(null);
         }}
         onSuccess={handleAddSuccess}
         defaultDate={currentDate}

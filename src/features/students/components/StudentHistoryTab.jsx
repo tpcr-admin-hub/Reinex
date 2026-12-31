@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast.jsx';
 import { Skeleton } from '@/components/ui/skeleton';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import {
+  describeAuditDetails,
   formatAuditDetailValue,
   getAuditActionLabel,
   getAuditActionVariant,
@@ -16,20 +17,10 @@ import {
 } from '@/lib/audit-log-ui.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
+import { formatInstant } from '@/lib/local-time.js';
 
 function formatTimestamp(ts) {
-  if (!ts) return '';
-  try {
-    return new Date(ts).toLocaleString('he-IL', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return ts;
-  }
+  return formatInstant(ts, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 function getActorDisplay(entry) {
@@ -65,13 +56,13 @@ function getActorDisplay(entry) {
  *
  * @param {Object} props
  * @param {string} props.studentId
- * @param {Object} [props.student] - Optional student object with .guardian for ID resolution
  */
-export default function StudentHistoryTab({ studentId, student }) {
+export default function StudentHistoryTab({ studentId }) {
   const { session } = useSupabase();
   const { activeOrg } = useOrg();
 
   const [entries, setEntries] = useState([]);
+  const [names, setNames] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [hasMore, setHasMore] = useState(false);
@@ -81,17 +72,6 @@ export default function StudentHistoryTab({ studentId, student }) {
   const latest = useLatestRequest();
 
   const activeOrgId = activeOrg?.id;
-
-  // Build ID resolvers from known entity data so the formatter can replace UUIDs with names
-  const resolvers = useMemo(() => {
-    const map = {};
-    const g = student?.guardian;
-    if (g?.id) {
-      const name = [g.first_name, g.last_name].filter(Boolean).join(' ');
-      if (name) map.guardian_id = (id) => (id === g.id ? name : null);
-    }
-    return map;
-  }, [student]);
 
   const fetchAuditLog = useCallback(async (cursor = null) => {
     if (!studentId || !activeOrgId) return;
@@ -122,6 +102,7 @@ export default function StudentHistoryTab({ studentId, student }) {
         setEntries((prev) => [...prev, ...logs]);
       }
 
+      setNames((prev) => ({ ...(isFirst ? {} : prev), ...data?.names }));
       setHasMore(Boolean(pagination.has_more));
       setNextCursor(pagination.next_cursor || null);
     } catch (err) {
@@ -168,11 +149,11 @@ export default function StudentHistoryTab({ studentId, student }) {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div>
                   <p className="text-neutral-500">לפני</p>
-                  <p className="text-neutral-700 break-words whitespace-pre-wrap">{formatAuditDetailValue(change.before, change.field, resolvers)}</p>
+                  <p className="text-neutral-700 break-words whitespace-pre-wrap">{formatAuditDetailValue(change.before, change.field, { names })}</p>
                 </div>
                 <div>
                   <p className="text-neutral-500">אחרי</p>
-                  <p className="text-neutral-700 break-words whitespace-pre-wrap">{formatAuditDetailValue(change.after, change.field, resolvers)}</p>
+                  <p className="text-neutral-700 break-words whitespace-pre-wrap">{formatAuditDetailValue(change.after, change.field, { names })}</p>
                 </div>
               </div>
             </div>
@@ -182,17 +163,17 @@ export default function StudentHistoryTab({ studentId, student }) {
     }
 
     // Generic key-value pairs in details
-    const keys = Object.keys(details).filter((k) => k !== 'changes');
-    if (keys.length === 0) {
+    const rows = describeAuditDetails(details, { names, subjectName: entry.subject_name || '' });
+    if (rows.length === 0) {
       return <p className="text-xs text-neutral-500">אין פרטי שינוי נוספים</p>;
     }
 
     return (
       <div className="space-y-1 text-xs">
-        {keys.map((key) => (
+        {rows.map(({ key, label, value }) => (
           <div key={key} className="flex justify-start gap-2 text-start">
-            <span className="font-semibold text-neutral-600 min-w-[80px]">{getAuditDetailLabel(key)}:</span>
-            <span className="text-neutral-700 break-words whitespace-pre-wrap">{formatAuditDetailValue(details[key], key, resolvers)}</span>
+            <span className="font-semibold text-neutral-600 min-w-[80px]">{label}:</span>
+            <span className="text-neutral-700 break-words whitespace-pre-wrap">{value}</span>
           </div>
         ))}
       </div>

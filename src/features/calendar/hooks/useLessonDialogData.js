@@ -184,6 +184,42 @@ export function useAbsenceRequirements({ enabled = true, orgId, instanceId, part
 }
 
 /**
+ * What the lesson charges and pays as a participant is marked now (the server's preview of the same status), for
+ * the office's approval of an absence. `projected` is null while loading and after a failure; the form then says
+ * what the policies say.
+ */
+export function useMarkAmounts({ enabled, orgId, instanceId, participantId, status }) {
+  const [state, setState] = useState({ key: '', loading: false, projected: null });
+  const key = enabled && orgId && instanceId && participantId && status ? `${instanceId}:${participantId}:${status}` : '';
+
+  useEffect(() => {
+    if (!key) return undefined;
+    let cancelled = false;
+    setState({ key, loading: true, projected: null });
+    authenticatedFetch('calendar/attendance', {
+      method: 'POST',
+      body: {
+        action: 'preview-participant-status-change',
+        org_id: orgId,
+        instance_id: instanceId,
+        participant_id: participantId,
+        target_participant_status: status,
+      },
+    }).then((preview) => {
+      if (!cancelled) setState({ key, loading: false, projected: preview?.projected || null });
+    }).catch((error) => {
+      console.error('Failed to load the amounts of an absence', error);
+      if (!cancelled) setState({ key, loading: false, projected: null });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, orgId, instanceId, participantId, status]);
+
+  return state.key === key ? state : { key, loading: Boolean(key), projected: null };
+}
+
+/**
  * Our own writes bump lesson/participant versions (attendance also re-syncs closure state), but the
  * `instance` prop only refreshes after the whole calendar refetch. `syncVersionsFromServer` pulls the
  * fresh versions right away so a quick follow-up action on the same lesson isn't rejected as a

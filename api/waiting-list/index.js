@@ -339,6 +339,13 @@ async function findForeignReference(client, orgId, values) {
   return '';
 }
 
+/** Whether the service is disabled: nobody can be booked to it, so nobody starts waiting for it. */
+async function isServiceDisabled(client, orgId, serviceId) {
+  const { data, error } = await withOrgScope(client, 'Services', orgId).select('is_active').eq('id', serviceId).maybeSingle();
+  if (error) throw error;
+  return data?.is_active === false;
+}
+
 async function writeTenantAudit(context, client, params) {
   try {
     await logTenantAuditEvent(client, params);
@@ -517,6 +524,7 @@ export default async function waitingList(context, req) {
     try {
       const foreignReference = await findForeignReference(supabase, orgId, payload);
       if (foreignReference) return respond(context, 400, { message: foreignReference });
+      if (await isServiceDisabled(supabase, orgId, serviceId)) return respond(context, 409, { message: 'service_inactive' });
       const saved = await findIdenticalRow(supabase, orgId, 'waiting_list_entries', payload, buildWaitingListSelect());
       if (saved) return respond(context, 200, saved);
     } catch (referenceError) {
@@ -657,6 +665,10 @@ export default async function waitingList(context, req) {
   try {
     const foreignReference = await findForeignReference(supabase, orgId, updates);
     if (foreignReference) return respond(context, 400, { message: foreignReference });
+    const nextServiceId = updates.desired_service_id;
+    if (nextServiceId && nextServiceId !== existingEntry.desired_service_id && await isServiceDisabled(supabase, orgId, nextServiceId)) {
+      return respond(context, 409, { message: 'service_inactive' });
+    }
   } catch (referenceError) {
     return respondWaitingListError(context, 500, 'failed_to_update_waiting_list', referenceError, {
       action: 'check_waiting_list_references',

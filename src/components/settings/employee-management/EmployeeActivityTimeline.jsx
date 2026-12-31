@@ -5,6 +5,7 @@ import { authenticatedFetch } from '@/lib/api-client';
 import { describeRoleChange, formatAuditDetailValue, getAuditActionLabel } from '@/lib/audit-log-ui.js';
 import { cn } from '@/lib/utils';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 const FILTERS = [
   { key: 'all', label: 'הכל' },
@@ -14,28 +15,11 @@ const FILTERS = [
 ];
 
 function formatTimestamp(value) {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('he-IL', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return formatInstant(value, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) || '—';
 }
 
 function formatDayKey(value) {
-  if (!value) return 'ללא תאריך';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'ללא תאריך';
-  return new Intl.DateTimeFormat('he-IL', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(date);
+  return formatInstant(value, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) || 'ללא תאריך';
 }
 
 function familyVariant(family) {

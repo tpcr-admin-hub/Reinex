@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { ArrowRight, UploadCloud, RefreshCcw, Zap, Loader2, CheckCircle2, AlertCircle, Download, Info } from 'lucide-react';
 
 import { getImportWorkspace, patchWorkspaceConfig, listCandidates, runDryRunChunk, commitChunk, getUploadStatus, getRowsStatus } from '../api/importWorkspacesApi.js';
+import { summarizeNotImported } from '../lib/commit-outcome.js';
 import { useImportFileUpload } from '../hooks/useImportFileUpload.js';
 import {
   getMappedSourceReferences,
@@ -23,6 +24,7 @@ import { MappingEditor } from '../components/MappingEditor.jsx';
 import { ProgressOrchestrator } from '../components/ProgressOrchestrator.jsx';
 import { CandidateQueue } from '../components/CandidateQueue.jsx';
 import { CandidateDetailSheet } from '../components/CandidateDetailSheet.jsx';
+import { formatInstant } from '@/lib/local-time.js';
 
 function getWorkspaceTotalRows(config) {
   const sources = getWorkspaceSources(config);
@@ -247,7 +249,7 @@ function UploadStep({ hook, workspace, onDone, onCreateNew }) {
           ) : backupStatus.data?.status === 'available' ? (
             <p className="mt-1 text-emerald-700 dark:text-emerald-300">
               הגיבוי הזמני עדיין קיים בשרת
-              {backupExpiresAt ? `, והוא צפוי להימחק סביב ${new Date(backupExpiresAt).toLocaleDateString('he-IL')}.` : '.'}
+              {backupExpiresAt ? `, והוא צפוי להימחק סביב ${formatInstant(backupExpiresAt, { day: 'numeric', month: 'numeric', year: 'numeric' })}.` : '.'}
             </p>
           ) : backupStatus.data?.status === 'missing_or_expired' ? (
             <p className="mt-1 text-amber-700 dark:text-amber-300">
@@ -759,7 +761,7 @@ const COMMIT_WAVES = [
 function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
   const [phase, setPhase]       = useState('idle'); // 'idle' | 'running' | 'done' | 'partial' | 'error'
   const [progress, setProgress] = useState({ done: 0, total: 0, waveLabel: '' });
-  const [summary, setSummary]   = useState({ committed: 0, failed: 0 });
+  const [summary, setSummary]   = useState({ committed: 0, left: { total: 0, failed: 0, text: '' } });
   const [errorMsg, setErrorMsg] = useState('');
   const [preview, setPreview] = useState({ loading: true, error: '', importable: [], excluded: [] });
 
@@ -787,7 +789,6 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
     setPhase('running');
     setErrorMsg('');
     setProgress({ done: 0, total: 0, waveLabel: '' });
-    setSummary({ committed: 0, failed: 0 });
 
     try {
       let candidates;
@@ -797,11 +798,6 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
         const ready   = await fetchAllCandidates(workspaceId, 'ready', sourceReference);
         const skipped = await fetchAllCandidates(workspaceId, 'skipped', sourceReference);
         candidates = [...ready, ...skipped];
-      }
-
-      if (candidates.length === 0) {
-        setPhase('done');
-        return;
       }
 
       const grouped = {};
@@ -814,7 +810,6 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
       setProgress({ done: 0, total, waveLabel: '' });
       let done = 0;
       let totalCommitted = 0;
-      let totalFailed = 0;
 
       for (const wave of COMMIT_WAVES) {
         const idsInWave = wave.types.flatMap(t => grouped[t] ?? []);
@@ -824,14 +819,19 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
           const chunk  = idsInWave.slice(i, i + 25);
           const result = await commitChunk(workspaceId, chunk);
           totalCommitted += Number(result.committed ?? chunk.length);
-          totalFailed    += Number(result.failed ?? 0);
           done += chunk.length;
           setProgress({ done, total, waveLabel: wave.label });
         }
       }
 
-      setSummary({ committed: totalCommitted, failed: totalFailed });
-      setPhase(totalFailed > 0 ? 'partial' : 'done');
+      // The records are saved by now: if they cannot be read again, the lists of before the run answer.
+      const after = await fetchAllCandidates(workspaceId, '', sourceReference).catch((error) => {
+        console.error('Failed to read the records after the import', error);
+        return preview.excluded;
+      });
+      const left = summarizeNotImported(after);
+      setSummary({ committed: totalCommitted, left });
+      setPhase(left.total > 0 ? 'partial' : 'done');
     } catch (err) {
       setErrorMsg(err.message || 'commit_failed');
       setPhase('error');
@@ -856,10 +856,10 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
         <AlertCircle className="h-10 w-10 text-yellow-500 mx-auto" />
         <p className="text-sm font-medium">הייבוא הושלם חלקית</p>
         <p className="text-xs text-muted-foreground">
-          {summary.committed} הועברו בהצלחה, {summary.failed} נכשלו.
+          רשומות שהועברו: {summary.committed}. רשומות שלא יובאו: {summary.left.total} ({summary.left.text}).
         </p>
         <p className="text-xs text-muted-foreground">
-          ניתן לפתוח את הכרטיסים שנכשלו, לתקן את הבעיה ואז לנסות שוב.
+          הן נשארו בסביבת הייבוא. אפשר לתקן אותן בסקירה ולבצע ייבוא נוסף.
         </p>
         <div className="flex flex-wrap gap-2 justify-center">
           {onBackToReview && (
@@ -868,13 +868,12 @@ function CommitStep({ workspaceId, sourceReference, onBackToReview }) {
               חזרה לסקירה ותיקון
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => runCommit('retry')} className="gap-2">
-            <RefreshCcw className="h-4 w-4" />
-            ניסיון חוזר לשורות שנכשלו
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setPhase('done')}>
-            סיים ממילא
-          </Button>
+          {summary.left.failed > 0 && (
+            <Button variant="outline" size="sm" onClick={() => runCommit('retry')} className="gap-2">
+              <RefreshCcw className="h-4 w-4" />
+              ניסיון חוזר לרשומות שנכשלו
+            </Button>
+          )}
         </div>
       </div>
     );

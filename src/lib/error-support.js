@@ -71,6 +71,7 @@ export const API_ERROR_MESSAGES = {
   provider_already_exists: 'גורם מממן בשם הזה כבר קיים.',
   track_already_exists: 'מסלול בשם הזה כבר קיים לשירות הזה אצל הגורם המממן.',
   provider_not_found: 'הגורם המממן לא נמצא. כדאי לרענן את הדף.',
+  service_inactive: 'השירות הזה הושבת. אפשר לבחור שירות אחר, או להפעיל אותו במסך "שירותים".',
   service_not_found: 'השירות לא נמצא. כדאי לרענן את הדף.',
   invalid_required_forms: 'אחד הטפסים שנבחרו אינו תקין.',
   invalid_service_id: 'השירות שנבחר אינו תקין.',

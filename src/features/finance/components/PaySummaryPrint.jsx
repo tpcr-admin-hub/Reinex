@@ -6,6 +6,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { buildPayrollTableRows, buildSummaryRows } from '../lib/pay-summary.js';
 import { PAY_PRINT_CSS } from './pay-print-styles.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 const PrintContext = createContext({ logoUrl: null, systemLogoUrl: '', printedAt: '' });
 
@@ -16,7 +17,7 @@ function systemLogoUrl() {
 
 /** "17/11/2026", the day the page was printed. */
 function formatPrintDate(date) {
-  return new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
+  return formatInstant(date, { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 const wait = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); });

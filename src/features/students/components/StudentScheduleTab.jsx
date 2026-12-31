@@ -1,4 +1,5 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+﻿import { templateStopReason } from '@/lib/template-stop.js';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Loader2, BookOpen, CalendarDays, History, ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,33 +18,12 @@ import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
-import { addDays, todayKey } from '@/lib/local-time.js';
+import { addDays, formatInstant, localTime, todayKey } from '@/lib/local-time.js';
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
 function formatDate(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Date(isoString).toLocaleDateString('he-IL', {
-      weekday: 'short',
-      day: '2-digit',
-      month: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
-}
-
-function formatTime(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Date(isoString).toLocaleTimeString('he-IL', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
+  return formatInstant(isoString, { weekday: 'short', day: '2-digit', month: '2-digit' });
 }
 
 function formatDayOfWeek(dayToken) {
@@ -291,7 +271,9 @@ export default function StudentScheduleTab({ studentId }) {
                       )}
                     </div>
                   </div>
-                  <Badge variant="secondary" className="ms-2">פעיל</Badge>
+                  {templateStopReason(template)
+                    ? <Badge className="ms-2 border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-100">{templateStopReason(template)}</Badge>
+                    : <Badge variant="secondary" className="ms-2">פעיל</Badge>}
                 </div>
               ))}
             </div>
@@ -341,7 +323,7 @@ export default function StudentScheduleTab({ studentId }) {
                     return (
                     <TableRow key={inst.id}>
                       <TableCell className="font-medium">{formatDate(displayInstance.datetime_start)}</TableCell>
-                      <TableCell>{formatTime(displayInstance.datetime_start)}</TableCell>
+                      <TableCell>{localTime(displayInstance.datetime_start)}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <span>{getServiceName(displayInstance)}</span>
@@ -423,7 +405,7 @@ export default function StudentScheduleTab({ studentId }) {
                       return (
                         <TableRow key={inst.id}>
                           <TableCell className="font-medium text-sm">{formatDate(displayInstance.datetime_start)}</TableCell>
-                          <TableCell className="text-sm">{formatTime(displayInstance.datetime_start)}</TableCell>
+                          <TableCell className="text-sm">{localTime(displayInstance.datetime_start)}</TableCell>
                           <TableCell className="text-sm">
                             <div className="flex items-center gap-2">
                               <span>{getServiceName(displayInstance)}</span>

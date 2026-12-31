@@ -61,7 +61,7 @@ test('stages, tones and notes', () => {
   const quota = line('b', { stage: 'exception', reasons: ['quota_used', 'missing_identity_number'] });
   assert.equal(stageTone(quota), 'warning');
   assert.equal(describeLineNote(quota), 'האישור נוצל במלואו (12/12). חסר מספר זהות.');
-  assert.equal(describeLineNote(line('p', { stage: 'exception', reasons: ['missing_claim_amount'] })), 'לאישור ולמסלול אין סכום תביעה בתאריך השיעור.');
+  assert.equal(describeLineNote(line('p', { stage: 'exception', reasons: ['missing_claim_amount'] })), 'אין סכום שהקופה משלמת בתאריך השיעור, באישור או במסלול.');
   const changed = line('c', {
     stage: 'submitted', anomaly: { reason: 'status_changed', participant_status: 'no_show' },
     submission: { id: 's', submitted_at: '2027-02-02T08:00:00Z' },

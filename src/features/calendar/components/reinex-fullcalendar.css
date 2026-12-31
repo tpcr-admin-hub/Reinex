@@ -529,12 +529,6 @@
   overflow: hidden;
 }
 
-.reinex-calendar-event__separator {
-  flex: 0 0 auto;
-  opacity: 0.75;
-  font-size: 0.625rem;
-}
-
 .reinex-calendar-event__service {
   font-size: 0.8125rem;
   font-weight: 700;
@@ -618,17 +612,9 @@
   padding: 0.375rem 0.9375rem 0.375rem 0.6875rem;
 }
 
-.reinex-calendar-event--compact .reinex-calendar-event__badge:not(.reinex-calendar-event__reminder-badge) {
-  display: none;
-}
-
 .reinex-calendar-event--xs {
   padding: 0.25rem 0.875rem 0.25rem 0.625rem;
   border-radius: 0.375rem;
-}
-
-.reinex-calendar-event--xs .reinex-calendar-event__badge:not(.reinex-calendar-event__reminder-badge) {
-  display: none;
 }
 
 .reinex-calendar-event--stacked {
@@ -654,66 +640,39 @@
   line-clamp: 2;
 }
 
-/* Half an hour has room for the name only. */
-.reinex-calendar-event--compact.reinex-calendar-event--stacked :is(.reinex-calendar-event__status, .reinex-calendar-event__badge) {
-  display: none;
+/* Half an hour in a narrow column: one line for the name, one for the marks. */
+.reinex-calendar-event--compact.reinex-calendar-event--stacked .reinex-calendar-event__student {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.reinex-calendar-event--inline {
+.reinex-calendar-event--two-line {
   justify-content: center;
+  gap: 0.1875rem;
+  padding-block: 0.25rem;
 }
 
-.reinex-calendar-event--inline .reinex-calendar-event__reminder-badge {
+.reinex-calendar-event--two-line .reinex-calendar-event__student {
+  font-weight: 700;
+}
+
+.reinex-calendar-event--two-line .reinex-calendar-event__service {
+  font-size: 0.6875rem;
+  font-weight: 400;
+}
+
+.reinex-calendar-event--two-line .reinex-calendar-event__reminder-badge {
   flex: 0 0 auto;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__reminder-main {
+  padding: 0.0625rem 0.36rem;
   font-size: 0.6rem;
 }
 
-.reinex-calendar-event--inline .reinex-calendar-event__service,
-.reinex-calendar-event--inline .reinex-calendar-event__student {
-  font-size: 0.6875rem;
-  line-height: 1;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__inline-main {
-  flex-wrap: wrap;
-  align-content: center;
-  row-gap: 0.125rem;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__service,
-.reinex-calendar-event--inline .reinex-calendar-event__student {
-  white-space: normal;
-  overflow: hidden;
-  text-overflow: clip;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  word-break: break-word;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__separator {
-  align-self: flex-start;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__time {
+.reinex-calendar-event__undocumented {
   flex: 0 0 auto;
-  font-size: 0.625rem;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.reinex-calendar-event--inline .reinex-calendar-event__status {
   font-size: 0.6875rem;
-}
-
-.reinex-calendar-event--xs.reinex-calendar-event--inline .reinex-calendar-event__service,
-.reinex-calendar-event--xs.reinex-calendar-event--inline .reinex-calendar-event__student,
-.reinex-calendar-event--xs.reinex-calendar-event--inline .reinex-calendar-event__time {
-  font-size: 0.625rem;
+  line-height: 1;
+  cursor: help;
 }
 
 .reinex-calendar-event--student-only .reinex-calendar-event__inline-main {
@@ -731,13 +690,6 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   word-break: break-word;
-}
-
-.reinex-calendar-event--student-only .reinex-calendar-event__service,
-.reinex-calendar-event--student-only .reinex-calendar-event__separator,
-.reinex-calendar-event--student-only .reinex-calendar-event__time,
-.reinex-calendar-event--student-only .reinex-calendar-event__badge:not(.reinex-calendar-event__reminder-badge) {
-  display: none;
 }
 
 .reinex-calendar-event--student-only .reinex-calendar-event__reminder-badge {

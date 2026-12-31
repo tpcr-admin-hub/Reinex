@@ -18,6 +18,7 @@ import {
 import { Button } from '../../../components/ui/button';
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { resolveMutationError } from '../utils/lessonDialogModel.js';
+import { addDays, formatInstant, localDateKey, localTime, todayKey } from '@/lib/local-time.js';
 
 const EVENT_META = {
   create: { Icon: Plus, className: 'bg-slate-100 text-slate-500' },
@@ -46,22 +47,11 @@ const SOURCE_LABELS = {
   import: 'ייבוא נתונים',
 };
 
-function localDayKey(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
 function dayLabel(dayKey) {
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (dayKey === localDayKey(today)) return 'היום';
-  if (dayKey === localDayKey(yesterday)) return 'אתמול';
-  const [year, month, day] = dayKey.split('-').map(Number);
-  return new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-    .format(new Date(year, month - 1, day));
-}
-
-function formatTime(date) {
-  return new Intl.DateTimeFormat('he-IL', { hour: '2-digit', minute: '2-digit' }).format(date);
+  const today = todayKey();
+  if (dayKey === today) return 'היום';
+  if (dayKey === addDays(today, -1)) return 'אתמול';
+  return formatInstant(dayKey, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 function groupEventsByDay(events) {
@@ -69,7 +59,7 @@ function groupEventsByDay(events) {
   for (const event of events) {
     const date = new Date(event?.occurred_at);
     if (Number.isNaN(date.getTime())) continue;
-    const key = localDayKey(date);
+    const key = localDateKey(date);
     const last = groups[groups.length - 1];
     const entry = { ...event, date };
     if (last && last.key === key) last.items.push(entry);
@@ -172,7 +162,7 @@ export function LessonHistoryTab({ orgId, instanceId, version, exceptionReason, 
                     {event.actor ? <div className="text-xs text-slate-500">{event.actor}</div> : null}
                   </div>
                   <time className="pt-1.5 text-[13px] font-bold text-slate-500 tabular-nums" dateTime={event.occurred_at}>
-                    {formatTime(event.date)}
+                    {localTime(event.date)}
                   </time>
                 </li>
               );

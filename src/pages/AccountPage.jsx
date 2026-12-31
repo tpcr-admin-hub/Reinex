@@ -10,6 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AccountProfileForm from '@/features/account/components/AccountProfileForm.jsx';
 import { useAccount } from '@/account/AccountContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
+import { needsCode, verifyCode } from '@/auth/mfa.js';
+import { useSupabase } from '@/context/SupabaseContext.jsx';
 
 const REASON_OPTIONS = [
   { value: 'privacy_concern', label: 'שיקולי פרטיות' },
@@ -20,6 +22,10 @@ const REASON_OPTIONS = [
 ];
 
 function resolvePasswordErrorMessage(error) {
+  if (error?.code === 'mfa_verification_failed') {
+    return 'הקוד אינו נכון. יש להזין את הקוד שמופיע עכשיו באפליקציית האימות.';
+  }
+
   const rawMessage = typeof error?.message === 'string' ? error.message : '';
   const normalizedMessage = rawMessage.trim().toLowerCase();
 
@@ -61,6 +67,10 @@ export default function AccountPage() {
     password: '',
     confirmPassword: '',
   });
+  const { authClient } = useSupabase();
+  // Supabase Auth changes the password of a user with an authenticator app only after a code from it.
+  const [codeRequired, setCodeRequired] = React.useState(false);
+  const [code, setCode] = React.useState('');
   const [passwordError, setPasswordError] = React.useState('');
   const [passwordSuccess, setPasswordSuccess] = React.useState('');
   const [isSavingPassword, setIsSavingPassword] = React.useState(false);
@@ -68,6 +78,15 @@ export default function AccountPage() {
   const [reasonText, setReasonText] = React.useState('');
   const [isDeactivating, setIsDeactivating] = React.useState(false);
   const [deactivationError, setDeactivationError] = React.useState('');
+
+  React.useEffect(() => {
+    if (!authClient) return undefined;
+    let current = true;
+    needsCode(authClient)
+      .then((required) => { if (current) setCodeRequired(required); })
+      .catch((error) => console.error('Failed to read the sign-in level', error));
+    return () => { current = false; };
+  }, [authClient]);
 
   const handleProfileSubmit = async (payload) => {
     await saveAccount(payload);
@@ -91,8 +110,18 @@ export default function AccountPage() {
       return;
     }
 
+    if (codeRequired && code.length !== 6) {
+      setPasswordError('יש להזין את הקוד בן 6 הספרות מאפליקציית האימות.');
+      return;
+    }
+
     setIsSavingPassword(true);
     try {
+      if (codeRequired) {
+        await verifyCode(authClient, code);
+        setCodeRequired(false);
+        setCode('');
+      }
       await updatePassword(passwordForm.password, {
         currentPassword: passwordForm.currentPassword,
       });
@@ -297,6 +326,21 @@ export default function AccountPage() {
                       dir="ltr"
                     />
                   </div>
+                  {codeRequired ? (
+                    <div className="space-y-2">
+                      <Label htmlFor="account-mfa-code">קוד מאפליקציית האימות</Label>
+                      <Input
+                        id="account-mfa-code"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={code}
+                        onChange={(event) => {
+                          setPasswordError('');
+                          setCode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </div>
                 {passwordSuccess ? (
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">

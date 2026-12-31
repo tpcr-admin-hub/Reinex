@@ -45,6 +45,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/birth-date.test.js`](../../api/_shared/birth-date.test.js) | The age on a day, and which birth dates the API takes. |
 | [`api/_shared/audit-content.test.js`](../../api/_shared/audit-content.test.js) | The audit helpers keep ids, codes, amounts and field names, and drop a personal value at any depth. |
 | [`tests/audit-writers.test.js`](../../tests/audit-writers.test.js) | No call in `api/` passes a personal value, a whole row or an error message to the audit log, or writes to it around the helpers. |
+| [`tests/audit-names.test.js`](../../tests/audit-names.test.js) | Every event, record type, detail, field and coded value the audit log can record is shown in Hebrew, ids are told as names, and a change with what it was before. |
 | [`tests/integration/audit-content.test.js`](../../tests/integration/audit-content.test.js) | A refused attempt to open a record is in the audit log, and the entries of the waiting list, the intake form, a lesson, an employee, a document and a form hold ids and field names only. |
 | [`api/_shared/time-grid.test.js`](../../api/_shared/time-grid.test.js) | Clock times round up to the 15-minute grid. |
 | [`tests/round.test.js`](../../tests/round.test.js) | Non-money rounding and the agorot/shekel helpers. |
@@ -88,7 +89,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/config/index.test.js`](../../api/config/index.test.js) | `/api/config` returns the public config. |
 | [`api/contact-request/index.test.js`](../../api/contact-request/index.test.js) | The public contact form: a request is saved and mailed once, a flood is saved without mails, and a large body is refused. |
 | [`api/_shared/public-app-url.test.js`](../../api/_shared/public-app-url.test.js) | The links the product sends use the configured or an allow-listed address only. |
-| [`tests/integration/support-session.test.js`](../../tests/integration/support-session.test.js) | A support (impersonation) session: its sign-in works while it is open and is refused after exit, revoke and expiry; the user's own sign-in is not touched. |
+| [`tests/integration/support-session.test.js`](../../tests/integration/support-session.test.js) | A support (impersonation) session: its sign-in works while it is open and is refused after exit, revoke and expiry; the user's own sign-in is not touched. A session for an org opens only for a user with active access to it. |
 | [`tests/integration/org-access.test.js`](../../tests/integration/org-access.test.js) | Only an active member with an active account gets into an org; what the organisation, invitation, account and password-reset endpoints allow and tell; which role an invitation and an admin give; the audit log names who did it; identity numbers are unique inside an org. |
 | [`tests/supabase-client.test.js`](../../tests/supabase-client.test.js) | The shared Supabase auth client is a singleton. |
 | [`api/_shared/system-admin-mfa-bypass.test.js`](../../api/_shared/system-admin-mfa-bypass.test.js) | The MFA bypass works only locally, with its flag. |
@@ -126,7 +127,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`tests/client-status.test.js`](../../tests/client-status.test.js) | A client's status on a date from its dated versions. |
-| [`tests/student-status.test.js`](../../tests/student-status.test.js) | How a student's status reads on screen. |
+| [`tests/student-status.test.js`](../../tests/student-status.test.js) | How a student's status reads on screen, and what a weekly lesson's card says about its suspended students. |
 | [`tests/students-roster.test.js`](../../tests/students-roster.test.js) | The roster's parameters, search and order. |
 | [`tests/instructor-student-scope.test.js`](../../tests/instructor-student-scope.test.js) | An instructor sees only their own students: of their templates, and of a single lesson until 30 days after it. |
 | [`tests/integration/roles.test.js`](../../tests/integration/roles.test.js) | What an instructor, the office and an admin may do; no answer to an instructor carries money. |
@@ -144,7 +145,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/invitation-renew.test.js`](../../tests/integration/invitation-renew.test.js) | Inviting a person again renews an expired invitation and mails the link that is saved; two open invitations do not stop the next one; accepting keeps a member's role, closes the other invitations, and links one employee file; a removed member is invited back; one employee has one open invitation, and a cancelled one opens nothing; a disabled file opens nothing; only a confirmed address is listed and accepted. |
 | [`tests/integration/student-history.test.js`](../../tests/integration/student-history.test.js) | A student's history lists changes only; the full log also keeps who opened the record. |
 | [`tests/student-update.test.js`](../../tests/student-update.test.js) | An edit sends only the changed fields with the loaded version, and a refused save reads in Hebrew. |
-| [`tests/return-follow-up.test.js`](../../tests/return-follow-up.test.js) | What the list after a return from suspension says about full, overlapping and missing lessons. |
+| [`src/features/students/utils/next-lesson.test.js`](../../src/features/students/utils/next-lesson.test.js) | "השיעור הבא" skips a cancelled lesson and a lesson the student was cancelled from. |
+| [`tests/return-follow-up.test.js`](../../tests/return-follow-up.test.js) | What the list after a return from suspension says about full, overlapping and missing lessons, and which of them can be added from it. |
 | [`tests/hmo-authorization-form.test.js`](../../tests/hmo-authorization-form.test.js) | An HMO authorization draft is kept only when edited, and never over newer data. |
 | [`tests/csv-import-error.test.js`](../../tests/csv-import-error.test.js) | A failed CSV import shows the file problem in Hebrew and never a raw code. |
 | [`api/_shared/csv.test.js`](../../api/_shared/csv.test.js) | An uploaded CSV keeps commas, quotes and line breaks inside a cell; exported text is not run as a formula and comes back unchanged. |
@@ -152,6 +154,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/guardian-relationship.test.js`](../../api/_shared/guardian-relationship.test.js) | A guardian relationship is read from Hebrew words, and every option the screens offer has a code. |
 | [`src/lib/csv-decode.test.js`](../../src/lib/csv-decode.test.js) | The plain CSV of a Hebrew Excel is read as Hebrew, and UTF-8 as it is. |
 | [`src/lib/csv-cell.test.js`](../../src/lib/csv-cell.test.js) | A CSV cell written in the browser is quoted and is not run as a formula. |
+| [`src/lib/template-stop.test.js`](../../src/lib/template-stop.test.js) | A weekly lesson of a disabled service or instructor says why no lessons are created. |
+| [`src/features/import-workspaces/lib/commit-outcome.test.js`](../../src/features/import-workspaces/lib/commit-outcome.test.js) | What an import left behind, by reason; imported and skipped records are not counted. |
 | [`src/features/import-workspaces/lib/spreadsheetValues.test.js`](../../src/features/import-workspaces/lib/spreadsheetValues.test.js) | An imported Excel sheet loses nothing quietly: columns of one name, dates, times, links, phones and identity numbers. |
 | [`student-lifecycle`](../../tests/automatic-tester/scripts/student-lifecycle.json) (scenario) | A student with a waiting-list entry, in the roster and on their profile; closing an entry asks first. |
 | [`tests/integration/client-leaving.test.js`](../../tests/integration/client-leaving.test.js) | A leaving from a date: lessons until it are created, the ones after go, the place and the hour are free, the waiting list closes, for a student and for a client of single lessons; a return before the date takes it back, a later one lists the places that are gone. |
@@ -163,7 +167,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 ### Employees and instructors ([`50`](50-employees-and-instructors.md))
 | Test | What it proves |
 |---|---|
-| [`tests/instructor-capabilities.test.js`](../../tests/instructor-capabilities.test.js) | Editing one service keeps the instructor's other services as they were. |
+| [`tests/instructor-capabilities.test.js`](../../tests/instructor-capabilities.test.js) | Editing one service keeps the instructor's other services as they were; a weekly lesson offers only the services its instructor gives. |
 | [`tests/integration/employee-create.test.js`](../../tests/integration/employee-create.test.js) | A new employee is saved with their services and break time, or not at all. |
 | [`tests/integration/create-retry.test.js`](../../tests/integration/create-retry.test.js) | A service, a general form and a client: when a write or a read in the middle fails, a second attempt does not make a duplicate. |
 | [`tests/employee-number-errors.test.js`](../../tests/employee-number-errors.test.js) | A wrong or taken identity or employee number is shown at its field; any other error stays a message. |
@@ -176,6 +180,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 ### Calendar, templates, attendance and sessions ([`60`](60-calendar-and-sessions.md))
 | Test | What it proves |
 |---|---|
+| [`src/features/calendar/utils/generationReviewStorage.test.js`](../../src/features/calendar/utils/generationReviewStorage.test.js) | A preview of the saved items of "מילוי היומן" keeps the list. |
 | [`tests/lesson-dialog-model.test.js`](../../tests/lesson-dialog-model.test.js) | The lesson dialog's pure helpers: statuses, labels, errors, conflicts, impact groups. |
 | [`src/features/calendar/hooks/drag-edge-scroll.test.js`](../../src/features/calendar/hooks/drag-edge-scroll.test.js) | A drag near an edge of the calendar scrolls toward it, faster near the edge, and a lesson picked up beside an edge does not run away. |
 | [`src/features/calendar/utils/participantDisplay.test.js`](../../src/features/calendar/utils/participantDisplay.test.js) | A cancelled participant is not counted on the lesson's card. |
@@ -184,12 +189,13 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`src/features/calendar/utils/futureLessons.test.js`](../../src/features/calendar/utils/futureLessons.test.js) | The lessons a student who joined a template could not enter are named by date and reason. |
 | [`src/features/calendar/utils/calendarRefresh.test.js`](../../src/features/calendar/utils/calendarRefresh.test.js) | When the open calendar refreshes itself. |
 | [`src/features/calendar/utils/calendarLoad.test.js`](../../src/features/calendar/utils/calendarLoad.test.js) | A failed silent refresh keeps the lessons; a failed load is shown. |
-| [`src/features/calendar/utils/calendarWorkspace.test.js`](../../src/features/calendar/utils/calendarWorkspace.test.js) | A deactivated instructor who still has lessons keeps a column in the calendar. |
-| [`src/features/calendar/utils/breakOptions.test.js`](../../src/features/calendar/utils/breakOptions.test.js) | The free length of a break and the names of the break types. |
+| [`src/features/calendar/utils/calendarWorkspace.test.js`](../../src/features/calendar/utils/calendarWorkspace.test.js) | A deactivated instructor who still has lessons keeps a column in the calendar; two instructors with one first name are told apart. |
+| [`src/features/calendar/utils/breakOptions.test.js`](../../src/features/calendar/utils/breakOptions.test.js) | The free length of a break, the names of the break types, and the message of a break saved on lessons. |
 | [`src/features/calendar/utils/addLessonModel.test.js`](../../src/features/calendar/utils/addLessonModel.test.js) | The new lesson form: its participants, request key, shown overlaps, price and messages. |
 | [`tests/lesson-impact-strip.test.js`](../../tests/lesson-impact-strip.test.js) | The dialog's money strip, participant links and status labels. |
 | [`api/_shared/lesson-history.test.js`](../../api/_shared/lesson-history.test.js) | The lesson history tab from `history_log`. |
 | [`tests/integration/calendar-generation.test.js`](../../tests/integration/calendar-generation.test.js) | A month of 500 templates is generated in a safe time; one lesson per template and week after a rerun, two runs at once, a move or a template change; a student who cancelled another lesson gets theirs; a disabled instructor or service and a full leave day are reported and get no lesson; a lesson is saved with all its participants or not at all; breaks once. |
+| [`tests/integration/service-disabled.test.js`](../../tests/integration/service-disabled.test.js) | What the question before disabling a service counts; after it the weekly lessons stay and can be changed, and the waiting list neither offers the service nor takes new people for it. |
 | [`tests/integration/schedule-stays-true.test.js`](../../tests/integration/schedule-stays-true.test.js) | Random office work from a seed (`SCHEDULE_SEED`): templates start, move, change students and end, students are suspended, leave and return, generation overlaps, some presses doubled. After each round the calendar holds exactly the lessons and students that the templates and statuses say, with nobody in two lessons at one time. |
 | [`tests/integration/template-changes.test.js`](../../tests/integration/template-changes.test.js) | A template change asks about generated lessons, applies the choice and keeps marked and documented ones; a student who joins enters the open lessons that have room; a waiting-list assignment is all or nothing; one instructor has one template at a time. |
 | [`tests/integration/template-access.test.js`](../../tests/integration/template-access.test.js) | An instructor reads templates of their own students only; every id in a template write is of the org. |
@@ -198,7 +204,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/calendar-generate-break-templates.test.js`](../../tests/calendar-generate-break-templates.test.js) | Which dates a break template generates. |
 | [`tests/calendar-generate-hmo-warning.test.js`](../../tests/calendar-generate-hmo-warning.test.js) | The generation's HMO warning from the live coverage decision. |
 | [`tests/finance-preview-contract.test.js`](../../tests/finance-preview-contract.test.js) | Restoring a lesson to scheduled records the status, charge and pay changes. |
-| [`tests/integration/attendance-lesson-status.test.js`](../../tests/integration/attendance-lesson-status.test.js) | Marking attendance moves the lesson's own status; a lesson sent to a fund does not go back to unmarked. |
+| [`tests/integration/attendance-lesson-status.test.js`](../../tests/integration/attendance-lesson-status.test.js) | Marking attendance moves the lesson's own status; a lesson sent to a fund does not go back to unmarked; the office sees a waived charge, and what an absence charges before it approves it. |
 | [`tests/integration/remove-participant.test.js`](../../tests/integration/remove-participant.test.js) | A participant added by mistake is taken out by the office only; a mark, a report, a fund line or being the only one refuses it; a voided report stays in the file. |
 | [`tests/integration/whole-org-exports.test.js`](../../tests/integration/whole-org-exports.test.js) | The students file and the ZIP of files hold every row of an org with more than 1000; a failed read gives an error, not empty columns; a sealed client's files are left out. |
 | [`tests/integration/lesson-create.test.js`](../../tests/integration/lesson-create.test.js) | A lesson is created once per request key, with ids of the org only, without an unseen overlap or a suspended client, at the typed price, which stays with that lesson when it moves or changes service; long ranges are read whole; marks made at once are all kept; the pay answer of a waiver. |
@@ -213,10 +219,12 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/features/waiting-list/lib/entry-form.test.js`](../../src/features/waiting-list/lib/entry-form.test.js) | The waiting-list form's values, its request body and the names it shows. |
+| [`src/features/waiting-list/lib/one-off-places.test.js`](../../src/features/waiting-list/lib/one-off-places.test.js) | The single-lesson places of a waiting list entry, and why it gets none. |
 | [`tests/integration/stale-edits.test.js`](../../tests/integration/stale-edits.test.js) | A waiting-list entry or a service is not saved over a newer change, and an entry takes only ids of its own org. |
-| [`api/_shared/waiting-list-matching.test.js`](../../api/_shared/waiting-list-matching.test.js) | Waiting-list matches with templates and instructors. |
+| [`api/_shared/waiting-list-matching.test.js`](../../api/_shared/waiting-list-matching.test.js) | Waiting-list matches with templates and instructors; one instructor's free day does not hide the others. |
 | [`api/_shared/one-off-matching.test.js`](../../api/_shared/one-off-matching.test.js) | Who fits a free time or an open seat: hours, leave, breaks, suspension, the order, and refusals. |
 | [`src/features/calendar/utils/oneOffOffers.test.js`](../../src/features/calendar/utils/oneOffOffers.test.js) | The badge's number and what a booking is filled with. |
+| [`src/features/calendar/utils/gridTime.test.js`](../../src/features/calendar/utils/gridTime.test.js) | On a computer in New York the calendar shows, edits, moves and saves lessons by the farm's clock. |
 | [`tests/integration/one-off-offers.test.js`](../../tests/integration/one-off-offers.test.js) | Offers are for the office only and of the org only; the calls are saved with who made them; a booked lesson takes the person off the offers. |
 | [`one-off-offers`](../../tests/automatic-tester/scripts/one-off-offers.json) (scenario) | An entry joins the offers, a refusal is recorded, a free hour is booked with the details filled in, and an open seat is filled. |
 | [`tests/submission-subject.test.js`](../../tests/submission-subject.test.js) | Who a form submission may be about. |
@@ -271,7 +279,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`tests/integration/charge-waiver.test.js`](../../tests/integration/charge-waiver.test.js) | The waiver is one fact on the participant. |
 | [`tests/integration/dated-billing.test.js`](../../tests/integration/dated-billing.test.js) | Dated policies and prices saved and read by date. |
 | [`tests/integration/hmo-track-prices.test.js`](../../tests/integration/hmo-track-prices.test.js) | HMO track amounts by date through the endpoints. |
-| [`tests/integration/hmo-setup.test.js`](../../tests/integration/hmo-setup.test.js) | Fund and track setup: taken names, references to the own org only, no track without a price. |
+| [`tests/integration/hmo-setup.test.js`](../../tests/integration/hmo-setup.test.js) | Fund and track setup: taken names, references to the own org only, no track without a price, no track or authorization its fund pays nothing for. |
 | [`tests/integration/money-once.test.js`](../../tests/integration/money-once.test.js) | One pay correction, balance change, reversal and active authorization when two requests arrive together; a key only from the request's own field; cancelling, shrinking and completing an authorization with submissions; the warning before a submitted lesson is changed; money actions in the audit log. |
 | [`tests/integration/money-screens-agree.test.js`](../../tests/integration/money-screens-agree.test.js) | After a random, repeatable sequence of marks, waivers, payments, adjustments, cancellations, pay corrections, moved lessons, prices and rates from a date, and a fund quota that runs out (`MONEY_SEED`), the wallet, the clients overview, the pay of the month and the fund's month agree to the agora. |
 | [`tests/integration/money-fund-agree.test.js`](../../tests/integration/money-fund-agree.test.js) | A random sequence of submissions, rejections, second submissions, moves and payments of a fund: its month, the funds rail and the clients' wallets agree with a small model. `MONEY_SEED` runs another sequence. |
@@ -287,6 +295,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/features/services/lib/service-form.test.js`](../../src/features/services/lib/service-form.test.js) | The service form's values, its request body and what changed in it. |
+| [`src/features/services/lib/disable-summary.test.js`](../../src/features/services/lib/disable-summary.test.js) | What the user is told before a service is disabled. |
 | [`tests/storage-config.test.js`](../../tests/storage-config.test.js) | Own-storage (BYOS) configuration is validated. |
 | [`api/_shared/org-table-reader.test.js`](../../api/_shared/org-table-reader.test.js) | A table over 1000 rows is read in full, and missing rows or a failed read is an error. |
 | [`api/_shared/backup-utils.test.js`](../../api/_shared/backup-utils.test.js) | An org backup is complete or fails, is read back after the upload, and lists its tables in restore order with their real keys. |
@@ -316,6 +325,8 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/admin/admin-gate.test.js`](../../src/admin/admin-gate.test.js) | No admin page shows before the second factor is approved for the current user. |
+| [`src/admin/impersonation/session-stash.test.js`](../../src/admin/impersonation/session-stash.test.js) | A support session for one org shows that org only. |
+| [`src/auth/mfa.test.js`](../../src/auth/mfa.test.js) | A code from any connected authenticator app is accepted, connecting one never drops a working one, and who still owes a code. |
 | [`api/_shared/email-log.test.js`](../../api/_shared/email-log.test.js) | A sent email is logged. |
 | [`api/_shared/org-features.test.js`](../../api/_shared/org-features.test.js) | The features catalog matches the registry, an available feature is read by code, values are checked by kind, and a write keeps a concurrent change and is audited. |
 | [`api/_shared/audit-log.test.js`](../../api/_shared/audit-log.test.js) | A system action (no user) is audited as the Reinex system, and a failed audit write is saved as an error event. |

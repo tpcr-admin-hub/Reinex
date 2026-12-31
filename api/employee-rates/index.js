@@ -216,11 +216,13 @@ export default async function employeeRates(context, req) {
       saved = data;
     }
 
-    // The replaced rate leaves RateHistory, so its amount is kept here.
+    // What applied until this date: the rate it replaced (which leaves RateHistory), or the version before it.
+    const rateBefore = existingOnDate || loaded.previousRate;
     await logMoneyAudit(supabase, {
       orgId, userId, eventType: 'money.rate_saved', resourceType: 'instructor', resourceId: input.employeeId,
       details: {
-        ...(existingOnDate ? { rate_before: existingOnDate.rate } : {}),
+        ...(rateBefore ? { rate_before: rateBefore.rate } : {}),
+        ...(rateBefore && rateBefore.pay_basis !== input.payBasis ? { pay_basis_before: rateBefore.pay_basis } : {}),
         rate_after: input.rate, effective_date: input.effectiveDate, pay_basis: input.payBasis, service_id: input.serviceId,
       },
     });

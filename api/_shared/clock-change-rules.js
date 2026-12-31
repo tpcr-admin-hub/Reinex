@@ -136,32 +136,16 @@ export function wallTimeAfterDelta(start, delta) {
   return { dateKey, clock: `${hh}:${mm}` };
 }
 
-function sameChange(left, right) {
-  return left.kind === right.kind
-    && left.startTime === right.startTime
-    && left.endTime === right.endTime
-    && left.offsetBeforeMinutes === right.offsetBeforeMinutes
-    && left.offsetAfterMinutes === right.offsetAfterMinutes;
-}
-
 /**
  * Calendar bands for the clock changes in `fromDateKey`..`toDateKey`, as wall-clock strings
  * without an offset ('YYYY-MM-DDTHH:mm:00'), which the time grid places on its own wall clock.
- * The grid runs in the viewer's browser zone, so a band is only returned when `viewerTimeZone`
- * has the very same change; otherwise the org's wall times would be drawn at the wrong hours.
+ * The grid runs on the farm's clock (src/features/calendar/utils/gridTime.js), in every browser.
  * @param {string} fromDateKey @param {string} toDateKey
- * @param {{ timeZone?: string, viewerTimeZone?: string }} [zones]
+ * @param {{ timeZone?: string }} [zones]
  */
 export function buildClockChangeBands(fromDateKey, toDateKey, zones = {}) {
   const timeZone = zones.timeZone || resolveOrgTimeZone();
-  const viewerTimeZone = zones.viewerTimeZone || timeZone;
-  const changes = findClockChanges(fromDateKey, toDateKey, timeZone);
-  if (changes.length === 0) return [];
-  const viewerChanges = viewerTimeZone === timeZone
-    ? changes
-    : findClockChanges(fromDateKey, toDateKey, viewerTimeZone);
-  return changes
-    .filter((change) => viewerChanges.some((viewerChange) => viewerChange.dateKey === change.dateKey && sameChange(viewerChange, change)))
+  return findClockChanges(fromDateKey, toDateKey, timeZone)
     .map((change) => {
       const endDateKey = change.endTime <= change.startTime ? addDays(change.dateKey, 1) : change.dateKey;
       const season = clockChangeSeasonLabel(change);

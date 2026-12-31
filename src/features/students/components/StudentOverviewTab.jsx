@@ -1,3 +1,4 @@
+import { templateStopReason } from '@/lib/template-stop.js';
 import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
@@ -11,10 +12,11 @@ import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { describeUnmarkedIncluded } from '@/features/finance/lib/wallet-statement.js';
 import { coerceAgorot, formatCurrency } from '@/lib/currency.js';
+import { findNextLesson } from '@/features/students/utils/next-lesson.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { ageOn } from '@/lib/birth-date.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
-import { addDays, diffDays, localDateKey, todayKey } from '@/lib/local-time.js';
+import { addDays, diffDays, formatInstant, localDateKey, todayKey } from '@/lib/local-time.js';
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const DAY_NAME_TO_INDEX = {
@@ -100,20 +102,7 @@ function resolvePreferredContact(student, guardian) {
 }
 
 function formatDateTime(isoString) {
-  if (!isoString) return '';
-  try {
-    const date = new Date(isoString);
-    return date.toLocaleString('he-IL', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
+  return formatInstant(isoString, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function formatRelativeTime(isoString) {
@@ -192,14 +181,7 @@ export default function StudentOverviewTab({ student }) {
       if (!isCurrent()) return;
       setLessonTemplates(Array.isArray(templates) ? templates.filter((template) => template?.is_active !== false) : []);
 
-      const now = new Date();
-      const upcoming = (Array.isArray(instances) ? instances : [])
-        .filter((item) => {
-          const start = new Date(item?.datetime_start);
-          return !Number.isNaN(start.getTime()) && start > now;
-        })
-        .sort((a, b) => new Date(a.datetime_start).getTime() - new Date(b.datetime_start).getTime());
-      setNextLesson(upcoming[0] || null);
+      setNextLesson(findNextLesson(instances, studentId));
     } catch (err) {
       if (!isCurrent()) return;
       console.error('Failed to load overview data', err);
@@ -417,7 +399,10 @@ export default function StudentOverviewTab({ student }) {
                     <tr key={template.id} className="border-b border-border/60 hover:bg-gray-50/50 transition">
                       <td className="py-3 pe-2 font-medium">{formatDayOfWeek(template.day_of_week)}</td>
                       <td className="py-3">{formatTemplateTime(template.time_of_day)}</td>
-                      <td className="py-3">{getServiceName(template)}</td>
+                      <td className="py-3">
+                        {getServiceName(template)}
+                        {templateStopReason(template) ? <span className="block text-xs font-medium text-amber-700">{templateStopReason(template)}</span> : null}
+                      </td>
                       <td className="py-3">{getInstructorFullName(template)}</td>
                     </tr>
                   ))}

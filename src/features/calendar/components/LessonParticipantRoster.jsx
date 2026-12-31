@@ -30,7 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
-import { localDateKey, localTime, todayKey } from '@/lib/local-time.js';
+import { formatInstant, localDateKey, localTime, todayKey } from '@/lib/local-time.js';
 import { getParticipantDisplayName } from '../utils/participantDisplay.js';
 import {
   ATTENDANCE_MARK_UNCHANGED_REASON,
@@ -43,6 +43,7 @@ import {
   getParticipantCardHref,
   getParticipantStatusDisplay,
   hasAttendanceMarkChanged,
+  describeMarkAmounts,
   describeStatusCharge,
   describeStatusPay,
   shouldShowGraceWaiver,
@@ -67,10 +68,7 @@ function getInitials(name) {
 }
 
 function formatShortDate(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
+  return formatInstant(value, { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 function HintIcon({ label, children }) {
@@ -234,6 +232,7 @@ function AbsenceForm({
   error,
   requirements,
   requirementsLoading,
+  amounts,
   billingPolicy,
   earningsPolicy,
   instructorName,
@@ -256,6 +255,9 @@ function AbsenceForm({
   });
   // The office approves an instructor's absence as it is, or changes something and goes on as usual.
   const approving = absenceForm.reviewing === true && unchanged;
+  let amountsText = `${waived ? 'ללא חיוב' : describeStatusCharge(billingPolicy, absenceForm.status)} · ${describeStatusPay(earningsPolicy, absenceForm.status)}`;
+  if (amounts?.projected) amountsText = describeMarkAmounts(amounts.projected);
+  else if (amounts?.loading) amountsText = 'בודקים את הסכומים...';
   const unchangedHintId = `absence-unchanged-${participant.id}`;
   const chip = (selected) => `inline-flex flex-col items-start rounded-lg border px-3 py-1.5 text-start text-xs font-bold transition ${
     selected ? 'border-primary bg-primary/10 text-slate-900' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
@@ -349,7 +351,7 @@ function AbsenceForm({
 
       {approving ? (
         <p className="text-xs text-slate-700 sm:col-span-2" data-absence-meaning>
-          אישור בלי שינוי: {describeStatusCharge(billingPolicy, absenceForm.status)} · {describeStatusPay(earningsPolicy, absenceForm.status)}. אחרי האישור רק המשרד יכול לשנות את הסימון.
+          אישור בלי שינוי: {amountsText}. אחרי האישור רק המשרד יכול לשנות את הסימון.
         </p>
       ) : null}
 
@@ -576,6 +578,7 @@ function ParticipantRow(props) {
           error={props.absenceFormError}
           requirements={props.absenceRequirements}
           requirementsLoading={props.absenceRequirementsLoading}
+          amounts={props.absenceAmounts}
           billingPolicy={props.billingPolicy}
           earningsPolicy={props.earningsPolicy}
           instructorName={props.instructorName}

@@ -117,7 +117,7 @@ test('exception reasons: before the authorization, a missing identity number, a 
   assert.deepEqual(byId.ok, ['missing_authorization_reference', 'missing_identity_number']);
 });
 
-test('a lesson with no claim amount on its date is an exception, never ready at zero; an amount of zero is an amount', () => {
+test('a lesson with no claim amount on its date is an exception, never ready at zero; a claim of zero is no claim', () => {
   const trackFrom = (date, claim) => [{ track_id: 'tr-1', effective_date: date, customer_charge_amount: 4500, insurer_claim_amount: claim, post_coverage_customer_charge_amount: null }];
   const input = (overrides) => facts({ participants: [lesson('before', '2027-01-05'), lesson('after', '2027-01-19')], ...overrides });
   const lineOf = (result, id) => result.lines.find((line) => line.lesson_participant_id === id);
@@ -129,7 +129,7 @@ test('a lesson with no claim amount on its date is an exception, never ready at 
 
   const own = month(input({ trackPriceRows: trackFrom('2027-01-10', 28000), authorizations: [authorization({ covered_insurer_claim_amount: 20000 })] }));
   assert.deepEqual(stages(own), { before: 'ready', after: 'ready' });
-  assert.deepEqual(stages(month(input({ trackPriceRows: trackFrom('2000-01-01', 0) }))), { before: 'ready', after: 'ready' });
+  assert.deepEqual(stages(month(input({ trackPriceRows: trackFrom('2000-01-01', 0) }))), { before: 'exception', after: 'exception' });
 
   const rejected = lineOf(month(input({ trackPriceRows: trackFrom('2027-01-10', 28000), submissions: [submission('sub', 'before', REJECTED)] })), 'before');
   assert.deepEqual(rejected.reasons, ['missing_claim_amount']);

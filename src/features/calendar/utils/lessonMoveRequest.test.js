@@ -13,7 +13,6 @@ const instance = {
 const move = {
   orgId: 'org-1',
   instance,
-  start: new Date('2026-12-01T08:00:00.000Z'),
   localStart: { dateKey: '2026-12-01', clock: '10:00' },
   instructorId: 'instructor-2',
   override: { enabled: false },

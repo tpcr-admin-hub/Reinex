@@ -130,7 +130,7 @@ export default async function waitingListMatches(context, req) {
     });
   }
 
-  const activeEntries = Array.isArray(entries) ? entries.filter((entry) => entry.desired_service_id) : [];
+  const activeEntries = Array.isArray(entries) ? entries.filter((entry) => entry.desired_service_id && entry.service?.is_active !== false) : [];
   if (!activeEntries.length) {
     return respond(context, 200, {
       scope,
@@ -142,7 +142,7 @@ export default async function waitingListMatches(context, req) {
           )
         : { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
       template_matches: {},
-      cell_matches: {},
+      entries: [],
       candidates: [],
     });
   }
@@ -168,7 +168,7 @@ export default async function waitingListMatches(context, req) {
       mode,
       summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
       template_matches: {},
-      cell_matches: {},
+      entries: [],
       candidates: [],
     });
   }

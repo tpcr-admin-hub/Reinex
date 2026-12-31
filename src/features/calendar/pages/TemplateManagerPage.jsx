@@ -38,18 +38,19 @@ import { resolveUserErrorMessage } from '@/lib/error-support.js';
 import { toast } from '@/lib/toast.jsx';
 import { hasUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { localWeekday } from '@/lib/local-time.js';
 
 const EMPTY_WAITING_MATCHES = {
   summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
   template_matches: {},
-  cell_matches: {},
+  entries: [],
   candidates: [],
 };
 
-// The templates page opens on the day matching the user's browser "today" (falling
+// The templates page opens on the day matching the farm's "today" (falling
 // back to Sunday), so the most relevant day shows first without needing a query param.
-function getBrowserDayToken() {
-  const jsDay = new Date().getDay();
+function getTodayDayToken() {
+  const jsDay = localWeekday(new Date());
   return DAY_OPTIONS.find((day) => day.jsDay === jsDay)?.value || 'sunday';
 }
 
@@ -71,7 +72,7 @@ function normalizeWaitingMatchPayload(payload) {
   return {
     summary: payload?.summary || EMPTY_WAITING_MATCHES.summary,
     template_matches: payload?.template_matches || {},
-    cell_matches: payload?.cell_matches || {},
+    entries: Array.isArray(payload?.entries) ? payload.entries : [],
     candidates: Array.isArray(payload?.candidates) ? payload.candidates : [],
   };
 }
@@ -82,12 +83,11 @@ function buildCombinedWaitingSummary(waitingMatches) {
   let oldestWaitDays = 0;
 
   for (const modePayload of [waitingMatches.capacity, waitingMatches.clear_space]) {
-    for (const candidate of modePayload?.candidates || []) {
-      const entryId = candidate?.waiting_list_entry_id || candidate?.entry_id;
-      if (!entryId || seenEntries.has(entryId)) continue;
-      seenEntries.add(entryId);
-      if (candidate.priority_flag) priorityEntries += 1;
-      oldestWaitDays = Math.max(oldestWaitDays, Number(candidate.wait_days) || 0);
+    for (const entry of modePayload?.entries || []) {
+      if (seenEntries.has(entry.entry_id)) continue;
+      seenEntries.add(entry.entry_id);
+      if (entry.priority_flag) priorityEntries += 1;
+      oldestWaitDays = Math.max(oldestWaitDays, Number(entry.wait_days) || 0);
     }
 
     const summary = modePayload?.summary || {};
@@ -131,7 +131,7 @@ function TemplateManager() {
   const [templateViewMode, setTemplateViewMode] = useState(() => (searchParams.get('view') === 'week' ? 'week' : 'day'));
   const [selectedDay, setSelectedDay] = useState(() => {
     const param = searchParams.get('day');
-    return DAY_OPTIONS.some((day) => day.value === param) ? param : getBrowserDayToken();
+    return DAY_OPTIONS.some((day) => day.value === param) ? param : getTodayDayToken();
   });
   const [waitingMatches, setWaitingMatches] = useState({
     capacity: EMPTY_WAITING_MATCHES,
@@ -200,7 +200,7 @@ function TemplateManager() {
     }
     setTemplateViewMode(searchParams.get('view') === 'week' ? 'week' : 'day');
     const nextDay = searchParams.get('day');
-    setSelectedDay(DAY_OPTIONS.some((day) => day.value === nextDay) ? nextDay : getBrowserDayToken());
+    setSelectedDay(DAY_OPTIONS.some((day) => day.value === nextDay) ? nextDay : getTodayDayToken());
   }, [searchParams]);
 
   useEffect(() => {

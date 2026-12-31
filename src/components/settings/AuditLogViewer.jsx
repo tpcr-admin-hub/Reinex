@@ -15,7 +15,10 @@ import {
   Wallet,
 } from 'lucide-react';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { formatAuditDetailValue, getAuditActionLabel, getAuditCategoryLabel, getAuditDetailLabel } from '@/lib/audit-log-ui.js';
+import {
+  describeAuditDetails, getAuditActionLabel, getAuditCategoryLabel, getAuditResourceLabel, getAuditRoleLabel,
+} from '@/lib/audit-log-ui.js';
+import { formatInstant } from '@/lib/local-time.js';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -26,88 +29,36 @@ import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 const PAGE_SIZE = 50;
 const RELATIVE_FORMATTER = new Intl.RelativeTimeFormat('he-IL', { numeric: 'auto' });
 
-const ROLE_LABELS = {
-  owner: 'בעלים',
-  admin: 'מנהל',
-  office: 'משרד',
-  member: 'חבר צוות',
-  system_admin: 'מנהל מערכת',
-};
-
 const CATEGORY_META = {
   finance: {
-    label: 'כספים',
     icon: Wallet,
     badgeClass: 'bg-lime-100 text-lime-800 border-lime-200',
   },
   calendar: {
-    label: 'לוח שנה',
     icon: CalendarDays,
     badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
   },
   storage: {
-    label: 'אחסון',
     icon: HardDrive,
     badgeClass: 'bg-cyan-100 text-cyan-800 border-cyan-200',
   },
   backup: {
-    label: 'גיבוי',
     icon: ShieldCheck,
     badgeClass: 'bg-slate-100 text-slate-800 border-slate-200',
   },
   settings: {
-    label: 'הגדרות',
     icon: Settings2,
     badgeClass: 'bg-violet-100 text-violet-800 border-violet-200',
   },
   students: {
-    label: 'תלמידים',
     icon: UserRound,
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   },
   files: {
-    label: 'מסמכים',
     icon: FileText,
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
   },
 };
-
-const RESOURCE_LABELS = {
-  client_profile: 'לקוח',
-  lesson_participant: 'משתתף בשיעור',
-  lesson_instance: 'שיעור',
-  session_report: 'דיווח מפגש',
-  form_template: 'טופס',
-  form_submission: 'טופס שהוגש',
-  hmo_provider: 'קופה',
-  insurance_submission: 'שיעור שהוגש לקופה',
-  hmo_month_closure: 'חודש של קופה',
-  invitation: 'הזמנה',
-  lesson_template: 'שיעור קבוע',
-  student: 'תלמיד',
-  instructor: 'מדריך',
-  org_settings: 'ארגון',
-  organization: 'ארגון',
-  storage_profile: 'פרופיל אחסון',
-  files: 'קבצים',
-  document: 'מסמך',
-  membership: 'חבר צוות',
-  backup: 'גיבוי',
-};
-
-function formatDateTime(value) {
-  if (!value) return '—';
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return '—';
-  }
-
-  return new Intl.DateTimeFormat('he-IL', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(parsed);
-}
 
 function formatRelativeTime(value) {
   if (!value) return '—';
@@ -156,7 +107,7 @@ const CATEGORY_BY_EVENT = {
 function resolveCategoryMeta(log) {
   const normalized = String(log?.action_category || CATEGORY_BY_EVENT[String(log?.action_type || '').split('.')[0]] || '').trim().toLowerCase();
   if (CATEGORY_META[normalized]) {
-    return CATEGORY_META[normalized];
+    return { label: getAuditCategoryLabel(normalized), ...CATEGORY_META[normalized] };
   }
 
   return {
@@ -166,16 +117,6 @@ function resolveCategoryMeta(log) {
   };
 }
 
-function resolveRole(role) {
-  const normalized = String(role || '').trim().toLowerCase();
-  return ROLE_LABELS[normalized] || (normalized || 'לא ידוע');
-}
-
-function resolveResource(resourceType) {
-  const normalized = String(resourceType || '').trim().toLowerCase();
-  return RESOURCE_LABELS[normalized] || (normalized || 'לא צוין משאב');
-}
-
 function shortenIdentifier(value) {
   const normalized = String(value || '').trim();
   if (!normalized) return '';
@@ -183,26 +124,9 @@ function shortenIdentifier(value) {
   return `${normalized.slice(0, 8)}...${normalized.slice(-6)}`;
 }
 
-/** The code's own record of the change; what it did is in the other details. */
-const TECHNICAL_DETAILS = new Set(['origin', 'projected', 'changes']);
-
-function extractDetails(details) {
-  if (!details || typeof details !== 'object' || Array.isArray(details)) {
-    return [];
-  }
-
-  return Object.entries(details)
-    .filter(([key, value]) => key && !TECHNICAL_DETAILS.has(key) && value !== null && typeof value !== 'undefined')
-    .slice(0, 4)
-    .map(([key, value]) => ({
-      label: getAuditDetailLabel(key),
-      value: formatAuditDetailValue(value, key),
-    }));
-}
-
 function buildWhereText(log) {
   const category = resolveCategoryMeta(log).label;
-  const resource = resolveResource(log?.resource_type);
+  const resource = log?.resource_type ? getAuditResourceLabel(log.resource_type) : 'לא צוין משאב';
   return `${category} · ${resource}`;
 }
 
@@ -210,11 +134,11 @@ function toSearchText(log) {
   return [
     describeAction(log),
     resolveCategoryMeta(log).label,
-    resolveResource(log.resource_type),
+    getAuditResourceLabel(log.resource_type),
     log.subject_name,
     log.user_name,
     log.user_email,
-    log.user_role && resolveRole(log.user_role),
+    log.user_role && getAuditRoleLabel(log.user_role),
     log.action_type,
     log.action_category,
     log.resource_type,
@@ -227,6 +151,7 @@ function toSearchText(log) {
 
 export default function AuditLogViewer({ session, orgId }) {
   const [logs, setLogs] = useState([]);
+  const [names, setNames] = useState({});
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -266,6 +191,7 @@ export default function AuditLogViewer({ session, orgId }) {
       const pagination = payload?.pagination || {};
 
       setLogs((prev) => (append ? [...prev, ...incomingLogs] : incomingLogs));
+      setNames((prev) => ({ ...(append ? prev : {}), ...payload?.names }));
       setHasMore(Boolean(pagination.has_more));
       setNextCursor(pagination.next_cursor || null);
     } catch (fetchError) {
@@ -336,8 +262,8 @@ export default function AuditLogViewer({ session, orgId }) {
               const categoryMeta = resolveCategoryMeta(log);
               const CategoryIcon = categoryMeta.icon;
               const actor = log.user_name || log.user_email || 'מערכת';
-              const role = log.user_role ? resolveRole(log.user_role) : '';
-              const details = extractDetails(log.details);
+              const role = log.user_role ? getAuditRoleLabel(log.user_role) : '';
+              const details = describeAuditDetails(log.details, { names, subjectName: log.subject_name || '' });
 
               return (
                 <article key={log.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -363,7 +289,7 @@ export default function AuditLogViewer({ session, orgId }) {
                       <div>
                         <p className="font-medium text-slate-800">מתי</p>
                         <p>{formatRelativeTime(log.performed_at)}</p>
-                        <p className="text-xs text-slate-500">{formatDateTime(log.performed_at)}</p>
+                        <p className="text-xs text-slate-500">{formatInstant(log.performed_at, { dateStyle: 'short', timeStyle: 'medium' })}</p>
                       </div>
                     </div>
 
@@ -391,7 +317,7 @@ export default function AuditLogViewer({ session, orgId }) {
                     ) : (
                       <div className="flex flex-wrap gap-2">
                         {details.map((entry) => (
-                          <span key={`${log.id}-${entry.label}`} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
+                          <span key={`${log.id}-${entry.key}`} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
                             <span className="font-medium">{entry.label}:</span> {entry.value}
                           </span>
                         ))}

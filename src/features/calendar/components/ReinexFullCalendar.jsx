@@ -38,15 +38,17 @@ import {
 import { Textarea } from '@/components/ui/textarea.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import { formatTimeDisplay, getInstanceStatusIcon } from '../utils/timeGrid';
-import { mapInstancesToEvents, mapInstructorsToResources } from '../utils/fullcalendar-adapter.js';
+import { gridSpan, mapInstancesToEvents, mapInstructorsToResources } from '../utils/fullcalendar-adapter.js';
 import {
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
   suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName, participantsStillIn } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn, summarizeReminders } from '../utils/participantDisplay.js';
+import { buildShortInstructorNames } from '../utils/calendarWorkspace.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
+import { breakOverLessonsText } from '../utils/breakOptions.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { offerCountLabel, offerKey } from '../utils/oneOffOffers.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
@@ -56,7 +58,8 @@ import {
   describeLessonStartClockChange,
   wallTimeAfterDelta,
 } from '@/lib/clock-change.js';
-import { localDateKey, localTime } from '@/lib/local-time.js';
+import { formatLocalDateTime, localDateKey, localDateTimeToUtc, localTime, todayKey } from '@/lib/local-time.js';
+import { clockOfGridDate, gridNow, instantOfGridDate } from '../utils/gridTime.js';
 import { addLocalDays, CALENDAR_WEEK_START, getWeekStartDate, parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import './reinex-fullcalendar.css';
 
@@ -91,38 +94,13 @@ function formatCalendarTime(minutes) {
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:00`;
 }
 
-function getDateTimeLocalMinutes(date) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return (date.getHours() * 60) + date.getMinutes();
-}
-
-function getLocalStartTime(date) {
-  const minutes = getDateTimeLocalMinutes(date);
-  if (minutes == null) return '';
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-}
-
 function formatPreviewValue(field, value) {
   if (value == null || value === '') {
     return '—';
   }
 
   if (field === 'datetime_start') {
-    const date = new Date(value);
-    if (!Number.isNaN(date.getTime())) {
-      return date.toLocaleString('he-IL', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-    }
+    return formatLocalDateTime(value) || String(value);
   }
 
   if (field === 'duration_minutes') {
@@ -170,7 +148,7 @@ function resolveCalendarAvailabilityState({ instructorMap, instructorId, service
   }
 
   const targetDay = dayTokenForJsDay(startDate?.getDay?.());
-  const targetStartTime = getLocalStartTime(startDate);
+  const targetStartTime = clockOfGridDate(startDate);
   if (!targetDay || !targetStartTime || !isWithinAvailabilityWindows({
     availabilityWindows: targetCapability.availability_windows,
     day: targetDay,
@@ -234,12 +212,9 @@ function buildAvailabilityPresentationContext({ currentDate, viewMode, instructo
   }
 
   for (const instance of instancesArray) {
-    const start = new Date(instance?.datetime_start);
-    if (Number.isNaN(start.getTime())) continue;
-    const startMinutes = getDateTimeLocalMinutes(start);
-    const endMinutes = startMinutes == null ? null : startMinutes + (Number(instance?.duration_minutes) || 0);
-    if (startMinutes != null) boundMinutes.push(startMinutes);
-    if (endMinutes != null) boundMinutes.push(endMinutes);
+    const startMinutes = timeToMinutes(localTime(instance?.datetime_start));
+    if (startMinutes == null) continue;
+    boundMinutes.push(startMinutes, startMinutes + (Number(instance?.duration_minutes) || 0));
   }
 
   if (visibleInstructors.length === 0) {
@@ -269,25 +244,15 @@ function buildAvailabilityPresentationContext({ currentDate, viewMode, instructo
   };
 }
 
-function resolveViewerTimeZone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-  } catch {
-    return '';
-  }
-}
-
 // Background bands over the clock-change intervals of the visible days: across every resource,
 // not linked to a lesson, never clickable/draggable. Hours outside the visible range are simply
-// not drawn. Empty when the browser's zone does not share the org's change (see the module).
+// not drawn.
 function buildClockChangeBandEvents(currentDate, viewMode) {
   const viewDates = resolveViewDates(currentDate, viewMode);
   if (viewDates.length === 0) return [];
-  const viewerTimeZone = resolveViewerTimeZone();
   return buildClockChangeBands(
     viewDates[0].dateString,
     viewDates[viewDates.length - 1].dateString,
-    viewerTimeZone ? { viewerTimeZone } : {},
   ).map((band) => ({
     id: band.id,
     start: band.start,
@@ -521,26 +486,19 @@ function EventContent({ arg }) {
   const densityClass = getEventDensityClass(durationMinutes);
   const isVeryNarrow = contentWidth != null && contentWidth < 130;
   const isStudentOnlySummary = durationMinutes <= 20 || isVeryNarrow;
-  const isInlineSummary = !isStudentOnlySummary && durationMinutes <= 30;
+  // Half an hour has room for two lines: the name with the status, and the service with one badge.
+  const isTwoLineSummary = !isStudentOnlySummary && durationMinutes <= 30;
   // A narrow column: the name gets the full width, and the status and reminders go below it.
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
   const serviceLabel = instance.service?.service_name || 'שיעור';
-  // Whoever is already marked present or absent needs no reminder, so only the unmarked are counted.
-  const unmarked = participants.filter((participant) => (participant?.participant_status || 'scheduled') === 'scheduled');
-  const remindersTotal = unmarked.length;
-  const remindersSent = unmarked.filter((participant) => participant?.reminder_sent).length;
-  const remindersAccepted = unmarked.filter((participant) => participant?.reminder_seen).length;
+  const { shown: showReminders, total: remindersTotal, sent: remindersSent, accepted: remindersAccepted, badge: reminderBadgeLabel } = summarizeReminders(participants);
   const remindersDeclined = (instance.participants || []).filter((participant) => participant?.participant_status === 'cancelled_student').length;
   const remindersUnsent = Math.max(0, remindersTotal - remindersSent);
   const remindersPendingApproval = Math.max(0, remindersSent - remindersAccepted);
-  const showApprovalPhase = remindersTotal > 0 && remindersSent >= remindersTotal;
-  const reminderBadgeLabel = showApprovalPhase
-    ? `✅ ${remindersAccepted}/${remindersTotal}`
-    : `🔔 ${remindersSent}/${remindersTotal}`;
   const reminderA11yLabel = `סטטוס תזכורות: נשלח ${remindersSent}/${remindersTotal}, אישרו ${remindersAccepted}/${remindersTotal}, לא מגיעים ${remindersDeclined}, ממתינים ${remindersPendingApproval}, לא נשלח ${remindersUnsent}`;
 
-  const reminderBadge = remindersTotal > 0 ? (
+  const reminderBadge = showReminders ? (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
@@ -578,17 +536,36 @@ function EventContent({ arg }) {
   ) : null;
   const displayStatusIcon = statusInfo.icon;
   const displayStatusLabel = statusInfo.label;
+  const isUndocumented = instance.documentation_status === 'undocumented' && instance.status === 'completed';
+  const statusMark = (
+    <span
+      className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
+      aria-label={displayStatusLabel}
+      title={displayStatusLabel}
+    >
+      {displayStatusIcon}
+    </span>
+  );
+  // On a small card the missing report is a mark; the words are in its tooltip.
+  const undocumentedMark = isUndocumented ? (
+    <span className="reinex-calendar-event__undocumented" role="img" aria-label="לא תועד" title="לא תועד">📝</span>
+  ) : null;
+  const timeText = arg.timeText || formatTimeDisplay(instance.datetime_start);
+  const cardTitle = [
+    timeText, serviceLabel, participants.map((participant) => getParticipantDisplayName(participant, '')).filter(Boolean).join(', ') || firstStudentName,
+    displayStatusLabel, isUndocumented ? 'לא תועד' : '',
+  ].filter(Boolean).join(' • ');
 
   return (
     <TooltipProvider delayDuration={120}>
       <div
         ref={rootRef}
-        className={`reinex-calendar-event ${densityClass} ${isInlineSummary ? 'reinex-calendar-event--inline' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''} ${isStacked ? 'reinex-calendar-event--stacked' : ''}`.trim()}
+        className={`reinex-calendar-event ${densityClass} ${isTwoLineSummary ? 'reinex-calendar-event--two-line' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''} ${isStacked ? 'reinex-calendar-event--stacked' : ''}`.trim()}
         style={{
           backgroundColor: workflowStyles.backgroundColor,
           borderColor: workflowStyles.borderColor,
         }}
-        title={`${instance.service?.service_name || 'שיעור'} • ${firstStudentName}`}
+        title={cardTitle}
       >
       <span
         aria-hidden="true"
@@ -597,56 +574,41 @@ function EventContent({ arg }) {
       />
       {isStudentOnlySummary ? (
         <div className="reinex-calendar-event__inline">
-          <span
-            className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-            aria-label={displayStatusLabel}
-            title={displayStatusLabel}
-          >
-            {displayStatusIcon}
-          </span>
+          {statusMark}
           <span className="reinex-calendar-event__inline-main">
             <span className="reinex-calendar-event__student">{studentLabel}</span>
           </span>
+          {undocumentedMark}
           {reminderBadge}
         </div>
-      ) : isInlineSummary ? (
-        <div className="reinex-calendar-event__inline">
-          <span
-            className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-            aria-label={displayStatusLabel}
-            title={displayStatusLabel}
-          >
-            {displayStatusIcon}
-          </span>
-          <span className="reinex-calendar-event__inline-main">
+      ) : isTwoLineSummary ? (
+        <>
+          <div className="reinex-calendar-event__top">
             <span className="reinex-calendar-event__student">{studentLabel}</span>
-            <span className="reinex-calendar-event__separator">•</span>
+            {statusMark}
+          </div>
+          <div className="reinex-calendar-event__meta">
             <span className="reinex-calendar-event__service">{serviceLabel}</span>
-          </span>
-          {reminderBadge}
-        </div>
+            {undocumentedMark}
+            {reminderBadge}
+          </div>
+        </>
       ) : (
         <>
       <div className="reinex-calendar-event__top">
         <span className="reinex-calendar-event__service">
           {serviceLabel}
         </span>
-        <span
-          className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-          aria-label={displayStatusLabel}
-          title={displayStatusLabel}
-        >
-          {displayStatusIcon}
-        </span>
+        {statusMark}
       </div>
 
       <div className="reinex-calendar-event__student">{studentLabel}</div>
 
       <div className="reinex-calendar-event__meta">
-        <span className="reinex-calendar-event__time">{arg.timeText || formatTimeDisplay(instance.datetime_start)}</span>
+        <span className="reinex-calendar-event__time">{timeText}</span>
         <span className="reinex-calendar-event__badges">
           {reminderBadge}
-          {instance.documentation_status === 'undocumented' && instance.status === 'completed' ? (
+          {isUndocumented ? (
             <span className="reinex-calendar-event__badge">לא תועד</span>
           ) : null}
         </span>
@@ -704,12 +666,9 @@ export default function ReinexFullCalendar({
   );
   const mappedBreakEvents = useMemo(
     () => (Array.isArray(breaks) ? breaks : []).map((b) => {
-      const start = new Date(b.datetime_start);
-      const end = new Date(start.getTime() + Number(b.duration_minutes) * 60000);
       return {
         id: `break-${b.id}`,
-        start,
-        end,
+        ...gridSpan(b.datetime_start, b.duration_minutes),
         resourceId: String(b.instructor_employee_id),
         display: 'block',
         editable: canManageBreaks,
@@ -793,12 +752,12 @@ export default function ReinexFullCalendar({
 
     const dropInfo = pendingDropInfo.rawInfo;
     const instance = dropInfo?.event.extendedProps?.instance;
-    const nextStart = dropInfo?.event.start;
+    const localStart = pendingDropInfo.localStart;
     const nextResourceId = dropInfo?.newResource?.id
       || dropInfo?.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       return undefined;
     }
 
@@ -819,7 +778,7 @@ export default function ReinexFullCalendar({
 
     const requestKey = JSON.stringify({
       id: instance.id,
-      start: nextStart.toISOString(),
+      start: localStart,
       instructor: nextResourceId,
       override: pendingDropInfo.useSchedulingOverride,
       reasonCode: pendingDropInfo.selectedReasonCode,
@@ -845,8 +804,7 @@ export default function ReinexFullCalendar({
             ...buildLessonMoveBody({
               orgId: activeOrgId,
               instance,
-              start: nextStart,
-              localStart: pendingDropInfo.localStart,
+              localStart,
               instructorId: nextResourceId,
               override: {
                 enabled: pendingDropInfo.useSchedulingOverride,
@@ -895,7 +853,7 @@ export default function ReinexFullCalendar({
     }
 
     if (action === 'today') {
-      onDateChange(toLocalDateString(new Date()));
+      onDateChange(todayKey());
       return;
     }
 
@@ -1044,8 +1002,6 @@ export default function ReinexFullCalendar({
     const endDate = selectInfo.end instanceof Date ? selectInfo.end : null;
 
     onSlotSelect?.({
-      startStr: selectInfo.startStr,
-      endStr: selectInfo.endStr,
       resourceId: selectInfo.resource?.id || null,
       start: startDate,
       end: endDate,
@@ -1076,7 +1032,7 @@ export default function ReinexFullCalendar({
 
     setUpdatingEventId(b.id);
     try {
-      await authenticatedFetch('instructor-breaks', {
+      const saved = await authenticatedFetch('instructor-breaks', {
         method: 'PUT',
         body: {
           id: b.id,
@@ -1084,6 +1040,8 @@ export default function ReinexFullCalendar({
           ...changes,
         },
       });
+      const overLessons = breakOverLessonsText(saved);
+      if (overLessons) toast.warning(overLessons, { duration: 10000 });
     } catch (error) {
       info.revert();
       toast.apiError(error, { fallback: 'עדכון ההפסקה נכשל.' });
@@ -1106,7 +1064,7 @@ export default function ReinexFullCalendar({
   const handleEventDrop = useCallback((info) => {
     // Route break drags to dedicated handler
     if (info.event.extendedProps?.isBreak) {
-      void saveBreakChange(info, { datetime_start: info.event.start.toISOString() });
+      void saveBreakChange(info, { datetime_start: instantOfGridDate(info.event.start) });
       return;
     }
 
@@ -1116,17 +1074,15 @@ export default function ReinexFullCalendar({
       || info.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    const localStart = resolveDroppedLocalStart(instance, info.delta);
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       info.revert();
       toast.error('לא ניתן לעדכן את השיעור כרגע.');
       return;
     }
 
     // Spring forward: a lesson may not start in the hour the clock skips.
-    const localStart = resolveDroppedLocalStart(instance, info.delta);
-    const clockChangeNotice = localStart
-      ? describeLessonStartClockChange(localStart.dateKey, localStart.clock)
-      : null;
+    const clockChangeNotice = describeLessonStartClockChange(localStart.dateKey, localStart.clock);
     if (clockChangeNotice?.blocking) {
       info.revert();
       toast.error(clockChangeNotice.message);
@@ -1170,12 +1126,12 @@ export default function ReinexFullCalendar({
 
     const dropInfo = pendingDropInfo.rawInfo;
     const instance = dropInfo?.event.extendedProps?.instance;
-    const nextStart = dropInfo?.event.start;
+    const localStart = pendingDropInfo.localStart;
     const nextResourceId = dropInfo?.newResource?.id
       || dropInfo?.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       dropInfo?.revert?.();
       clearPendingDrop();
       toast.error('לא ניתן לעדכן את השיעור כרגע.');
@@ -1208,7 +1164,7 @@ export default function ReinexFullCalendar({
         method: 'POST',
         body: {
           org_id: activeOrgId,
-          datetime_start: nextStart.toISOString(),
+          datetime_start: localDateTimeToUtc(localStart.dateKey, localStart.clock),
           duration_minutes: instance.duration_minutes,
           instructor_employee_id: nextResourceId,
           student_ids: (instance.participants || []).map((participant) => participant.student_id).filter(Boolean),
@@ -1230,8 +1186,7 @@ export default function ReinexFullCalendar({
         body: buildLessonMoveBody({
           orgId: activeOrgId,
           instance,
-          start: nextStart,
-          localStart: pendingDropInfo.localStart,
+          localStart,
           instructorId: nextResourceId,
           override: {
             enabled: pendingDropInfo.useSchedulingOverride,
@@ -1290,6 +1245,7 @@ export default function ReinexFullCalendar({
     });
   }, [onExternalServiceDrop]);
 
+  const shortInstructorNames = useMemo(() => buildShortInstructorNames(instructors), [instructors]);
   const handleResourceLabelContent = useCallback((arg) => {
     const instructor = arg.resource?.extendedProps?.instructor;
     if (!instructor) {
@@ -1304,7 +1260,7 @@ export default function ReinexFullCalendar({
     return (
       <div className={cn('reinex-resource-label', isCompact && 'reinex-resource-label--compact')} title={isCompact ? instructor.full_name : undefined}>
         <span className="reinex-resource-label__name">
-          {isCompact ? (instructor.first_name || String(instructor.full_name || '').split(' ')[0]) : instructor.full_name}
+          {isCompact ? shortInstructorNames.get(String(instructor.id)) : instructor.full_name}
         </span>
         <div className="reinex-resource-label__actions">
           <Button
@@ -1344,7 +1300,7 @@ export default function ReinexFullCalendar({
         </div>
       </div>
     );
-  }, [currentDate, isNarrow, offerGroups, onOpenInstructorWhatsApp, onOpenOffers, viewMode]);
+  }, [currentDate, isNarrow, offerGroups, onOpenInstructorWhatsApp, onOpenOffers, shortInstructorNames, viewMode]);
 
   const formatPendingDropPreviewValue = useCallback((field, value) => {
     if (field === 'instructor_employee_id') {
@@ -1446,6 +1402,7 @@ export default function ReinexFullCalendar({
           slotEventOverlap={false}
           eventMinHeight={12}
           eventShortHeight={18}
+          now={gridNow}
           nowIndicator
           slotMinTime={availabilityPresentation.slotMinTime}
           slotMaxTime={availabilityPresentation.slotMaxTime}

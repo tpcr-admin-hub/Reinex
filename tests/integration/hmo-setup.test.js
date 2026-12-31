@@ -2,13 +2,15 @@
 /**
  * The setup of a fund and its tracks: a name that is taken is refused with its reason, on adding and
  * on renaming; a track points only to a fund and a service of its own org; and a track whose amounts
- * could not be saved is not left behind without a price.
+ * could not be saved is not left behind without a price. A track or an authorization its fund pays
+ * nothing for is refused.
  *
  * Required env vars: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY.
  */
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 
+import authorizations from '../../api/hmo-authorizations/index.js';
 import providers from '../../api/settings-medical-providers/index.js';
 import { cleanupTestOrgs } from './cleanup-test-orgs.js';
 import { call, cleanup, explain, insertRows, rowsOf, seedOrg, startProxy } from './students-fixture.js';
@@ -69,4 +71,38 @@ it('a track whose amounts could not be saved is not left without a price', async
   assert.deepEqual(await rowsOf('hmo_provider_tracks', org.orgId, { name: 'בלי מחיר' }), []);
   const again = await call(providers, org, 'POST', { body: track({ name: 'בלי מחיר' }) });
   assert.equal(again.status, 201, explain(again));
+});
+
+it('a track its fund pays nothing for is refused with its reason, and one that exists can only be disabled', async () => {
+  for (const change of [{ default_insurer_claim_amount: 0 }, { payment_mode: 'fully_paid_by_customer' }]) {
+    const answer = await call(providers, org, 'POST', { body: track({ name: 'בלי קופה', ...change }) });
+    assert.deepEqual([answer.status, answer.body.code, answer.body.message_kind], [400, 'fund_pays_nothing', 'user'], explain(answer));
+  }
+  assert.deepEqual(await rowsOf('hmo_provider_tracks', org.orgId, { name: 'בלי קופה' }), []);
+
+  const [old] = await insertRows('hmo_provider_tracks', [{
+    org_id: org.orgId, provider_id: org.fundId, service_id: org.serviceId, name: 'ישן', payment_mode: 'fully_paid_by_customer', default_post_coverage_policy: 'manual_block',
+  }]);
+  const saved = await call(providers, org, 'PUT', { body: track({ id: old.id, name: 'ישן', payment_mode: 'fully_paid_by_customer' }) });
+  assert.deepEqual([saved.status, saved.body.code], [400, 'fund_pays_nothing'], explain(saved));
+  const disabled = await call(providers, org, 'PUT', { body: {
+    entity: 'track', id: old.id, provider_id: org.fundId, service_id: org.serviceId, name: 'ישן',
+    payment_mode: 'fully_paid_by_customer', default_post_coverage_policy: 'manual_block', is_active: false,
+  } });
+  assert.equal(disabled.status, 200, explain(disabled));
+});
+
+it('an authorization in use with a claim of zero is refused with its reason', async () => {
+  const [fundTrack] = (await call(providers, org, 'POST', { body: track({ name: 'לאישור' }) })).body.providers
+    .flatMap((provider) => provider.tracks).filter((row) => row.name === 'לאישור');
+  const [profile] = await insertRows('client_profiles', [{ org_id: org.orgId, first_name: 'נועה', last_name: 'אישור' }]);
+  const [student] = await insertRows('students', [{ org_id: org.orgId, client_profile_id: profile.id }]);
+  const body = {
+    student_id: student.id, provider_id: org.fundId, provider_track_id: fundTrack.id, authorized_lessons: 10,
+    valid_from: '2026-01-01', post_coverage_policy: 'manual_block', status: 'active',
+  };
+  const refused = await call(authorizations, org, 'POST', { body: { ...body, covered_insurer_claim_amount: 0 } });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.message_kind], [400, 'fund_pays_nothing', 'user'], explain(refused));
+  const saved = await call(authorizations, org, 'POST', { body });
+  assert.ok(saved.status < 300, explain(saved));
 });

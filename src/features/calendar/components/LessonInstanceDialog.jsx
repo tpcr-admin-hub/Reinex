@@ -41,7 +41,6 @@ import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
 import {
-  toUtcIsoString,
   buildSchedulingOverrideMetadata,
   isCancellationStatus,
   shouldShowGraceWaiver,
@@ -64,10 +63,11 @@ import {
 import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
 import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
-import { localDateKey } from '@/lib/local-time.js';
+import { formatInstant, localDateKey, localDateTimeToUtc } from '@/lib/local-time.js';
 import { useHasStarted } from '../hooks/useHasStarted.js';
 import {
   useAbsenceRequirements,
+  useMarkAmounts,
   useLessonFinancePolicies,
   useLessonSessionReports,
   useLessonVersions,
@@ -193,6 +193,13 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     participantId: absenceForm?.participantId,
     status: absenceForm?.status,
     onError: (loadError) => setAbsenceFormError(resolveMutationError(loadError, 'לא ניתן היה לטעון את דרישות אי-ההגעה.')),
+  });
+  const absenceAmounts = useMarkAmounts({
+    enabled: canManageAll && absenceForm?.reviewing === true,
+    orgId: org?.id,
+    instanceId: instance?.id,
+    participantId: absenceForm?.participantId,
+    status: displayParticipants.find((entry) => entry.id === absenceForm?.participantId)?.participant_status,
   });
   // { participantId, targetStatus } of the one-line confirm strip currently shown under a row.
   const [attendancePreviewTarget, setAttendancePreviewTarget] = useState(null);
@@ -361,14 +368,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   }
 
   function formatReminderDayDate(dateTimeValue) {
-    if (!dateTimeValue) return '';
-    const date = new Date(dateTimeValue);
-    if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('he-IL', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-    }).format(date);
+    return formatInstant(dateTimeValue, { weekday: 'long', day: '2-digit', month: '2-digit' });
   }
 
   function buildReminderMessage(lessonInstance, studentName) {
@@ -483,7 +483,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         diffLines: buildConflictLines(editOpened?.instance || instance, latestValue),
       }),
       retry: async ({ latestValue, payload }) => {
-        const datetime_start = toUtcIsoString(payload.formData.date, payload.formData.time);
+        const datetime_start = localDateTimeToUtc(payload.formData.date, payload.formData.time);
         const body = {
           id: latestValue.id,
           org_id: org.id,
@@ -580,7 +580,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     if (editClockChangeNotice?.blocking) {
       throw new Error(editClockChangeNotice.message);
     }
-    const datetime_start = toUtcIsoString(formData.date, formData.time);
+    const datetime_start = localDateTimeToUtc(formData.date, formData.time);
     if (!datetime_start) {
       throw new Error('תאריך או שעה אינם תקינים.');
     }
@@ -764,7 +764,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         requestedStatus: status,
         notes: typeof notes === 'string' ? notes : '',
         instructorCompensationDecision: options.instructorCompensationDecision || null,
-        isExcused: options.isExcused === true,
+        isExcused: options.isExcused,
       });
       if (!handled) {
         const resolvedError = resolveMutationError(err, 'עדכון הסטטוס נכשל.');
@@ -1270,7 +1270,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     startTime: formData.time,
     durationMinutes: formData.duration_minutes,
   });
-  const activeServices = services?.filter(s => s.is_active) || [];
+  // The lesson's own service stays in the list when it was disabled.
+  const selectableServices = (services || []).filter((s) => s.is_active || s.id === displayInstance?.service_id);
   const selectedEditService = useMemo(
     () => (services || []).find((service) => String(service.id) === String(formData.service_id || '')) || null,
     [formData.service_id, services],
@@ -1401,10 +1402,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   const isCancelled = isCancellationStatus(displayInstance.status);
   const headerStatusLabel = displayInstance.status === 'completed' ? 'הושלם' : isCancelled ? 'בוטל' : null;
-  const lessonDate = displayInstance.datetime_start ? new Date(displayInstance.datetime_start) : null;
-  const headerDateLabel = lessonDate && !Number.isNaN(lessonDate.getTime())
-    ? new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(lessonDate)
-    : 'מועד לא ידוע';
+  const headerDateLabel = formatInstant(displayInstance.datetime_start, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    || 'מועד לא ידוע';
   const headerTabs = !isEditMode && canManageAll
     ? [{ value: 'lesson', label: 'משתתפים' }, { value: 'history', label: 'היסטוריה' }]
     : null;
@@ -1731,6 +1730,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
           setAbsenceForm={setAbsenceForm}
           absenceFormError={absenceFormError}
           absenceRequirements={absenceRequirements}
+          absenceAmounts={absenceAmounts}
           absenceRequirementsLoading={absenceRequirementsLoading}
           billingPolicy={billingPolicy}
           earningsPolicy={instructorEarningsPolicy}
@@ -1799,8 +1799,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
               <SelectValue placeholder="בחרו שירות" />
             </SelectTrigger>
             <SelectContent>
-              {activeServices.map((service) => (
-                <SelectItem key={service.id} value={service.id}>{service.service_name}</SelectItem>
+              {selectableServices.map((service) => (
+                <SelectItem key={service.id} value={service.id}>{service.service_name}{service.is_active ? '' : ' (הושבת)'}</SelectItem>
               ))}
             </SelectContent>
           </Select>

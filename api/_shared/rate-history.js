@@ -179,6 +179,8 @@ export function buildRateChangeWarnings(rows, { employeeId, payBasis, serviceId 
         : (row.pay_basis === normalizeString(payBasis).toLowerCase() && !row.service_id)));
 
   const currentRate = pickLatest(sameKind.filter((row) => row.effective_date <= todayKey));
+  // What the new version replaces from its first day.
+  const previousRate = pickLatest(sameKind.filter((row) => row.effective_date < effectiveDate));
   const nextRate = sameKind
     .filter((row) => row.effective_date > todayKey)
     .sort((left, right) => left.effective_date.localeCompare(right.effective_date))[0] || null;
@@ -196,7 +198,7 @@ export function buildRateChangeWarnings(rows, { employeeId, payBasis, serviceId 
     warnings.push('rate_exists_on_date');
   }
 
-  return { warnings, currentRate, nextRate, existingOnDate, history: sameKind };
+  return { warnings, currentRate, previousRate, nextRate, existingOnDate, history: sameKind };
 }
 
 /** Load RateHistory rows for employees (optionally only some kinds). */

@@ -14,6 +14,7 @@ import {
   resolveEditClockChangeNotice,
   getDisplayInstance,
   getDisplayParticipants,
+  describeMarkAmounts,
   getImpactGroupMeta,
   getParticipantStatusLabel,
   hasAttendanceMarkChanged,
@@ -31,8 +32,6 @@ import {
   describeStatusCharge,
   describeStatusPay,
   shouldShowGraceWaiver,
-  toLocalDateString,
-  toUtcIsoString,
 } from '../src/features/calendar/utils/lessonDialogModel.js';
 import { formatDateDisplay, formatTimeDisplay } from '../src/features/calendar/utils/timeGrid.js';
 import { createSupportAwareApiError } from '../src/lib/error-support.js';
@@ -135,52 +134,6 @@ describe('lessonDialogModel: shouldShowGraceWaiver', () => {
     assert.equal(shouldShowGraceWaiver({ attended: true }, 'attended'), false);
     assert.equal(shouldShowGraceWaiver({ cancelled: true }, 'cancelled'), false);
     assert.equal(shouldShowGraceWaiver({ scheduled: true }, 'scheduled'), false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Date / time
-// ---------------------------------------------------------------------------
-describe('lessonDialogModel: toUtcIsoString / toLocalDateString', () => {
-  it('toUtcIsoString interprets date + time as local time and returns an ISO UTC string', () => {
-    assert.equal(toUtcIsoString('2026-09-14', '10:30'), new Date(2026, 8, 14, 10, 30, 0, 0).toISOString());
-    assert.equal(toUtcIsoString('2026-01-05', '00:00'), new Date(2026, 0, 5, 0, 0, 0, 0).toISOString());
-  });
-
-  it('toUtcIsoString returns null for missing or unparseable dates', () => {
-    assert.equal(toUtcIsoString('', '10:00'), null);
-    assert.equal(toUtcIsoString('2026-09-14', ''), null);
-    assert.equal(toUtcIsoString(null, '10:00'), null);
-    assert.equal(toUtcIsoString('2026-09-14', undefined), null);
-    assert.equal(toUtcIsoString('not-a-date', '10:00'), null);
-  });
-
-  it('toUtcIsoString silently coerces an unparseable time to midnight', () => {
-    // CHARACTERIZATION NOTE (suspicious): `hours || 0` turns NaN into 0, so an invalid
-    // time string does not return null; it becomes 00:00 local time on that date.
-    assert.equal(toUtcIsoString('2026-09-14', 'abc'), new Date(2026, 8, 14, 0, 0, 0, 0).toISOString());
-  });
-
-  it('toUtcIsoString lets out-of-range date parts roll over (no validation)', () => {
-    // CHARACTERIZATION NOTE: month 13 / day 40 are passed straight to new Date(), which rolls over.
-    assert.equal(toUtcIsoString('2026-13-40', '09:00'), new Date(2026, 12, 40, 9, 0, 0, 0).toISOString());
-  });
-
-  it('toLocalDateString formats a Date as a local YYYY-MM-DD string', () => {
-    assert.equal(toLocalDateString(new Date(2026, 0, 5, 23, 59)), '2026-01-05');
-    assert.equal(toLocalDateString(new Date(2026, 11, 31, 0, 0)), '2026-12-31');
-  });
-
-  it('toLocalDateString returns "" for invalid input', () => {
-    assert.equal(toLocalDateString(new Date('invalid')), '');
-    assert.equal(toLocalDateString('2026-09-14'), '');
-    assert.equal(toLocalDateString(null), '');
-    assert.equal(toLocalDateString(undefined), '');
-  });
-
-  it('toLocalDateString round-trips a value produced by toUtcIsoString', () => {
-    const iso = toUtcIsoString('2026-09-14', '23:45');
-    assert.equal(toLocalDateString(new Date(iso)), '2026-09-14');
   });
 });
 
@@ -819,6 +772,18 @@ describe('resolveEditClockChangeNotice', () => {
   });
 });
 
+describe('describeMarkAmounts', () => {
+  const text = (projected) => describeMarkAmounts(projected).replace(/[\u200e\u200f\u00a0 ]+/g, ' ');
+  it('says what the client is charged and what the lesson pays', () => {
+    assert.match(text({ billing_amount_after: 10000, instructor_earning_after: 6000 }), /^חיוב: .*100.* · שכר על השיעור: .*60/);
+    assert.equal(text({ billing_amount_after: 0, instructor_earning_after: 0 }), 'ללא חיוב · ללא תוספת לשכר');
+  });
+  it('names the claim to the fund, a charge that needs a check and a missing rate', () => {
+    assert.match(text({ billing_amount_after: 3000, hmo_split_applied: true, hmo_insurer_claim_amount: 9000 }), /30.*תביעה לגורם המממן: .*90/);
+    assert.equal(text({ coverage_reason: 'missing_service_price', instructor_missing_rate: true }), 'החיוב דורש בדיקה · שכר: לא הוגדר תעריף');
+  });
+});
+
 describe('resolveExcuseRequestField', () => {
   it('sends true to waive, false only to remove a stored waiver, and nothing otherwise', () => {
     const waived = { charge_waived_at: '2026-10-05T10:00:00Z' };
@@ -827,5 +792,6 @@ describe('resolveExcuseRequestField', () => {
     assert.equal(resolveExcuseRequestField(waived, false), false);
     assert.equal(resolveExcuseRequestField({}, false), undefined);
     assert.equal(resolveExcuseRequestField(null, undefined), undefined);
+    assert.equal(resolveExcuseRequestField(waived, undefined), undefined, 'approving an absence as it is keeps its waiver');
   });
 });

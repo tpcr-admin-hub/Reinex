@@ -213,6 +213,25 @@ describe('documents', () => {
     assert.equal((await remove('office', first.id)).status, 200);
     assert.equal((await remove('admin', second.id)).status, 200);
   });
+
+  it('the office manages the documents of the farm; an instructor reads them only when they are open to them', async () => {
+    const farm = orgs.own.id;
+    const added = await call(documents, 'POST', 'office', uploadBody('organization', farm, '%PDF-1.7 fire'));
+    assert.equal(added.status, 207, JSON.stringify(added.body));
+    const id = (await list('office', 'organization', farm)).body.documents[0].id;
+    const open = (as) => call(documentsDownload, 'GET', as, { query: { document_id: id, preview: 'true' } });
+    assert.equal((await open('office')).status, 200);
+    assert.equal((await call(documents, 'PUT', 'office', { params: { id }, body: { name: 'אחר' } })).status, 200);
+    assert.equal((await call(documents, 'POST', 'office', uploadBody('organization', orgs.other.id, '%PDF-1.7'))).status, 404);
+
+    assert.deepEqual([(await list('instructor', 'organization', farm)).status, (await open('instructor')).status], [403, 403]);
+    await insertRow('Settings', { org_id: farm, key: 'org_documents_member_visibility', settings_value: true });
+    assert.deepEqual([(await list('instructor', 'organization', farm)).status, (await open('instructor')).status], [200, 200]);
+    assert.equal((await call(documents, 'POST', 'instructor', uploadBody('organization', farm, '%PDF-1.7'))).status, 403);
+    assert.equal((await call(documents, 'PUT', 'instructor', { params: { id }, body: { name: 'x' } })).status, 403);
+    assert.equal((await call(documents, 'DELETE', 'instructor', { params: { id } })).status, 403);
+    assert.equal((await call(documents, 'DELETE', 'office', { params: { id } })).status, 200);
+  });
 });
 
 describe('disabling an employee', () => {

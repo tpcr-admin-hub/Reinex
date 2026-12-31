@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AUDIT_ACTIONS } from '../../api/_shared/audit-log.js';
-import { describeRoleChange, getAuditActionLabel, getAuditDetailLabel } from './audit-log-ui.js';
+import { describeRoleChange, getAuditActionLabel, getAuditFieldLabel } from './audit-log-ui.js';
 
 const ENGLISH = /[a-z]{3,}/i;
 
@@ -18,6 +18,6 @@ test('a change of role is told in words, and only the parts that changed', () =>
 
 test('every field of an employee card has a Hebrew name', () => {
   const fields = ['first_name', 'middle_name', 'last_name', 'employee_id', 'employee_type', 'phone', 'email', 'start_date', 'end_date',
-    'is_active', 'notes', 'working_days', 'annual_leave_days', 'employment_scope', 'metadata', 'instructor_types', 'instructor_profile', 'service_capabilities'];
-  assert.deepEqual(fields.filter((field) => ENGLISH.test(getAuditDetailLabel(field))), []);
+    'is_active', 'notes', 'working_days', 'annual_leave_days', 'employment_scope', 'instructor_types', 'instructor_profile', 'service_capabilities'];
+  assert.deepEqual(fields.filter((field) => ENGLISH.test(getAuditFieldLabel(field))), []);
 });

@@ -49,7 +49,7 @@ export function buildWaitingListEntrySelect() {
     'metadata',
     'student:students(id, client_profile_id)',
     'client_profile:client_profiles(id, first_name, middle_name, last_name, identity_number, phone, email)',
-    'service:Services(id, name, duration_minutes)',
+    'service:Services(id, name, duration_minutes, is_active)',
   ].join(',');
 }
 
@@ -321,6 +321,10 @@ function buildCandidateWindows(dayOfWeek, entry, availabilityWindows) {
     .filter((window) => window.start != null && window.end != null && window.end > window.start);
 }
 
+/**
+ * One suggestion per free stretch, at its first hour that fits, with the last hour a lesson can start in it.
+ * One per quarter of an hour would let a single instructor with a free day push every other one out of the list.
+ */
 function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMap, templatesByInstructorDay, now = new Date() }) {
   const suggestions = [];
   const preferredDays = Array.isArray(entry?.preferred_days)
@@ -349,6 +353,7 @@ function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMa
       const windows = buildCandidateWindows(dayOfWeek, entry, capability.availability_windows);
 
       windows.forEach((window) => {
+        let stretch = null;
         for (let start = window.start; start + durationMinutes <= window.end; start += GRID_STEP_MINUTES) {
           const end = start + durationMinutes;
           const hasConflict = existingTemplates.some((template) => {
@@ -359,6 +364,11 @@ function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMa
           });
 
           if (hasConflict) {
+            stretch = null;
+            continue;
+          }
+          if (stretch) {
+            stretch.latest_time_of_day = formatWaitingListMatchTime(start);
             continue;
           }
 
@@ -377,20 +387,27 @@ function buildClearSpaceSuggestionsForEntry({ entry, capabilityMap, instructorMa
             now,
           });
 
-          suggestions.push({
+          stretch = {
             ...base,
+            latest_time_of_day: base.time_of_day,
             available_seats: 1,
             current_students: 0,
             capacity: Number(capability.max_students) || 1,
             source_template_id: null,
             source_template_ids: [],
             match_reason: `${buildReasonPrefix(matchType)}. נמצא חלון פנוי בלוח השיעורים הקבועים של ${formatWaitingListPersonName(instructor)} בתוך חלון הזמינות שהוגדר לשירות.`,
-          });
+          };
+          suggestions.push(stretch);
         }
       });
     }
   }
 
+  for (const suggestion of suggestions) {
+    if (suggestion.latest_time_of_day !== suggestion.time_of_day) {
+      suggestion.match_reason += ` אפשר להתחיל בכל שעה בין ${suggestion.time_of_day} ל-${suggestion.latest_time_of_day}.`;
+    }
+  }
   return suggestions;
 }
 
@@ -456,6 +473,12 @@ export function buildSuggestionsForEntry({
   }).sort(compareWaitingListSuggestions);
 }
 
+/**
+ * Who of the waiting list fits the weekly lessons. `capacity` fills `template_matches` (by template id);
+ * `clear_space` fills `candidates`, the people of each free hour, with `waiting_count` for how many fit it.
+ * Both lists are cut per template and per hour, never as a whole: an instructor with much room does not hide
+ * another one, and the answer does not grow with every person times every hour. `entries` names whoever matched.
+ */
 export function buildLiveWaitingListMatches({
   entries,
   mode,
@@ -466,9 +489,8 @@ export function buildLiveWaitingListMatches({
   now = new Date(),
 }) {
   const templateMatches = {};
-  const cellMatches = {};
-  const allCandidates = [];
-  const matchableEntryIds = new Set();
+  const hourMatches = new Map();
+  const matchedEntries = [];
   const priorityEntryIds = new Set();
   const serviceMap = new Map();
   let oldestWaitDays = 0;
@@ -485,7 +507,7 @@ export function buildLiveWaitingListMatches({
     });
     if (!suggestions.length) continue;
 
-    matchableEntryIds.add(entry.id);
+    matchedEntries.push({ entry_id: entry.id, priority_flag: Boolean(entry.priority_flag), wait_days: getWaitingDays(entry.created_at, now) });
     if (entry.priority_flag) {
       priorityEntryIds.add(entry.id);
     }
@@ -501,8 +523,7 @@ export function buildLiveWaitingListMatches({
       serviceMap.set(serviceId, service);
     }
 
-    for (const candidate of suggestions.slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES)) {
-      allCandidates.push(candidate);
+    for (const candidate of suggestions) {
       if (mode === 'capacity') {
         const templateIds = candidate.source_template_ids?.length
           ? candidate.source_template_ids
@@ -515,33 +536,29 @@ export function buildLiveWaitingListMatches({
           templateMatches[templateId].candidates.push(candidate);
         }
       } else {
-        const cellKey = `${candidate.instructor_id}|${candidate.day_of_week}`;
-        if (!cellMatches[cellKey]) {
-          cellMatches[cellKey] = { count: 0, candidates: [] };
-        }
-        cellMatches[cellKey].count += 1;
-        cellMatches[cellKey].candidates.push(candidate);
+        const hour = [candidate.instructor_id, candidate.day_of_week, candidate.time_of_day, candidate.duration_minutes].join('|');
+        if (!hourMatches.has(hour)) hourMatches.set(hour, []);
+        hourMatches.get(hour).push(candidate);
       }
     }
   }
 
-  for (const bucket of [...Object.values(templateMatches), ...Object.values(cellMatches)]) {
-    bucket.candidates.sort(compareWaitingListSuggestions);
-    bucket.candidates = bucket.candidates.slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES);
-  }
-
-  allCandidates.sort(compareWaitingListSuggestions);
+  const best = (candidates) => candidates.sort(compareWaitingListSuggestions).slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES);
+  for (const bucket of Object.values(templateMatches)) bucket.candidates = best(bucket.candidates);
+  const hourCandidates = [...hourMatches.values()]
+    .flatMap((candidates) => best(candidates).map((candidate) => ({ ...candidate, waiting_count: candidates.length })))
+    .sort(compareWaitingListSuggestions);
 
   return {
     mode,
     summary: {
-      matchable_entries: matchableEntryIds.size,
+      matchable_entries: matchedEntries.length,
       priority_entries: priorityEntryIds.size,
       oldest_wait_days: oldestWaitDays,
       services: Array.from(serviceMap.values()).sort((left, right) => right.count - left.count).slice(0, 6),
     },
     template_matches: templateMatches,
-    cell_matches: cellMatches,
-    candidates: allCandidates.slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES),
+    entries: matchedEntries,
+    candidates: hourCandidates,
   };
 }

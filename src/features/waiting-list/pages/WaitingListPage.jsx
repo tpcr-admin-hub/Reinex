@@ -9,7 +9,6 @@ import {
   Clock3,
   UserRound,
   Sparkles,
-  CalendarPlus2,
   ArrowLeft,
   AlertTriangle,
   CheckCircle2,
@@ -55,6 +54,7 @@ import {
   hasOwnOneOffTimes,
   resolveEntryPerson,
 } from '@/features/waiting-list/lib/entry-form.js';
+import PlacementSuggestions from '@/features/waiting-list/components/PlacementSuggestions.jsx';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
 const DAYS_OF_WEEK = [
@@ -91,11 +91,6 @@ const STATUS_BADGE_VARIANTS = {
   matched: 'default',
   closed: 'outline',
 };
-const SUGGESTION_MODE_OPTIONS = [
-  { value: 'capacity', label: 'מקום פנוי בשיעור קבוע' },
-  { value: 'empty_slots', label: 'חלונות פנויים ביומן' },
-];
-
 const EMPTY_RANGE = { start: '', end: '' };
 const FORM_USAGE_WAITING_LIST = 'waiting_list_intake';
 const AUTO_REVIEW_DELAY_MS = 3000;
@@ -377,37 +372,6 @@ function getHmoApprovalLabel(meta) {
   return '';
 }
 
-function mapWaitingListSuggestionsErrorMessage(code) {
-  if (extractSupportCode(code)) {
-    return code;
-  }
-  switch (String(code || '').trim()) {
-    case 'waiting_list_entry_not_found':
-      return 'רשומת ההמתנה כבר אינה זמינה. אפשר לרענן את התור ולבחור רשומה אחרת.';
-    case 'failed_to_load_instructors':
-    case 'failed_to_load_instructor_capabilities':
-    case 'failed_to_load_instructor_profiles':
-    case 'failed_to_load_lesson_templates':
-    case 'failed_to_load_waiting_list_entry':
-      return 'לא הצלחנו לחשב הצעות שיבוץ כרגע. אפשר לנסות שוב בעוד כמה רגעים.';
-    default:
-      return 'טעינת הצעות השיבוץ נכשלה. אפשר לנסות שוב.';
-  }
-}
-
-function mapWaitingListSuggestionsBlockingReason(code) {
-  switch (String(code || '').trim()) {
-    case 'missing_service_availability':
-      return 'לא נמצאה זמינות שירות מוגדרת עבור המדריכים/ות שיכולים לספק את השירות הזה.';
-    case 'missing_service_capability':
-      return 'כרגע אין מדריך/ה עם יכולת שירות פעילה עבור השירות המבוקש.';
-    case 'no_matching_slots':
-      return 'כרגע אין חלונות פנויים שתואמים לרשומת ההמתנה במצב ההצעות הנוכחי.';
-    default:
-      return 'לא נמצאו כרגע הצעות מתאימות במצב זה.';
-  }
-}
-
 export default function WaitingListPage() {
   const navigate = useNavigate();
   const { activeOrg, activeOrgId } = useOrg();
@@ -455,14 +419,6 @@ export default function WaitingListPage() {
   const [selectedEntryId, setSelectedEntryId] = useState('');
   const [autoReviewEligibleEntryId, setAutoReviewEligibleEntryId] = useState('');
   const [autoReviewPendingEntryId, setAutoReviewPendingEntryId] = useState('');
-  const [suggestionMode, setSuggestionMode] = useState('capacity');
-  const [suggestions, setSuggestions] = useState([]);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [suggestionsError, setSuggestionsError] = useState('');
-  const [suggestionsMeta, setSuggestionsMeta] = useState({
-    blockingReason: '',
-    fixTargets: [],
-  });
   const [isAddStudentOpen, setIsAddStudentOpen] = useState(false);
   const [isCreatingStudent, setIsCreatingStudent] = useState(false);
   const [createError, setCreateError] = useState('');
@@ -500,8 +456,10 @@ export default function WaitingListPage() {
   const studentOptions = useMemo(() => clientProfiles.map(buildStudentOption), [clientProfiles]);
 
   const serviceOptions = useMemo(
-    () => (services || []).map((service) => ({ value: service.id, label: service.name })),
-    [services]
+    () => (services || [])
+      .filter((service) => service.is_active !== false || service.id === formValues.serviceId)
+      .map((service) => ({ value: service.id, label: service.is_active === false ? `${service.name} (הושבת)` : service.name })),
+    [services, formValues.serviceId]
   );
   const waitingListFormOptions = useMemo(
     () => (waitingListForms || []).map((form) => ({ value: form.id, label: form.name })),
@@ -591,8 +549,6 @@ export default function WaitingListPage() {
     }
   }, [canFetch, session, activeOrgId, statusFilter, latestEntries]);
 
-  const selectedPreferredDaysKey = selectedEntry?.preferred_days?.join(',') ?? '';
-  const selectedPreferredTimesKey = JSON.stringify(selectedEntry?.preferred_times ?? []);
 
   useEffect(() => {
     void loadReferenceData();
@@ -637,64 +593,6 @@ export default function WaitingListPage() {
         ?? sortedEntries[0].id
     ));
   }, [sortedEntries, openEntryId]);
-
-  useEffect(() => {
-    if (!canFetch || !selectedEntry?.id) {
-      setSuggestions([]);
-      setSuggestionsError('');
-      setSuggestionsMeta({ blockingReason: '', fixTargets: [] });
-      setLoadingSuggestions(false);
-      return;
-    }
-
-    if (!['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase())) {
-      setSuggestions([]);
-      setSuggestionsError('');
-      setSuggestionsMeta({ blockingReason: '', fixTargets: [] });
-      setLoadingSuggestions(false);
-      return;
-    }
-
-    let cancelled = false;
-
-    async function fetchSuggestions() {
-      setLoadingSuggestions(true);
-      setSuggestionsError('');
-      try {
-        const payload = await authenticatedFetch('waiting-list-suggestions', {
-          session,
-          params: {
-            org_id: activeOrgId,
-            entry_id: selectedEntry.id,
-            mode: suggestionMode,
-          },
-        });
-
-        if (!cancelled) {
-          setSuggestions(Array.isArray(payload?.suggestions) ? payload.suggestions : []);
-          setSuggestionsMeta({
-            blockingReason: String(payload?.blocking_reason || ''),
-            fixTargets: Array.isArray(payload?.fix_availability_targets) ? payload.fix_availability_targets : [],
-          });
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setSuggestions([]);
-          setSuggestionsError(mapWaitingListSuggestionsErrorMessage(resolveApiErrorMessage(error)));
-          setSuggestionsMeta({ blockingReason: '', fixTargets: [] });
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingSuggestions(false);
-        }
-      }
-    }
-
-    void fetchSuggestions();
-    return () => {
-      cancelled = true;
-    };
-  }, [canFetch, selectedEntry?.id, selectedEntry?.status, selectedEntry?.desired_service_id, selectedPreferredDaysKey, selectedPreferredTimesKey, suggestionMode, session, activeOrgId]);
 
   const openEntryDialog = (entry) => {
     const form = buildEntryForm(entry, studentOptionMap);
@@ -913,7 +811,7 @@ export default function WaitingListPage() {
 
     const params = new URLSearchParams({
       waiting_list_entry_id: selectedEntry.id,
-      suggestion_mode: suggestion.mode || suggestionMode,
+      suggestion_mode: suggestion.mode,
       student_id: selectedEntry.student_id || '',
       client_profile_id: selectedEntry.client_profile_id || '',
       student_name: buildStudentName(resolveEntryPerson(selectedEntry)),
@@ -930,14 +828,14 @@ export default function WaitingListPage() {
     }
 
     navigate(`/calendar/templates?${params.toString()}`);
-  }, [navigate, selectedEntry, suggestionMode, services]);
+  }, [navigate, selectedEntry, services]);
 
   const handleFixAvailabilityTarget = useCallback((target) => {
     if (!selectedEntry || !target?.instructor_id || !target?.service_id) return;
 
     const params = new URLSearchParams({
       fix_availability: '1',
-      fix_type: target.fix_type || suggestionsMeta.blockingReason || '',
+      fix_type: target.fix_type || '',
       waiting_list_entry_id: selectedEntry.id,
       student_id: selectedEntry.student_id || '',
       client_profile_id: selectedEntry.client_profile_id || '',
@@ -948,7 +846,7 @@ export default function WaitingListPage() {
     });
 
     navigate(`/calendar/templates?${params.toString()}`);
-  }, [navigate, selectedEntry, suggestionsMeta.blockingReason]);
+  }, [navigate, selectedEntry]);
 
   const inviteWhatsappLink = useMemo(() => {
     if (!inviteResult?.invite_url || !inviteResult?.phone) return '';
@@ -1698,109 +1596,13 @@ export default function WaitingListPage() {
           </CardContent>
         </Card> : null}
 
-        {shown.details ? <Card className="xl:min-h-[70vh]">
-          <CardHeader className="pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-base">הצעות שיבוץ</CardTitle>
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted p-1">
-                {SUGGESTION_MODE_OPTIONS.map((option) => (
-                  <Button
-                    key={option.value}
-                    type="button"
-                    size="sm"
-                    variant={suggestionMode === option.value ? 'default' : 'ghost'}
-                    className="h-8 rounded-full px-3 text-xs"
-                    aria-pressed={suggestionMode === option.value}
-                    onClick={() => setSuggestionMode(option.value)}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {!selectedEntry ? (
-              <div className="rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
-                בחרו רשומה מהתור כדי לראות הצעות שיבוץ.
-              </div>
-            ) : selectedEntry.status === 'pending_form' ? (
-              <div className="rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
-                הצעות שיבוץ יהיו זמינות לאחר מילוי טופס רשימת ההמתנה.
-              </div>
-            ) : !['new', 'open'].includes(String(selectedEntry.status || '').toLowerCase()) ? (
-              <div className="rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
-                הצעות שיבוץ מוצגות רק לרשומות חדשות או פתוחות.
-              </div>
-            ) : loadingSuggestions ? (
-              <div role="status" className="text-sm text-muted-foreground">מחפשים הצעות שיבוץ...</div>
-            ) : suggestionsError ? (
-              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{suggestionsError}</div>
-            ) : suggestions.length === 0 ? (
-              <div className="space-y-3 rounded-xl border border-dashed border-border p-6">
-                <div className="text-sm text-muted-foreground">
-                  {mapWaitingListSuggestionsBlockingReason(suggestionsMeta.blockingReason)}
-                </div>
-                {suggestionsMeta.fixTargets.length > 0 ? (
-                  <div className="space-y-2">
-                    <div className="text-xs font-medium text-foreground">מדריכים/ות שדורשים השלמת זמינות לשירות:</div>
-                    {suggestionsMeta.fixTargets.map((target) => (
-                      <div
-                        key={`${target.instructor_id}-${target.service_id}`}
-                        className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background p-3 md:flex-row md:items-center md:justify-between"
-                      >
-                        <div className="text-sm text-muted-foreground">
-                          <span className="font-medium text-foreground">{target.instructor_name || 'מדריך/ה'}</span>
-                          {' '}
-                          {target.fix_type === 'missing_service_capability'
-                            ? 'עדיין ללא יכולת שירות וזמינות עבור השירות הזה.'
-                            : 'עדיין ללא חלונות זמינות לשירות הזה.'}
-                        </div>
-                        <Button type="button" variant="outline" className="gap-2" onClick={() => handleFixAvailabilityTarget(target)}>
-                          <CalendarPlus2 className="h-4 w-4" />
-                          {target.fix_type === 'missing_service_capability' ? 'הגדרת שירות וזמינות' : 'עדכון זמינות'}
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              suggestions.map((suggestion, index) => (
-                <div key={`${suggestion.mode}-${suggestion.instructor_id}-${suggestion.day_of_week}-${suggestion.time_of_day}-${index}`} className="rounded-2xl border border-border/70 bg-background p-4">
-                  <div className="mb-3 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="font-medium text-foreground">{suggestion.instructor_name || 'ללא מדריך/ה'}</div>
-                      <div className="text-sm text-muted-foreground">
-                        {suggestion.day_label} · {suggestion.time_of_day} · {suggestion.duration_minutes} דק׳
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <Badge variant={suggestion.mode === 'capacity' ? 'default' : 'secondary'}>
-                        {suggestion.mode === 'capacity' ? 'מקום פנוי' : 'חלון פנוי'}
-                      </Badge>
-                      {suggestion.mode === 'capacity' ? (
-                        <span className="text-xs text-muted-foreground">
-                          {suggestion.current_students}/{suggestion.capacity} תלמידים
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="mb-4 flex items-start gap-2 rounded-xl bg-muted/40 p-3 text-sm text-muted-foreground">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <span>{suggestion.match_reason}</span>
-                  </div>
-
-                  <Button type="button" className="w-full gap-2" onClick={() => handleOpenSuggestionInTemplateManager(suggestion)}>
-                    <CalendarPlus2 className="h-4 w-4" />
-                    פתיחה בשיעורים הקבועים
-                  </Button>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card> : null}
+        {shown.details ? (
+          <PlacementSuggestions
+            entry={canFetch ? selectedEntry : null}
+            onOpenRegular={handleOpenSuggestionInTemplateManager}
+            onFixAvailability={handleFixAvailabilityTarget}
+          />
+        ) : null}
       </div>
 
       <Dialog open={inviteDialogOpen} onOpenChange={(open) => { if (!open) requestCloseInviteDialog(); }}>

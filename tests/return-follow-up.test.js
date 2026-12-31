@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { describeReturnFollowUp } from '../src/features/students/utils/return-follow-up.js';
+import { batchLessonsToCreate, describeReturnFollowUp, readCreatedLessons } from '../src/features/students/utils/return-follow-up.js';
 
 const base = { template_id: 'template-1', time: '16:00', service_name: 'רכיבה', instructor_name: 'דנה לוי' };
 
@@ -50,5 +50,36 @@ describe('regular lessons that did not come back with a returning student', () =
   it('a full group with no stored limit does not show a number', () => {
     const [group] = describeReturnFollowUp({ conflicts: [{ ...base, reason: 'group_full', date: '2027-01-05', max_students: null }] });
     assert.equal(group.reason, 'הקבוצה מלאה.');
+  });
+});
+
+describe('adding the missing lessons from the list', () => {
+  const lesson = (target_date, template_id = 'template-1') => ({ template_id, target_date });
+
+  it('only a date whose lesson was never created can be added', () => {
+    const groups = describeReturnFollowUp({
+      missing_template_dates: [{ ...base, reason: 'not_generated', date: '2027-01-05' }, { ...base, reason: 'instructor_busy', date: '2027-01-12' }],
+    });
+    assert.deepEqual(groups.map((group) => group.dates[0].create), [lesson('2027-01-05'), undefined]);
+  });
+
+  it('splits the dates into calls of at most 31 days', () => {
+    assert.deepEqual(batchLessonsToCreate([]), []);
+    assert.deepEqual(
+      batchLessonsToCreate([lesson('2027-02-05'), lesson('2027-01-05'), lesson('2027-02-04')]),
+      [[lesson('2027-01-05'), lesson('2027-02-04')], [lesson('2027-02-05')]],
+    );
+  });
+
+  it('says which lessons are in the calendar now, and why each other one is not', () => {
+    const items = [lesson('2027-01-05'), lesson('2027-01-12'), lesson('2027-01-19'), lesson('2027-01-26')];
+    const { done, failed } = readCreatedLessons(items, {
+      applied: { createdInstances: [items[0]] },
+      skipped_existing: [items[1]],
+      actionable_issues: [{ retry_item: items[2], message: 'יש חופשה' }, { retry_item: null, message: 'x' }],
+    });
+    assert.deepEqual(done, ['template-1|2027-01-05', 'template-1|2027-01-12']);
+    assert.deepEqual([...failed.keys()], ['template-1|2027-01-19', 'template-1|2027-01-26']);
+    assert.equal(failed.get('template-1|2027-01-19'), 'יש חופשה');
   });
 });

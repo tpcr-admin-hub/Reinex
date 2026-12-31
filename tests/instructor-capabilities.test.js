@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildCapabilitiesPayload } from '../src/lib/instructor-capabilities.js';
+import { buildCapabilitiesPayload, servicesOfInstructor } from '../src/lib/instructor-capabilities.js';
 
 const riding = { service_id: 'riding', max_students: 1, availability_windows: [{ day: 'sunday', start: '08:00', end: '12:00' }] };
 const group = { service_id: 'group', max_students: 4, availability_windows: [] };
@@ -26,4 +26,13 @@ test('an employee with no services yet gets the first one', () => {
     buildCapabilitiesPayload(undefined, { serviceId: 'riding', maxStudents: 2, availabilityWindows: [] }),
     [{ service_id: 'riding', max_students: 2, availability_windows: [] }],
   );
+});
+
+test('a weekly lesson offers only the services its instructor gives', () => {
+  const services = [{ id: 'riding' }, { id: 'group' }, { id: 'hippotherapy' }];
+  const ids = (...args) => servicesOfInstructor(services, ...args).map((service) => service.id);
+  assert.deepEqual(ids(null), ['riding', 'group', 'hippotherapy'], 'no instructor yet');
+  assert.deepEqual(ids({ service_capabilities: [riding, group] }), ['riding', 'group']);
+  assert.deepEqual(ids({ service_capabilities: [riding] }, 'group'), ['riding', 'group'], 'the chosen service stays, with its warning');
+  assert.deepEqual(ids({ service_capabilities: [] }), []);
 });

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { useOrg } from '@/org/OrgContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { localDateKey } from '@/lib/local-time.js';
+import { formatInstant, localDateKey } from '@/lib/local-time.js';
 import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import { withErrorContext } from '@/lib/error-support.js';
 import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/utils/endpoints.js';
@@ -22,18 +22,6 @@ const REQUEST_STATE = Object.freeze({
   loading: 'loading',
   error: 'error',
 });
-
-function formatLessonDateTime(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(new Date(isoString));
-  } catch {
-    return '';
-  }
-}
 
 /**
  * Session Reports Phase 5 — "pending reports" (redefined).
@@ -207,7 +195,7 @@ export default function PendingReportsPage() {
                         <div className="grid grid-cols-1 gap-1 text-sm text-neutral-600 sm:grid-cols-2">
                           <span className="flex items-center gap-2">
                             <Calendar className="h-4 w-4 shrink-0" />
-                            {formatLessonDateTime(item.lesson_datetime_start)}
+                            {formatInstant(item.lesson_datetime_start)}
                           </span>
                           {item.service_name && (
                             <span className="flex items-center gap-2">
@@ -276,7 +264,7 @@ export default function PendingReportsPage() {
             {documentedUnconfirmed.map((item) => (
               <div key={item.lesson_participant_id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-white px-3 py-2 text-sm">
                 <span className="font-medium text-foreground">{item.student_name || 'תלמיד ללא שם'}</span>
-                <span className="text-neutral-500">{formatLessonDateTime(item.lesson_datetime_start)}</span>
+                <span className="text-neutral-500">{formatInstant(item.lesson_datetime_start)}</span>
                 {item.service_name && <span className="text-neutral-500">{item.service_name}</span>}
                 {item.instructor_name && <span className="text-neutral-500">מדריך: {item.instructor_name}</span>}
                 <Link

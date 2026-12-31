@@ -7,16 +7,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { localDateTimeToUtc, localTime } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
-import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
+import { BREAK_TYPE_OPTIONS, breakOverLessonsText } from '../utils/breakOptions.js';
 import { BreakDurationField } from './BreakDurationField.jsx';
 
 function getDefaultTimeString() {
-  const now = new Date();
-  const h = String(now.getHours()).padStart(2, '0');
-  const m = String(Math.floor(now.getMinutes() / 15) * 15).padStart(2, '0');
-  return `${h}:${m}`;
+  const [hours, minutes] = localTime(new Date()).split(':');
+  return `${hours}:${String(Math.floor(Number(minutes) / 15) * 15).padStart(2, '0')}`;
 }
 
 export default function AddBreakDialog({ open, onClose, onSuccess, instructors = [], defaultDate = '' }) {
@@ -62,12 +61,11 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
       return;
     }
 
-    // Build ISO datetime from date + local time
-    const datetimeStart = new Date(`${date}T${startTime}:00`).toISOString();
+    const datetimeStart = localDateTimeToUtc(date, startTime);
 
     setIsSubmitting(true);
     try {
-      await authenticatedFetch('instructor-breaks', {
+      const saved = await authenticatedFetch('instructor-breaks', {
         method: 'POST',
         body: {
           org_id: activeOrgId,
@@ -79,7 +77,9 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
         },
       });
 
-      toast.success('ההפסקה נוספה בהצלחה.');
+      const overLessons = breakOverLessonsText(saved);
+      if (overLessons) toast.warning(overLessons, { duration: 10000 });
+      else toast.success('ההפסקה נוספה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
@@ -104,7 +104,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
         <DialogHeader>
           <DialogTitle>הוספת הפסקה</DialogTitle>
           <DialogDescription>
-            הפסקה תחסום את הזמן של המדריך/ה בלוח ותמנע שיבוץ שיעורים.
+            הזמן מסומן ביומן כתפוס. מי שיקבע בו שיעור יקבל אזהרה.
           </DialogDescription>
         </DialogHeader>
 

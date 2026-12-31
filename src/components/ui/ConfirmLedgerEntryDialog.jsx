@@ -11,18 +11,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatCurrency } from '@/lib/currency.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 function formatDisplayDate(value) {
-  if (!value) return '—';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      day: 'numeric',
-      month: 'numeric',
-      year: 'numeric',
-    }).format(new Date(value));
-  } catch {
-    return value;
-  }
+  return formatInstant(value, { day: 'numeric', month: 'numeric', year: 'numeric' }) || '—';
 }
 
 /**

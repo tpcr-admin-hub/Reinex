@@ -35,6 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { formatInstant } from '@/lib/local-time.js';
 
 const REQUEST_STATE = {
   idle: 'idle',
@@ -696,7 +697,7 @@ export default function StudentDocumentsSection({ student, session, orgId, onRef
       if (filesWithDuplicates.length > 0) {
         const duplicateInfo = filesWithDuplicates.map(r => {
           const studentNames = r.duplicates
-            .map(d => `${d.student_name} (${new Date(d.uploaded_at).toLocaleDateString('he-IL')})`)
+            .map(d => `${d.student_name} (${formatInstant(d.uploaded_at, { day: 'numeric', month: 'numeric', year: 'numeric' })})`)
             .join(', ');
           return `${r.file.name}: ${studentNames}`;
         }).join('\n');

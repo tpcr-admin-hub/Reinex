@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { reloadAt, startImpersonation } from './impersonation-client.js';
+import { publicErrorCode } from '@/lib/error-support.js';
 import { captureAdminEvent } from '../lib/admin-analytics.js';
 
 const TYPED_CONFIRM_PHRASE = 'log in as user';
@@ -22,6 +23,8 @@ const IMPERSONATION_ERRORS = {
   target_email_required: 'Target email is missing. Please enter the email of the user to impersonate.',
   reason_required: 'Reason must be at least 3 characters.',
   cannot_impersonate_self: 'You cannot impersonate your own account. Use a different user\'s email.',
+  target_org_not_found: 'This organization does not exist.',
+  target_not_in_org: 'This user has no active access to this organization. Check the email, or open the user\'s own page to log in without choosing an organization.',
   target_user_not_found: 'No user with that email exists in the database.',
   session_open_failed: 'Could not sign in as this user. Check that the user\'s auth record is active in Supabase.',
   session_insert_failed: 'Could not create the impersonation session row. Run the setup SQL (database/setup-sql.js) against your database.',
@@ -88,8 +91,7 @@ export default function ImpersonateUserDialog({
       // The target user's landing page.
       reloadAt('/calendar');
     } catch (err) {
-      const code = err?.message || '';
-      const humanMessage = IMPERSONATION_ERRORS[code] || code || 'Failed to start impersonation.';
+      const humanMessage = IMPERSONATION_ERRORS[publicErrorCode(err)] || err?.message || 'Failed to start impersonation.';
       setError(humanMessage);
       setSubmitting(false);
     }

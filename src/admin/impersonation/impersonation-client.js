@@ -1,5 +1,6 @@
 import { authenticatedFetch } from '@/lib/api-client.js';
 import { getAuthClient } from '@/lib/supabase-manager.js';
+import { STASH_KEY, readStash } from './session-stash.js';
 
 /**
  * Impersonation client — handles the browser-side dance of:
@@ -11,20 +12,6 @@ import { getAuthClient } from '@/lib/supabase-manager.js';
  * The impersonation metadata is stored in sessionStorage (not localStorage)
  * so it does not outlive the tab. Every action is server-audited regardless.
  */
-
-export const STASH_KEY = 'reinex_impersonation_v1';
-
-export function readStash() {
-  try {
-    const raw = window.sessionStorage.getItem(STASH_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 function writeStash(stash) {
   try {
