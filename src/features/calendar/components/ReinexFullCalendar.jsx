@@ -48,6 +48,7 @@ import {
 import { getParticipantDisplayName, participantsStillIn, summarizeReminders } from '../utils/participantDisplay.js';
 import { buildShortInstructorNames } from '../utils/calendarWorkspace.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
+import { breakOverLessonsText } from '../utils/breakOptions.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { offerCountLabel, offerKey } from '../utils/oneOffOffers.js';
 import { MissingRateNotice } from './MissingRateNotice.jsx';
@@ -1031,7 +1032,7 @@ export default function ReinexFullCalendar({
 
     setUpdatingEventId(b.id);
     try {
-      await authenticatedFetch('instructor-breaks', {
+      const saved = await authenticatedFetch('instructor-breaks', {
         method: 'PUT',
         body: {
           id: b.id,
@@ -1039,6 +1040,8 @@ export default function ReinexFullCalendar({
           ...changes,
         },
       });
+      const overLessons = breakOverLessonsText(saved);
+      if (overLessons) toast.warning(overLessons, { duration: 10000 });
     } catch (error) {
       info.revert();
       toast.apiError(error, { fallback: 'עדכון ההפסקה נכשל.' });

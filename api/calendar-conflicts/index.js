@@ -13,6 +13,7 @@ import {
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
 import { describeLessonOverlap } from '../_shared/lesson-create.js';
+import { findBreakConflicts } from '../_shared/calendar-overlap.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
 
@@ -244,6 +245,14 @@ async function handleConflictCheck(context, body, supabase, orgId) {
       });
     }
   });
+
+  try {
+    conflicts.push(...await findBreakConflicts(supabase, orgId, {
+      instructorId: body.instructor_employee_id, start: body.datetime_start, minutes: body.duration_minutes,
+    }));
+  } catch (breaksError) {
+    return respondTracked(context, 500, { message: 'failed_to_check_conflicts' }, undefined, { error: breaksError });
+  }
 
   // Check capacity (if instructor_service_capabilities exists)
   if (body.service_id) {

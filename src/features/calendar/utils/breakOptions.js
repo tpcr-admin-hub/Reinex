@@ -15,3 +15,12 @@ export function breakTypeLabel(type) {
 export function customDurationText(minutes) {
   return minutes && !BREAK_DURATION_OPTIONS.includes(Number(minutes)) ? String(minutes) : '';
 }
+
+/** What the office reads after saving a break that stands on lessons, or '' when it stands on none. */
+export function breakOverLessonsText(saved) {
+  const hours = saved?.overlapping_lesson_hours || [];
+  if (hours.length === 0) return '';
+  return hours.length === 1
+    ? `ההפסקה נשמרה, אבל יש למדריך/ה שיעור בזמן הזה (${hours[0]}). השיעור נשאר ביומן.`
+    : `ההפסקה נשמרה, אבל יש למדריך/ה ${hours.length} שיעורים בזמן הזה (${hours.join(', ')}). השיעורים נשארו ביומן.`;
+}

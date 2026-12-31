@@ -13,6 +13,7 @@ import { after, before, describe, it } from 'node:test';
 
 import calendarHandler from '../../api/calendar/index.js';
 import conflictsHandler from '../../api/calendar-conflicts/index.js';
+import breaksHandler from '../../api/instructor-breaks/index.js';
 import lessonInstancesHandler from '../../api/lesson-instances/index.js';
 import attendanceHandler from '../../api/calendar-attendance/index.js';
 import { computeLiveCharges, loadBillingFacts, projectParticipantCharge } from '../../api/_shared/billing-facts.js';
@@ -55,6 +56,35 @@ describe('creating a lesson (local stack)', () => {
     const participants = (await readRows('lesson_participants', org.orgId)).filter((row) => row.lesson_instance_id === results[0].body.id);
     assert.equal(participants.length, 1);
     assert.equal(participants[0].client_profile_id, student.clientProfileId);
+  });
+
+  it('a lesson on a break is warned about, and so is a break on a lesson; both are saved', async () => {
+    const [student] = await seedStudents(org, 1);
+    const day = (nextDay += 1);
+    const check = (start) => call(conflictsHandler, org, { body: {
+      datetime_start: start, duration_minutes: 45, instructor_employee_id: org.employeeId, service_id: org.serviceId, student_ids: [student.studentId],
+    } });
+    const addBreak = (start, extra) => call(breaksHandler, org, { body: {
+      instructor_employee_id: org.employeeId, datetime_start: start, duration_minutes: 30, break_type: 'meeting', ...extra,
+    } });
+
+    const pause = await addBreak(slot(0, day), { note: 'צוות' });
+    assertStatus(pause, 201);
+    assert.deepEqual(pause.body.overlapping_lesson_hours, []);
+    const under = await check(slot(15, day));
+    assert.deepEqual(under.body.conflicts.map((row) => row.type), ['break_overlap']);
+    assert.match(under.body.conflicts[0].message, /פגישה \(צוות\)/);
+    assert.deepEqual((await check(slot(30, day))).body.conflicts, [], 'right after the break');
+    assertStatus(await create(org, { datetime_start: slot(15, day), duration_minutes: 45, student_ids: [student.studentId] }), 201);
+
+    const second = await addBreak(slot(45, day));
+    assertStatus(second, 201);
+    assert.equal(second.body.overlapping_lesson_hours.length, 1);
+    const moved = await call(breaksHandler, org, { method: 'PUT', body: { id: second.body.id, datetime_start: slot(60, day) } });
+    assertStatus(moved, 200);
+    assert.deepEqual(moved.body.overlapping_lesson_hours, [], 'the lesson ends when the break starts');
+    const other = await call(breaksHandler, org, { body: { instructor_employee_id: org.employeeIds[1], datetime_start: slot(15, day), duration_minutes: 30 } });
+    assert.deepEqual(other.body.overlapping_lesson_hours, [], 'another instructor');
   });
 
   it('an overlap of the instructor or of a client is refused until the shown lesson is acknowledged', async () => {

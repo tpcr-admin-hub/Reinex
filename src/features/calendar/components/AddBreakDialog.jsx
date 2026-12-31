@@ -10,7 +10,7 @@ import { authenticatedFetch } from '@/lib/api-client.js';
 import { localDateTimeToUtc, localTime } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
-import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
+import { BREAK_TYPE_OPTIONS, breakOverLessonsText } from '../utils/breakOptions.js';
 import { BreakDurationField } from './BreakDurationField.jsx';
 
 function getDefaultTimeString() {
@@ -65,7 +65,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
 
     setIsSubmitting(true);
     try {
-      await authenticatedFetch('instructor-breaks', {
+      const saved = await authenticatedFetch('instructor-breaks', {
         method: 'POST',
         body: {
           org_id: activeOrgId,
@@ -77,7 +77,9 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
         },
       });
 
-      toast.success('ההפסקה נוספה בהצלחה.');
+      const overLessons = breakOverLessonsText(saved);
+      if (overLessons) toast.warning(overLessons, { duration: 10000 });
+      else toast.success('ההפסקה נוספה בהצלחה.');
       onSuccess?.();
       onClose?.();
     } catch (err) {
@@ -102,7 +104,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
         <DialogHeader>
           <DialogTitle>הוספת הפסקה</DialogTitle>
           <DialogDescription>
-            הפסקה תחסום את הזמן של המדריך/ה בלוח ותמנע שיבוץ שיעורים.
+            הזמן מסומן ביומן כתפוס. מי שיקבע בו שיעור יקבל אזהרה.
           </DialogDescription>
         </DialogHeader>
 
