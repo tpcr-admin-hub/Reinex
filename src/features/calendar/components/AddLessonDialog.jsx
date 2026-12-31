@@ -718,7 +718,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
       });
 
       toast.success(`השיעור נקבע: ${formatDateKey(formData.date)} בשעה ${formData.time}.`);
-      onSuccess?.();
+      onSuccess?.(lesson);
       onClose();
     } catch (err) {
       console.error('Error creating lesson:', err);

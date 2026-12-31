@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { contactBody, groupOffers, offerBooking, offerCountLabel, offerKey, stopOffersChange } from './oneOffOffers.js';
+import { contactBody, groupOffers, isLessonOfPerson, offerBooking, offerCountLabel, offerKey, stopOffersChange } from './oneOffOffers.js';
 
 const candidate = (id, client, outcome) => ({ entry_id: id, client_profile_id: client, last_contact: outcome ? { outcome } : null });
 const slot = (start, candidates, extra = {}) => ({ id: start, kind: 'free', date: '2026-06-01', instructor_id: 'dana', start, candidates, ...extra });
@@ -40,4 +40,13 @@ test('stopping the offers keeps the wait for a regular place', () => {
 
 test('the hour of a call is the farm\'s hour', () => {
   assert.equal(new Date(contactBody({ slot: slot('08:00', []), candidate: candidate('a', 'c1'), time: '08:00', outcome: 'no_answer' }).offered_start).toISOString(), '2026-06-01T05:00:00.000Z');
+});
+
+test('an offer is accepted only by a lesson of the person it was for', () => {
+  const customer = { student_id: null, client_profile_id: 'c1' };
+  const student = { student_id: 's1', client_profile_id: 'c2' };
+  assert.equal(isLessonOfPerson({ student_ids: [], client_profile_ids: ['c1'] }, customer), true);
+  assert.equal(isLessonOfPerson({ student_ids: ['s1'], client_profile_ids: [] }, student), true);
+  assert.equal(isLessonOfPerson({ student_ids: ['s9'], client_profile_ids: ['c9'] }, customer), false);
+  assert.equal(isLessonOfPerson(undefined, student), false);
 });

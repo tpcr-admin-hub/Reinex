@@ -62,3 +62,9 @@ export function contactBody({ slot, candidate, time, outcome }) {
     outcome,
   };
 }
+
+/** Whether a saved lesson (the body it was created with) is of the person an offer was for. */
+export function isLessonOfPerson(lesson, person) {
+  return (lesson?.student_ids || []).includes(person.student_id)
+    || (lesson?.client_profile_ids || []).includes(person.client_profile_id);
+}
