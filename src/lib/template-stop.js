@@ -6,6 +6,6 @@ export function templateStopReason(template) {
   if (!template || template.is_active === false) return '';
   return [
     template.service?.is_active === false ? 'השירות הושבת' : '',
-    template.instructor?.is_active === false ? 'כרטיס העובד/ת מושבת' : '',
+    template.instructor?.is_active === false ? 'המדריך הושבת' : '',
   ].filter(Boolean).join(' • ');
 }

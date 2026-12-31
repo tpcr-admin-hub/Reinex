@@ -8,8 +8,8 @@ test('a weekly lesson of a disabled service or instructor says why no lessons ar
   const off = { is_active: false };
   assert.equal(templateStopReason({ is_active: true, service: on, instructor: on }), '');
   assert.equal(templateStopReason({ is_active: true, service: off, instructor: on }), 'השירות הושבת');
-  assert.equal(templateStopReason({ is_active: true, service: on, instructor: off }), 'כרטיס העובד/ת מושבת');
-  assert.equal(templateStopReason({ is_active: true, service: off, instructor: off }), 'השירות הושבת • כרטיס העובד/ת מושבת');
+  assert.equal(templateStopReason({ is_active: true, service: on, instructor: off }), 'המדריך הושבת');
+  assert.equal(templateStopReason({ is_active: true, service: off, instructor: off }), 'השירות הושבת • המדריך הושבת');
   assert.equal(templateStopReason({ is_active: false, service: off, instructor: off }), '', 'a cancelled one needs nothing');
   assert.equal(templateStopReason(null), '');
 });
