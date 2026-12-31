@@ -1,4 +1,5 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+﻿import { templateStopReason } from '@/lib/template-stop.js';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Loader2, BookOpen, CalendarDays, History, ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -270,8 +271,8 @@ export default function StudentScheduleTab({ studentId }) {
                       )}
                     </div>
                   </div>
-                  {template.service?.is_active === false
-                    ? <Badge className="ms-2 border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-100">השירות הושבת</Badge>
+                  {templateStopReason(template)
+                    ? <Badge className="ms-2 border-amber-200 bg-amber-100 text-amber-800 hover:bg-amber-100">{templateStopReason(template)}</Badge>
                     : <Badge variant="secondary" className="ms-2">פעיל</Badge>}
                 </div>
               ))}

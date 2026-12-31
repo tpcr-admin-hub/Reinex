@@ -18,6 +18,7 @@ import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { DAY_OPTIONS, normalizeDayToken } from '@/lib/day-of-week.js';
+import { servicesOfInstructor } from '@/lib/instructor-capabilities.js';
 import { toast } from '@/lib/toast.jsx';
 import {
   buildAvailabilityTimeSlots,
@@ -149,6 +150,7 @@ export function AddTemplateDialog({
   // For waiting-list client profile display
   const selectedClientProfile = selectedStudents[0] || (waitingListProfile?.id === formData.client_profile_id ? waitingListProfile : null);
   const selectedInstructor = (instructors || []).find((instructor) => instructor.id === formData.instructor_employee_id) || null;
+  const offeredServices = servicesOfInstructor(activeServices, selectedInstructor, formData.service_id);
   const selectedCapability = (selectedInstructor?.service_capabilities || []).find((capability) => capability.service_id === formData.service_id) || null;
   const availableDayTokens = getAvailabilityDayTokens(selectedCapability?.availability_windows || []);
   const availableTimeSlots = buildAvailabilityTimeSlots({
@@ -813,7 +815,7 @@ export function AddTemplateDialog({
                   <SelectValue placeholder="בחירת שירות" />
                 </SelectTrigger>
                 <SelectContent>
-                  {activeServices.map((svc) => (
+                  {offeredServices.map((svc) => (
                     <SelectItem key={svc.id} value={svc.id}>
                       {svc.name}
                     </SelectItem>
@@ -821,6 +823,9 @@ export function AddTemplateDialog({
                 </SelectContent>
               </Select>
             )}
+            {selectedInstructor && offeredServices.length === 0 ? (
+              <p className="mt-1 text-xs text-amber-700">למדריך/ה עדיין לא הוגדרו שירותים. מגדירים אותם בכרטיס העובד.</p>
+            ) : null}
           </div>
 
           {/* Day of week */}

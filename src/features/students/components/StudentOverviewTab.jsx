@@ -1,3 +1,4 @@
+import { templateStopReason } from '@/lib/template-stop.js';
 import { guardianRelationshipLabel } from '@/lib/guardian-relationship.js';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, Phone, MessageCircle, Mail } from 'lucide-react';
@@ -400,7 +401,7 @@ export default function StudentOverviewTab({ student }) {
                       <td className="py-3">{formatTemplateTime(template.time_of_day)}</td>
                       <td className="py-3">
                         {getServiceName(template)}
-                        {template.service?.is_active === false ? <span className="block text-xs font-medium text-amber-700">השירות הושבת</span> : null}
+                        {templateStopReason(template) ? <span className="block text-xs font-medium text-amber-700">{templateStopReason(template)}</span> : null}
                       </td>
                       <td className="py-3">{getInstructorFullName(template)}</td>
                     </tr>

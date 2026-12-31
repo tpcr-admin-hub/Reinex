@@ -1,3 +1,4 @@
+import { templateStopReason } from '@/lib/template-stop.js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -20,6 +21,7 @@ import { formatInstant } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { DAY_OPTIONS, normalizeDayToken } from '@/lib/day-of-week.js';
+import { servicesOfInstructor } from '@/lib/instructor-capabilities.js';
 import {
   buildAvailabilityTimeSlots,
   getAvailabilityDayTokens,
@@ -208,6 +210,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
   const selectedServiceDurationMinutes = Number(selectedService?.duration_minutes) || 0;
   const selectedServiceHasValidDuration = selectedServiceDurationMinutes > 0;
   const selectedInstructor = (instructors || []).find((instructor) => instructor.id === formData.instructor_employee_id) || null;
+  const offeredServices = servicesOfInstructor(selectableServices, selectedInstructor, formData.service_id);
   const selectedCapability = (selectedInstructor?.service_capabilities || []).find((capability) => capability.service_id === formData.service_id) || null;
   const availableDayTokens = getAvailabilityDayTokens(selectedCapability?.availability_windows || []);
   const availableTimeSlots = buildAvailabilityTimeSlots({
@@ -684,8 +687,8 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
               <span className="font-medium">{template.valid_until || 'ללא הגבלה'}</span>
 
               <span className="text-gray-500">סטטוס:</span>
-              {template.is_active && template.service?.is_active === false ? (
-                <span className="font-medium text-amber-700">השירות הושבת, לא נוצרים שיעורים חדשים</span>
+              {templateStopReason(template) ? (
+                <span className="font-medium text-amber-700">{templateStopReason(template)}, לא נוצרים שיעורים חדשים</span>
               ) : (
                 <span className={template.is_active ? 'text-green-600 font-medium' : 'text-red-500 font-medium'}>
                   {template.is_active ? 'פעיל' : 'לא פעיל'}
@@ -980,7 +983,7 @@ export function TemplateEditDialog({ template, open, onClose, onUpdate, onFixAva
                     <SelectValue placeholder="בחירת שירות" />
                   </SelectTrigger>
                   <SelectContent>
-                    {selectableServices.map((svc) => (
+                    {offeredServices.map((svc) => (
                       <SelectItem key={svc.id} value={svc.id}>
                         {svc.name}{svc.is_active === false ? ' (הושבת)' : ''}
                       </SelectItem>

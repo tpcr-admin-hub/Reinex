@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { describeStudentStatus, splitTemplateParticipants, validateSuspensionDates } from '../src/features/students/utils/student-status.js';
+import { describeInactiveParticipants, describeStudentStatus, splitTemplateParticipants, validateSuspensionDates } from '../src/features/students/utils/student-status.js';
 
 describe('how a student status reads on screen', () => {
   it('active, with no change ahead', () => {
@@ -56,5 +56,20 @@ describe('the participants a template shows', () => {
   it('treats a participant with no status as active', () => {
     const { shown, hidden } = splitTemplateParticipants([{ id: 'x', student: { first_name: 'דנה' } }]);
     assert.deepEqual([shown.length, hidden.length], [1, 0]);
+  });
+});
+
+describe('the students of a weekly lesson who are not active today', () => {
+  const active = { student: { is_active: true, status_next: 'inactive', status_next_on: '2027-02-01' } };
+  const suspended = { student: { is_active: false, status_next: 'active', status_next_on: '2027-01-10' } };
+  const left = { student: { is_active: false } };
+
+  it('names the status of a single student, and counts those of a group', () => {
+    assert.equal(describeInactiveParticipants([]), '');
+    assert.equal(describeInactiveParticipants(undefined), '');
+    assert.equal(describeInactiveParticipants([active, active]), '');
+    assert.match(describeInactiveParticipants([suspended]), /^מושהה, חוזר ב-/);
+    assert.equal(describeInactiveParticipants([left]), 'לא פעיל');
+    assert.equal(describeInactiveParticipants([active, suspended, left]), 'לא פעילים כרגע: 2 מתוך 3');
   });
 });
