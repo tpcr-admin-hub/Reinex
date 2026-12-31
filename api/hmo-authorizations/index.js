@@ -21,6 +21,7 @@ import {
 } from '../_shared/hmo.js';
 import { coerceAgorot } from '../_shared/currency.js';
 import { isRecordDateKey, localDateKey, todayKey } from '../_shared/local-time.js';
+import { withUserMessage } from '../_shared/user-message.js';
 import { loadBillingFacts, summarizeAuthorizationUsage } from '../_shared/billing-facts.js';
 import { createActorClient } from '../_shared/history-actor.js';
 import { rowExistsInOrg } from '../_shared/org-row.js';
@@ -207,6 +208,13 @@ export default async function (context, req) {
       const ownAmount = (value) => (value == null || value === '' ? null : coerceAgorot(value));
       const coveredCustomerChargeAmount = ownAmount(body?.covered_customer_charge_amount);
       const coveredInsurerClaimAmount = ownAmount(body?.covered_insurer_claim_amount);
+      // An authorization in use is one its fund pays for; an ended one keeps the amounts it had.
+      if (status === 'active' && (coveredInsurerClaimAmount ?? providerTrack.default_insurer_claim_amount) === 0) {
+        return respond(context, 400, withUserMessage({
+          code: 'fund_pays_nothing',
+          message: 'אי אפשר לשמור אישור שהקופה משלמת בו ₪0. יש להזין את הסכום שהקופה משלמת, באישור או במסלול.',
+        }));
+      }
       const postCoveragePolicy = normalizePostCoveragePolicy(body?.post_coverage_policy)
         || normalizePostCoveragePolicy(providerTrack.default_post_coverage_policy)
         || 'service_default';

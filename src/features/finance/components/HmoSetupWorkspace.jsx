@@ -92,12 +92,6 @@ function withTrackPaymentMode(trackForm, paymentMode) {
     next.defaultCustomerChargeAmount = '';
   }
 
-  if (paymentMode === 'fully_paid_by_customer') {
-    next.defaultInsurerClaimAmount = '0';
-  } else if (trackForm.paymentMode === 'fully_paid_by_customer' && trackForm.defaultInsurerClaimAmount === '0') {
-    next.defaultInsurerClaimAmount = '';
-  }
-
   return next;
 }
 
@@ -128,10 +122,12 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
   const [providerForm, setProviderForm] = useState(() => buildEmptyProviderForm());
   const [trackForm, setTrackForm] = useState(() => buildEmptyTrackForm());
   // The open authorizations the last saved track price does not reach (they have amounts of their own).
+  // The amount that stopped the last save, written under its field.
+  const [trackAmountError, setTrackAmountError] = useState(null);
   const [notFollowing, setNotFollowing] = useState([]);
   const editedTrackAmounts = {
     customer: trackForm.paymentMode === 'fully_paid_by_hmo' ? 0 : toAgorot(trackForm.defaultCustomerChargeAmount),
-    insurer: trackForm.paymentMode === 'fully_paid_by_customer' ? 0 : toAgorot(trackForm.defaultInsurerClaimAmount),
+    insurer: toAgorot(trackForm.defaultInsurerClaimAmount),
     after: trackForm.defaultPostCoveragePolicy === 'explicit_customer_charge' ? toAgorot(trackForm.defaultPostCoverageCustomerChargeAmount) : null,
   };
   const trackPriceChanged = Boolean(trackForm.id && trackForm.savedAmounts) && (
@@ -173,17 +169,19 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
   }
 
   function startTrackEdit(provider, track) {
+    setTrackAmountError(null);
     setTrackForm({
       id: track.id,
       providerId: provider.id,
       serviceId: track.service_id || '',
       name: track.name || '',
-      paymentMode: track.payment_mode || 'partially_paid_by_hmo',
+      // A track the fund paid nothing for (no longer offered) opens with no payment mode, to be chosen again.
+      paymentMode: HMO_PAYMENT_MODE_OPTIONS.some((option) => option.value === track.payment_mode) ? track.payment_mode : '',
       defaultCustomerChargeAmount: formatTrackAmountForForm(track.default_customer_charge_amount, {
         blankWhenZero: false,
       }),
       defaultInsurerClaimAmount: formatTrackAmountForForm(track.default_insurer_claim_amount, {
-        blankWhenZero: track.payment_mode === 'fully_paid_by_customer',
+        blankWhenZero: true,
       }),
       defaultPostCoveragePolicy: track.default_post_coverage_policy || 'service_default',
       defaultPostCoverageCustomerChargeAmount: formatTrackAmountForForm(track.default_post_coverage_customer_charge_amount),
@@ -260,6 +258,10 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
     }
   }
 
+  const amountErrorOf = (field) => (trackAmountError?.field === field
+    ? <p role="alert" className="text-xs text-red-600">{trackAmountError.text}</p>
+    : null);
+
   async function handleSaveTrack() {
     if (!trackForm.providerId) {
       toast.error('יש לבחור גורם מממן למסלול.');
@@ -273,15 +275,26 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
       toast.error('יש לבחור שירות למסלול.');
       return;
     }
+    if (!trackForm.paymentMode) {
+      toast.error('יש לבחור מודל תשלום. מסלול שהלקוח משלם בו הכול אינו מסלול של קופה.');
+      return;
+    }
+    if (trackForm.paymentMode !== 'fully_paid_by_hmo' && String(trackForm.defaultCustomerChargeAmount).trim() === '') {
+      setTrackAmountError({ field: 'customer', text: 'יש להזין כמה הלקוח משלם. אם הלקוח לא משלם, יש להזין 0.' });
+      return;
+    }
+    if (!(toAgorot(trackForm.defaultInsurerClaimAmount) > 0)) {
+      setTrackAmountError({ field: 'insurer', text: 'יש להזין כמה הקופה משלמת. בלי תשלום של הקופה זה לא מסלול של קופה.' });
+      return;
+    }
+    setTrackAmountError(null);
 
     setSaving(true);
     try {
       const defaultCustomerChargeAmount = trackForm.paymentMode === 'fully_paid_by_hmo'
         ? 0
         : toAgorot(trackForm.defaultCustomerChargeAmount);
-      const defaultInsurerClaimAmount = trackForm.paymentMode === 'fully_paid_by_customer'
-        ? 0
-        : toAgorot(trackForm.defaultInsurerClaimAmount);
+      const defaultInsurerClaimAmount = toAgorot(trackForm.defaultInsurerClaimAmount);
 
       const payload = {
         id: trackForm.id || undefined,
@@ -474,7 +487,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                         <div>
                           <div className="text-sm font-medium text-zinc-900">{track.name}</div>
                           <div className="mt-1 text-xs text-muted-foreground">
-                            {HMO_PAYMENT_MODE_OPTIONS.find((option) => option.value === track.payment_mode)?.label || track.payment_mode}
+                            {HMO_PAYMENT_MODE_OPTIONS.find((option) => option.value === track.payment_mode)?.label || 'הקופה לא משלמת, יש לעדכן או להשבית'}
                             {track.service_id ? ` • ${getServiceLabel(services, track.service_id)}` : ''}
                           </div>
                         </div>
@@ -675,7 +688,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   disabled={!canManageProviders || saving}
                 >
                   <SelectTrigger aria-label="מודל תשלום">
-                    <SelectValue />
+                    <SelectValue placeholder="בחירת מודל תשלום" />
                   </SelectTrigger>
                   <SelectContent>
                     {HMO_PAYMENT_MODE_OPTIONS.map((option) => (
@@ -691,10 +704,11 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   <CurrencyInput
                     id="track-customer-charge"
                     value={trackForm.defaultCustomerChargeAmount}
-                    onChange={(value) => setTrackForm((current) => ({ ...current, defaultCustomerChargeAmount: value }))}
+                    onChange={(value) => { setTrackAmountError(null); setTrackForm((current) => ({ ...current, defaultCustomerChargeAmount: value })); }}
                     disabled={!canManageProviders || saving || trackForm.paymentMode === 'fully_paid_by_hmo'}
                     allowZero
                   />
+                  {amountErrorOf('customer')}
                   <p className="text-xs text-muted-foreground">
                     {trackForm.paymentMode === 'fully_paid_by_hmo'
                       ? 'ננעל על ₪0.00 כי במסלול זה הלקוח לא מחויב.'
@@ -706,14 +720,13 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                   <CurrencyInput
                     id="track-insurer-claim"
                     value={trackForm.defaultInsurerClaimAmount}
-                    onChange={(value) => setTrackForm((current) => ({ ...current, defaultInsurerClaimAmount: value }))}
-                    disabled={!canManageProviders || saving || trackForm.paymentMode === 'fully_paid_by_customer'}
+                    onChange={(value) => { setTrackAmountError(null); setTrackForm((current) => ({ ...current, defaultInsurerClaimAmount: value })); }}
+                    disabled={!canManageProviders || saving}
                     allowZero
                   />
+                  {amountErrorOf('insurer')}
                   <p className="text-xs text-muted-foreground">
-                    {trackForm.paymentMode === 'fully_paid_by_customer'
-                      ? 'ננעל על ₪0.00 כי במסלול זה אין חיוב לגורם מממן.'
-                      : 'אישור שלא הוזן בו סכום משלו עוקב אחרי הסכום הזה, לפי תאריך כל שיעור.'}
+                    אישור שלא הוזן בו סכום משלו עוקב אחרי הסכום הזה, לפי תאריך כל שיעור.
                   </p>
                 </div>
               </div>
@@ -815,7 +828,7 @@ export default function HmoSetupWorkspace({ onChanged = null }) {
                     {saving ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : null}
                     {trackForm.id ? 'עדכון המסלול' : 'יצירת מסלול'}
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => setTrackForm(buildEmptyTrackForm(trackForm.providerId))} disabled={saving}>
+                  <Button type="button" variant="outline" onClick={() => { setTrackAmountError(null); setTrackForm(buildEmptyTrackForm(trackForm.providerId)); }} disabled={saving}>
                     ניקוי
                   </Button>
                 </div>

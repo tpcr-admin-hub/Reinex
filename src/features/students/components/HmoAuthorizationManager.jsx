@@ -92,7 +92,7 @@ function mapAuthorizationErrorMessage(code) {
     case 'missing_covered_customer_charge_amount':
       return 'חסר מחיר ללקוח בזמן הכיסוי: באישור או במסלול.';
     case 'missing_covered_insurer_claim_amount':
-      return 'חסר סכום לגורם המממן בזמן הכיסוי: באישור או במסלול.';
+      return 'חסר הסכום שהגורם המממן משלם: באישור או במסלול. סכום של ₪0 אינו מימון.';
     case 'missing_post_coverage_customer_charge_amount':
       return 'חסר מחיר המשך ללקוח.';
     case 'missing_valid_from':
@@ -121,7 +121,7 @@ function buildPreview(form, track) {
   let blockingReason = '';
   if (coveredCustomerAmount == null) {
     blockingReason = 'missing_covered_customer_charge_amount';
-  } else if (coveredInsurerAmount == null) {
+  } else if (!(coveredInsurerAmount > 0)) {
     blockingReason = 'missing_covered_insurer_claim_amount';
   } else if (form.postCoveragePolicy === 'explicit_customer_charge' && postCoverageCustomerAmount == null) {
     blockingReason = 'missing_post_coverage_customer_charge_amount';
@@ -607,7 +607,6 @@ export default function HmoAuthorizationManager({
                     <Label htmlFor="covered-insurer-claim-amount">חיוב מול גורם מממן בזמן כיסוי</Label>
                     <CurrencyInput
                       id="covered-insurer-claim-amount"
-                      allowZero
                       placeholder={selectedTrack?.default_insurer_claim_amount != null ? `לפי המסלול (${formatCurrency(selectedTrack.default_insurer_claim_amount)})` : 'לפי המסלול'}
                       value={form.coveredInsurerClaimAmount}
                       onChange={(value) => setForm((current) => ({ ...current, coveredInsurerClaimAmount: value }))}
