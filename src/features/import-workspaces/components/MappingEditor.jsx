@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils';
 import { Save } from 'lucide-react';
 import { getEntityMappedSources, inferEntityAnchorSource } from '../lib/importMapping.js';
+import { suggestFieldMap } from '../lib/suggestFieldMap.js';
 
 // An imported past lesson is saved unmarked, and an unmarked past lesson counts as attended.
 const PAST_LESSONS_WARNING = 'מפגש שמועדו כבר עבר ייחשב כאילו הלקוח/ה הגיע/ה, גם אם בוטל במקור: הוא נכנס לחיוב של הלקוח/ה ולשכר של המדריך/ה. מומלץ לייבא רק מפגשים עתידיים.';
@@ -230,7 +231,9 @@ function SectionMapping({ section, value, sources, onChange }) {
               onCheckedChange={(checked) => {
                 const enabled = checked === true;
                 if (enabled) setExpanded(true);
-                onChange({ ...value, enabled });
+                const untouched = Object.keys(value.field_map || {}).length === 0;
+                const field_map = enabled && untouched ? suggestFieldMap(section.type, sources) : value.field_map;
+                onChange({ ...value, enabled, field_map });
               }}
               onClick={(event) => event.stopPropagation()}
               aria-label={`הפעלת מיפוי ${section.label}`}
