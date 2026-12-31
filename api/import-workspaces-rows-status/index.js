@@ -5,7 +5,7 @@ import {
   UUID_PATTERN,
   createSingleClient,
   ensureMembership,
-  isAdminOrOffice,
+  isAdminRole,
   normalizeString,
   readEnv,
   resolveOrgId,
@@ -61,7 +61,7 @@ export default async function importWorkspacesRowsStatus(context, req) {
       action: 'verify_membership',
     });
   }
-  if (!role || !isAdminOrOffice(role)) return respond(context, 403, { message: 'forbidden' });
+  if (!role || !isAdminRole(role)) return respond(context, 403, { message: 'forbidden' });
 
   const { data: workspace, error: workspaceError } = await withOrgScope(supabase, 'import_workspaces', orgId)
     .select('id')
