@@ -45,7 +45,7 @@ import {
   SCHEDULING_OVERRIDE_REASON_OPTIONS,
   suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
-import { getParticipantDisplayName, participantsStillIn } from '../utils/participantDisplay.js';
+import { getParticipantDisplayName, participantsStillIn, summarizeReminders } from '../utils/participantDisplay.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { offerCountLabel, offerKey } from '../utils/oneOffOffers.js';
@@ -489,21 +489,13 @@ function EventContent({ arg }) {
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
   const serviceLabel = instance.service?.service_name || 'שיעור';
-  // Whoever is already marked present or absent needs no reminder, so only the unmarked are counted.
-  const unmarked = participants.filter((participant) => (participant?.participant_status || 'scheduled') === 'scheduled');
-  const remindersTotal = unmarked.length;
-  const remindersSent = unmarked.filter((participant) => participant?.reminder_sent).length;
-  const remindersAccepted = unmarked.filter((participant) => participant?.reminder_seen).length;
+  const { shown: showReminders, total: remindersTotal, sent: remindersSent, accepted: remindersAccepted, badge: reminderBadgeLabel } = summarizeReminders(participants);
   const remindersDeclined = (instance.participants || []).filter((participant) => participant?.participant_status === 'cancelled_student').length;
   const remindersUnsent = Math.max(0, remindersTotal - remindersSent);
   const remindersPendingApproval = Math.max(0, remindersSent - remindersAccepted);
-  const showApprovalPhase = remindersTotal > 0 && remindersSent >= remindersTotal;
-  const reminderBadgeLabel = showApprovalPhase
-    ? `✅ ${remindersAccepted}/${remindersTotal}`
-    : `🔔 ${remindersSent}/${remindersTotal}`;
   const reminderA11yLabel = `סטטוס תזכורות: נשלח ${remindersSent}/${remindersTotal}, אישרו ${remindersAccepted}/${remindersTotal}, לא מגיעים ${remindersDeclined}, ממתינים ${remindersPendingApproval}, לא נשלח ${remindersUnsent}`;
 
-  const reminderBadge = remindersTotal > 0 ? (
+  const reminderBadge = showReminders ? (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
