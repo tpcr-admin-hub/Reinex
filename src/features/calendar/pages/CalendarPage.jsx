@@ -242,6 +242,12 @@ export default function CalendarPage() {
 
   useEffect(() => {
     if (!searchParams.has('date') && !searchParams.has('lesson')) return;
+    // A link from the waiting list opens the one-off offers of an instructor on the day.
+    const offersInstructorId = canManageSchedule ? searchParams.get('offers') : '';
+    if (offersInstructorId) {
+      if (!offers && !offersError) return;
+      setOpenOffers({ instructorId: offersInstructorId, date: linkedDate });
+    }
     const lessonId = pendingLinkedLessonRef.current;
     if (lessonId) {
       if (!activeOrgId || instancesLoading || instancesError) return;
@@ -255,7 +261,7 @@ export default function CalendarPage() {
       }
     }
     setSearchParams({}, { replace: true });
-  }, [activeOrgId, instances, instancesError, instancesLoading, searchParams, setSearchParams]);
+  }, [activeOrgId, canManageSchedule, instances, instancesError, instancesLoading, linkedDate, offers, offersError, searchParams, setSearchParams]);
 
   const handleInstanceClick = (instance) => {
     setPendingSlotSelection(null);

@@ -197,8 +197,9 @@ Student Detail `/students/:id/:tab?`
 ```
 Waiting List  (3-column workspace)
 ├── Left column — Placement Suggestions
-│   ├── Capacity matches: student can join an existing group
-│   └── Clear-space matches: a new slot must be opened
+│   ├── Tab: שיעור קבוע. One list; each card says "הצטרפות לשיעור קיים" or "פתיחת שיעור חדש"
+│   └── Tab: מפגש מזדמן. Free places in the calendar of the next 14 days; "פתיחת ההצעה ביומן" opens that
+│       instructor's offers of the day. An entry that cannot get offers says what is missing in it
 ├── Middle column — Entry Detail
 │   ├── Student info
 │   ├── Requested service / time preferences

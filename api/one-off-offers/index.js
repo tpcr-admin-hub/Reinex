@@ -31,13 +31,19 @@ function rowsOf({ data, error }) {
   return data || [];
 }
 
-/** The free places of the range that have someone to call, and the people themselves by entry id. */
-async function loadOffers(client, orgId, startDate, endDate) {
-  const entries = rowsOf(await readAllPages(() => withOrgScope(client, 'waiting_list_entries', orgId)
-    .select('id, client_profile_id, desired_service_id, preferred_days, preferred_times, one_off_days, one_off_times, priority_flag, status, notes, created_at, accepts_one_off, seeks_regular_slot, client_profile:client_profiles(first_name, middle_name, last_name, phone, onboarding_status), service:Services(name, duration_minutes, is_active)')
-    .eq('accepts_one_off', true)
-    .in('status', ONE_OFF_ENTRY_STATUSES)
-    .order('id', { ascending: true })))
+/**
+ * The free places of the range that have someone to call, and the people themselves by entry id. With
+ * `entryId`, the places of that waiting list entry only.
+ */
+async function loadOffers(client, orgId, startDate, endDate, entryId = '') {
+  const entriesQuery = () => {
+    const query = withOrgScope(client, 'waiting_list_entries', orgId)
+      .select('id, client_profile_id, desired_service_id, preferred_days, preferred_times, one_off_days, one_off_times, priority_flag, status, notes, created_at, accepts_one_off, seeks_regular_slot, client_profile:client_profiles(first_name, middle_name, last_name, phone, onboarding_status), service:Services(name, duration_minutes, is_active)')
+      .eq('accepts_one_off', true)
+      .in('status', ONE_OFF_ENTRY_STATUSES);
+    return (entryId ? query.eq('id', entryId) : query).order('id', { ascending: true });
+  };
+  const entries = rowsOf(await readAllPages(entriesQuery))
     .filter((entry) => entry.service?.is_active);
   if (entries.length === 0) return { slots: [], people: {} };
 
@@ -50,7 +56,7 @@ async function loadOffers(client, orgId, startDate, endDate) {
     .order('id', { ascending: true }));
 
   const [instructorResult, capabilityResult, lessonResult, breakResult, contactResult, statusRows] = await Promise.all([
-    readAllPages(() => withOrgScope(client, 'Employees', orgId).select('id, is_active').eq('is_active', true).order('id', { ascending: true })),
+    readAllPages(() => withOrgScope(client, 'Employees', orgId).select('id, first_name, middle_name, last_name, is_active').eq('is_active', true).order('id', { ascending: true })),
     readAllPages(() => withOrgScope(client, 'instructor_service_capabilities', orgId)
       .select('employee_id, service_id, max_students, availability_windows').order('id', { ascending: true })),
     inRange('lesson_instances', 'id, instructor_employee_id, service_id, datetime_start, duration_minutes, status, participants:lesson_participants(client_profile_id, participant_status)', 'datetime_start'),
@@ -114,7 +120,9 @@ async function loadOffers(client, orgId, startDate, endDate) {
       entry_status: entry.status,
     }];
   }));
+  const nameOfInstructor = new Map(instructors.map((row) => [row.id, formatWaitingListPersonName(row)]));
   for (const slot of slots) {
+    slot.instructor_name = nameOfInstructor.get(slot.instructor_id) || '';
     for (const candidate of slot.candidates) {
       if (candidate.last_contact) candidate.last_contact.by = actors.get(candidate.last_contact.by) || null;
     }
@@ -166,8 +174,10 @@ export default async function oneOffOffers(context, req) {
     if (!isDateKey(startDate) || !isDateKey(endDate) || endDate < startDate || diffDays(startDate, endDate) >= MAX_DAYS) {
       return respond(context, 400, { message: 'invalid_date_range' });
     }
+    const entryId = normalizeString(req.query?.entry_id);
+    if (entryId && !UUID_PATTERN.test(entryId)) return respond(context, 400, { message: 'invalid_entry_id' });
     try {
-      return respond(context, 200, await loadOffers(supabase, orgId, startDate, endDate));
+      return respond(context, 200, await loadOffers(supabase, orgId, startDate, endDate, entryId));
     } catch (error) {
       return respondTracked(context, 500, { message: 'failed_to_load_one_off_offers' }, undefined, { error, metadata: { action: 'load_one_off_offers' } });
     }

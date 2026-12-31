@@ -63,6 +63,9 @@ test('after the disabling the weekly lessons stay, are marked, and can still be 
     return matches.body.summary.total_matchable_entries;
   };
   assert.equal(await matchable(), 1);
+  const placed = await call(waitingListSuggestions, org, { method: 'GET', query: { entry_id: waitingEntry.id } });
+  assertStatus(placed, 200);
+  assert.ok(placed.body.suggestions.some((row) => row.mode === 'clear_space'), 'a new weekly lesson is in the one list');
 
   assertStatus(await call(services, org, {
     method: 'PUT', bindingData: { serviceId: org.serviceId }, body: { is_active: false, expected: { is_active: true } },

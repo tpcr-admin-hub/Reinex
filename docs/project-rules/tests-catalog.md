@@ -219,6 +219,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | Test | What it proves |
 |---|---|
 | [`src/features/waiting-list/lib/entry-form.test.js`](../../src/features/waiting-list/lib/entry-form.test.js) | The waiting-list form's values, its request body and the names it shows. |
+| [`src/features/waiting-list/lib/one-off-places.test.js`](../../src/features/waiting-list/lib/one-off-places.test.js) | The single-lesson places of a waiting list entry, and why it gets none. |
 | [`tests/integration/stale-edits.test.js`](../../tests/integration/stale-edits.test.js) | A waiting-list entry or a service is not saved over a newer change, and an entry takes only ids of its own org. |
 | [`api/_shared/waiting-list-matching.test.js`](../../api/_shared/waiting-list-matching.test.js) | Waiting-list matches with templates and instructors; one instructor's free day does not hide the others. |
 | [`api/_shared/one-off-matching.test.js`](../../api/_shared/one-off-matching.test.js) | Who fits a free time or an open seat: hours, leave, breaks, suspension, the order, and refusals. |
