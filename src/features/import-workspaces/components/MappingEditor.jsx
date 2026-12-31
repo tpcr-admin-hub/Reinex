@@ -7,6 +7,9 @@ import { cn } from '@/lib/utils';
 import { Save } from 'lucide-react';
 import { getEntityMappedSources, inferEntityAnchorSource } from '../lib/importMapping.js';
 
+// An imported past lesson is saved unmarked, and an unmarked past lesson counts as attended.
+const PAST_LESSONS_WARNING = 'מפגש שמועדו כבר עבר ייחשב כאילו הלקוח/ה הגיע/ה, גם אם בוטל במקור: הוא נכנס לחיוב של הלקוח/ה ולשכר של המדריך/ה. מומלץ לייבא רק מפגשים עתידיים.';
+
 const SECTION_DEFINITIONS = [
   {
     type: 'customer',
@@ -74,6 +77,7 @@ const SECTION_DEFINITIONS = [
   {
     type: 'lesson',
     label: 'מפגש',
+    warning: PAST_LESSONS_WARNING,
     description: 'יוצר מפגש מקושר למדריך ולשירות. מפגשי עבר מוחרגים מרשימת הדיווחים הממתינים.',
     fields: [
       { value: 'source_system', label: 'מערכת מקור', required: true },
@@ -89,6 +93,7 @@ const SECTION_DEFINITIONS = [
   {
     type: 'lesson_participant',
     label: 'משתתף/ת במפגש',
+    warning: PAST_LESSONS_WARNING,
     description: 'מקשר לקוח/ה מזוהה למפגש באמצעות מזהה המפגש ותעודת הזהות.',
     fields: [
       { value: 'source_system', label: 'מערכת מקור', required: true },
@@ -245,6 +250,9 @@ function SectionMapping({ section, value, sources, onChange }) {
 
       {value.enabled && (
         <div className="space-y-4 border-t p-4">
+          {section.warning ? (
+            <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{section.warning}</p>
+          ) : null}
           <div className="overflow-hidden rounded-lg border">
             <table className="w-full text-sm">
               <thead className="bg-muted/50">
