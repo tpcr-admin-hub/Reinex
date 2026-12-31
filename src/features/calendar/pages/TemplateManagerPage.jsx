@@ -39,6 +39,7 @@ import { toast } from '@/lib/toast.jsx';
 import { hasUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
 import { localWeekday } from '@/lib/local-time.js';
+import { unpackWaitingListMatches } from '@/features/waiting-list/lib/unpack-matches.js';
 
 const EMPTY_WAITING_MATCHES = {
   summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
@@ -71,9 +72,8 @@ function formatMaxWaitDays(days) {
 function normalizeWaitingMatchPayload(payload) {
   return {
     summary: payload?.summary || EMPTY_WAITING_MATCHES.summary,
-    template_matches: payload?.template_matches || {},
     entries: Array.isArray(payload?.entries) ? payload.entries : [],
-    candidates: Array.isArray(payload?.candidates) ? payload.candidates : [],
+    ...unpackWaitingListMatches(payload),
   };
 }
 
