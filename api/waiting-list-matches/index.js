@@ -21,6 +21,7 @@ import {
   buildWaitingListEntrySelect,
   isTemplateValidOn,
   normalizeMatchMode,
+  packWaitingListMatches,
 } from '../_shared/waiting-list-matching.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
 
@@ -141,9 +142,11 @@ export default async function waitingListMatches(context, req) {
             { summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] } },
           )
         : { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
-      template_matches: {},
       entries: [],
-      candidates: [],
+      people: [],
+      fits: [],
+      templates: {},
+      hours: [],
     });
   }
 
@@ -167,9 +170,11 @@ export default async function waitingListMatches(context, req) {
       scope,
       mode,
       summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
-      template_matches: {},
       entries: [],
-      candidates: [],
+      people: [],
+      fits: [],
+      templates: {},
+      hours: [],
     });
   }
 
@@ -247,8 +252,8 @@ export default async function waitingListMatches(context, req) {
       mode: 'combined',
       summary: mergeSummaries(capacity, clearSpace),
       modes: {
-        capacity,
-        clear_space: clearSpace,
+        capacity: packWaitingListMatches(capacity),
+        clear_space: packWaitingListMatches(clearSpace),
       },
     });
   }
@@ -264,6 +269,6 @@ export default async function waitingListMatches(context, req) {
 
   return respond(context, 200, {
     scope,
-    ...matches,
+    ...packWaitingListMatches(matches),
   });
 }

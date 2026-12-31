@@ -7,6 +7,7 @@
  * How to run: docs/project-rules/tests-catalog.md. Every org and user it creates is removed at the end.
  */
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 
 import attendance from '../../api/calendar-attendance/index.js';
@@ -17,6 +18,7 @@ import calendarInstructors from '../../api/calendar-instructors/index.js';
 import employeeActivity from '../../api/employee-activity/index.js';
 import employeeLeave from '../../api/employee-leave/index.js';
 import forms from '../../api/forms/index.js';
+import importWorkspaces from '../../api/import-workspaces/index.js';
 import hmoAuthorizations from '../../api/hmo-authorizations/index.js';
 import instructorBreaks from '../../api/instructor-breaks/index.js';
 import instructors from '../../api/instructors/index.js';
@@ -249,5 +251,18 @@ describe('the office', () => {
   it('leaves the services and the organisation settings to an admin', async () => {
     assertStatus(await call(services, org, { as: office, body: { name: 'שירות', duration_minutes: 30 } }), 403);
     assertStatus(await call(settings, org, { as: office, body: { settings: { leave_pay_policy: 'legal' } } }), 403);
+  });
+
+  it('leaves the imports to an admin, in every endpoint of the import', async () => {
+    const names = readdirSync(new URL('../../api/', import.meta.url)).filter((name) => name.startsWith('import-'));
+    assert.ok(names.length >= 11, names.join());
+    for (const name of names) {
+      const { default: handler } = await import(`../../api/${name}/index.js`);
+      const input = { workspace_id: org.orgId, workspaceId: org.orgId, source_reference: 'a.csv', sourceReference: 'a.csv' };
+      const result = await call(handler, org, { as: office, body: input, query: input, bindingData: { ...input, id: org.orgId } });
+      assert.equal(result.status, 403, `${name}: ${JSON.stringify(result.body)}`);
+    }
+    const manager = await seedMember(org.orgId, 'roles-admin', 'admin');
+    assertStatus(await call(importWorkspaces, org, { method: 'GET', as: manager }), 200);
   });
 });

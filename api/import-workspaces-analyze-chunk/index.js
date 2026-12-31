@@ -11,7 +11,7 @@ import {
   UUID_PATTERN,
   createSingleClient,
   ensureMembership,
-  isAdminOrOffice,
+  isAdminRole,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -560,7 +560,7 @@ export default async function importWorkspacesAnalyzeChunk(context, req) {
   if (!role) {
     return respond(context, 403, { message: 'forbidden' });
   }
-  if (!isAdminOrOffice(role)) {
+  if (!isAdminRole(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

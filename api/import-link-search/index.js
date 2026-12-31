@@ -10,7 +10,7 @@ import { resolveBearerAuthorization } from '../_shared/http.js';
 import {
   createSingleClient,
   ensureMembership,
-  isAdminOrOffice,
+  isAdminRole,
   normalizeString,
   readEnv,
   resolveOrgId,
@@ -142,7 +142,7 @@ export default async function importLinkSearch(context, req) {
     return respondLinkSearchError(context, 500, 'failed_to_verify_membership', err, { action: 'verify_membership' });
   }
   if (!role) return respond(context, 403, { message: 'forbidden' });
-  if (!isAdminOrOffice(role)) return respond(context, 403, { message: 'forbidden' });
+  if (!isAdminRole(role)) return respond(context, 403, { message: 'forbidden' });
 
   const rawIdentity = normalizeString(req.query?.identity_number);
   const rawQuery = normalizeString(req.query?.query || req.query?.q);

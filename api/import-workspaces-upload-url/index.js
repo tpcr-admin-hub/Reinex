@@ -7,7 +7,7 @@ import {
   UUID_PATTERN,
   createSingleClient,
   ensureMembership,
-  isAdminOrOffice,
+  isAdminRole,
   normalizeString,
   readEnv,
   resolveOrgId,
@@ -101,7 +101,7 @@ export default async function importWorkspacesUploadUrl(context, req) {
   if (!role) {
     return respond(context, 403, { message: 'forbidden' });
   }
-  if (!isAdminOrOffice(role)) {
+  if (!isAdminRole(role)) {
     return respond(context, 403, { message: 'forbidden' });
   }
 

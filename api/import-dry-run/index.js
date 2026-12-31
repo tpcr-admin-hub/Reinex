@@ -19,7 +19,7 @@ import {
   UUID_PATTERN,
   createSingleClient,
   ensureMembership,
-  isAdminOrOffice,
+  isAdminRole,
   normalizeString,
   parseRequestBody,
   readEnv,
@@ -567,7 +567,7 @@ export default async function importDryRun(context, req) {
     return respondDryRunError(context, 500, 'failed_to_verify_membership', err, { action: 'verify_membership' });
   }
   if (!role) return respond(context, 403, { message: 'forbidden' });
-  if (!isAdminOrOffice(role)) return respond(context, 403, { message: 'forbidden' });
+  if (!isAdminRole(role)) return respond(context, 403, { message: 'forbidden' });
 
   const workspaceId = normalizeUuid(req.params?.workspaceId);
   if (!workspaceId) {

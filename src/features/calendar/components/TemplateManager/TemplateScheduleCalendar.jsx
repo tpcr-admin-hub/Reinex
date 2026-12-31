@@ -363,10 +363,10 @@ function buildClearSpaceEvents(candidates) {
       extendedProps: {
         kind: 'clear_space_match',
         matchBucket: {
-          count: candidate.waiting_count,
+          count: bucket.candidates.length,
           candidates: bucket.candidates,
         },
-        waitingCount: candidate.waiting_count,
+        waitingCount: bucket.candidates.length,
         candidate,
       },
     };

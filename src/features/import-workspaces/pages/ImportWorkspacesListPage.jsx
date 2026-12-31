@@ -11,6 +11,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Plus, ArrowLeft, FolderInput, Trash2 } from 'lucide-react';
 import { listImportWorkspaces, createImportWorkspace, deleteImportWorkspace } from '../api/importWorkspacesApi.js';
 import { formatInstant } from '@/lib/local-time.js';
+import { useOrg } from '@/org/OrgContext.jsx';
+import { isAdminRole } from '@/features/students/utils/endpoints.js';
 
 // Once live data has been written we keep the staging + audit trail, so these
 // statuses can't be deleted (the backend rejects them too).
@@ -45,7 +47,18 @@ function formatDate(iso) {
   return formatInstant(iso, { day: '2-digit', month: '2-digit', year: 'numeric' }) || '—';
 }
 
+/** Imports belong to an admin (ROLE-8); the API refuses anyone else. */
 export default function ImportWorkspacesListPage() {
+  const { activeOrg } = useOrg();
+  if (isAdminRole(activeOrg?.membership?.role)) return <ImportWorkspacesList />;
+  return (
+    <PageLayout title="ייבוא נתונים">
+      <p className="text-sm text-muted-foreground">ייבוא נתונים פתוח להנהלה בלבד.</p>
+    </PageLayout>
+  );
+}
+
+function ImportWorkspacesList() {
   const navigate = useNavigate();
   const [workspaces, setWorkspaces] = useState([]);
   const [loading, setLoading]       = useState(true);

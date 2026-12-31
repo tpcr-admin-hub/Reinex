@@ -6,7 +6,9 @@ import {
   buildInstructorMap,
   buildLiveWaitingListMatches,
   buildTemplatesByInstructorDay,
+  packWaitingListMatches,
 } from './waiting-list-matching.js';
+import { unpackWaitingListMatches } from '../../src/features/waiting-list/lib/unpack-matches.js';
 
 const NOW = new Date('2026-05-05T10:00:00Z');
 
@@ -280,13 +282,30 @@ test('an instructor with a free day does not push the free hours of the others o
   assert.match(result.candidates[0].match_reason, /בין 08:00 ל-/);
 });
 
-test('a free hour that fits many people lists the first twelve and says how many there are', () => {
+test('a free hour that fits many people lists all of them, whoever waits longest first', () => {
   const context = buildContext({ templates: [], maxStudents: 1 });
-  const entries = Array.from({ length: 30 }, (_, index) => baseEntry({ id: `entry-${index}`, preferred_times: [], priority_flag: index === 29 }));
+  const entries = Array.from({ length: 30 }, (_, index) => baseEntry({
+    id: `entry-${index}`, preferred_times: [], priority_flag: index === 5, created_at: new Date(Date.UTC(2026, 3, 30 - index)).toISOString(),
+  }));
   const result = buildLiveWaitingListMatches({ entries, mode: 'clear_space', now: NOW, ...context });
-  const hours = new Set(result.candidates.map((row) => `${row.day_of_week} ${row.time_of_day}`));
-  assert.equal(result.candidates.length, 12 * hours.size);
-  assert.ok(result.candidates.every((row) => row.waiting_count === 30));
-  assert.equal(result.candidates[0].entry_id, 'entry-29', 'the urgent one is first');
-  assert.equal(result.entries.length, 30);
+  const longestFirst = entries.map((entry) => entry.id).reverse();
+  assert.deepEqual(result.candidates.map((row) => row.entry_id), longestFirst, 'an urgent one keeps the place of their wait');
+  assert.deepEqual(result.entries.map((row) => row.entry_id), longestFirst);
+});
+
+test('the packed answer opens to the same matches, and names each person once', () => {
+  const template = { id: 'template-1', student_id: 'student-1', instructor_employee_id: 'inst-1', service_id: 'service-1', day_of_week: 1, time_of_day: '09:00', duration_minutes: 60 };
+  const entries = Array.from({ length: 20 }, (_, index) => baseEntry({ id: `entry-${index}`, preferred_times: [], client_profile: { first_name: `Dana ${index}` } }));
+  for (const mode of ['capacity', 'clear_space']) {
+    const result = buildLiveWaitingListMatches({ entries, mode, now: NOW, ...buildContext({ templates: [template], maxStudents: 3 }) });
+    const packed = packWaitingListMatches(result);
+    const opened = unpackWaitingListMatches(JSON.parse(JSON.stringify(packed)));
+    const plain = (candidate) => Object.fromEntries(Object.entries(candidate).filter(([field]) => field !== 'score'));
+    assert.deepEqual(opened.candidates, result.candidates.map(plain));
+    assert.deepEqual(opened.template_matches, Object.fromEntries(Object.entries(result.template_matches)
+      .map(([id, bucket]) => [id, { count: 20, candidates: bucket.candidates.map(plain) }])));
+    assert.equal(packed.people.length, 20);
+    assert.equal(packed.fits.length, 1);
+  }
+  assert.deepEqual(unpackWaitingListMatches(null), { template_matches: {}, candidates: [] });
 });
