@@ -14,6 +14,7 @@ import {
   buildSessionReportContinuationQueue,
   useSessionModal,
 } from '@/features/sessions/context/SessionModalContext.jsx';
+import { formatInstant } from '@/lib/local-time.js';
 
 const REQUEST_STATE = Object.freeze({
   idle: 'idle',
@@ -22,18 +23,6 @@ const REQUEST_STATE = Object.freeze({
 });
 
 const MAX_VISIBLE_ITEMS = 5;
-
-function formatLessonDateTime(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(new Date(isoString));
-  } catch {
-    return '';
-  }
-}
 
 /**
  * Session Reports Phase 5 — instructor's own "pending reports" card on the students page.
@@ -170,7 +159,7 @@ export default function MyPendingReportsCard({ onCountChange } = {}) {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-600">
                     <span className="flex items-center gap-1">
                       <Calendar className="h-3.5 w-3.5" />
-                      {formatLessonDateTime(item.lesson_datetime_start)}
+                      {formatInstant(item.lesson_datetime_start)}
                     </span>
                     {item.service_name && (
                       <span className="flex items-center gap-1">

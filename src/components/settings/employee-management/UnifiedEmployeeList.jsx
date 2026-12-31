@@ -52,7 +52,7 @@ import LinkEmployeeMemberDialog from './LinkEmployeeMemberDialog.jsx';
 import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
-import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
+import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, formatInstant, localMonthKey, todayKey } from '@/lib/local-time.js';
 import { getWeekRangeDateStrings } from '@/features/calendar/utils/localDate.js';
 import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel, lessonOutcome, splitLessons } from './employee-overview.js';
 import TeachesChoice from './TeachesChoice.jsx';
@@ -119,10 +119,7 @@ function invitedLabel(employee) {
 }
 
 function formatDate(dateString, options = { day: 'numeric', month: 'numeric', year: 'numeric' }) {
-  if (!dateString) return '—';
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('he-IL', options).format(date);
+  return formatInstant(dateString, options) || '—';
 }
 
 function getInitials(employee) {
@@ -205,13 +202,12 @@ function groupInstancesByMonth(instances, descending = false) {
 
   const groups = new Map();
   sorted.forEach((instance) => {
-    const date = new Date(instance.datetime_start);
-    if (Number.isNaN(date.getTime())) return;
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const key = localMonthKey(instance.datetime_start);
+    if (!key) return;
     if (!groups.has(key)) {
       groups.set(key, {
         key,
-        label: new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric' }).format(date),
+        label: formatInstant(instance.datetime_start, { month: 'long', year: 'numeric' }),
         items: [],
       });
     }

@@ -28,7 +28,7 @@ import {
 } from '@/features/students/utils/hmo-authorization-form.js';
 import CurrencyInput from '@/components/ui/CurrencyInput.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { todayKey } from '@/lib/local-time.js';
+import { formatInstant, todayKey } from '@/lib/local-time.js';
 import { formatCurrency } from '@/lib/currency.js';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
@@ -37,8 +37,7 @@ import { clearSheetDraft, readSheetDraft, writeSheetDraft } from '@/features/fin
 import { authorizationAmountForSave, effectiveAuthorizationAmount } from '@/features/finance/lib/hmo-authorization-amounts.js';
 
 function formatDate(value) {
-  if (!value) return '—';
-  return new Intl.DateTimeFormat('he-IL', { day: 'numeric', month: 'numeric', year: 'numeric' }).format(new Date(value));
+  return formatInstant(value, { day: 'numeric', month: 'numeric', year: 'numeric' }) || '—';
 }
 
 /** An active authorization past its last day covers nothing, so it reads as expired. */

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Skeleton } from '@/components/ui/skeleton';
 import { Plus, ArrowLeft, FolderInput, Trash2 } from 'lucide-react';
 import { listImportWorkspaces, createImportWorkspace, deleteImportWorkspace } from '../api/importWorkspacesApi.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 // Once live data has been written we keep the staging + audit trail, so these
 // statuses can't be deleted (the backend rejects them too).
@@ -41,8 +42,7 @@ const STATUS_VARIANT = {
 };
 
 function formatDate(iso) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return formatInstant(iso, { day: '2-digit', month: '2-digit', year: 'numeric' }) || '—';
 }
 
 export default function ImportWorkspacesListPage() {

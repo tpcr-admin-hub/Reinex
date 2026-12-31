@@ -15,7 +15,7 @@ import { findNextLesson } from '@/features/students/utils/next-lesson.js';
 import { isAdminOrOffice, normalizeMembershipRole } from '@/features/students/utils/endpoints.js';
 import { ageOn } from '@/lib/birth-date.js';
 import { formatDateKey } from '@/lib/date-key-format.js';
-import { addDays, diffDays, localDateKey, todayKey } from '@/lib/local-time.js';
+import { addDays, diffDays, formatInstant, localDateKey, todayKey } from '@/lib/local-time.js';
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const DAY_NAME_TO_INDEX = {
@@ -101,20 +101,7 @@ function resolvePreferredContact(student, guardian) {
 }
 
 function formatDateTime(isoString) {
-  if (!isoString) return '';
-  try {
-    const date = new Date(isoString);
-    return date.toLocaleString('he-IL', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return isoString;
-  }
+  return formatInstant(isoString, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function formatRelativeTime(isoString) {

@@ -5,7 +5,6 @@ import { formatDateDisplay, formatTimeDisplay } from './timeGrid.js';
 import { buildSchedulingOverrideReasonDetails } from './schedulingOverride.js';
 import { getParticipantDisplayName } from './participantDisplay.js';
 import { extractSupportCode, resolveApiErrorMessage, resolveUserErrorMessage, serverPublicMessage } from '../../../lib/error-support.js';
-import { dateKeyFromCalendarDate } from '../../../lib/local-time.js';
 import { describeLessonStartClockChange } from '../../../lib/clock-change.js';
 
 export const DEFAULT_BILLING_POLICY = {
@@ -28,26 +27,6 @@ export function normalizeInstanceStatus(status) {
     return 'cancelled';
   }
   return normalized;
-}
-
-export function toLocalDateString(dateObj) {
-  return dateKeyFromCalendarDate(dateObj);
-}
-
-export function toUtcIsoString(dateString, timeString) {
-  if (!dateString || !timeString) {
-    return null;
-  }
-
-  const [year, month, day] = String(dateString).split('-').map(Number);
-  const [hours, minutes] = String(timeString).split(':').map(Number);
-  const localDate = new Date(year, (month || 1) - 1, day || 1, hours || 0, minutes || 0, 0, 0);
-
-  if (Number.isNaN(localDate.getTime())) {
-    return null;
-  }
-
-  return localDate.toISOString();
 }
 
 /**

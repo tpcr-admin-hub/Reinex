@@ -1,4 +1,5 @@
 import { getParticipantDisplayName } from './participantDisplay.js';
+import { toGridTime } from './gridTime.js';
 
 function toSafeNumber(value, fallback = 0) {
   const numeric = Number(value);
@@ -73,14 +74,13 @@ function buildResourceBusinessHours(serviceCapabilities) {
   return businessHours;
 }
 
-export function calculateEventEnd(datetimeStart, durationMinutes) {
-  const start = new Date(datetimeStart);
-  if (Number.isNaN(start.getTime())) {
-    return null;
-  }
-
+/** Where a lesson or a break stands on the grid, on the farm's clock. */
+export function gridSpan(datetimeStart, durationMinutes) {
   const durationMs = Math.max(0, toSafeNumber(durationMinutes)) * 60 * 1000;
-  return new Date(start.getTime() + durationMs).toISOString();
+  return {
+    start: toGridTime(datetimeStart),
+    end: toGridTime(new Date(datetimeStart).getTime() + durationMs),
+  };
 }
 
 export function mapInstancesToEvents(instances) {
@@ -97,8 +97,7 @@ export function mapInstancesToEvents(instances) {
       return {
         id: String(instance.id),
         title: `${serviceName} · ${firstStudent}`,
-        start: instance.datetime_start,
-        end: calculateEventEnd(instance.datetime_start, instance.duration_minutes),
+        ...gridSpan(instance.datetime_start, instance.duration_minutes),
         resourceId: String(instance.instructor_employee_id),
         extendedProps: {
           instance,

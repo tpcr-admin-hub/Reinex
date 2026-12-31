@@ -33,7 +33,7 @@ export function outcomeLabel(contact) {
 
 /** What the new lesson window opens with: the time as the calendar's own selection, and the client. */
 export function offerBooking({ slot, person, time }) {
-  const start = new Date(`${slot.date}T${time}:00`);
+  const start = new Date(`${slot.date}T${time}:00`); // A grid Date (gridTime.js).
   return {
     selection: {
       start,

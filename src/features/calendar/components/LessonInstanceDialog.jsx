@@ -41,7 +41,6 @@ import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import { buildLessonReminderWhatsAppMessage } from '@/lib/whatsapp-message-templates.js';
 import {
-  toUtcIsoString,
   buildSchedulingOverrideMetadata,
   isCancellationStatus,
   shouldShowGraceWaiver,
@@ -64,7 +63,7 @@ import {
 import { buildLessonEditBaseline, isLessonEditDirty, resolveLessonEditVersion } from '../utils/lessonEditForm.js';
 import { lessonLocalStartFields } from '@/lib/clock-change.js';
 import { setUnsavedChanges } from '@/lib/unsaved-changes.js';
-import { localDateKey } from '@/lib/local-time.js';
+import { formatInstant, localDateKey, localDateTimeToUtc } from '@/lib/local-time.js';
 import { useHasStarted } from '../hooks/useHasStarted.js';
 import {
   useAbsenceRequirements,
@@ -369,14 +368,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
   }
 
   function formatReminderDayDate(dateTimeValue) {
-    if (!dateTimeValue) return '';
-    const date = new Date(dateTimeValue);
-    if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat('he-IL', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-    }).format(date);
+    return formatInstant(dateTimeValue, { weekday: 'long', day: '2-digit', month: '2-digit' });
   }
 
   function buildReminderMessage(lessonInstance, studentName) {
@@ -491,7 +483,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
         diffLines: buildConflictLines(editOpened?.instance || instance, latestValue),
       }),
       retry: async ({ latestValue, payload }) => {
-        const datetime_start = toUtcIsoString(payload.formData.date, payload.formData.time);
+        const datetime_start = localDateTimeToUtc(payload.formData.date, payload.formData.time);
         const body = {
           id: latestValue.id,
           org_id: org.id,
@@ -588,7 +580,7 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
     if (editClockChangeNotice?.blocking) {
       throw new Error(editClockChangeNotice.message);
     }
-    const datetime_start = toUtcIsoString(formData.date, formData.time);
+    const datetime_start = localDateTimeToUtc(formData.date, formData.time);
     if (!datetime_start) {
       throw new Error('תאריך או שעה אינם תקינים.');
     }
@@ -1410,10 +1402,8 @@ export function LessonInstanceDialog({ instance, open, onClose, onUpdate }) {
 
   const isCancelled = isCancellationStatus(displayInstance.status);
   const headerStatusLabel = displayInstance.status === 'completed' ? 'הושלם' : isCancelled ? 'בוטל' : null;
-  const lessonDate = displayInstance.datetime_start ? new Date(displayInstance.datetime_start) : null;
-  const headerDateLabel = lessonDate && !Number.isNaN(lessonDate.getTime())
-    ? new Intl.DateTimeFormat('he-IL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(lessonDate)
-    : 'מועד לא ידוע';
+  const headerDateLabel = formatInstant(displayInstance.datetime_start, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    || 'מועד לא ידוע';
   const headerTabs = !isEditMode && canManageAll
     ? [{ value: 'lesson', label: 'משתתפים' }, { value: 'history', label: 'היסטוריה' }]
     : null;

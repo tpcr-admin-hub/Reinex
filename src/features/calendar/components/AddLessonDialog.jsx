@@ -53,29 +53,8 @@ import { useMissingRateForSelection } from '../hooks/useMissingRateForSelection.
 import { MissingRateNotice } from './MissingRateNotice.jsx';
 import { ClockChangeNotice } from './ClockChangeNotice.jsx';
 import { describeLessonStartClockChange, lessonLocalStartFields } from '@/lib/clock-change.js';
-
-function toLocalTimeString(dateObj) {
-  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return null;
-  const hours = String(dateObj.getHours()).padStart(2, '0');
-  const minutes = String(dateObj.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
-
-function toUtcIsoString(dateString, timeString) {
-  if (!dateString || !timeString) {
-    return null;
-  }
-
-  const [year, month, day] = String(dateString).split('-').map(Number);
-  const [hours, minutes] = String(timeString).split(':').map(Number);
-  const localDate = new Date(year, (month || 1) - 1, day || 1, hours || 0, minutes || 0, 0, 0);
-
-  if (Number.isNaN(localDate.getTime())) {
-    return null;
-  }
-
-  return localDate.toISOString();
-}
+import { localDateKey, localDateTimeToUtc, localTime, todayKey } from '@/lib/local-time.js';
+import { clockOfGridDate } from '../utils/gridTime.js';
 
 function getDayTokenForLocalDate(dateString) {
   const parsed = parseLocalDateString(dateString);
@@ -124,16 +103,17 @@ function extractCreatedClientProfile(payload) {
 
 /** 09:00, and today from the next full hour: a lesson is rarely set for an hour that passed. */
 function firstOfferedTime(date, now = new Date()) {
-  if (date !== toLocalDateString(now) || now.getHours() < 9 || now.getHours() >= 22) return '09:00';
-  return `${String(now.getHours() + 1).padStart(2, '0')}:00`;
+  const hour = Number(localTime(now).slice(0, 2));
+  if (date !== localDateKey(now) || hour < 9 || hour >= 22) return '09:00';
+  return `${String(hour + 1).padStart(2, '0')}:00`;
 }
 
 function buildInitialFormData(defaultDate, defaultSelection, defaultServiceId = '', defaultParticipant = null) {
   const baseDate = defaultSelection?.start instanceof Date
     ? toLocalDateString(defaultSelection.start)
-    : (defaultDate || toLocalDateString(new Date()));
+    : (defaultDate || todayKey());
   const baseTime = defaultSelection?.start instanceof Date
-    ? toLocalTimeString(defaultSelection.start)
+    ? clockOfGridDate(defaultSelection.start)
     : firstOfferedTime(baseDate);
   const durationMinutes = defaultSelection?.start instanceof Date && defaultSelection?.end instanceof Date
     ? Math.max(15, Math.round((defaultSelection.end.getTime() - defaultSelection.start.getTime()) / 60000))
@@ -565,7 +545,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
   // Check conflicts when form data changes
   const checkConflicts = useCallback(async () => {
     if (!activeOrgId) return;
-    const datetime_start = toUtcIsoString(formData.date, formData.time);
+    const datetime_start = localDateTimeToUtc(formData.date, formData.time);
     const serviceIsActive = !formData.service_id
       || (services || []).some((svc) => svc?.is_active === true && String(svc.id) === String(formData.service_id));
     if (!datetime_start || !serviceIsActive) {
@@ -697,7 +677,7 @@ export function AddLessonDialog({ open, onClose, onSuccess, defaultDate, default
         setError(clockChangeNotice.message);
         return;
       }
-      const datetime_start = toUtcIsoString(formData.date, formData.time);
+      const datetime_start = localDateTimeToUtc(formData.date, formData.time);
       if (!datetime_start) {
         setError('תאריך או שעה אינם תקינים.');
         return;

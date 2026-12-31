@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { AlertTriangle, Download, FileJson, Loader2, ShieldCheck, Upload } from 'lucide-react';
 import { toast } from '@/lib/toast.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
-import { utcFileStamp } from '@/lib/local-time.js';
+import { formatInstant, utcFileStamp } from '@/lib/local-time.js';
 
 const REQUEST = {
   idle: 'idle',
@@ -254,7 +254,7 @@ export default function LocalExportImportManager({ session, orgId }) {
                 <div>מקור הקובץ: <span className="font-mono text-xs">{analysis.source_org_id || 'לא ידוע'}</span></div>
                 <div>ייבוא יעד: <span className="font-mono text-xs">{orgId}</span></div>
                 <div>פורמט: <span className="font-mono text-xs">{analysis.format} v{analysis.version}</span></div>
-                <div>תאריך ייצוא: {analysis.exported_at ? new Date(analysis.exported_at).toLocaleString('he-IL') : 'לא ידוע'}</div>
+                <div>תאריך ייצוא: {formatInstant(analysis.exported_at) || 'לא ידוע'}</div>
               </div>
 
               <div>

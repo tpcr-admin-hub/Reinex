@@ -14,20 +14,9 @@ import { useLatestRequest } from '@/hooks/useLatestRequest.js';
 import { hasFilledAnswers, loadedReportFor } from '@/features/sessions/lib/report-draft.js';
 import NewSessionForm, { NewSessionFormFooter } from './NewSessionForm.jsx';
 import { buildInitialAnswers } from '@/features/forms/lib/form-schema.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 const NON_ARRIVAL_STATUSES = new Set(['no_show', 'cancelled_student', 'cancelled_clinic']);
-
-function formatLessonDateTime(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(new Date(isoString));
-  } catch {
-    return '';
-  }
-}
 
 /**
  * Session Reports Phase 3 — the report drawer (fill + submit).
@@ -183,7 +172,7 @@ export default function NewSessionModal({
   const dialogDescription = useMemo(() => {
     const parts = [];
     if (resolvedServiceName) parts.push(resolvedServiceName);
-    const formattedDate = formatLessonDateTime(resolvedLessonDateTime);
+    const formattedDate = formatInstant(resolvedLessonDateTime);
     if (formattedDate) parts.push(formattedDate);
     return parts.join(' · ');
   }, [resolvedServiceName, resolvedLessonDateTime]);

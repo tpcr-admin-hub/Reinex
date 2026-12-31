@@ -30,7 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
-import { localDateKey, localTime, todayKey } from '@/lib/local-time.js';
+import { formatInstant, localDateKey, localTime, todayKey } from '@/lib/local-time.js';
 import { getParticipantDisplayName } from '../utils/participantDisplay.js';
 import {
   ATTENDANCE_MARK_UNCHANGED_REASON,
@@ -68,10 +68,7 @@ function getInitials(name) {
 }
 
 function formatShortDate(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
+  return formatInstant(value, { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 function HintIcon({ label, children }) {

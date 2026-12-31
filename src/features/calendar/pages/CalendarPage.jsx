@@ -411,8 +411,6 @@ export default function CalendarPage() {
       start,
       end,
       resourceId: String(resourceId),
-      startStr: start.toISOString(),
-      endStr: end.toISOString(),
     });
     setShowAddDialog(true);
   }, []);

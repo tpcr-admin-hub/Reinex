@@ -7,16 +7,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { useOrg } from '@/org/OrgContext';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { localDateTimeToUtc, localTime } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
 import { BreakDurationField } from './BreakDurationField.jsx';
 
 function getDefaultTimeString() {
-  const now = new Date();
-  const h = String(now.getHours()).padStart(2, '0');
-  const m = String(Math.floor(now.getMinutes() / 15) * 15).padStart(2, '0');
-  return `${h}:${m}`;
+  const [hours, minutes] = localTime(new Date()).split(':');
+  return `${hours}:${String(Math.floor(Number(minutes) / 15) * 15).padStart(2, '0')}`;
 }
 
 export default function AddBreakDialog({ open, onClose, onSuccess, instructors = [], defaultDate = '' }) {
@@ -62,8 +61,7 @@ export default function AddBreakDialog({ open, onClose, onSuccess, instructors =
       return;
     }
 
-    // Build ISO datetime from date + local time
-    const datetimeStart = new Date(`${date}T${startTime}:00`).toISOString();
+    const datetimeStart = localDateTimeToUtc(date, startTime);
 
     setIsSubmitting(true);
     try {

@@ -38,7 +38,7 @@ import {
 import { Textarea } from '@/components/ui/textarea.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select.jsx';
 import { formatTimeDisplay, getInstanceStatusIcon } from '../utils/timeGrid';
-import { mapInstancesToEvents, mapInstructorsToResources } from '../utils/fullcalendar-adapter.js';
+import { gridSpan, mapInstancesToEvents, mapInstructorsToResources } from '../utils/fullcalendar-adapter.js';
 import {
   hasValidSchedulingOverrideReason,
   resolveSchedulingOverrideFormState,
@@ -56,7 +56,8 @@ import {
   describeLessonStartClockChange,
   wallTimeAfterDelta,
 } from '@/lib/clock-change.js';
-import { localDateKey, localTime } from '@/lib/local-time.js';
+import { formatLocalDateTime, localDateKey, localDateTimeToUtc, localTime, todayKey } from '@/lib/local-time.js';
+import { clockOfGridDate, gridNow, instantOfGridDate } from '../utils/gridTime.js';
 import { addLocalDays, CALENDAR_WEEK_START, getWeekStartDate, parseLocalDateString, toLocalDateString } from '../utils/localDate.js';
 import './reinex-fullcalendar.css';
 
@@ -91,38 +92,13 @@ function formatCalendarTime(minutes) {
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:00`;
 }
 
-function getDateTimeLocalMinutes(date) {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return (date.getHours() * 60) + date.getMinutes();
-}
-
-function getLocalStartTime(date) {
-  const minutes = getDateTimeLocalMinutes(date);
-  if (minutes == null) return '';
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
-}
-
 function formatPreviewValue(field, value) {
   if (value == null || value === '') {
     return '—';
   }
 
   if (field === 'datetime_start') {
-    const date = new Date(value);
-    if (!Number.isNaN(date.getTime())) {
-      return date.toLocaleString('he-IL', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      });
-    }
+    return formatLocalDateTime(value) || String(value);
   }
 
   if (field === 'duration_minutes') {
@@ -170,7 +146,7 @@ function resolveCalendarAvailabilityState({ instructorMap, instructorId, service
   }
 
   const targetDay = dayTokenForJsDay(startDate?.getDay?.());
-  const targetStartTime = getLocalStartTime(startDate);
+  const targetStartTime = clockOfGridDate(startDate);
   if (!targetDay || !targetStartTime || !isWithinAvailabilityWindows({
     availabilityWindows: targetCapability.availability_windows,
     day: targetDay,
@@ -234,12 +210,9 @@ function buildAvailabilityPresentationContext({ currentDate, viewMode, instructo
   }
 
   for (const instance of instancesArray) {
-    const start = new Date(instance?.datetime_start);
-    if (Number.isNaN(start.getTime())) continue;
-    const startMinutes = getDateTimeLocalMinutes(start);
-    const endMinutes = startMinutes == null ? null : startMinutes + (Number(instance?.duration_minutes) || 0);
-    if (startMinutes != null) boundMinutes.push(startMinutes);
-    if (endMinutes != null) boundMinutes.push(endMinutes);
+    const startMinutes = timeToMinutes(localTime(instance?.datetime_start));
+    if (startMinutes == null) continue;
+    boundMinutes.push(startMinutes, startMinutes + (Number(instance?.duration_minutes) || 0));
   }
 
   if (visibleInstructors.length === 0) {
@@ -269,25 +242,15 @@ function buildAvailabilityPresentationContext({ currentDate, viewMode, instructo
   };
 }
 
-function resolveViewerTimeZone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-  } catch {
-    return '';
-  }
-}
-
 // Background bands over the clock-change intervals of the visible days: across every resource,
 // not linked to a lesson, never clickable/draggable. Hours outside the visible range are simply
-// not drawn. Empty when the browser's zone does not share the org's change (see the module).
+// not drawn.
 function buildClockChangeBandEvents(currentDate, viewMode) {
   const viewDates = resolveViewDates(currentDate, viewMode);
   if (viewDates.length === 0) return [];
-  const viewerTimeZone = resolveViewerTimeZone();
   return buildClockChangeBands(
     viewDates[0].dateString,
     viewDates[viewDates.length - 1].dateString,
-    viewerTimeZone ? { viewerTimeZone } : {},
   ).map((band) => ({
     id: band.id,
     start: band.start,
@@ -704,12 +667,9 @@ export default function ReinexFullCalendar({
   );
   const mappedBreakEvents = useMemo(
     () => (Array.isArray(breaks) ? breaks : []).map((b) => {
-      const start = new Date(b.datetime_start);
-      const end = new Date(start.getTime() + Number(b.duration_minutes) * 60000);
       return {
         id: `break-${b.id}`,
-        start,
-        end,
+        ...gridSpan(b.datetime_start, b.duration_minutes),
         resourceId: String(b.instructor_employee_id),
         display: 'block',
         editable: canManageBreaks,
@@ -793,12 +753,12 @@ export default function ReinexFullCalendar({
 
     const dropInfo = pendingDropInfo.rawInfo;
     const instance = dropInfo?.event.extendedProps?.instance;
-    const nextStart = dropInfo?.event.start;
+    const localStart = pendingDropInfo.localStart;
     const nextResourceId = dropInfo?.newResource?.id
       || dropInfo?.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       return undefined;
     }
 
@@ -819,7 +779,7 @@ export default function ReinexFullCalendar({
 
     const requestKey = JSON.stringify({
       id: instance.id,
-      start: nextStart.toISOString(),
+      start: localStart,
       instructor: nextResourceId,
       override: pendingDropInfo.useSchedulingOverride,
       reasonCode: pendingDropInfo.selectedReasonCode,
@@ -845,8 +805,7 @@ export default function ReinexFullCalendar({
             ...buildLessonMoveBody({
               orgId: activeOrgId,
               instance,
-              start: nextStart,
-              localStart: pendingDropInfo.localStart,
+              localStart,
               instructorId: nextResourceId,
               override: {
                 enabled: pendingDropInfo.useSchedulingOverride,
@@ -895,7 +854,7 @@ export default function ReinexFullCalendar({
     }
 
     if (action === 'today') {
-      onDateChange(toLocalDateString(new Date()));
+      onDateChange(todayKey());
       return;
     }
 
@@ -1044,8 +1003,6 @@ export default function ReinexFullCalendar({
     const endDate = selectInfo.end instanceof Date ? selectInfo.end : null;
 
     onSlotSelect?.({
-      startStr: selectInfo.startStr,
-      endStr: selectInfo.endStr,
       resourceId: selectInfo.resource?.id || null,
       start: startDate,
       end: endDate,
@@ -1106,7 +1063,7 @@ export default function ReinexFullCalendar({
   const handleEventDrop = useCallback((info) => {
     // Route break drags to dedicated handler
     if (info.event.extendedProps?.isBreak) {
-      void saveBreakChange(info, { datetime_start: info.event.start.toISOString() });
+      void saveBreakChange(info, { datetime_start: instantOfGridDate(info.event.start) });
       return;
     }
 
@@ -1116,17 +1073,15 @@ export default function ReinexFullCalendar({
       || info.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    const localStart = resolveDroppedLocalStart(instance, info.delta);
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       info.revert();
       toast.error('לא ניתן לעדכן את השיעור כרגע.');
       return;
     }
 
     // Spring forward: a lesson may not start in the hour the clock skips.
-    const localStart = resolveDroppedLocalStart(instance, info.delta);
-    const clockChangeNotice = localStart
-      ? describeLessonStartClockChange(localStart.dateKey, localStart.clock)
-      : null;
+    const clockChangeNotice = describeLessonStartClockChange(localStart.dateKey, localStart.clock);
     if (clockChangeNotice?.blocking) {
       info.revert();
       toast.error(clockChangeNotice.message);
@@ -1170,12 +1125,12 @@ export default function ReinexFullCalendar({
 
     const dropInfo = pendingDropInfo.rawInfo;
     const instance = dropInfo?.event.extendedProps?.instance;
-    const nextStart = dropInfo?.event.start;
+    const localStart = pendingDropInfo.localStart;
     const nextResourceId = dropInfo?.newResource?.id
       || dropInfo?.event.getResources?.()?.[0]?.id
       || instance?.instructor_employee_id;
 
-    if (!activeOrgId || !instance?.id || !nextStart || !nextResourceId) {
+    if (!activeOrgId || !instance?.id || !localStart || !nextResourceId) {
       dropInfo?.revert?.();
       clearPendingDrop();
       toast.error('לא ניתן לעדכן את השיעור כרגע.');
@@ -1208,7 +1163,7 @@ export default function ReinexFullCalendar({
         method: 'POST',
         body: {
           org_id: activeOrgId,
-          datetime_start: nextStart.toISOString(),
+          datetime_start: localDateTimeToUtc(localStart.dateKey, localStart.clock),
           duration_minutes: instance.duration_minutes,
           instructor_employee_id: nextResourceId,
           student_ids: (instance.participants || []).map((participant) => participant.student_id).filter(Boolean),
@@ -1230,8 +1185,7 @@ export default function ReinexFullCalendar({
         body: buildLessonMoveBody({
           orgId: activeOrgId,
           instance,
-          start: nextStart,
-          localStart: pendingDropInfo.localStart,
+          localStart,
           instructorId: nextResourceId,
           override: {
             enabled: pendingDropInfo.useSchedulingOverride,
@@ -1446,6 +1400,7 @@ export default function ReinexFullCalendar({
           slotEventOverlap={false}
           eventMinHeight={12}
           eventShortHeight={18}
+          now={gridNow}
           nowIndicator
           slotMinTime={availabilityPresentation.slotMinTime}
           slotMaxTime={availabilityPresentation.slotMaxTime}

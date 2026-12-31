@@ -24,6 +24,7 @@ import { MappingEditor } from '../components/MappingEditor.jsx';
 import { ProgressOrchestrator } from '../components/ProgressOrchestrator.jsx';
 import { CandidateQueue } from '../components/CandidateQueue.jsx';
 import { CandidateDetailSheet } from '../components/CandidateDetailSheet.jsx';
+import { formatInstant } from '@/lib/local-time.js';
 
 function getWorkspaceTotalRows(config) {
   const sources = getWorkspaceSources(config);
@@ -248,7 +249,7 @@ function UploadStep({ hook, workspace, onDone, onCreateNew }) {
           ) : backupStatus.data?.status === 'available' ? (
             <p className="mt-1 text-emerald-700 dark:text-emerald-300">
               הגיבוי הזמני עדיין קיים בשרת
-              {backupExpiresAt ? `, והוא צפוי להימחק סביב ${new Date(backupExpiresAt).toLocaleDateString('he-IL')}.` : '.'}
+              {backupExpiresAt ? `, והוא צפוי להימחק סביב ${formatInstant(backupExpiresAt, { day: 'numeric', month: 'numeric', year: 'numeric' })}.` : '.'}
             </p>
           ) : backupStatus.data?.status === 'missing_or_expired' ? (
             <p className="mt-1 text-amber-700 dark:text-amber-300">

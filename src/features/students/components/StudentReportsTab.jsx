@@ -8,18 +8,7 @@ import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { useOrg } from '@/org/OrgContext.jsx';
 import SavedReportDialog from '@/features/sessions/components/SavedReportDialog.jsx';
-
-function formatReportDate(isoString) {
-  if (!isoString) return '';
-  try {
-    return new Intl.DateTimeFormat('he-IL', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    }).format(new Date(isoString));
-  } catch {
-    return '';
-  }
-}
+import { formatInstant } from '@/lib/local-time.js';
 
 /**
  * Session Reports Phase 5 — student profile "דוחות מפגשים" (report history) tab.
@@ -124,7 +113,7 @@ export default function StudentReportsTab({ studentId }) {
             {reports.map((report) => {
               const lessonDateTime = report?.lesson_participants?.lesson_instances?.datetime_start
                 || report?.metadata?.removed_lesson?.datetime_start;
-              const displayDate = formatReportDate(lessonDateTime) || formatReportDate(report.submitted_at);
+              const displayDate = formatInstant(lessonDateTime) || formatInstant(report.submitted_at);
               const serviceName = serviceNameById.get(report.service_id) || null;
               return (
                 <div

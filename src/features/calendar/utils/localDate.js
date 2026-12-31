@@ -1,4 +1,4 @@
-import { dateKeyFromCalendarDate } from '../../../lib/local-time.js';
+import { dateKeyFromCalendarDate, todayKey } from '../../../lib/local-time.js';
 
 export const CALENDAR_WEEK_START = 0; // Sunday
 
@@ -88,7 +88,7 @@ export function getWeekRangeDateStrings(value, weekStartsOn = CALENDAR_WEEK_STAR
 }
 
 /** From the given day to the end of its week: filling the current week does not add lessons to days that passed. */
-export function getRestOfWeekRangeDateStrings(value = new Date(), weekStartsOn = CALENDAR_WEEK_START) {
+export function getRestOfWeekRangeDateStrings(value, weekStartsOn = CALENDAR_WEEK_START) {
   return { start: toLocalDateString(coerceToLocalDate(value)), end: getWeekRangeDateStrings(value, weekStartsOn).end };
 }
 
@@ -101,7 +101,7 @@ export function formatShortDateRange(start, end) {
   return start === end ? short(start) : [short(start), short(end)].filter(Boolean).join('–');
 }
 
-export function getNextWeekRangeDateStrings(value = new Date(), weekStartsOn = CALENDAR_WEEK_START) {
+export function getNextWeekRangeDateStrings(value, weekStartsOn = CALENDAR_WEEK_START) {
   const currentWeekStart = getWeekStartDate(value, weekStartsOn);
   const nextWeekStart = addLocalDays(currentWeekStart, 7);
   if (!nextWeekStart) {
@@ -114,6 +114,7 @@ export function getNextWeekRangeDateStrings(value = new Date(), weekStartsOn = C
   };
 }
 
+/** Today at the farm, also on a computer in another time zone. */
 export function getTodayLocalDateString() {
-  return toLocalDateString(new Date());
+  return todayKey();
 }
