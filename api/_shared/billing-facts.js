@@ -229,8 +229,19 @@ function definedFields(fields) {
  * correction preview a change with it, so a preview shows the charge the wallet will show.
  * Returns a Map of participant id to `{ before, after }` (resolveParticipantCharge results).
  */
-export function projectLessonCharges(facts, lessonInstanceId, { instance = {}, participants = [] } = {}, { now = new Date() } = {}) {
+export function projectLessonCharges(facts, lessonInstanceId, change = {}, { now = new Date() } = {}) {
   const instanceId = normalizeString(lessonInstanceId);
+  const lessonRows = (facts?.participants || []).filter((row) => row.lesson_instance_id === instanceId);
+  const byParticipant = (charges) => new Map(charges
+    .filter((charge) => charge.lesson_instance_id === instanceId)
+    .map((charge) => [charge.lesson_participant_id, charge]));
+  const before = byParticipant(computeLiveCharges(facts, { now }).charges);
+  const after = byParticipant(computeLiveCharges(factsAfterChange(facts, instanceId, change), { now }).charges);
+  return new Map(lessonRows.map((row) => [row.id, { before: before.get(row.id) || null, after: after.get(row.id) || null }]));
+}
+
+/** The facts as they would be after a change of one lesson that is not saved (see projectLessonCharges). */
+function factsAfterChange(facts, instanceId, { instance = {}, participants = [] } = {}) {
   const patches = new Map((participants || [])
     .map((patch) => [normalizeString(patch?.id), patch])
     .filter(([id]) => id));
@@ -240,8 +251,7 @@ export function projectLessonCharges(facts, lessonInstanceId, { instance = {}, p
     service_id: instance?.service_id,
     instance_status: instance?.status,
   });
-  const lessonRows = (facts?.participants || []).filter((row) => row.lesson_instance_id === instanceId);
-  const projected = {
+  return {
     ...facts,
     participants: (facts?.participants || []).map((row) => {
       if (row.lesson_instance_id !== instanceId) return row;
@@ -255,12 +265,6 @@ export function projectLessonCharges(facts, lessonInstanceId, { instance = {}, p
       return { ...next, participant_status: status, charge_waived_at: waivedAt };
     }),
   };
-  const byParticipant = (charges) => new Map(charges
-    .filter((charge) => charge.lesson_instance_id === instanceId)
-    .map((charge) => [charge.lesson_participant_id, charge]));
-  const before = byParticipant(computeLiveCharges(facts, { now }).charges);
-  const after = byParticipant(computeLiveCharges(projected, { now }).charges);
-  return new Map(lessonRows.map((row) => [row.id, { before: before.get(row.id) || null, after: after.get(row.id) || null }]));
 }
 
 /**
@@ -300,6 +304,36 @@ export function projectParticipantCharge(facts, participantId, {
     instance: { status: instanceStatus },
     participants: [{ id, participant_status: participantStatus, charge_waived_at: chargeWaivedAt || null }],
   }, { now }).get(id);
+}
+
+/**
+ * What marking one participant leaves: the client's charge now and after the mark, and the quota of the
+ * fund's authorization on the lesson's date.
+ * `quota` is null with no authorization; `takes_lesson` says this lesson uses one, `used` counts it.
+ * `change` is projectParticipantCharge's. `facts` must hold every lesson of the client (no period).
+ */
+export function projectMarkCharge(facts, participantId, change = {}, { now = new Date() } = {}) {
+  const id = normalizeString(participantId);
+  const row = (facts?.participants || []).find((candidate) => candidate.id === id);
+  if (!row) return { before: null, after: null, quota: null };
+  const { before, after } = projectParticipantCharge(facts, id, change, { now });
+  const authorization = (facts?.authorizations || []).find((candidate) => candidate.id === after?.hmo_authorization_id);
+  if (!authorization) return { before, after, quota: null };
+  const saved = factsAfterChange(facts, row.lesson_instance_id, {
+    instance: { status: change.instanceStatus },
+    participants: [{ id, participant_status: change.participantStatus, charge_waived_at: change.chargeWaivedAt || null }],
+  });
+  const usage = summarizeAuthorizationUsage(saved, { authorizations: [authorization], now }).get(normalizeString(authorization.id));
+  return {
+    before,
+    after,
+    quota: {
+      takes_lesson: after.coverage_status === 'covered',
+      exhausted: after.coverage_status === 'post_coverage',
+      used: usage.consumed_lessons,
+      total: usage.total_authorized_lessons,
+    },
+  };
 }
 
 const PAYMENT_SOURCE_TYPES = new Set(['manual_payment']);

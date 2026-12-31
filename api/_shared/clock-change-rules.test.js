@@ -75,7 +75,7 @@ test('wallTimeAfterDelta: a drag lands on the old wall start moved by the wall-c
   assert.equal(wallTimeAfterDelta({ dateKey: '', clock: '10:00' }, { days: 1 }), null);
 });
 
-test('buildClockChangeBands: wall-clock bands for the visible days, only when the viewer shares the change', () => {
+test('buildClockChangeBands: wall-clock bands for the visible days', () => {
   assert.deepEqual(buildClockChangeBands('2026-03-22', '2026-03-28', { timeZone: ZONE }), [{
     id: 'clock-change-2026-03-27-skipped',
     kind: 'skipped',
@@ -91,9 +91,5 @@ test('buildClockChangeBands: wall-clock bands for the visible days, only when th
   const [beirut] = buildClockChangeBands('2026-10-24', '2026-10-24', { timeZone: 'Asia/Beirut' });
   assert.equal(beirut.start, '2026-10-24T23:00:00');
   assert.equal(beirut.end, '2026-10-25T00:00:00');
-  // No change in range, or a viewer whose browser zone does not share it: nothing is drawn.
   assert.deepEqual(buildClockChangeBands('2026-05-01', '2026-05-07', { timeZone: ZONE }), []);
-  assert.deepEqual(buildClockChangeBands('2026-03-22', '2026-03-28', { timeZone: ZONE, viewerTimeZone: 'UTC' }), []);
-  assert.deepEqual(buildClockChangeBands('2026-03-22', '2026-03-28', { timeZone: ZONE, viewerTimeZone: 'Europe/London' }), []);
-  assert.equal(buildClockChangeBands('2026-03-22', '2026-03-28', { timeZone: ZONE, viewerTimeZone: ZONE }).length, 1);
 });

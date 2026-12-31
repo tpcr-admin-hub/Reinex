@@ -53,10 +53,10 @@ function fullName(client) {
   return [client?.first_name, client?.middle_name, client?.last_name].map(text).filter(Boolean).join(' ');
 }
 
-/** Whether neither the authorization nor its track has a claim amount on the date. Zero is an amount. */
+/** Whether the fund has nothing to pay on the date: no claim amount in the authorization or its track, or zero. */
 function claimAmountMissing(authorization, date, trackPriceRows) {
   const versions = listTrackPriceVersions(trackPriceRows, authorization?.provider_track_id);
-  return authorizationOnDate({ ...authorization, track_price_versions: versions }, date).covered_insurer_claim_amount === null;
+  return !(authorizationOnDate({ ...authorization, track_price_versions: versions }, date).covered_insurer_claim_amount > 0);
 }
 
 /** Why an attended lesson of this fund cannot be submitted; empty when it is ready. */

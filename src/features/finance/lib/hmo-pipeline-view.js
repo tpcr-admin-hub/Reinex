@@ -56,7 +56,7 @@ function describeReason(reason, line) {
     case 'authorization_inactive': return 'אין אישור פעיל בתאריך השיעור.';
     case 'authorization_conflict': return 'שני אישורי קופה פעילים באותו תאריך.';
     case 'missing_authorization_reference': return 'חסר מספר אישור, והקופה דורשת אותו.';
-    case 'missing_claim_amount': return 'לאישור ולמסלול אין סכום תביעה בתאריך השיעור.';
+    case 'missing_claim_amount': return 'אין סכום שהקופה משלמת בתאריך השיעור, באישור או במסלול.';
     case 'missing_identity_number': return 'חסר מספר זהות.';
     case 'not_attended': return 'השיעור כבר לא מסומן כ"נוכח".';
     default: return '';

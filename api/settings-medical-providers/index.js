@@ -13,6 +13,7 @@ import {
   withOrgScope,
 } from '../_shared/org-bff.js';
 import { parseJsonBodyWithLimit } from '../_shared/validation.js';
+import { withUserMessage } from '../_shared/user-message.js';
 import { HMO_PAYMENT_MODES, HMO_POST_COVERAGE_POLICIES, loadHmoAuthorizations, loadHmoProviders, loadHmoTrackMap } from '../_shared/hmo.js';
 import {
   TRACK_PRICE_SINCE_THE_BEGINNING,
@@ -63,10 +64,28 @@ function readTrackPriceVersion(body, track, { isNew }) {
     effectiveDate: isNew ? TRACK_PRICE_SINCE_THE_BEGINNING : (body?.price_effective_date || todayKey()),
   });
   if (checked.error) return checked;
+  if (track.is_active && checked.value.insurerClaimAmount === 0) return { error: 'fund_pays_nothing' };
   if (track.default_post_coverage_policy === 'explicit_customer_charge' && checked.value.postCoverageCustomerChargeAmount == null) {
     return { error: 'missing_default_post_coverage_customer_charge_amount' };
   }
   return checked;
+}
+
+/**
+ * A track in use is one its fund pays for (owner decision 2026-12-31): not a payment mode in which the
+ * client pays everything, and not a claim of zero (readTrackPriceVersion). Such a track can be disabled.
+ */
+function isTrackOfNoFund(track) {
+  return track.is_active && track.payment_mode === 'fully_paid_by_customer';
+}
+
+const FUND_PAYS_NOTHING = withUserMessage({
+  code: 'fund_pays_nothing',
+  message: 'מסלול שהקופה לא משלמת עליו אינו מסלול של קופה. יש להזין את הסכום שהקופה משלמת, או לגבות מהלקוח מחיר רגיל בלי מסלול.',
+});
+
+function trackPriceRefusal(error) {
+  return error === 'fund_pays_nothing' ? FUND_PAYS_NOTHING : { message: error };
 }
 
 /** The code of a fund or a service that is not in the org; null when both are. */
@@ -205,12 +224,13 @@ export default async function (context, req) {
       if (!track.payment_mode) {
         return respond(context, 400, { message: 'invalid_payment_mode' });
       }
+      if (isTrackOfNoFund(track)) return respond(context, 400, FUND_PAYS_NOTHING);
       if (!track.default_post_coverage_policy) {
         return respond(context, 400, { message: 'invalid_default_post_coverage_policy' });
       }
       const createPrice = readTrackPriceVersion(body, track, { isNew: true });
       if (createPrice.error) {
-        return respond(context, 400, { message: createPrice.error });
+        return respond(context, 400, trackPriceRefusal(createPrice.error));
       }
       const missingReference = await findMissingTrackReference(supabase, orgId, track);
       if (missingReference) return respond(context, 404, { message: missingReference });
@@ -303,12 +323,13 @@ export default async function (context, req) {
       if (!track.payment_mode) {
         return respond(context, 400, { message: 'invalid_payment_mode' });
       }
+      if (isTrackOfNoFund(track)) return respond(context, 400, FUND_PAYS_NOTHING);
       if (!track.default_post_coverage_policy) {
         return respond(context, 400, { message: 'invalid_default_post_coverage_policy' });
       }
       const priceVersion = readTrackPriceVersion(body, track, { isNew: false });
       if (priceVersion.error) {
-        return respond(context, 400, { message: priceVersion.error });
+        return respond(context, 400, trackPriceRefusal(priceVersion.error));
       }
       const missingReference = await findMissingTrackReference(supabase, orgId, track);
       if (missingReference) return respond(context, 404, { message: missingReference });

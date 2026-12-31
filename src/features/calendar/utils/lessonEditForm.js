@@ -3,18 +3,17 @@
  * was opened on. No React and no `@/` aliases, so `node:test` can import it.
  */
 import { resolveSchedulingOverrideFormState } from './schedulingOverride.js';
-import { toLocalDateString } from './localDate.js';
+import { localDateKey, localTime } from '../../../lib/local-time.js';
 
 /** The form's values as the lesson holds them. */
 export function buildLessonEditBaseline(instance) {
   if (!instance?.datetime_start) return null;
-  const start = new Date(instance.datetime_start);
   const override = resolveSchedulingOverrideFormState(instance.metadata?.scheduling_override);
   return {
     instructor_employee_id: instance.instructor_employee_id || '',
     service_id: instance.service_id || '',
-    date: toLocalDateString(start),
-    time: start.toTimeString().slice(0, 5),
+    date: localDateKey(instance.datetime_start),
+    time: localTime(instance.datetime_start),
     useSchedulingOverride: override.enabled,
     selectedOverrideReasonCode: override.selectedReasonCode,
     customOverrideReason: override.customReason,

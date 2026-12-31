@@ -73,3 +73,24 @@ export function removalDescription({ fromTemplate = false, reminderSent = false 
     reminderSent ? 'כבר נשלחה תזכורת לשיעור, כדאי לעדכן.' : '',
   ].filter(Boolean).join(' ');
 }
+
+/**
+ * The reminder badge of a calendar card. It counts everyone the reminder is about: whoever is not marked
+ * yet, and whoever got a message, also after being marked (so a sent message never leaves the count).
+ * The bell counts messages sent; ✅ counts arrivals confirmed, once everyone got a message and someone
+ * confirmed. `shown` is false when nobody is left to remind. `participants` are participantsStillIn.
+ */
+export function summarizeReminders(participants = []) {
+  const isUnmarked = (participant) => (participant?.participant_status || 'scheduled') === 'scheduled';
+  const counted = participants.filter((participant) => isUnmarked(participant) || participant?.reminder_sent);
+  const total = counted.length;
+  const sent = counted.filter((participant) => participant.reminder_sent).length;
+  const accepted = counted.filter((participant) => participant.reminder_seen).length;
+  return {
+    shown: counted.some(isUnmarked),
+    total,
+    sent,
+    accepted,
+    badge: sent === total && accepted > 0 ? `✅ ${accepted}/${total}` : `🔔 ${sent}/${total}`,
+  };
+}

@@ -10,6 +10,7 @@ import React, {
 import { toast } from '@/lib/toast.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { organizationsInSession } from '@/admin/impersonation/session-stash.js';
 import { forgetTabOrg, readStoredOrgId, setActiveOrgId as rememberActiveOrg, watchOtherTabsOrg } from '@/lib/active-org.js';
 import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
@@ -159,7 +160,7 @@ export function OrgProvider({ children }) {
       const payload = await authenticatedFetch('user-context');
 
       const organizationsPayload = Array.isArray(payload?.organizations)
-        ? payload.organizations.filter((org) => org && org.id)
+        ? organizationsInSession(payload.organizations.filter((org) => org && org.id))
         : [];
 
       const invitesPayload = Array.isArray(payload?.incomingInvites)

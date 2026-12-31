@@ -127,6 +127,7 @@ test('saving a rate warns about past dates, earlier dates and an existing rate o
 
   const context = warnFor('2026-11-01');
   assert.equal(context.currentRate.id, 'riding-100', 'the rate in effect today');
+  assert.equal(context.previousRate.id, 'riding-120', 'the rate the new version replaces from its first day');
   assert.equal(context.nextRate.id, 'riding-120', 'the next scheduled rate');
   assert.equal(context.existingOnDate, null);
   assert.deepEqual(context.history.map((row) => row.id), ['riding-100', 'riding-120']);

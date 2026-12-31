@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel, employmentScopeText, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel, employmentScopeText, splitLessons, workingDaysText } from '../src/components/settings/employee-management/employee-overview.js';
 
 describe('what an employee does', () => {
   it('names the lessons and the office or management role together', () => {
@@ -55,4 +55,20 @@ it('the lessons of the week include those already marked, and not the cancelled 
   const { total, byEmployee } = countLessons([lesson('completed', 'a'), lesson('scheduled', 'a'), lesson('cancelled', 'a'), lesson('scheduled', 'b')]);
   assert.equal(total, 3);
   assert.deepEqual([...byEmployee], [['a', 2], ['b', 1]]);
+});
+
+it('a lesson that started and was not marked is a past one that waits, and no lesson is lost or counted twice', () => {
+  const now = new Date('2026-12-29T10:00:00Z');
+  const lesson = (id, status, start, participants = []) => ({ id, status, datetime_start: start, participants });
+  const { upcoming, past, waiting } = splitLessons([
+    lesson('yesterday', 'scheduled', '2026-12-28T09:00:00Z'),
+    lesson('this morning', 'scheduled', '2026-12-29T09:00:00Z'),
+    lesson('this afternoon', 'scheduled', '2026-12-29T14:00:00Z'),
+    lesson('held', 'completed', '2026-12-27T09:00:00Z'),
+    lesson('absent', 'completed', '2026-12-26T09:00:00Z', [{ participant_status: 'no_show' }]),
+    lesson('cancelled', 'cancelled', '2026-12-25T09:00:00Z'),
+  ], now);
+  assert.deepEqual(upcoming.map(({ id }) => id), ['this afternoon']);
+  assert.deepEqual(past.map(({ id }) => id), ['yesterday', 'this morning', 'held', 'absent']);
+  assert.equal(waiting, 2);
 });

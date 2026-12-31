@@ -64,6 +64,11 @@ describe('one-off offers (local stack)', () => {
     const [slot] = result.body.slots;
     assert.deepEqual([slot.kind, slot.start, slot.end, slot.count, slot.instructor_id], ['free', '08:00', '12:00', 1, org.employeeId]);
     const person = result.body.people[slot.candidates[0].entry_id];
+    const range = { start_date: day, end_date: day };
+    assert.equal((await read(org, { ...range, entry_id: slot.candidates[0].entry_id })).body.slots.length, 1);
+    assert.ok(slot.instructor_name);
+    assert.deepEqual((await read(org, { ...range, entry_id: org.employeeId })).body.slots, [], 'the places of one entry only');
+    assertStatus(await read(org, { ...range, entry_id: 'x' }), 400);
     assert.equal(person.student_id, students[0].studentId);
     assert.equal('identity_number' in person, false);
   });

@@ -23,6 +23,7 @@ import ErrorMessageText from '@/components/ui/ErrorMessageText.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { useLatestRequest } from '@/hooks/useLatestRequest.js';
+import DisableServiceDialog from '@/features/services/components/DisableServiceDialog.jsx';
 import {
   buildServiceForm,
   PAYMENT_MODEL_LABEL,
@@ -67,6 +68,8 @@ export default function ServicesPage() {
   const [loadError, setLoadError] = useState(null);
   const [formError, setFormError] = useState(null);
   const [formConflict, setFormConflict] = useState(false);
+  // The service that is about to be disabled and what does it, while the user is asked.
+  const [disabling, setDisabling] = useState(null);
   // The service the edit form was opened with, and the form as it opened.
   const [editedService, setEditedService] = useState(null);
   const [openedForm, setOpenedForm] = useState(() => buildServiceForm());
@@ -318,6 +321,14 @@ export default function ServicesPage() {
       return;
     }
 
+    if (formValues.id && editedService?.is_active !== false && !formValues.isActive) {
+      setDisabling({ service: editedService, run: saveForm });
+      return;
+    }
+    await saveForm();
+  };
+
+  const saveForm = async () => {
     setIsSubmitting(true);
     setFormError(null);
     setFormConflict(false);
@@ -582,7 +593,9 @@ export default function ServicesPage() {
                           variant="ghost"
                           size="sm"
                           className="sm:ms-2"
-                          onClick={() => handleToggleActive(service)}
+                          onClick={() => (service.is_active === false
+                            ? handleToggleActive(service)
+                            : setDisabling({ service, run: () => handleToggleActive(service) }))}
                           disabled={toggleId === service.id}
                         >
                           {service.is_active === false ? 'הפעלה' : 'השבתה'}
@@ -1085,7 +1098,7 @@ export default function ServicesPage() {
             <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2">
               <div>
                 <span className="block text-sm font-medium text-foreground">שירות פעיל</span>
-                <span className="text-xs text-neutral-500">אפשר להשבית שירות בלי למחוק אותו.</span>
+                <span className="text-xs text-neutral-500">לשירות מושבת אי אפשר לקבוע שיעורים חדשים.</span>
               </div>
               <Switch
                 aria-label="שירות פעיל"
@@ -1116,6 +1129,15 @@ export default function ServicesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <DisableServiceDialog
+        service={disabling?.service || null}
+        orgId={activeOrgId}
+        onCancel={() => setDisabling(null)}
+        onConfirm={() => {
+          setDisabling(null);
+          void disabling?.run();
+        }}
+      />
       {discardDialog}
     </PageLayout>
   );

@@ -438,6 +438,8 @@ describe('an instructor who was disabled', () => {
     ]);
     await generate(org);
     await change('Employees', org.employeeIds[1], { is_active: false });
+    const listed = await call(lessonTemplatesHandler, org, { method: 'GET' });
+    assert.deepEqual([own, other].map((mine) => listed.body.find((row) => row.id === mine.id).instructor.is_active), [false, true], 'its card says so');
     const [ownLesson] = await lessonsOf(org, own);
     const [otherLesson] = await lessonsOf(org, other);
     const toDisabled = { instructor_employee_id: org.employeeIds[1] };

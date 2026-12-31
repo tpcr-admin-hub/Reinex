@@ -16,6 +16,7 @@ import OrgDocumentsManager from '@/components/settings/OrgDocumentsManager.jsx';
 import AuditLogViewer from '@/components/settings/AuditLogViewer.jsx';
 import BillingSettingsWorkspace from '@/features/finance/components/BillingSettingsWorkspace.jsx';
 import LeaveDefaultSettings from '@/features/finance/components/LeaveDefaultSettings.jsx';
+import { isAdminOrOffice } from '@/features/students/utils/endpoints.js';
 import { fetchSettingsValue } from '@/features/settings/api/settings.js';
 import { useBillingPolicies } from '@/features/finance/hooks/useBillingPolicies.js';
 import { OnboardingCard } from '@/features/onboarding/components/OnboardingCard.jsx';
@@ -66,11 +67,10 @@ export default function Settings() {
 
   // Fetch org documents visibility setting
   useEffect(() => {
-    const isAdmin = normalizedRole === 'admin' || normalizedRole === 'owner';
-    
-    if (!session || !activeOrgId || isAdmin) {
-      // Admins always see the card, so set to true for them
-      setOrgDocsVisibility(isAdmin);
+    const alwaysSees = isAdminOrOffice(normalizedRole);
+
+    if (!session || !activeOrgId || alwaysSees) {
+      setOrgDocsVisibility(alwaysSees);
       return;
     }
 
@@ -115,6 +115,36 @@ export default function Settings() {
       </div>
     );
   }
+
+  // Management and the office always; an instructor when management opened the documents to them.
+  const orgDocumentsCard = storageEnabled && orgDocsVisibility ? (
+    <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] flex flex-col">
+      <CardHeader className="space-y-2 pb-3 flex-1">
+        <div className="flex items-start gap-2">
+          <div className="rounded-lg bg-blue-100 p-2 text-blue-600 transition-colors group-hover:bg-blue-600 group-hover:text-white">
+            <Briefcase className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <CardTitle className="text-lg font-bold text-slate-900">
+            מסמכי הארגון
+          </CardTitle>
+        </div>
+        <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
+          העלאה וניהול מסמכים ארגוניים כלליים (רישיונות, אישורים וכדומה)
+        </p>
+      </CardHeader>
+      <CardContent className="pt-0 mt-auto">
+        <Button 
+          size="sm" 
+          className="w-full gap-2" 
+          onClick={() => setSelectedModule('orgDocuments')} 
+          disabled={!orgReady}
+          variant={(!orgReady) ? 'secondary' : 'default'}
+        >
+          <Briefcase className="h-4 w-4" /> ניהול מסמכי ארגון
+        </Button>
+      </CardContent>
+    </Card>
+  ) : null;
 
   return (
     <PageLayout
@@ -428,38 +458,15 @@ export default function Settings() {
             </CardContent>
           </Card>
 
-          {/* Organization Documents Card - Show to admins always, or to members if visibility enabled */}
-          {(storageEnabled && orgDocsVisibility) && (
-          <Card className="group relative w-full overflow-hidden border-0 bg-white/80 shadow-md transition-all duration-200 hover:shadow-xl hover:scale-[1.02] flex flex-col">
-            <CardHeader className="space-y-2 pb-3 flex-1">
-              <div className="flex items-start gap-2">
-                <div className="rounded-lg bg-blue-100 p-2 text-blue-600 transition-colors group-hover:bg-blue-600 group-hover:text-white">
-                  <Briefcase className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <CardTitle className="text-lg font-bold text-slate-900">
-                  מסמכי הארגון
-                </CardTitle>
-              </div>
-              <p className="text-sm text-slate-600 leading-relaxed min-h-[2.5rem]">
-                העלאה וניהול מסמכים ארגוניים כלליים (רישיונות, אישורים וכדומה)
-              </p>
-            </CardHeader>
-            <CardContent className="pt-0 mt-auto">
-              <Button 
-                size="sm" 
-                className="w-full gap-2" 
-                onClick={() => setSelectedModule('orgDocuments')} 
-                disabled={!orgReady}
-                variant={(!orgReady) ? 'secondary' : 'default'}
-              >
-                <Briefcase className="h-4 w-4" /> ניהול מסמכי ארגון
-              </Button>
-            </CardContent>
-          </Card>
-          )}
+          {orgDocumentsCard}
 
         </div>
         )}
+
+        {/* What a member who is not management finds here */}
+        {!canManageSessionForm && orgDocumentsCard ? (
+          <div className="settings-tiles grid w-full gap-2 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">{orgDocumentsCard}</div>
+        ) : null}
 
         {/* Floating dialog for the selected module */}
         <Dialog open={Boolean(selectedModule)} onOpenChange={(open) => { if (!open) requestCloseModule(); }}>

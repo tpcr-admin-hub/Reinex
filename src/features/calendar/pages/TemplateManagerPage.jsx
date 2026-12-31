@@ -38,6 +38,7 @@ import { resolveUserErrorMessage } from '@/lib/error-support.js';
 import { toast } from '@/lib/toast.jsx';
 import { hasUnsavedChanges } from '@/lib/unsaved-changes.js';
 import { ceilClockTimeToGrid } from '@/lib/time-grid.js';
+import { localWeekday } from '@/lib/local-time.js';
 
 const EMPTY_WAITING_MATCHES = {
   summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
@@ -46,10 +47,10 @@ const EMPTY_WAITING_MATCHES = {
   candidates: [],
 };
 
-// The templates page opens on the day matching the user's browser "today" (falling
+// The templates page opens on the day matching the farm's "today" (falling
 // back to Sunday), so the most relevant day shows first without needing a query param.
-function getBrowserDayToken() {
-  const jsDay = new Date().getDay();
+function getTodayDayToken() {
+  const jsDay = localWeekday(new Date());
   return DAY_OPTIONS.find((day) => day.jsDay === jsDay)?.value || 'sunday';
 }
 
@@ -131,7 +132,7 @@ function TemplateManager() {
   const [templateViewMode, setTemplateViewMode] = useState(() => (searchParams.get('view') === 'week' ? 'week' : 'day'));
   const [selectedDay, setSelectedDay] = useState(() => {
     const param = searchParams.get('day');
-    return DAY_OPTIONS.some((day) => day.value === param) ? param : getBrowserDayToken();
+    return DAY_OPTIONS.some((day) => day.value === param) ? param : getTodayDayToken();
   });
   const [waitingMatches, setWaitingMatches] = useState({
     capacity: EMPTY_WAITING_MATCHES,
@@ -200,7 +201,7 @@ function TemplateManager() {
     }
     setTemplateViewMode(searchParams.get('view') === 'week' ? 'week' : 'day');
     const nextDay = searchParams.get('day');
-    setSelectedDay(DAY_OPTIONS.some((day) => day.value === nextDay) ? nextDay : getBrowserDayToken());
+    setSelectedDay(DAY_OPTIONS.some((day) => day.value === nextDay) ? nextDay : getTodayDayToken());
   }, [searchParams]);
 
   useEffect(() => {

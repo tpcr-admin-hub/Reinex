@@ -33,7 +33,7 @@ export function outcomeLabel(contact) {
 
 /** What the new lesson window opens with: the time as the calendar's own selection, and the client. */
 export function offerBooking({ slot, person, time }) {
-  const start = new Date(`${slot.date}T${time}:00`);
+  const start = new Date(`${slot.date}T${time}:00`); // A grid Date (gridTime.js).
   return {
     selection: {
       start,
@@ -61,4 +61,10 @@ export function contactBody({ slot, candidate, time, outcome }) {
     offered_start: localDateTimeToUtc(slot.date, time),
     outcome,
   };
+}
+
+/** Whether a saved lesson (the body it was created with) is of the person an offer was for. */
+export function isLessonOfPerson(lesson, person) {
+  return (lesson?.student_ids || []).includes(person.student_id)
+    || (lesson?.client_profile_ids || []).includes(person.client_profile_id);
 }

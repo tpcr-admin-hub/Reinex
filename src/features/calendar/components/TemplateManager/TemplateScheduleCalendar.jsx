@@ -1,3 +1,4 @@
+import { templateStopReason } from '@/lib/template-stop.js';
 import { useEffect, useMemo, useRef } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import interactionPlugin from '@fullcalendar/interaction';
@@ -19,7 +20,7 @@ import { breakTypeLabel } from '../../utils/breakOptions.js';
 import { resolveSchedulerLicenseKey } from '../../utils/schedulerLicense.js';
 import { useRuntimeConfig } from '@/runtime/RuntimeConfigContext.jsx';
 import { toast } from '@/lib/toast.jsx';
-import { splitTemplateParticipants } from '@/features/students/utils/student-status.js';
+import { describeInactiveParticipants, describeStudentStatus, splitTemplateParticipants } from '@/features/students/utils/student-status.js';
 import '../reinex-fullcalendar.css';
 import './template-schedule-calendar.css';
 
@@ -409,8 +410,8 @@ function TemplateEventContent({ event }) {
     );
   }
 
-  const participants = getVisibleParticipants(template);
   const serviceColor = getServiceColor(template);
+  const notice = [templateStopReason(template), template?.is_active === false ? '' : describeInactiveParticipants(template?.participants)].filter(Boolean).join(' • ');
 
   const card = (
     <div
@@ -434,6 +435,7 @@ function TemplateEventContent({ event }) {
           ) : null}
         </div>
       </div>
+      {notice ? <div className="text-[0.7rem] font-semibold leading-tight text-amber-700" data-template-notice>{notice}</div> : null}
       <div className="reinex-template-event-card__service">{getServiceName(template)}</div>
       <div className="reinex-template-event-card__time">
         <Clock className="h-3 w-3" />
@@ -443,19 +445,23 @@ function TemplateEventContent({ event }) {
     </div>
   );
 
-  if (participants.length < 2) return card;
+  const everyone = template?.participants || [];
+  if (everyone.length < 2) return card;
 
   return (
     <TooltipProvider delayDuration={1500}>
       <Tooltip>
         <TooltipTrigger asChild>{card}</TooltipTrigger>
         <TooltipContent side="top" className="text-right">
-          {participants.map((p, i) => (
-            <div key={p.id || i} className={p.statusView?.state === 'active' ? '' : 'opacity-70'}>
-              {getPersonName(p?.student)}
-              {p.statusView?.state === 'active' ? null : ` · ${p.statusView.label}`}
-            </div>
-          ))}
+          {everyone.map((p, i) => {
+            const status = describeStudentStatus(p?.student);
+            return (
+              <div key={p.id || i} className={status.state === 'active' ? '' : 'opacity-70'}>
+                {getPersonName(p?.student)}
+                {status.state === 'active' ? null : ` · ${status.label}`}
+              </div>
+            );
+          })}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

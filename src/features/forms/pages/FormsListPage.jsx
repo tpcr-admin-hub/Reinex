@@ -33,6 +33,7 @@ import { normalizeMembershipRole, isAdminOrOffice } from '@/features/students/ut
 import { useSessionReportsEnabled } from '@/features/sessions/config/session-reports-permission.js';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import { resolveUserErrorMessage } from '@/lib/error-support.js';
+import { formatInstant } from '@/lib/local-time.js';
 
 function getDraftDefaultsByUsage(usage) {
   if (usage === 'waiting_list_intake') {
@@ -220,12 +221,7 @@ export default function FormsListPage() {
   };
 
   function formatDate(dateString) {
-    if (!dateString) return '—';
-    try {
-      return new Date(dateString).toLocaleDateString('he-IL');
-    } catch {
-      return '—';
-    }
+    return formatInstant(dateString, { day: 'numeric', month: 'numeric', year: 'numeric' }) || '—';
   }
 
   function getUsageLabel(value) {

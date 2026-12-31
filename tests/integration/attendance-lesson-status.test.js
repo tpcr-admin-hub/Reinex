@@ -208,6 +208,60 @@ describe('attendance moves the lesson status (local stack)', () => {
     assert.deepEqual(await read(), waived, 'the waiver is the first one, untouched');
   });
 
+  it('the calendar tells the office that a charge was waived, and approving the absence as it is keeps the waiver', async () => {
+    const { lesson, participants } = await seedPastLesson(org, 1);
+    const id = participants[0].id;
+    const saved = await callAttendance(org, {
+      instance_id: lesson.id, participant_id: id, participant_status: 'no_show', is_excused: true, instructor_compensation_decision: 'not_compensated',
+    });
+    assert.ok(saved.status < 300, JSON.stringify(saved.body));
+    const day = localDateKey(lesson.datetime_start);
+    const context = { env: { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY }, log: Object.assign(() => {}, { info: () => {}, warn: () => {}, error: () => {} }), res: null };
+    await calendarHandler(context, {
+      method: 'GET', headers: { authorization: `Bearer ${org.token}`, 'x-org-id': org.orgId },
+      query: { org_id: org.orgId, start_date: day, end_date: day }, params: {},
+    });
+    const body = typeof context.res.body === 'string' ? JSON.parse(context.res.body) : context.res.body;
+    const row = (Array.isArray(body) ? body : body.instances).find((entry) => entry.id === lesson.id);
+    assert.ok(row.participants[0].charge_waived_at);
+
+    await mark(org, lesson.id, id, 'no_show');
+    const { data: after } = await admin.from('lesson_participants').select('charge_waived_at').eq('id', id).single();
+    assert.ok(after.charge_waived_at);
+  });
+
+  it('the preview of the status an absence already has says what it charges', async () => {
+    const service = await insertRow('Services', { org_id: org.orgId, name: `מחיר ${RUN_ID}`, duration_minutes: 45 });
+    await insertRow('service_price_history', { org_id: org.orgId, service_id: service.id, effective_date: '2020-01-01', amount: 10000 });
+    await insertRow('SettingsHistory', { org_id: org.orgId, key: 'billing_consumption_policy', effective_date: '2000-01-01', settings_value: { attended: true, no_show: true } });
+    const { lesson, participants } = await seedPastLesson({ ...org, serviceId: service.id }, 1);
+    await mark(org, lesson.id, participants[0].id, 'no_show');
+    const preview = await callAttendance(org, {
+      action: 'preview-participant-status-change', instance_id: lesson.id, participant_id: participants[0].id, target_participant_status: 'no_show',
+    });
+    const body = typeof preview.body === 'string' ? JSON.parse(preview.body) : preview.body;
+    assert.equal(preview.status, 200, JSON.stringify(body));
+    assert.equal(body.projected.billing_amount_after, 10000);
+  });
+
+  it('the preview of "attended" on an unmarked lesson of a fund says the copay, the pay, the claim and the quota', async () => {
+    const { lesson, participants: [participant] } = await seedPastLesson(org, 1);
+    const provider = await insertRow('hmo_providers', { org_id: org.orgId, name: `קופה מכסה ${RUN_ID}` });
+    const track = await insertRow('hmo_provider_tracks', { org_id: org.orgId, provider_id: provider.id, service_id: org.serviceId, name: 'מסלול' });
+    await insertRow('hmo_authorizations', {
+      org_id: org.orgId, student_id: participant.student_id, service_id: org.serviceId, provider_id: provider.id, provider_track_id: track.id,
+      valid_from: '2000-01-01', authorized_lessons: 10, covered_insurer_claim_amount: 9000, covered_customer_charge_amount: 3000, status: 'active',
+    });
+    const preview = await callAttendance(org, {
+      action: 'preview-participant-status-change', instance_id: lesson.id, participant_id: participant.id, target_participant_status: 'attended',
+    });
+    const { outcome } = typeof preview.body === 'string' ? JSON.parse(preview.body) : preview.body;
+    assert.deepEqual(outcome.charge, { before: 3000, after: 3000, blocked: null, already_counted: true });
+    assert.deepEqual(outcome.pay, { before: 0, after: 0, missing_rate: true });
+    assert.deepEqual(outcome.fund, { name: provider.name, claim: 9000 });
+    assert.deepEqual(outcome.quota, { takes_lesson: true, exhausted: false, used: 1, total: 10 });
+  });
+
   it('a lesson sent to a fund cannot go back to unmarked until the line is no longer active', async () => {
     const { lesson, participants: [participant] } = await seedPastLesson(org, 1);
     await mark(org, lesson.id, participant.id, 'attended');

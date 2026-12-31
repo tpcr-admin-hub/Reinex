@@ -15,6 +15,7 @@ import {
   buildGenerationReview,
   clearGenerationReview,
   getActionableGenerationIssues,
+  previewReplacesReview,
   getRetryableGenerationFailures,
   readGenerationReview,
   writeGenerationReview,
@@ -76,9 +77,7 @@ function getIssueTypeLabel(type) {
     case 'instructor_overlap':
       return 'חפיפה למדריך/ה';
     case 'instructor_inactive':
-      return 'כרטיס העובד/ת מושבת';
-    case 'service_inactive':
-      return 'השירות מושבת';
+      return 'המדריך הושבת';
     case 'instructor_on_leave':
       return 'היעדרות של המדריך/ה';
     case 'student_overlap':
@@ -201,8 +200,9 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
   const canPreview = activeMode === 'retry_failed' ? canRunRetry : canRunFullRange;
   const currentIssues = useMemo(() => getActionableGenerationIssues(result), [result]);
   const currentRetryableFailures = useMemo(() => getRetryableGenerationFailures(result), [result]);
-  const visibleIssues = currentIssues.length > 0 ? currentIssues : (savedReview?.issues || []);
-  const visibleRetryableFailures = currentRetryableFailures.length > 0 ? currentRetryableFailures : (savedReview?.retryableFailures || []);
+  // After a run the list is what it found: an item that was fixed is no longer a problem.
+  const visibleIssues = result ? currentIssues : (savedReview?.issues || []);
+  const visibleRetryableFailures = result ? currentRetryableFailures : (savedReview?.retryableFailures || []);
   const generationWarnings = useMemo(() => (
     Array.isArray(result?.warnings) ? result.warnings : []
   ), [result]);
@@ -335,7 +335,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
       setResult(payload || null);
       setLastPreviewRequestKey(requestMode === 'retry_failed' ? retryRequestKey : fullRequestKey);
 
-      if (getActionableGenerationIssues(payload).length > 0) {
+      if (previewReplacesReview(requestMode) && getActionableGenerationIssues(payload).length > 0) {
         persistIssuesReview(payload, 'preview', requestMode);
       }
     } catch (err) {
@@ -433,7 +433,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                     type="button"
                     variant={activeMode === 'retry_failed' ? 'default' : 'outline'}
                     size="sm"
-                    disabled={visibleRetryableFailures.length === 0}
+                    disabled={retryItems.length === 0}
                     onClick={() => switchMode('retry_failed')}
                   >
                     פריטים לטיפול בלבד
@@ -506,7 +506,7 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
             <Alert className="border-blue-200 bg-blue-50 text-blue-950">
               <AlertTriangle className="h-4 w-4 text-blue-700" />
               <AlertDescription>
-                מצב ניסיון חוזר פועל על {visibleRetryableFailures.length} פריטים שנשמרו מהסקירה, ולא מריץ מחדש את כל הטווח.
+                מצב ניסיון חוזר פועל על {retryItems.length} פריטים שנשמרו מהסקירה, ולא מריץ מחדש את כל הטווח.
               </AlertDescription>
             </Alert>
           )}
@@ -547,6 +547,15 @@ export function ManualGenerationDialog({ open, onClose, onApplied, onReviewState
                 )}
                 <div className="rounded border bg-white p-2">שיעורים שנכשלו: <span className="font-medium">{result.summary?.apply_errors ?? 0}</span></div>
               </div>
+
+              {(result.stopped_services || []).length > 0 && (
+                <p className="rounded border bg-white p-2 text-sm">
+                  לא נוצרים כי השירות הושבת:{' '}
+                  {result.stopped_services.map((service) => (
+                    `${service.service_name} (${service.templates === 1 ? 'שיעור קבוע אחד' : `${service.templates} שיעורים קבועים`})`
+                  )).join(', ')}.
+                </p>
+              )}
 
               {(result.summary?.hmo_coverage_warnings ?? 0) > 0 && (
                 <Alert className="border-amber-300 bg-amber-50 text-amber-950">

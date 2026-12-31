@@ -1,464 +1,12 @@
 import { formatCurrency } from './currency.js';
-
-const ACTION_LABELS_HE = {
-  'money.payment_recorded': 'נרשם תשלום או זיכוי',
-  'money.manual_charge_recorded': 'נוסף חיוב ללקוח/ה',
-  'money.transaction_cancelled': 'תנועת כסף בוטלה',
-  'money.hmo_lines_submitted': 'שיעורים סומנו כהוגשו לקופה',
-  'money.hmo_submission_voided': 'סימון הגשה לקופה בוטל',
-  'money.hmo_line_rejected': 'נרשמה דחייה של קופה',
-  'money.hmo_rejection_charge_changed': 'שונה החיוב של שיעור שנדחה',
-  'money.hmo_line_resubmitted': 'שיעור הוגש לקופה מחדש',
-  'money.hmo_rejection_closed': 'דחייה של קופה נסגרה',
-  'money.hmo_month_closed': 'חודש של קופה נסגר עם פער',
-  'money.hmo_month_reopened': 'חודש של קופה נפתח מחדש',
-  'money.hmo_payment_recorded': 'נרשם תשלום מקופה',
-  'money.hmo_authorization_added': 'נוסף אישור קופה',
-  'money.hmo_authorization_changed': 'אישור קופה עודכן',
-  'money.hmo_authorization_cancelled': 'אישור קופה בוטל',
-  'money.hmo_provider_added': 'נוספה קופה או גוף מממן',
-  'money.hmo_provider_changed': 'פרטי הקופה עודכנו',
-  'money.hmo_provider_removed': 'קופה או גוף מממן הוסרו',
-  'money.hmo_track_added': 'נוסף מסלול של קופה',
-  'money.hmo_track_changed': 'מסלול של קופה עודכן',
-  'money.hmo_track_removed': 'מסלול של קופה הוסר',
-  'service.created': 'נוצר שירות',
-  'service.updated': 'שירות עודכן',
-  'guardian.created': 'נוספו פרטי הורה',
-  'guardian.updated': 'פרטי הורה עודכנו',
-  'guardian.deleted': 'פרטי הורה נמחקו',
-  'leave.added': 'נרשמה חופשה',
-  'leave.updated': 'חופשה עודכנה',
-  'leave.cancelled': 'חופשה בוטלה',
-  'leave.pay_method_saved': 'שונה אופן התשלום על חופשה',
-  'leave.pay_method_cancelled': 'שינוי עתידי בתשלום על חופשה בוטל',
-  'leave.balance_added': 'נוסף שינוי ביתרת החופשה',
-  'leave.balance_changed': 'שינוי ביתרת החופשה עודכן',
-  'leave.balance_removed': 'שינוי ביתרת החופשה הוסר',
-  'calendar.break.created': 'נוספה הפסקה',
-  'calendar.break.updated': 'הפסקה עודכנה',
-  'calendar.break.removed': 'הפסקה הוסרה',
-  'calendar.break_template.created': 'נוספה הפסקה קבועה',
-  'calendar.break_template.updated': 'הפסקה קבועה עודכנה',
-  'calendar.break_template.removed': 'הפסקה קבועה הוסרה',
-  'settings.student_tag_create': 'נוספה תגית תלמידים',
-  'settings.student_tag_rename': 'שם של תגית תלמידים שונה',
-  'settings.student_tag_delete': 'תגית תלמידים נמחקה',
-  'money.rate_saved': 'נשמר תעריף שכר',
-  'money.rate_cancelled': 'תעריף שכר עתידי בוטל',
-  'money.pay_correction_added': 'נוסף תיקון שכר',
-  'money.pay_correction_changed': 'תיקון שכר עודכן',
-  'money.pay_correction_removed': 'תיקון שכר הוסר',
-  'money.office_hours_saved': 'נשמרו שעות עבודה',
-  'money.office_hours_removed': 'שעות עבודה הוסרו',
-  'calendar.instance.created': 'נוצר שיעור',
-  'calendar.instance.updated': 'שיעור עודכן',
-  'calendar.lesson_instance.created': 'נוצר שיעור',
-  'calendar.instance_created': 'נוצר שיעור ביומן',
-  'calendar.instance_updated': 'שיעור עודכן ביומן',
-  'calendar.instance_cancelled': 'שיעור בוטל ביומן',
-  'calendar.lesson_participant.added': 'נוסף משתתף לשיעור',
-  'calendar.lesson_participant.removed': 'משתתף הוסר מהשיעור',
-  'calendar.lesson_participant.attendance_updated': 'נוכחות עודכנה',
-  'calendar.lesson_participant.attended_by_instance_completion': 'סומנה הגעה עם סיום השיעור',
-  'calendar.lesson_participant.cancelled_by_instance': 'ההשתתפות בוטלה עם השיעור',
-  'calendar.lesson_participant.reminder_updated': 'תזכורת לשיעור עודכנה',
-  'calendar.lesson_participant.restored_to_scheduled': 'סימון הנוכחות בוטל',
-  'calendar.lesson_participant.status_transition_applied': 'סטטוס ההשתתפות השתנה',
-  'client_profile.created': 'נוצר לקוח',
-  'client_profile.updated': 'פרטי לקוח עודכנו',
-  'client_profile.left': 'נרשמה עזיבה של לקוח',
-  'client_profile.returned': 'לקוח חזר לפעילות',
-  'client_profile.required_form_field_update': 'פרטי לקוח עודכנו מטופס',
-  'client_profile.guardian_linked_from_waiting_list_intake': 'שויך אפוטרופוס מטופס קליטה',
-  'client_profile.waiting_list_intake_profile_updated': 'פרטי לקוח עודכנו מטופס קליטה',
-  'form.template_created': 'נוצר טופס',
-  'form.template_updated': 'טופס עודכן',
-  'form.template_published': 'טופס פורסם',
-  'form.template_deactivated': 'טופס הושבת',
-  'form.template_publish_structure_migrated': 'מבנה הטופס הועבר לגרסה החדשה',
-  'form_template.published': 'טופס פורסם',
-  'form_template.reactivated': 'טופס הופעל מחדש',
-  'form_block.created': 'נוצר חלק משותף לטפסים',
-  'form_block.updated': 'חלק משותף לטפסים עודכן',
-  'form_block.deactivated': 'חלק משותף לטפסים הושבת',
-  'form_submission.initiated': 'טופס נשלח למילוי',
-  'form_submission.resent': 'טופס נשלח שוב',
-  'form_submission.completed': 'טופס הוגש',
-  'form_submission.required_form.prepared': 'טופס חובה הוכן לשליחה',
-  'form_submission.required_form.submitted': 'טופס חובה הוגש',
-  'form_submission.waiting_list_intake.prepared': 'טופס קליטה הוכן לשליחה',
-  'form_submission.waiting_list_intake.completed': 'טופס קליטה הוגש',
-  'required_form.invite_sent': 'נשלח טופס חובה',
-  'waiting_list_intake.invite_sent': 'נשלח טופס קליטה',
-  'client_profile.waiting_list_prospect.created': 'נוצר מתעניין לרשימת ההמתנה',
-  'client_profile.waiting_list_prospect.updated': 'פרטי מתעניין ברשימת ההמתנה עודכנו',
-  'client_profile.reused_for_one_time_customer': 'לקוח קיים נבחר כלקוח חד־פעמי',
-  'instructor.service_capabilities.updated': 'השירותים של העובד עודכנו',
-  'invitation.accepted': 'הזמנה התקבלה',
-  'invitation.declined': 'הזמנה נדחתה',
-  'invitation.expired': 'תוקף ההזמנה פג',
-  'invitation.resent': 'הזמנה נשלחה שוב',
-  'invitation.send_failed': 'שליחת הזמנה נכשלה',
-  'session_report.created': 'נשמר דיווח מפגש',
-  'session_report.updated': 'דיווח מפגש עודכן',
-  'session_report.voided': 'דיווח מפגש בוטל',
-  'session_report.reviewed': 'דיווח מפגש אושר',
-  'student.pseudonymized': 'פרטי תלמיד נאטמו',
-  'student.reactivated_from_waiting_list_match': 'תלמיד הוחזר לפעילות מרשימת ההמתנה',
-  'waiting_list.entry.created': 'נוספה רשומה לרשימת ההמתנה',
-  'waiting_list.entry.created_from_intake': 'נוספה רשומה לרשימת ההמתנה מטופס קליטה',
-  'waiting_list.entry.matched': 'רשומה ברשימת ההמתנה שובצה',
-  'waiting_list.entry.updated_from_intake': 'רשומה ברשימת ההמתנה עודכנה מטופס קליטה',
-
-  // Calendar
-  'template.created': 'נוצר שיעור קבוע חדש',
-  'template.updated': 'עודכן שיעור קבוע קיים',
-  'template.deactivated': 'שיעור קבוע הושבת',
-  'template.reactivated': 'שיעור קבוע הופעל מחדש',
-  'template.override_created': 'נוצרה החרגה לשיעור קבוע',
-  'template.override_deleted': 'החרגה לשיעור קבוע בוטלה',
-  'calendar.generation_dry_run': 'בוצעה בדיקת יצירת מופעים',
-  'calendar.generation_applied': 'נוצרו מופעים ביומן',
-  'student.lessons_bulk_cancelled': 'בוטלו שיעורים לתלמיד',
-
-  // Who opened a record
-  'access.student.viewed': 'צפייה בפרטי תלמיד',
-  'access.client_profile.viewed': 'צפייה בפרטי לקוח',
-  'access.document.viewed': 'צפייה במסמך',
-  'access.document.downloaded': 'הורדת מסמך',
-  'access.students.exported': 'ייצוא רשימת התלמידים',
-  'access.student.viewed.refused': 'נדחה ניסיון לצפות בפרטי תלמיד',
-  'access.client_profile.viewed.refused': 'נדחה ניסיון לצפות בפרטי לקוח',
-  'access.document.viewed.refused': 'נדחה ניסיון לצפות במסמך',
-  'access.document.downloaded.refused': 'נדחה ניסיון להוריד מסמך',
-  'access.students.exported.refused': 'נדחה ניסיון לייצא את רשימת התלמידים',
-
-  // Students
-  'student.created': 'נוצר תלמיד חדש',
-  'student.updated': 'פרטי תלמיד עודכנו',
-  'student.deleted': 'תלמיד נמחק',
-  'student.lesson_attendance_restored': 'שוחזרה נוכחות תלמיד',
-  'student.lesson_attendance_changed': 'עודכן סטטוס נוכחות תלמיד',
-  'students.bulk_update': 'בוצע עדכון מרובה לתלמידים',
-  'status.changed': 'שינוי סטטוס תלמיד',
-
-  // Instructors
-  'instructor.created': 'נוצר כרטיס עובד',
-  'instructor.updated': 'כרטיס העובד עודכן',
-  'instructor.deleted': 'כרטיס עובד נמחק',
-
-  // Membership / Invitations
-  'member.invited': 'נשלחה הזמנה לחבר צוות',
-  'member.linked_to_employee': 'חבר ארגון שויך לעובד קיים',
-  'member.removed': 'חבר צוות הוסר מהארגון',
-  'member.role_changed': 'תפקיד חבר צוות שונה',
-  'invitation.revoked': 'הזמנה בוטלה',
-
-  // Storage
-  'storage.migrated_to_byos': 'אחסון הארגון הועבר',
-  'account.profile_updated': 'פרטי החשבון עודכנו',
-  'account.setup_completed': 'הושלמו פרטי החשבון',
-  'account.deactivated': 'חשבון הושבת',
-  'account.reactivated': 'חשבון הופעל מחדש',
-  'account.deactivation_blocked': 'השבתת חשבון נדחתה',
-  'account.reactivation_blocked': 'הפעלת חשבון נדחתה',
-  local_export_started: 'התחיל ייצוא מקומי',
-  local_export_completed: 'הושלם ייצוא מקומי',
-  local_export_failed: 'ייצוא מקומי נכשל',
-  local_import_analyzed: 'נבדק קובץ לייבוא',
-  local_import_applied: 'הושלם ייבוא מקומי',
-  local_import_failed: 'ייבוא מקומי נכשל',
-  'storage.configured': 'אחסון הארגון הוגדר',
-  'storage.updated': 'הגדרות האחסון עודכנו',
-  'storage.disconnected': 'האחסון נותק',
-  'storage.reconnected': 'האחסון חובר מחדש',
-  'storage.grace_period_started': 'החל מצב חסד לאחסון',
-  'storage.files_deleted': 'נמחקו קבצים עקב סיום תקופת חסד',
-  'storage.bulk_download': 'בוצעה הורדה מרוכזת של קבצים',
-
-  // Files / Documents
-  'file.uploaded': 'הועלה קובץ חדש',
-  'file.deleted': 'קובץ נמחק',
-  'files.bulk_downloaded': 'בוצעה הורדה מרוכזת של קבצים',
-  'document.updated': 'פרטי מסמך עודכנו',
-
-  // Sessions
-  'session.created': 'נוצר דיווח חדש',
-  'session.resolved': 'דיווח טופל',
-  'session.deleted': 'דיווח נמחק',
-
-  // Backup
-  'backup.created': 'נוצר גיבוי חדש',
-  'backup.restored': 'בוצע שחזור מגיבוי',
-
-  // Settings / Permissions
-  'settings.updated': 'הגדרות הארגון עודכנו',
-  'logo.updated': 'לוגו הארגון עודכן',
-  'permission.enabled': 'הרשאה הופעלה',
-  'permission.disabled': 'הרשאה הושבתה',
-  'permission.updated': 'הגדרת הרשאה עודכנה',
-
-  // Legacy uppercase variants
-  STUDENT_CREATED: 'נוצר תלמיד חדש',
-  STUDENT_UPDATED: 'פרטי תלמיד עודכנו',
-  STUDENT_DELETED: 'תלמיד נמחק',
-  STATUS_CHANGED: 'שינוי סטטוס תלמיד',
-  GUARDIAN_CREATED: 'נוסף אפוטרופוס',
-  GUARDIAN_UPDATED: 'פרטי אפוטרופוס עודכנו',
-  GUARDIAN_DELETED: 'אפוטרופוס נמחק',
-  DOCUMENT_UPLOADED: 'הועלה מסמך',
-  DOCUMENT_DELETED: 'מסמך נמחק',
-  LESSON_ASSIGNED: 'שיעור שובץ',
-  LESSON_CANCELLED: 'שיעור בוטל',
-  ENROLLMENT_CREATED: 'נוצרה הרשמה',
-  ENROLLMENT_DELETED: 'הרשמה בוטלה',
-  TEMPLATE_CREATED: 'נוצר שיעור קבוע חדש',
-  TEMPLATE_UPDATED: 'עודכן שיעור קבוע קיים',
-
-  // Forms
-  'form_template.created': 'נוצר טופס חדש',
-  'form_template.updated': 'טופס עודכן',
-  'form_template.deleted': 'טופס הושבת',
-};
-
-const CATEGORY_LABELS_HE = {
-  calendar: 'לוח שנה',
-  storage: 'אחסון',
-  backup: 'גיבוי',
-  settings: 'הגדרות',
-  students: 'תלמידים',
-  files: 'מסמכים',
-  sessions: 'מפגשים',
-  session: 'מפגשים',
-  membership: 'חברות בארגון',
-  permissions: 'הרשאות',
-  instructors: 'מדריכים',
-  forms: 'טפסים',
-  finance: 'כספים',
-  account: 'חשבון אישי',
-  local_data_portability: 'ייצוא וייבוא מקומי',
-  system_admin: 'ניהול מערכת',
-};
-
-const DETAIL_LABELS_HE = {
-  authorization_id: 'מזהה האישור',
-  authorized_lessons: 'מספר המפגשים שאושרו',
-  authorization_reference: 'מספר האישור',
-  expires_at: 'עד תאריך',
-  reminder_date: 'תזכורת',
-  provider_track_id: 'מסלול',
-  track_id: 'מזהה המסלול',
-  covered_customer_charge_amount: 'תשלום הלקוח',
-  covered_insurer_claim_amount: 'תשלום הקופה',
-  post_coverage_policy: 'אחרי ניצול הזכאות',
-  post_coverage_customer_charge_amount: 'מחיר אחרי ניצול הזכאות',
-  name: 'שם',
-  color: 'צבע',
-  payment_model: 'שכר ההדרכה',
-  required_forms: 'טפסי חובה',
-  report_form_id: 'טופס הדיווח',
-  leave_type: 'סוג החופשה',
-  start_date: 'מתאריך',
-  end_date: 'עד תאריך',
-  quantity_days: 'מספר הימים',
-  datetime_start: 'מועד',
-  student_count: 'מספר התלמידים',
-  effective_date: 'מתאריך',
-  rate_before: 'תעריף קודם',
-  rate_after: 'תעריף חדש',
-  pay_basis: 'סוג התעריף',
-  attendance_date: 'יום',
-  other_minutes: 'דקות עבודה',
-  correction_type: 'סוג התיקון',
-  month: 'חודש',
-  line_count: 'מספר השיעורים',
-  gap_amount: 'פער',
-  client_charge: 'תשלום הלקוח',
-  transaction_id: 'מזהה התנועה',
-  student_id: 'תלמיד',
-  student_name: 'שם תלמיד',
-  guardian_id: 'מזהה אפוטרופוס',
-  guardian: 'אפוטרופוס',
-  instructor_employee_id: 'מדריך',
-  service_id: 'שירות',
-  form_template_id: 'טופס',
-  new_version: 'גרסה חדשה',
-  template_version: 'גרסת טופס',
-  valid_from: 'מתאריך',
-  valid_until: 'עד תאריך',
-  duration_minutes: 'משך',
-  day_of_week: 'יום בשבוע',
-  time_of_day: 'שעה',
-  grace_period_days: 'ימי חסד',
-  grace_ends_at: 'סיום תקופת חסד',
-  storage_mode: 'מצב אחסון',
-  role: 'תפקיד',
-  old_role: 'הרשאה קודמת',
-  new_role: 'הרשאה חדשה',
-  removed_role: 'ההרשאה שהוסרה',
-  teaches: 'העברת שיעורים',
-  status: 'סטטוס',
-  participant_status: 'סטטוס השתתפות',
-  lesson_status: 'סטטוס שיעור',
-  previous: 'לפני',
-  next: 'אחרי',
-  requested: 'התבקש',
-  success: 'הצליח',
-  action: 'פעולה',
-  error: 'שגיאה',
-  mode: 'מצב',
-  default_notification_method: 'שיטת התראה ברירת מחדל',
-  notification_method: 'שיטת התראה',
-  updated_fields: 'שדות שעודכנו',
-  changed_fields: 'שדות שעודכנו',
-  removed_fields: 'שדות שערכם לא נשמר',
-  first_name: 'שם פרטי',
-  last_name: 'שם משפחה',
-  middle_name: 'שם אמצעי',
-  identity_number: 'תעודת זהות',
-  employee_id: 'מספר עובד',
-  employee_type: 'סוג עובד',
-  employment_scope: 'היקף משרה',
-  working_days: 'ימי עבודה',
-  annual_leave_days: 'ימי חופשה בשנה',
-  is_active: 'פעיל',
-  user_id: 'קישור לחשבון',
-  instructor_types: 'סוגי מדריך',
-  instructor_profile: 'פרטי ההדרכה',
-  service_capabilities: 'שירותים וזמינות',
-  phone: 'טלפון',
-  email: 'אימייל',
-  notes: 'הערות',
-  metadata: 'פרטים נוספים',
-  service_ids: 'שירותים',
-  previous_service_ids: 'שירותים קודמים',
-  reason: 'סיבה',
-  amount: 'סכום',
-  decision: 'החלטה',
-  guardian_change: 'שינוי אפוטרופוס',
-  relationship: 'מערכת יחסים',
-  reject_reason: 'סיבת דחייה',
-  cancelled_count: 'כמות שבוטלה',
-  instance_count: 'כמות מופעים',
-  from_date: 'מתאריך',
-  billing_amount_reversed: 'סכום שהוחזר לתלמיד',
-  billing_amount_added: 'סכום שחויב לתלמיד',
-  instructor_earning_removed: 'סכום שהוסר משכר מדריך',
-  instructor_earning_added: 'סכום שהתווסף לשכר מדריך',
-  instructor_attendance_worked_minutes: 'דקות המפגשים של המדריך באותו יום',
-  hmo_task_resolved: 'משימת תביעה טופלה',
-  previous_status: 'סטטוס קודם',
-  next_status: 'סטטוס חדש',
-  impacts: 'השפעות',
-  projected: 'חיזוי',
-  requested_instructor_compensation_decision: 'החלטת פיצוי למדריך',
-  action_label_he: 'כותרת פעולה',
-  message: 'פירוט',
-  type: 'סוג השפעה',
-  amount_before: 'סכום קודם',
-  amount_after: 'סכום חדש',
-  billing_amount_before: 'חיוב תלמיד קודם',
-  billing_amount_after: 'חיוב תלמיד חדש',
-  hmo_task_id_to_resolve: 'משימת תביעה לטיפול',
-  instructor_compensation_decision: 'החלטת פיצוי למדריך',
-  settled_claim_batch_ids: 'אצוות תביעה שסגרו את השיעור',
-};
+import { formatInstant } from './local-time.js';
+import {
+  ACTION_LABELS_HE, CATEGORY_LABELS_HE, DETAIL_LABELS_HE, FEATURE_LABELS_HE, FIELD_LABELS_HE, RESOURCE_LABELS_HE, ROLE_LABELS_HE,
+  SETTING_LABELS_HE, TECHNICAL_DETAILS, TECHNICAL_FIELDS, VALUE_LABELS_BY_KEY,
+} from './audit-labels.js';
 
 /** Agorot in the entry; shown in shekels. */
 const MONEY_KEY = /(^|_)amount(_|$)|^rate_(before|after)$|^instructor_earning_/;
-
-const VALUE_LABELS_BY_KEY = {
-  pay_basis: {
-    lesson_hourly: 'לשעת הדרכה', lesson_flat: 'למפגש', attendance_hourly: 'לשעת עבודה', monthly_salary: 'לחודש', leave_day: 'ליום חופשה',
-  },
-  correction_type: { bonus: 'בונוס', deduction: 'ניכוי', adjustment: 'התאמה', correction: 'תיקון' },
-  client_charge: { copay: 'השתתפות עצמית', full: 'מחיר מלא' },
-  relationship: {
-    father: 'אב',
-    mother: 'אם',
-    guardian: 'אפוטרופוס',
-    grandparent: 'סב/סבתא',
-    other: 'אחר',
-  },
-  default_notification_method: {
-    whatsapp: 'וואטסאפ',
-    email: 'אימייל',
-    sms: 'SMS',
-    phone: 'טלפון',
-    none: 'ללא',
-  },
-  notification_method: {
-    whatsapp: 'וואטסאפ',
-    email: 'אימייל',
-    sms: 'SMS',
-    phone: 'טלפון',
-    none: 'ללא',
-  },
-  action: {
-    unchanged: 'ללא שינוי',
-    updated: 'עודכן',
-    linked: 'שויך',
-    cleared: 'הוסר',
-    update_failed: 'כשל בעדכון',
-    insert_failed: 'כשל בשיוך',
-    delete_failed: 'כשל בהסרה',
-    created: 'נוצר',
-    deleted: 'נמחק',
-    resolved: 'טופל',
-  },
-  mode: {
-    assign_existing: 'שיוך לתלמיד קיים',
-    create_and_assign: 'יצירה ושיוך לתלמיד',
-    reject_loose_report: 'דחיית דיווח',
-  },
-  status: {
-    scheduled: 'מתוכנן',
-    completed: 'הושלם',
-    cancelled: 'בוטל',
-    cancelled_student: 'ביטול ע"י הלקוח',
-    cancelled_clinic: 'בוטל על ידי קליניקה',
-    no_show: 'לא הגיע',
-    active: 'פעיל',
-    inactive: 'לא פעיל',
-    pending: 'ממתין',
-    revoked: 'בוטל',
-  },
-  requested_instructor_compensation_decision: {
-    compensated: 'לפצות את המדריך',
-    not_compensated: 'לא לפצות את המדריך',
-  },
-  instructor_compensation_decision: {
-    compensated: 'לפצות את המדריך',
-    not_compensated: 'לא לפצות את המדריך',
-  },
-  type: {
-    participant_status: 'שינוי סטטוס תלמיד',
-    lesson_status: 'שינוי סטטוס שיעור',
-    billing_reversal: 'החזר חיוב תלמיד',
-    billing_charge: 'חיוב תלמיד',
-    billing_update: 'עדכון חיוב תלמיד',
-    instructor_earning_reversal: 'הסרת שכר מדריך',
-    instructor_earning_add: 'הוספת שכר מדריך',
-    instructor_earning_update: 'עדכון שכר מדריך',
-    instructor_attendance_update: 'עדכון שעות המפגשים של המדריך',
-    hmo_task_resolve: 'סגירת משימת גורם מממן',
-    hmo_split_detail: 'חלוקת התשלום עם הגורם המממן',
-    post_coverage_charge: 'חיוב לאחר ניצול הזכאות',
-    billing_blocked: 'החיוב נעצר',
-    submitted_to_fund: 'השיעור כבר הוגש לקופה',
-    instructor_compensation_decision: 'החלטת פיצוי למדריך',
-  },
-  // As the employees screen names them where the change is made.
-  permission: { owner: 'בעלים', admin: 'ניהול', office: 'משרד', member: 'הדרכה' },
-  role: {
-    owner: 'בעלים',
-    admin: 'מנהל',
-    office: 'משרד',
-    member: 'חבר צוות',
-    system_admin: 'מנהל מערכת',
-  },
-};
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -479,21 +27,8 @@ function formatDateLikeString(value) {
   const trimmed = String(value || '').trim();
   if (!trimmed) return '';
 
-  // yyyy-mm-dd
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const parsedDate = new Date(`${trimmed}T00:00:00`);
-    if (!Number.isNaN(parsedDate.getTime())) {
-      return parsedDate.toLocaleDateString('he-IL');
-    }
-  }
-
-  // ISO-ish datetime
-  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
-    const parsed = new Date(trimmed);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleString('he-IL');
-    }
-  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return formatInstant(trimmed, { day: 'numeric', month: 'numeric', year: 'numeric' });
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return formatInstant(trimmed);
 
   return '';
 }
@@ -531,18 +66,30 @@ function tryParseStructuredString(value) {
   return null;
 }
 
+/** Keys whose values are named by the map of another key. */
+const VALUE_MAP_OF_KEY = {
+  old_role: 'permission', new_role: 'permission', removed_role: 'permission',
+  previous_status: 'status', next_status: 'status', participant_status: 'status', lesson_status: 'status', workflow_status: 'status',
+  from: 'status', to: 'status', pay_basis_before: 'pay_basis', previous: 'storage_access', value: 'storage_access',
+};
+const NAMED_KEYS = { key: SETTING_LABELS_HE, keys: SETTING_LABELS_HE, permission_key: FEATURE_LABELS_HE };
+
 function translateEnumValue(rawValue, key) {
   const normalizedKey = String(key || '').trim().toLowerCase();
   const normalizedValue = String(rawValue || '').trim().toLowerCase();
   if (!normalizedValue) return '';
-
-  const byKey = VALUE_LABELS_BY_KEY[/^(old|new|removed)_role$/.test(normalizedKey) ? 'permission' : normalizedKey];
-  if (byKey && byKey[normalizedValue]) {
-    return byKey[normalizedValue];
-  }
-
-  return '';
+  const names = NAMED_KEYS[normalizedKey] || VALUE_LABELS_BY_KEY[VALUE_MAP_OF_KEY[normalizedKey] || normalizedKey];
+  if (names?.[normalizedValue]) return names[normalizedValue];
+  // The code of a failure (a database or mail error) is for the support team.
+  return normalizedKey === 'reason' && /^([A-Za-z]+Error|Error|\d{5}|[a-z0-9]+(_[a-z0-9]+)+)$/.test(String(rawValue).trim())
+    ? `תקלה טכנית (${String(rawValue).trim()})` : '';
 }
+
+const isIdKey = (key) => /(^|_)ids?$/.test(String(key || ''));
+const FIELD_LISTS = new Set(['updated_fields', 'changed_fields']);
+/** Lists of records of which only the number is told. */
+const COUNTED_LISTS = new Set(['updated_students', 'unmoved', 'not_joined']);
+const COUNT_GROUPS = new Set(['summary', 'future_lessons']);
 
 function formatValueInternal(value, key, depth, seen, resolvers) {
   if (value === null || typeof value === 'undefined') {
@@ -572,13 +119,8 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
     const dateLike = formatDateLikeString(trimmed);
     if (dateLike) return dateLike;
 
-    if ((String(key || '').endsWith('_id') || String(key || '').toLowerCase() === 'id') && UUID_PATTERN.test(trimmed)) {
-      const resolver = resolvers?.[String(key || '')];
-      if (resolver) {
-        const resolved = resolver(trimmed);
-        if (resolved) return resolved;
-      }
-      return shortId(trimmed);
+    if (isIdKey(key) && UUID_PATTERN.test(trimmed)) {
+      return resolvers?.names?.[trimmed] || shortId(trimmed);
     }
 
     return trimmed;
@@ -587,8 +129,13 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
   if (Array.isArray(value)) {
     if (value.length === 0) return '—';
 
-    if (['updated_fields', 'changed_fields', 'removed_fields'].includes(String(key || ''))) {
-      return value.map((item) => getAuditDetailLabel(item)).join(', ');
+    if (FIELD_LISTS.has(key)) {
+      return [...new Set(value.filter((item) => !TECHNICAL_FIELDS.has(item)).map((item) => getAuditFieldLabel(item)))].join(', ');
+    }
+    if (COUNTED_LISTS.has(key)) return String(value.length);
+    if (isIdKey(key)) {
+      const known = value.map((id) => resolvers?.names?.[id]).filter(Boolean);
+      return [...known, ...(known.length < value.length ? [known.length ? `ועוד ${value.length - known.length}` : String(value.length)] : [])].join(', ');
     }
 
     if (value.every((item) => item === null || ['string', 'number', 'boolean'].includes(typeof item))) {
@@ -612,12 +159,10 @@ function formatValueInternal(value, key, depth, seen, resolvers) {
 
     const entries = Object.entries(value).filter(([childKey, childValue]) => {
       if (childValue === null || typeof childValue === 'undefined') return false;
-      // Skip _id UUID fields only if there is no resolver that can give a human-readable name
-      if ((childKey.endsWith('_id') || childKey === 'id') && typeof childValue === 'string' && UUID_PATTERN.test(childValue.trim())) {
-        const resolver = resolvers?.[childKey];
-        if (resolver && resolver(childValue.trim())) return true;
-        return false;
-      }
+      if (TECHNICAL_DETAILS.has(childKey) && childKey !== 'action') return false;
+      if (COUNT_GROUPS.has(key) && (childValue === 0 || childValue?.length === 0)) return false;
+      // An id without a name says nothing to the reader.
+      if (isIdKey(childKey) && typeof childValue === 'string') return Boolean(resolvers?.names?.[childValue.trim()]);
       return true;
     });
     if (entries.length === 0) {
@@ -671,7 +216,63 @@ export function getAuditCategoryLabel(category) {
 export function getAuditDetailLabel(key) {
   const raw = String(key || '').trim();
   if (!raw) return '';
-  return DETAIL_LABELS_HE[raw] || humanizeToken(raw);
+  return DETAIL_LABELS_HE[raw] || FIELD_LABELS_HE[raw] || SETTING_LABELS_HE[raw] || humanizeToken(raw);
+}
+
+export function getAuditFieldLabel(name) {
+  return FIELD_LABELS_HE[name] || getAuditDetailLabel(name);
+}
+
+export function getAuditResourceLabel(resourceType) {
+  const raw = String(resourceType || '').trim().toLowerCase();
+  return RESOURCE_LABELS_HE[raw] || humanizeToken(raw);
+}
+
+export function getAuditRoleLabel(role) {
+  const raw = String(role || '').trim().toLowerCase();
+  return ROLE_LABELS_HE[raw] || humanizeToken(raw);
+}
+
+const isEmpty = (value) => value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
+const sameDetail = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+
+/** The details of an entry that holds before and after: only what changed, and what it was. */
+function describeChange({ before, after, updates }, names) {
+  const changed = Object.keys(after).filter((key) => !TECHNICAL_FIELDS.has(key) && !sameDetail(before[key], after[key]));
+  const rows = changed.map((key) => ({
+    key,
+    label: getAuditFieldLabel(key),
+    value: `${formatAuditDetailValue(after[key], key, { names })} (לפני כן: ${formatAuditDetailValue(before[key], key, { names })})`,
+  }));
+  for (const [key, value] of Object.entries(updates || {})) {
+    if (key in after || TECHNICAL_FIELDS.has(key) || isEmpty(value)) continue;
+    rows.push({ key, label: getAuditFieldLabel(key), value: formatAuditDetailValue(value, key, { names }) });
+  }
+  return rows;
+}
+
+const DETAIL_ORDER = Object.keys(DETAIL_LABELS_HE);
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * What an entry tells the reader beyond its title: [{ key, label, value }]. Technical details, empty
+ * values and ids without a name are left out. `names` is what api/audit-log returns: id to name.
+ */
+export function describeAuditDetails(details, { names = {}, subjectName = '' } = {}) {
+  if (!isObject(details)) return [];
+  const hasChange = isObject(details.before) && isObject(details.after);
+  const rows = hasChange ? describeChange(details, names) : [];
+  // The database keeps the keys in its own order; the order of the names is the reader's (from before to).
+  const ordered = Object.entries(details).sort(([left], [right]) => DETAIL_ORDER.indexOf(left) - DETAIL_ORDER.indexOf(right));
+  for (const [key, value] of ordered) {
+    if (TECHNICAL_DETAILS.has(key) || isEmpty(value) || (hasChange && ['before', 'after', 'updates'].includes(key))) continue;
+    // The student is the client: one name is enough.
+    if ((key === 'client_profile_id' && names[details.student_id]) || (key === 'client_profile_ids' && !isEmpty(details.student_ids))) continue;
+    if (typeof value === 'string' && isIdKey(key) && (!names[value] || names[value] === subjectName)) continue;
+    const text = formatAuditDetailValue(value, key, { names });
+    if (text && text !== '—') rows.push({ key, label: getAuditDetailLabel(key), value: text });
+  }
+  return rows;
 }
 
 export function getAuditActionVariant(actionType) {

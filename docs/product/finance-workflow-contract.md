@@ -71,7 +71,8 @@ Source: `api/calendar-attendance/index.js`
 	- billing amount change
 	- instructor earnings change
 	- instructor attendance change
-- The billing amounts of the preview are the live charge before and after the change (`projectParticipantCharge`), the same engine the wallet reads.
+- The billing amounts of the preview are the live charge before and after the change (`projectMarkCharge`), the same engine the wallet reads.
+- The preview's `outcome` is what the lesson comes to after the mark: the client's charge, the lesson's pay, the fund's claim, and the authorization's quota (whether this lesson uses one, used, total). The confirm strip shows all of it, also when nothing changes.
 - Applying an attendance change writes only the participant and lesson rows (and the waiver fact). The charge and the pay follow live; the response lists the participants whose live charge is blocked or has no price (`billing_warnings`, from `loadLessonBillingWarnings`), and the lesson dialog shows them.
 - Instructor earnings contract:
 	- canonical rate source is `instructor_service_capabilities.base_rate`
@@ -85,6 +86,7 @@ Source: `api/calendar-attendance/index.js`
 Source: `api/hmo-authorizations/index.js`
 
 - Creating, updating or cancelling an authorization writes only the authorization: the charges of its lessons follow live.
+- A fund's track or authorization is one the fund pays for (owner decision 2026-12-31). An active track or authorization with a claim of zero, and a track in which the client pays everything, are refused (`fund_pays_nothing`); a covered lesson whose claim is zero or missing is an exception of the month and cannot be submitted. A client who pays in full and asks the fund for a refund is charged the regular price, with no track.
 - An authorization with lessons submitted to the fund cannot be cancelled: it is completed, or the submissions are voided first. Completing or expiring an authorization needs an end date that is not after today, so later lessons do not go on at the copay.
 - A student has one active authorization per service on every date; the database refuses an overlapping one.
 - An authorization's lesson counts (consumed, reserved, available) come from the live charges (`summarizeAuthorizationUsage`): a covered lesson is consumed; a scheduled lesson that has not ended, inside the dates of exactly one matching active authorization, is reserved in date order up to the remaining slots.

@@ -1,3 +1,4 @@
+import { formatPersonName } from '@/lib/format-name.js';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -17,6 +18,7 @@ import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import LoadFailedNotice from '@/components/ui/LoadFailedNotice.jsx';
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { DAY_OPTIONS, normalizeDayToken } from '@/lib/day-of-week.js';
+import { servicesOfInstructor } from '@/lib/instructor-capabilities.js';
 import { toast } from '@/lib/toast.jsx';
 import {
   buildAvailabilityTimeSlots,
@@ -148,6 +150,7 @@ export function AddTemplateDialog({
   // For waiting-list client profile display
   const selectedClientProfile = selectedStudents[0] || (waitingListProfile?.id === formData.client_profile_id ? waitingListProfile : null);
   const selectedInstructor = (instructors || []).find((instructor) => instructor.id === formData.instructor_employee_id) || null;
+  const offeredServices = servicesOfInstructor(activeServices, selectedInstructor, formData.service_id);
   const selectedCapability = (selectedInstructor?.service_capabilities || []).find((capability) => capability.service_id === formData.service_id) || null;
   const availableDayTokens = getAvailabilityDayTokens(selectedCapability?.availability_windows || []);
   const availableTimeSlots = buildAvailabilityTimeSlots({
@@ -372,7 +375,7 @@ export function AddTemplateDialog({
   const addStudentResults = useMemo(() => {
     const free = (students || []).filter((s) => !selectedStudentIdSet.has(s.id));
     return findWithLayoutFix(addStudentQuery.trim().toLowerCase(), (query) => free.filter((s) => (
-      `${s.first_name || ''} ${s.middle_name || ''} ${s.last_name || ''} ${s.identity_number || ''}`.toLowerCase().includes(query)
+      `${formatPersonName(s)} ${s.identity_number || ''}`.toLowerCase().includes(query)
     ))).slice(0, 12);
   }, [students, selectedStudentIdSet, addStudentQuery]);
 
@@ -812,7 +815,7 @@ export function AddTemplateDialog({
                   <SelectValue placeholder="בחירת שירות" />
                 </SelectTrigger>
                 <SelectContent>
-                  {activeServices.map((svc) => (
+                  {offeredServices.map((svc) => (
                     <SelectItem key={svc.id} value={svc.id}>
                       {svc.name}
                     </SelectItem>
@@ -820,6 +823,9 @@ export function AddTemplateDialog({
                 </SelectContent>
               </Select>
             )}
+            {selectedInstructor && offeredServices.length === 0 ? (
+              <p className="mt-1 text-xs text-amber-700">למדריך/ה עדיין לא הוגדרו שירותים. מגדירים אותם בכרטיס העובד.</p>
+            ) : null}
           </div>
 
           {/* Day of week */}

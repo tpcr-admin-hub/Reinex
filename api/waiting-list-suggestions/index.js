@@ -21,13 +21,11 @@ import {
   buildSuggestionsForEntry,
   buildTemplatesByInstructorDay,
   buildWaitingListEntrySelect,
+  compareWaitingListSuggestions,
   formatWaitingListPersonName,
   isTemplateValidOn,
-  normalizeMatchMode,
 } from '../_shared/waiting-list-matching.js';
 import { attachErrorTracking, respondTracked, respondTrackedError } from '../_shared/error-events.js';
-
-const MAX_SUGGESTIONS = 18;
 
 function respondWaitingListSuggestionError(context, status, message, error, metadata = {}) {
   return respondTracked(context, status, { message }, undefined, {
@@ -78,10 +76,6 @@ export default async function waitingListSuggestions(context, req) {
   const body = parseRequestBody(req);
   const orgId = resolveOrgId(req, body);
   const entryId = normalizeUuid(req?.query?.entry_id || body?.entry_id || body?.entryId);
-  const rawMode = normalizeString(req?.query?.mode || body?.mode);
-  const mode = rawMode === 'empty_slots'
-    ? 'clear_space'
-    : normalizeMatchMode(rawMode, 'capacity');
 
   if (!orgId) {
     return respond(context, 400, { message: 'invalid_org_id' });
@@ -94,7 +88,7 @@ export default async function waitingListSuggestions(context, req) {
   attachErrorTracking(context, req, supabase, {
     orgId,
     userId,
-    metadata: { endpoint: 'waiting-list-suggestions', entry_id: entryId, mode },
+    metadata: { endpoint: 'waiting-list-suggestions', entry_id: entryId },
   });
 
   let role;
@@ -136,6 +130,16 @@ export default async function waitingListSuggestions(context, req) {
     return respond(context, 400, { message: 'waiting_list_entry_missing_service' });
   }
 
+  // No weekly lesson can be saved for a disabled service (api/lesson-templates).
+  if (entry.service?.is_active === false) {
+    return respond(context, 200, {
+      entry_id: entry.id,
+      suggestions: [],
+      blocking_reason: 'service_inactive',
+      fix_availability_targets: [],
+    });
+  }
+
   const today = todayKey();
 
   const { data: instructorRows, error: instructorError } = await withOrgScope(supabase, 'Employees', orgId)
@@ -153,7 +157,6 @@ export default async function waitingListSuggestions(context, req) {
   const instructorIds = Array.isArray(instructorRows) ? instructorRows.map((row) => row.id).filter(Boolean) : [];
   if (!instructorIds.length) {
     return respond(context, 200, {
-      mode,
       entry_id: entry.id,
       suggestions: [],
       blocking_reason: 'missing_service_capability',
@@ -206,14 +209,16 @@ export default async function waitingListSuggestions(context, req) {
   const validTemplates = (templateResult.data || []).filter((template) => isTemplateValidOn(template, today));
   const templatesByInstructorDay = buildTemplatesByInstructorDay(validTemplates);
 
-  const suggestions = buildSuggestionsForEntry({
+  // Both ways to a regular place, in one list: joining a weekly lesson with an open seat, and a free
+  // hour for a new one. Each suggestion says which in its `mode`.
+  const suggestions = ['capacity', 'clear_space'].flatMap((mode) => buildSuggestionsForEntry({
     entry,
     mode,
     capabilityMap,
     instructorMap,
     validTemplates,
     templatesByInstructorDay,
-  });
+  })).sort(compareWaitingListSuggestions);
 
   const incompleteTargets = (capabilityResult.data || [])
     .filter((row) => !hasConfiguredAvailability(row.availability_windows))
@@ -245,10 +250,8 @@ export default async function waitingListSuggestions(context, req) {
         : 'missing_service_capability';
 
   return respond(context, 200, {
-    mode: mode === 'clear_space' ? 'empty_slots' : mode,
-    canonical_mode: mode,
     entry_id: entry.id,
-    suggestions: suggestions.slice(0, MAX_SUGGESTIONS),
+    suggestions,
     blocking_reason: blockingReason,
     fix_availability_targets: suggestions.length === 0
       ? (blockingReason === 'missing_service_capability' ? missingCapabilityTargets : incompleteTargets)

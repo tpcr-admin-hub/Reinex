@@ -107,6 +107,38 @@ test('projectParticipantCharge: the charge now and after an unsaved change, by t
   assert.deepEqual(projectParticipantCharge(facts, 'missing', { participantStatus: 'attended' }, { now: NOW }), { before: null, after: null });
 });
 
+test('projectMarkCharge: the charge and the quota a mark leaves, also when nothing changes and before the lesson ends', async () => {
+  const { projectMarkCharge } = await import('../api/_shared/billing-facts.js');
+  const withQuota = (authorized, status) => ({
+    ...facts,
+    participants: [row('nov', '2026-11-10T08:00:00Z'), row('jan', '2027-01-10T08:00:00Z', { status })],
+    authorizations: [{ ...facts.authorizations[0], authorized_lessons: authorized }],
+  });
+  const attended = { participantStatus: 'attended', instanceStatus: 'completed' };
+
+  // Ended and unmarked: already counted as attended, so the amounts are the same and still returned.
+  const ended = projectMarkCharge(withQuota(12, 'scheduled'), 'jan', attended, { now: NOW });
+  assert.equal(ended.before.unmarked, true);
+  assert.deepEqual([ended.before.amount, ended.after.amount], [4500, 4500]);
+  assert.deepEqual(ended.quota, { takes_lesson: true, exhausted: false, used: 2, total: 12 });
+
+  // An absence gives the lesson back to the quota; a used-up quota says so.
+  const absent = projectMarkCharge(withQuota(12, 'scheduled'), 'jan', { participantStatus: 'no_show' }, { now: NOW });
+  assert.deepEqual(absent.quota, { takes_lesson: false, exhausted: false, used: 1, total: 12 });
+  const over = projectMarkCharge(withQuota(1, 'scheduled'), 'jan', attended, { now: NOW });
+  assert.deepEqual(over.quota, { takes_lesson: false, exhausted: true, used: 1, total: 1 });
+
+  // Marked while the lesson is on: charged and used at once.
+  const during = { now: new Date('2027-01-10T08:10:00Z') };
+  const early = projectMarkCharge(withQuota(12, 'scheduled'), 'jan', attended, during);
+  assert.deepEqual([early.before.amount, early.after.amount], [0, 4500]);
+  assert.deepEqual(early.quota, { takes_lesson: true, exhausted: false, used: 2, total: 12 });
+  const back = projectMarkCharge(withQuota(12, 'attended'), 'jan', { participantStatus: 'scheduled', instanceStatus: 'scheduled' }, during);
+  assert.equal(back.after.amount, 0);
+
+  assert.equal(projectMarkCharge({ ...facts, authorizations: [] }, 'jan', attended, { now: NOW }).quota, null);
+});
+
 test('projectLessonCharges: a correction of the whole lesson, by the live engine', async () => {
   const { projectLessonCharges } = await import('../api/_shared/billing-facts.js');
   const lesson = {

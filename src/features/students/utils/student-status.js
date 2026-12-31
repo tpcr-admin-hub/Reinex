@@ -51,3 +51,15 @@ export function splitTemplateParticipants(participants) {
   }
   return { shown, hidden };
 }
+
+/**
+ * What a weekly lesson's card says about its students who are not active today: the status of its only
+ * student ("מושהה, חוזר ב-…"), or how many of a group. Empty when everyone is active.
+ */
+export function describeInactiveParticipants(participants) {
+  const statuses = (Array.isArray(participants) ? participants : []).map((participant) => describeStudentStatus(participant?.student));
+  const away = statuses.filter(({ state }) => state === 'suspended' || state === 'inactive');
+  if (away.length === 0) return '';
+  if (statuses.length === 1) return away[0].label;
+  return `לא פעילים כרגע: ${away.length} מתוך ${statuses.length}`;
+}

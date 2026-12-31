@@ -6,20 +6,11 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { authenticatedFetch } from '@/lib/api-client.js';
+import { localDateKey, localDateTimeToUtc, localTime } from '@/lib/local-time.js';
 import { toast } from '@/lib/toast.jsx';
 import { useDiscardGuard } from '@/hooks/useDiscardGuard.jsx';
 import { BREAK_TYPE_OPTIONS } from '../utils/breakOptions.js';
 import { BreakDurationField } from './BreakDurationField.jsx';
-import { toLocalDateString } from '../utils/localDate.js';
-
-function parseDatetimeStart(datetimeStart) {
-  const dt = new Date(datetimeStart);
-  if (Number.isNaN(dt.getTime())) return { date: '', startTime: '' };
-  const date = toLocalDateString(dt);
-  const hours = String(dt.getHours()).padStart(2, '0');
-  const minutes = String(dt.getMinutes()).padStart(2, '0');
-  return { date, startTime: `${hours}:${minutes}` };
-}
 
 export default function EditBreakDialog({ open, onClose, breakItem, instructorName = '', onSuccess }) {
   const [date, setDate] = useState('');
@@ -33,9 +24,8 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
 
   useEffect(() => {
     if (open && breakItem) {
-      const { date: parsedDate, startTime: parsedTime } = parseDatetimeStart(breakItem.datetime_start);
-      setDate(parsedDate);
-      setStartTime(parsedTime);
+      setDate(localDateKey(breakItem.datetime_start));
+      setStartTime(localTime(breakItem.datetime_start));
       setDurationMinutes(String(breakItem.duration_minutes));
       setBreakType(breakItem.break_type || 'break');
       setNote(breakItem.note || '');
@@ -54,7 +44,7 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
       toast.error('יש להזין משך תקין (דקות).');
       return;
     }
-    const datetimeStart = new Date(`${date}T${startTime}:00`).toISOString();
+    const datetimeStart = localDateTimeToUtc(date, startTime);
     setIsSaving(true);
     try {
       await authenticatedFetch('instructor-breaks', {
@@ -98,11 +88,10 @@ export default function EditBreakDialog({ open, onClose, breakItem, instructorNa
     }
   }, [breakItem, confirmDelete, onSuccess, onClose]);
 
-  const saved = parseDatetimeStart(breakItem?.datetime_start);
   const { requestClose, discardDialog } = useDiscardGuard({
     isDirty: open && Boolean(breakItem) && (
-      date !== saved.date
-      || startTime !== saved.startTime
+      date !== localDateKey(breakItem.datetime_start)
+      || startTime !== localTime(breakItem.datetime_start)
       || durationMinutes !== String(breakItem.duration_minutes)
       || breakType !== (breakItem.break_type || 'break')
       || note !== (breakItem.note || '')

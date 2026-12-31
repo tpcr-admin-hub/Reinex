@@ -349,16 +349,13 @@ function buildActionableIssues({ conflicts, applied }) {
 }
 
 /**
- * Why a lesson is not created though its template is right: the instructor or the service was disabled, or
- * the instructor is away the whole day. The same rules as scheduling by hand (api/calendar). Null when it can be.
+ * Why a lesson is not created though its template is right: the instructor was disabled, or
+ * is away the whole day. The same rules as scheduling by hand (api/calendar). Null when it can be.
  */
-function describeUnavailable({ instructor, service, serviceName, onLeave }) {
+function describeUnavailable({ instructor, onLeave }) {
   const name = [instructor?.first_name, instructor?.last_name].filter(Boolean).join(' ') || 'מדריך/ה';
   if (instructor?.is_active === false) {
     return { type: 'instructor_inactive', message: `כרטיס העובד/ת של ${name} מושבת, ולכן השיעור לא נוצר. אפשר לבחור מדריך/ה אחר/ת בשיעור הקבוע.` };
-  }
-  if (service?.is_active === false) {
-    return { type: 'service_inactive', message: `השירות "${serviceName}" מושבת, ולכן השיעור לא נוצר. אפשר לבחור שירות אחר בשיעור הקבוע, או לסיים אותו.` };
   }
   if (onLeave) {
     return { type: 'instructor_on_leave', message: `ל${name} רשומה היעדרות ביום הזה, ולכן השיעור לא נוצר. אפשר לקבוע אותו ביומן עם מדריך/ה אחר/ת.` };
@@ -439,6 +436,7 @@ function buildDiffResponse({
   skippedExisting,
   skippedOverrides,
   skippedInactiveStudents = [],
+  stoppedServices = new Map(),
   applied,
 }) {
   const actionableIssues = buildActionableIssues({ conflicts, applied });
@@ -470,6 +468,8 @@ function buildDiffResponse({
     skipped_existing: skippedExisting,
     skipped_overrides: skippedOverrides,
     skipped_inactive_students: skippedInactiveStudents,
+    // The disabled services whose weekly lessons were left out, and how many weekly lessons each has.
+    stopped_services: Array.from(stoppedServices, ([id, { name, templateIds }]) => ({ service_id: id, service_name: name, templates: templateIds.size })),
     applied: applied || null,
     actionable_issues: actionableIssues,
     retryable_failures: applied
@@ -912,6 +912,7 @@ export default async function calendarGenerate(context, req) {
   const skippedExisting = [];
   const skippedOverrides = [];
   const skippedInactiveStudents = [];
+  const stoppedServices = new Map();
   let candidateSlots = 0;
 
   for (const template of templateRows) {
@@ -1039,10 +1040,16 @@ export default async function calendarGenerate(context, req) {
         continue;
       }
 
+      // A disabled service is a decision, not a problem to repair: one line per service, no issues.
+      if (serviceById.get(finalServiceId)?.is_active === false) {
+        const stopped = stoppedServices.get(finalServiceId) || { name: finalServiceName, templateIds: new Set() };
+        stopped.templateIds.add(template.id);
+        stoppedServices.set(finalServiceId, stopped);
+        continue;
+      }
+
       const unavailable = describeUnavailable({
         instructor: employeeById.get(finalInstructorId),
-        service: serviceById.get(finalServiceId),
-        serviceName: finalServiceName,
         onLeave: leaveDays.has(`${finalInstructorId}|${date}`),
       });
       if (unavailable) {
@@ -1185,8 +1192,8 @@ export default async function calendarGenerate(context, req) {
   }
 
   const plannedBreaks = planBreaks({
-    // A disabled employee has no working day to break.
-    templates: breakTemplateRows.filter((row) => employeeById.get(row.instructor_employee_id)?.is_active !== false),
+    // A disabled employee has no working day to break. A run of chosen lessons creates only them.
+    templates: retryItems.length > 0 ? [] : breakTemplateRows.filter((row) => employeeById.get(row.instructor_employee_id)?.is_active !== false),
     existing: existingBreakRows,
     dates,
   });
@@ -1306,6 +1313,7 @@ export default async function calendarGenerate(context, req) {
     skippedExisting,
     skippedOverrides,
     skippedInactiveStudents,
+    stoppedServices,
     applied: dryRun ? null : applied,
   });
 

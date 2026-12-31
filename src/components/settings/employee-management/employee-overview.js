@@ -59,3 +59,33 @@ export function countLessons(instances) {
   lessons.forEach(({ instructor_employee_id: id }) => byEmployee.set(id, (byEmployee.get(id) ?? 0) + 1));
   return { total: lessons.length, byEmployee };
 }
+
+/** What came of a lesson: its status, or 'no_show' when a participant did not come. */
+export function lessonOutcome(instance) {
+  if (instance?.status === 'no_show') return 'no_show';
+  const hasParticipantNoShow = Array.isArray(instance?.participants)
+    && instance.participants.some((participant) => participant?.participant_status === 'no_show');
+  if (hasParticipantNoShow) return 'no_show';
+  return instance?.status || '';
+}
+
+/**
+ * Every lesson that was not cancelled is on one side of now: `past` when it was marked or has started,
+ * else `upcoming`. `waiting` counts the past ones that are still to be marked.
+ */
+export function splitLessons(instances, now = new Date()) {
+  const upcoming = [];
+  const past = [];
+  let waiting = 0;
+  instances.forEach((instance) => {
+    const outcome = lessonOutcome(instance);
+    if (instance.status === 'scheduled') {
+      const started = new Date(instance.datetime_start) < now;
+      if (started) waiting += 1;
+      (started || outcome === 'no_show' ? past : upcoming).push(instance);
+    } else if (outcome === 'completed' || outcome === 'no_show') {
+      past.push(instance);
+    }
+  });
+  return { upcoming, past, waiting };
+}

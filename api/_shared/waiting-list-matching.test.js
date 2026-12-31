@@ -243,19 +243,43 @@ test('closed and matched entries are excluded', () => {
   assert.deepEqual(result.cell_matches, {});
 });
 
-test('summary counts unique entries, not every possible slot', () => {
+test('summary counts unique entries, not every free stretch', () => {
   const context = buildContext({
     templates: [],
     maxStudents: 3,
   });
 
   const result = buildLiveWaitingListMatches({
-    entries: [baseEntry()],
+    entries: [baseEntry({ preferred_times: [{ day: 1, ranges: [{ start: '09:00', end: '10:00' }, { start: '11:00', end: '12:00' }] }] })],
     mode: 'clear_space',
     now: NOW,
     ...context,
   });
 
-  assert.ok(result.candidates.length > 1);
+  assert.equal(result.candidates.length, 2);
   assert.equal(result.summary.matchable_entries, 1);
+});
+
+test('an instructor with a free day does not push the free hours of the others out of the list', () => {
+  const instructorRows = [1, 2, 3].map((index) => ({ id: `inst-${index}`, first_name: `Teacher ${index}`, last_name: 'Cohen' }));
+  const capabilityRows = instructorRows.map((row) => ({
+    employee_id: row.id, service_id: 'service-1', max_students: 1, availability_windows: [{ day: 1, start: '08:00', end: '18:00' }],
+  }));
+  const templates = [{ id: 't', instructor_employee_id: 'inst-2', service_id: 'service-1', day_of_week: 1, time_of_day: '12:00', duration_minutes: 60 }];
+  const result = buildLiveWaitingListMatches({
+    entries: [baseEntry({ preferred_times: [] })],
+    mode: 'clear_space',
+    now: NOW,
+    capabilityMap: buildCapabilityMap(capabilityRows, new Map([['service-1', 60]])),
+    instructorMap: buildInstructorMap(instructorRows),
+    validTemplates: templates,
+    templatesByInstructorDay: buildTemplatesByInstructorDay(templates),
+  });
+  assert.deepEqual(result.candidates.map((row) => [row.instructor_id, row.time_of_day, row.latest_time_of_day]).sort(), [
+    ['inst-1', '08:00', '17:00'],
+    ['inst-2', '08:00', '11:00'],
+    ['inst-2', '13:00', '17:00'],
+    ['inst-3', '08:00', '17:00'],
+  ]);
+  assert.match(result.candidates[0].match_reason, /בין 08:00 ל-/);
 });

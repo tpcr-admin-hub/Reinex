@@ -168,6 +168,14 @@ export function buildGenerationReview({
   };
 }
 
+/**
+ * Whether a preview replaces the saved list. A preview of the list itself does not: the items it shows as ready
+ * would drop off before they are created, and the run that follows would no longer be the one previewed.
+ */
+export function previewReplacesReview(requestMode) {
+  return requestMode !== 'retry_failed';
+}
+
 export function readGenerationReview(orgId) {
   const storage = getStorage();
   if (!storage || !orgId) {

@@ -164,7 +164,7 @@ describe('an absence that an instructor marks', () => {
     const waiting = await seen(office);
     assert.deepEqual([waiting.absence_awaits_office, waiting.metadata.notes], [true, 'חיכינו רבע שעה']);
     const own = await seen(teacher);
-    assert.deepEqual(['absence_awaits_office' in own, own.mark_closed_by_office], [false, false]);
+    assert.deepEqual(['absence_awaits_office' in own, 'charge_waived_at' in own, own.mark_closed_by_office], [false, false, false]);
     assertStatus(await mark(office), 200);
     const handled = await seen(office);
     assert.deepEqual([handled.absence_awaits_office, handled.participant_status, handled.metadata.notes], [false, 'no_show', 'חיכינו רבע שעה']);

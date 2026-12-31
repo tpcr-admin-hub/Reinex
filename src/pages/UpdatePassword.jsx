@@ -5,6 +5,7 @@ import { toast } from '@/lib/toast.jsx';
 
 import { useAuth } from '@/auth/AuthContext.jsx';
 import { useSupabase } from '@/context/SupabaseContext.jsx';
+import { needsCode, verifyCode } from '@/auth/mfa.js';
 import AuthLayout from '@/components/layouts/AuthLayout.jsx';
 import Button from '@/components/ui/CustomButton.jsx';
 import Input from '@/components/ui/CustomInput.jsx';
@@ -25,6 +26,9 @@ export default function UpdatePassword() {
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  // Supabase Auth changes the password of a user with an authenticator app only after a code from it.
+  const [codeRequired, setCodeRequired] = useState(false);
+  const [code, setCode] = useState('');
   const [requestStatus, setRequestStatus] = useState(REQUEST_STATUS.idle);
   const [errorMessage, setErrorMessage] = useState('');
   const [verificationStatus, setVerificationStatus] = useState('waiting-client');
@@ -54,13 +58,15 @@ export default function UpdatePassword() {
 
     authClient.auth
       .verifyOtp({ token_hash: tokenHash, type: 'recovery' })
-      .then(({ error }) => {
-        if (!isActive) {
-          return;
-        }
+      .then(async ({ error }) => {
         if (error) {
           throw error;
         }
+        const required = await needsCode(authClient);
+        if (!isActive) {
+          return;
+        }
+        setCodeRequired(required);
         setVerificationStatus('ready');
       })
       .catch((error) => {
@@ -126,17 +132,29 @@ export default function UpdatePassword() {
       return;
     }
 
+    if (codeRequired && code.length !== 6) {
+      setErrorMessage('יש להזין את הקוד בן 6 הספרות מאפליקציית האימות.');
+      setRequestStatus(REQUEST_STATUS.error);
+      return;
+    }
+
     setRequestStatus(REQUEST_STATUS.loading);
     setErrorMessage('');
 
     try {
+      if (codeRequired) {
+        await verifyCode(authClient, code);
+        setCodeRequired(false);
+      }
       await updatePassword(trimmedPassword);
       setRequestStatus(REQUEST_STATUS.success);
       toast.success('הסיסמה עודכנה בהצלחה! מעבר ליומן...');
       navigate('/calendar', { replace: true });
     } catch (error) {
       console.error('Failed to update password', error);
-      setErrorMessage(error?.message || 'עדכון הסיסמה נכשל. נסו שוב מאוחר יותר.');
+      setErrorMessage(error?.code === 'mfa_verification_failed'
+        ? 'הקוד אינו נכון. יש להזין את הקוד שמופיע עכשיו באפליקציית האימות.'
+        : error?.message || 'עדכון הסיסמה נכשל. נסו שוב מאוחר יותר.');
       setRequestStatus(REQUEST_STATUS.error);
     }
   };
@@ -213,6 +231,20 @@ export default function UpdatePassword() {
               required
               disabled={isLoading}
             />
+
+            {codeRequired ? (
+              <Input
+                type="text"
+                inputMode="numeric"
+                label="קוד מאפליקציית האימות"
+                placeholder="123456"
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                autoComplete="one-time-code"
+                required
+                disabled={isLoading}
+              />
+            ) : null}
 
             <div className="flex flex-col gap-3 text-sm text-end">
               <Button type="submit" disabled={isLoading} className="w-full">

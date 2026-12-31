@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { ATTENDANCE_MARK_UNCHANGED_REASON, getParticipantStatusDisplay, summarizePreviewImpacts } from '../utils/lessonDialogModel.js';
 
@@ -10,7 +10,7 @@ const TONE_CLASSES = {
   open: 'border border-dashed border-slate-300 text-slate-500',
 };
 
-const NO_IMPACT = { quiet: false, segments: [], warnings: [], details: [] };
+const NO_IMPACT = { segments: [], warnings: [], details: [] };
 
 export function ParticipantStatusPill({ status, label, tone }) {
   const display = status ? getParticipantStatusDisplay(status) : { label, tone };
@@ -22,8 +22,8 @@ export function ParticipantStatusPill({ status, label, tone }) {
 }
 
 /**
- * One-line confirmation for a participant status change: from → to, the money impact from the
- * server preview, and a single confirm (Enter). Full sentences stay one click away under "פירוט".
+ * One-line confirmation for a participant status change: from → to, what the client is charged, what
+ * the lesson pays, the fund's claim and quota after it, and a single confirm (Enter). Full sentences stay one click away under "פירוט".
  * `hideImpact` is for an instructor, who does not see money.
  */
 export function LessonImpactStrip({
@@ -67,15 +67,8 @@ export function LessonImpactStrip({
           </span>
         ) : null}
 
-        {ready && summary.quiet ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-            <Check className="h-3.5 w-3.5" />
-            הסכומים לא משתנים
-          </span>
-        ) : null}
-
         {ready && summary.segments.length > 0 ? (
-          <div className="flex flex-wrap items-center text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-y-1 text-xs text-slate-600" data-mark-outcome>
             {summary.segments.map((segment, index) => (
               <span
                 key={`${segment.key}-${index}`}

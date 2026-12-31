@@ -201,8 +201,8 @@ function buildTemplateSelect() {
     'created_at',
     'updated_at',
     'metadata',
-    'instructor:Employees(id, first_name, middle_name, last_name, email)',
-    'service:Services(id, name, duration_minutes, color, required_forms)',
+    'instructor:Employees(id, first_name, middle_name, last_name, email, is_active)',
+    'service:Services(id, name, duration_minutes, color, is_active, required_forms)',
     'participants:lesson_template_participants(id, student_id, valid_until, student:students(id, client_profile_id, client_profile:client_profiles(id, first_name, middle_name, last_name, phone, email)))',
   ].join(',');
 }

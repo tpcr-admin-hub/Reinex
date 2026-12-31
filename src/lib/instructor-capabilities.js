@@ -17,3 +17,14 @@ export function buildCapabilitiesPayload(capabilities, { serviceId, maxStudents,
   }
   return rows;
 }
+
+/**
+ * The services a weekly lesson of this instructor can be of: only those the instructor gives. With no
+ * instructor chosen, all of them. `keepServiceId` stays in the list (a service chosen before the
+ * instructor, or the saved one), so the form can say what is wrong with it.
+ */
+export function servicesOfInstructor(services, instructor, keepServiceId = '') {
+  if (!instructor) return services;
+  const given = new Set((instructor.service_capabilities || []).map((capability) => String(capability.service_id)));
+  return services.filter((service) => given.has(String(service.id)) || String(service.id) === String(keepServiceId || ''));
+}

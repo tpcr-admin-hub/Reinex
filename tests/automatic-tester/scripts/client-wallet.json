@@ -242,7 +242,8 @@
           "expectedFields": {
             "projected.billing_amount_before": 10000,
             "projected.billing_amount_after": 10000,
-            "projected.billing_amount_added": 0
+            "projected.billing_amount_added": 0,
+            "outcome.charge.after": 10000
           }
         },
         {

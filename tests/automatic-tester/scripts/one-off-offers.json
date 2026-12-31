@@ -403,6 +403,33 @@
           "description": "They are in the list again"
         },
         {
+          "id": "book-then-leave",
+          "description": "Open the booking of Uri and close it without saving",
+          "action": "click",
+          "selector": "[role='dialog'] [data-offer-candidate='{{ENTRY_1}}'] button:has-text('קביעת שיעור')"
+        },
+        {
+          "id": "leave-window",
+          "action": "waitForSelector",
+          "selector": "[role='dialog']:has-text('אורי הצעה {{RUN_NUMERIC_ID}}') #time:has-text('10:00')"
+        },
+        {
+          "id": "leave",
+          "action": "click",
+          "selector": "[role='dialog'] button:text-is('ביטול')"
+        },
+        {
+          "id": "leave-confirm",
+          "action": "click",
+          "selector": "[role='alertdialog'] button:has-text('סגירה בלי שמירה')"
+        },
+        {
+          "id": "reopen-offers",
+          "description": "No answer was recorded: Uri is still offered",
+          "action": "click",
+          "selector": "[data-one-off-offers='{{OFFER_INSTRUCTOR_ID}}|2099-03-02']"
+        },
+        {
           "id": "book",
           "description": "Book Uri",
           "action": "click",

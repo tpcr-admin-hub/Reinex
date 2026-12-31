@@ -130,7 +130,7 @@ export default async function waitingListMatches(context, req) {
     });
   }
 
-  const activeEntries = Array.isArray(entries) ? entries.filter((entry) => entry.desired_service_id) : [];
+  const activeEntries = Array.isArray(entries) ? entries.filter((entry) => entry.desired_service_id && entry.service?.is_active !== false) : [];
   if (!activeEntries.length) {
     return respond(context, 200, {
       scope,

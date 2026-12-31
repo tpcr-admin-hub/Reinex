@@ -52,9 +52,9 @@ import LinkEmployeeMemberDialog from './LinkEmployeeMemberDialog.jsx';
 import InstructorDocumentsSection from '../InstructorDocumentsSection.jsx';
 import { getAvailabilitySummary } from '@/lib/instructor-availability.js';
 import { getServiceCompensationBasisLabel } from '@/lib/instructor-compensation.js';
-import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, todayKey } from '@/lib/local-time.js';
+import { calendarDateFromDateKey, dateKeyFromCalendarDate, firstDayOfMonth, formatInstant, localMonthKey, todayKey } from '@/lib/local-time.js';
 import { getWeekRangeDateStrings } from '@/features/calendar/utils/localDate.js';
-import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel } from './employee-overview.js';
+import { accountIdentityDiffers, availabilityFacts, countLessons, employeeWorkLabel, lessonOutcome, splitLessons } from './employee-overview.js';
 import TeachesChoice from './TeachesChoice.jsx';
 import { findWithLayoutFix } from '@/lib/keyboard-layout.js';
 
@@ -119,10 +119,7 @@ function invitedLabel(employee) {
 }
 
 function formatDate(dateString, options = { day: 'numeric', month: 'numeric', year: 'numeric' }) {
-  if (!dateString) return '—';
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('he-IL', options).format(date);
+  return formatInstant(dateString, options) || '—';
 }
 
 function getInitials(employee) {
@@ -196,14 +193,6 @@ function getServiceName(services, serviceId, fallbackName) {
   return fallbackName || services.find((service) => service.id === serviceId)?.name || 'שירות';
 }
 
-function getInstanceOutcomeStatus(instance) {
-  if (instance?.status === 'no_show') return 'no_show';
-  const hasParticipantNoShow = Array.isArray(instance?.participants)
-    && instance.participants.some((participant) => participant?.participant_status === 'no_show');
-  if (hasParticipantNoShow) return 'no_show';
-  return instance?.status || '';
-}
-
 function groupInstancesByMonth(instances, descending = false) {
   const sorted = [...instances].sort((left, right) => {
     const leftTime = new Date(left.datetime_start).getTime();
@@ -213,13 +202,12 @@ function groupInstancesByMonth(instances, descending = false) {
 
   const groups = new Map();
   sorted.forEach((instance) => {
-    const date = new Date(instance.datetime_start);
-    if (Number.isNaN(date.getTime())) return;
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const key = localMonthKey(instance.datetime_start);
+    if (!key) return;
     if (!groups.has(key)) {
       groups.set(key, {
         key,
-        label: new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric' }).format(date),
+        label: formatInstant(instance.datetime_start, { month: 'long', year: 'numeric' }),
         items: [],
       });
     }
@@ -240,7 +228,8 @@ function Row({ label, value, muted = false }) {
   );
 }
 
-function DenseStat({ label, value, accent = 'slate' }) {
+/** `hint` is what the number covers, shown on hover; `note` is a short remark beside it. */
+function DenseStat({ label, value, accent = 'slate', hint, note }) {
   const accentClasses = {
     slate: 'border-slate-200 bg-white text-slate-900',
     blue: 'border-blue-200 bg-blue-50/70 text-blue-950',
@@ -249,9 +238,12 @@ function DenseStat({ label, value, accent = 'slate' }) {
   };
 
   return (
-    <div className={cn('rounded-2xl border px-3 py-3 shadow-sm', accentClasses[accent] || accentClasses.slate)}>
+    <div title={hint} className={cn('rounded-2xl border px-3 py-3 shadow-sm', accentClasses[accent] || accentClasses.slate)}>
       <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className="mt-1 text-xl font-bold leading-none">{value}</div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xl font-bold leading-none">
+        {value}
+        {note ? <span className="text-xs font-medium text-amber-700">{note}</span> : null}
+      </div>
     </div>
   );
 }
@@ -281,10 +273,11 @@ function EmptyState({ title, body }) {
 }
 
 function LessonRow({ instance, services }) {
-  const outcome = getInstanceOutcomeStatus(instance);
+  const outcome = lessonOutcome(instance);
+  const isWaiting = instance.status === 'scheduled' && new Date(instance.datetime_start) < new Date();
   const isNoShow = outcome === 'no_show';
-  const statusLabel = isNoShow ? 'לא הגיע' : (instance.status === 'scheduled' ? 'מתוכנן' : 'בוצע');
-  const statusClassName = isNoShow
+  const statusLabel = isNoShow ? 'לא הגיע' : isWaiting ? 'מחכה לסימון' : (instance.status === 'scheduled' ? 'מתוכנן' : 'בוצע');
+  const statusClassName = isNoShow || isWaiting
     ? 'border-amber-200 bg-amber-50 text-amber-800'
     : instance.status === 'scheduled'
       ? 'border-blue-200 bg-blue-50 text-blue-800'
@@ -485,19 +478,24 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   const fetchOverviewInstances = overview.reload;
 
   const currentInstructorId = currentEmployee && getEmployeeType(currentEmployee) === 'instructor' ? currentEmployee.id : '';
+  // The lessons of the card: from five months back to the end of the month after next.
+  const thisMonth = firstDayOfMonth(todayKey());
+  const [lessonsFrom, lessonsUntil] = useMemo(() => {
+    const month = calendarDateFromDateKey(thisMonth);
+    return [startOfMonth(addMonths(month, -5)), endOfMonth(addMonths(month, 2))].map(dateKeyFromCalendarDate);
+  }, [thisMonth]);
   const loadEmployeeLessons = useCallback(async () => {
-    const today = calendarDateFromDateKey(firstDayOfMonth(todayKey()));
     const payload = await authenticatedFetch('calendar/instances', {
       session: authSession,
       params: {
         org_id: orgId,
-        start_date: dateKeyFromCalendarDate(startOfMonth(addMonths(today, -5))),
-        end_date: dateKeyFromCalendarDate(endOfMonth(addMonths(today, 2))),
+        start_date: lessonsFrom,
+        end_date: lessonsUntil,
         instructor_id: currentInstructorId,
       },
     });
     return Array.isArray(payload) ? payload : [];
-  }, [authSession, currentInstructorId, orgId]);
+  }, [authSession, currentInstructorId, lessonsFrom, lessonsUntil, orgId]);
   const employeeLessons = useKeyedLoad({
     loadKey: `${orgId}:${currentInstructorId}`,
     load: loadEmployeeLessons,
@@ -553,22 +551,10 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
   }), [instructors]);
   const weekLessons = useMemo(() => countLessons(overviewInstances), [overviewInstances]);
 
-  const todayStart = useMemo(() => {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
-    return date;
-  }, []);
-
-  const upcomingInstances = useMemo(() => employeeInstances.filter((instance) => {
-    if (instance.status !== 'scheduled') return false;
-    const start = new Date(instance.datetime_start);
-    return !Number.isNaN(start.getTime()) && start >= todayStart;
-  }), [employeeInstances, todayStart]);
-
-  const historyInstances = useMemo(() => employeeInstances.filter((instance) => {
-    const outcome = getInstanceOutcomeStatus(instance);
-    return outcome === 'completed' || outcome === 'no_show';
-  }), [employeeInstances]);
+  const { upcoming: upcomingInstances, past: historyInstances, waiting: waitingLessons } = useMemo(
+    () => splitLessons(employeeInstances),
+    [employeeInstances],
+  );
 
   const upcomingMonthGroups = useMemo(() => groupInstancesByMonth(upcomingInstances, false), [upcomingInstances]);
   const historyMonthGroups = useMemo(() => groupInstancesByMonth(historyInstances, true), [historyInstances]);
@@ -1036,8 +1022,14 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
 
               <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                 <DenseStat label="שיעורים השבוע" value={overview.ready ? weekLessons.byEmployee.get(currentEmployee.id) ?? 0 : '—'} accent="blue" />
-                <DenseStat label="שיעורים עתידיים" value={lessonCount(upcomingInstances.length)} accent="emerald" />
-                <DenseStat label="שיעורי עבר" value={lessonCount(historyInstances.length)} accent="slate" />
+                <DenseStat label="שיעורים עתידיים" value={lessonCount(upcomingInstances.length)} accent="emerald" hint={`מעכשיו ועד ${formatDate(lessonsUntil)}`} />
+                <DenseStat
+                  label="שיעורי עבר"
+                  value={lessonCount(historyInstances.length)}
+                  accent="slate"
+                  hint={`מ-${formatDate(lessonsFrom)} ועד עכשיו, בלי שיעורים שבוטלו`}
+                  note={waitingLessons > 0 ? `${waitingLessons} לסימון` : ''}
+                />
                 <Popover>
                   <PopoverTrigger asChild>
                     <button
@@ -1361,7 +1353,7 @@ export default function UnifiedEmployeeList({ session, orgId, canLoad }) {
                           </button>
                         </PopoverTrigger>
                         <PopoverContent side="top" align="end" className="max-w-[220px] p-2 text-center text-xs text-slate-700">
-                          כולל שיעורים שהתקיימו ושיעורים שהתלמיד לא הגיע אליהם, מחולקים לפי חודש
+                          {`כל השיעורים מ-${formatDate(lessonsFrom)} ועד עכשיו, לפי חודש, גם כאלה שמחכים לסימון. בלי שיעורים שבוטלו.`}
                         </PopoverContent>
                       </Popover>
                     }
