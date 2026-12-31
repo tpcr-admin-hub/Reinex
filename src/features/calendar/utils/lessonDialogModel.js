@@ -478,60 +478,48 @@ export function formatAgorotCompact(value) {
 
 const STRIP_DETAIL_EXCLUDED_TYPES = new Set(['participant_status', 'lesson_status']);
 
+/** "₪100", or "₪100 ← ₪60" when an amount that already counted changes; `none` when nothing is left. */
+function describeOutcomeAmount({ before, after }, none) {
+  const now = after > 0 ? formatAgorotCompact(after) : none;
+  if (!(before > 0) || before === after) return now;
+  return after > 0 ? `${formatAgorotCompact(before)} ← ${now}` : `${none} (לפני כן ${formatAgorotCompact(before)})`;
+}
+
+function describeQuota({ takes_lesson: takesLesson, exhausted, used, total }) {
+  if (exhausted) return `נוצלה כולה, ${used} מתוך ${total}`;
+  return `${takesLesson ? 'יורד שיעור 1' : 'לא יורד שיעור'}, נוצלו ${used} מתוך ${total}`;
+}
+
 /**
- * Money-first summary of a participant status-change preview for the one-line confirm strip.
- * Built from the server's typed impacts (see api/calendar-attendance preview builder). Amounts are
- * phrased with Hebrew verbs instead of +/- signs, which reorder badly inside RTL text.
+ * What a participant's mark comes to, for the one-line confirm strip: the client's charge, the pay of the
+ * lesson, the fund's claim and quota (the preview's `outcome`, see api/calendar-attendance). The amounts are
+ * always shown, also when the mark changes nothing. Warnings and full sentences come from the typed impacts.
  */
 export function summarizePreviewImpacts(preview) {
   const impacts = Array.isArray(preview?.impacts) ? preview.impacts : [];
+  const { charge, pay, fund, quota } = preview?.outcome || {};
   const segments = [];
-  const warnings = [];
-
-  for (const impact of impacts) {
-    switch (impact?.type) {
-      case 'billing_charge':
-        segments.push({ key: 'billing', label: 'חיוב', value: `${formatAgorotCompact(impact.amount)} יחויבו` });
-        break;
-      case 'billing_reversal':
-        segments.push({ key: 'billing', label: 'חיוב', value: `${formatAgorotCompact(impact.amount)} יזוכו` });
-        break;
-      case 'billing_update':
-        segments.push({ key: 'billing', label: 'חיוב', value: `${formatAgorotCompact(impact.amount_before)} ← ${formatAgorotCompact(impact.amount_after)}` });
-        break;
-      case 'post_coverage_charge':
-        segments.push({ key: 'billing', label: 'חיוב', value: `${formatAgorotCompact(impact.amount)} אחרי ניצול הזכאות` });
-        break;
-      case 'hmo_split_detail':
-        segments.push({
-          key: 'hmo',
-          label: impact.hmo_provider_name || 'גורם מממן',
-          value: `השתתפות ${formatAgorotCompact(impact.hmo_student_copay_amount)} · תביעה ${formatAgorotCompact(impact.hmo_insurer_claim_amount)}`,
-        });
-        break;
-      case 'instructor_earning_add':
-        segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount)} יתווספו` });
-        break;
-      case 'instructor_earning_reversal':
-        segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount)} יוסרו` });
-        break;
-      case 'instructor_earning_update':
-        segments.push({ key: 'payroll', label: 'שכר', value: `${formatAgorotCompact(impact.amount_before)} ← ${formatAgorotCompact(impact.amount_after)}` });
-        break;
-      case 'submitted_to_fund':
-        warnings.push(impact.message);
-        break;
-      case 'billing_blocked':
-        warnings.push(impact.message || 'החיוב דורש בדיקה לפני שיתבצע.');
-        break;
-      default:
-        break;
-    }
+  if (charge) {
+    segments.push({ key: 'billing', label: 'חיוב הלקוח', value: charge.blocked ? 'דורש בדיקה' : describeOutcomeAmount(charge, 'ללא חיוב') });
   }
+  if (pay) {
+    segments.push({ key: 'payroll', label: 'שכר על השיעור', value: pay.missing_rate ? 'לא הוגדר תעריף' : describeOutcomeAmount(pay, 'ללא שכר') });
+  }
+  if (fund) segments.push({ key: 'hmo', label: `תביעה ל${fund.name || 'גורם המממן'}`, value: formatAgorotCompact(fund.claim) });
+  if (quota) segments.push({ key: 'quota', label: 'מכסה', value: describeQuota(quota) });
+
+  const warnings = impacts.flatMap((impact) => {
+    if (impact?.type === 'submitted_to_fund') return [impact.message];
+    if (impact?.type === 'billing_blocked') return [impact.message || 'החיוב דורש בדיקה לפני שיתבצע.'];
+    return [];
+  });
 
   const details = impacts
     .filter((impact) => impact?.message && !STRIP_DETAIL_EXCLUDED_TYPES.has(impact.type))
     .map((impact) => ({ type: impact.type, group: getImpactGroupMeta(impact.type).label, message: impact.message }));
+  if (charge?.already_counted) {
+    details.push({ type: 'already_counted', group: 'מתי זה נספר', message: 'שיעור שהסתיים ולא סומן נספר כאילו התקיים, ולכן הסכומים כבר נכללים ביתרה ובשכר.' });
+  }
 
-  return { segments, warnings, details, quiet: segments.length === 0 && warnings.length === 0 };
+  return { segments, warnings, details };
 }

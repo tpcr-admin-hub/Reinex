@@ -27,7 +27,7 @@ import { LESSON_PAY_BASES, loadRateHistoryRows } from '../_shared/rate-history.j
 import { changedFieldNames, logTenantAuditEvent, TENANT_AUDIT_RETENTION } from '../_shared/tenant-audit.js';
 import { AUDIT_CATEGORIES, logAuditEvent } from '../_shared/audit-log.js';
 import { withUserMessage } from '../_shared/user-message.js';
-import { loadBillingFacts, loadLessonBillingWarnings, projectParticipantCharge } from '../_shared/billing-facts.js';
+import { loadBillingFacts, loadLessonBillingWarnings, projectMarkCharge } from '../_shared/billing-facts.js';
 import { mergeParticipantWorkflowMetadata } from '../_shared/calendar-workflow.js';
 import {
   normalizeWorkflowDecision,
@@ -567,7 +567,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     ? await loadBillingFacts(client, orgId, { clientProfileId: chargeClientProfileId })
     : null;
   const liveCharge = chargeFacts
-    ? projectParticipantCharge(
+    ? projectMarkCharge(
       chargeFacts,
       participant.id,
       {
@@ -577,7 +577,7 @@ async function buildParticipantStatusPreview(client, orgId, body, {
       },
       { now },
     )
-    : { before: null, after: null };
+    : { before: null, after: null, quota: null };
   const currentChargeAmount = liveCharge.before?.counted ? coerceAgorot(liveCharge.before.amount) : 0;
   const projectedCharge = liveCharge.after;
   const projectedChargeAmount = projectedCharge?.counted ? coerceAgorot(projectedCharge.amount) : 0;
@@ -714,6 +714,21 @@ async function buildParticipantStatusPreview(client, orgId, body, {
     lesson_status_before: instance.status,
     lesson_status_after: projectedInstanceStatus,
     impacts,
+    // What the lesson comes to after the mark, also when nothing changes: a lesson that ended unmarked
+    // already counts as attended, and the office still has to see the amounts it confirms.
+    outcome: {
+      charge: {
+        before: currentChargeAmount,
+        after: projectedChargeAmount,
+        blocked: projectedBlockReason,
+        already_counted: Boolean(liveCharge.before?.unmarked) && resolvedTargetStatus === 'attended',
+      },
+      pay: { before: lessonEarningAmount, after: inferredLessonEarningAmount, missing_rate: projectedPay.missing_rate },
+      fund: projectedHasHmoSplit
+        ? { name: projectedAuthorization?.hmo_provider_name || null, claim: coerceAgorot(projectedCharge.hmo_claim_amount) }
+        : null,
+      quota: liveCharge.quota,
+    },
     projected: {
       billing_amount_before: currentChargeAmount,
       billing_amount_after: projectedChargeAmount,

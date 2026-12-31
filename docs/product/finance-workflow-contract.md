@@ -71,7 +71,8 @@ Source: `api/calendar-attendance/index.js`
 	- billing amount change
 	- instructor earnings change
 	- instructor attendance change
-- The billing amounts of the preview are the live charge before and after the change (`projectParticipantCharge`), the same engine the wallet reads.
+- The billing amounts of the preview are the live charge before and after the change (`projectMarkCharge`), the same engine the wallet reads.
+- The preview's `outcome` is what the lesson comes to after the mark: the client's charge, the lesson's pay, the fund's claim, and the authorization's quota (whether this lesson uses one, used, total). The confirm strip shows all of it, also when nothing changes.
 - Applying an attendance change writes only the participant and lesson rows (and the waiver fact). The charge and the pay follow live; the response lists the participants whose live charge is blocked or has no price (`billing_warnings`, from `loadLessonBillingWarnings`), and the lesson dialog shows them.
 - Instructor earnings contract:
 	- canonical rate source is `instructor_service_capabilities.base_rate`
