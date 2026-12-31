@@ -266,6 +266,8 @@ describe('calendar generation', () => {
     assert.equal(preview.summary.to_insert_breaks, 1);
     assert.equal((await readRows('instructor_breaks', org.orgId)).length, 0);
 
+    const chosen = await generate(org, WEEK, { retry_items: [{ template_id: crypto.randomUUID(), target_date: WEEK.start_date }] });
+    assert.equal(chosen.summary.applied_breaks, 0, 'a run of chosen lessons creates only them');
     assert.equal((await generate(org, WEEK)).summary.applied_breaks, 1);
     const [row] = await readRows('instructor_breaks', org.orgId);
     assert.equal(localTime(row.datetime_start), '12:00');

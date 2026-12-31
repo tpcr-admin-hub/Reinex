@@ -69,6 +69,9 @@ export default function StudentDetailPage() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isOpeningEdit, setIsOpeningEdit] = useState(false);
   const [statusChange, setStatusChange] = useState(null); // What a status change did to the calendar
+  // Mounts the lesson tabs again after their lessons changed: a status change, or lessons added after a return.
+  const [lessonsVersion, setLessonsVersion] = useState(0);
+  const reloadLessons = () => setLessonsVersion((version) => version + 1);
   const [isUpdatingStudent, setIsUpdatingStudent] = useState(false);
   const [updateError, setUpdateError] = useState('');
 
@@ -150,6 +153,7 @@ export default function StudentDetailPage() {
   // Handle edit modal
   const handleStatusChanged = async (change) => {
     setStatusChange(change);
+    reloadLessons();
     await loadStudent();
   };
 
@@ -193,6 +197,7 @@ export default function StudentDetailPage() {
       if (!saved) return;
       toast.success('פרטי התלמיד עודכנו');
       setStatusChange(saved.status_change || null);
+      if (saved.status_change) reloadLessons();
       await loadStudent();
     } catch (error) {
       console.error('Failed to update student', error);
@@ -210,8 +215,8 @@ export default function StudentDetailPage() {
   };
 
   const tabs = [
-    { key: 'overview', label: 'סקירה', content: <StudentOverviewTab student={student} /> },
-    { key: 'schedule', label: 'לוח שיעורים', content: <StudentScheduleTab studentId={studentId} /> },
+    { key: 'overview', label: 'סקירה', content: <StudentOverviewTab key={lessonsVersion} student={student} /> },
+    { key: 'schedule', label: 'לוח שיעורים', content: <StudentScheduleTab key={lessonsVersion} studentId={studentId} /> },
     // The audit log is open to admins and owners only (api/audit-log).
     ...(canViewAuditLog
       ? [{ key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} /> }]
@@ -322,7 +327,7 @@ export default function StudentDetailPage() {
         session={session}
         onSuspendSuccess={handleStatusChanged}
       />
-      <ReturnFollowUpDialog statusChange={statusChange} onClose={() => setStatusChange(null)} />
+      <ReturnFollowUpDialog statusChange={statusChange} onClose={() => setStatusChange(null)} onCreated={reloadLessons} />
     </>
   );
 }

@@ -1192,8 +1192,8 @@ export default async function calendarGenerate(context, req) {
   }
 
   const plannedBreaks = planBreaks({
-    // A disabled employee has no working day to break.
-    templates: breakTemplateRows.filter((row) => employeeById.get(row.instructor_employee_id)?.is_active !== false),
+    // A disabled employee has no working day to break. A run of chosen lessons creates only them.
+    templates: retryItems.length > 0 ? [] : breakTemplateRows.filter((row) => employeeById.get(row.instructor_employee_id)?.is_active !== false),
     existing: existingBreakRows,
     dates,
   });
