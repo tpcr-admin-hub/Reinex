@@ -67,7 +67,6 @@ test('capacity mode suggests under-capacity existing templates', () => {
 
   assert.equal(result.summary.matchable_entries, 1);
   assert.equal(result.template_matches['template-1'].count, 1);
-  assert.equal(result.cell_matches['inst-1|1'], undefined);
 });
 
 test('capacity mode excludes full templates', () => {
@@ -205,11 +204,8 @@ test('clear-space mode suggests empty availability windows and excludes overlaps
   });
 
   assert.equal(result.summary.matchable_entries, 1);
-  assert.ok(result.cell_matches['inst-1|monday'].count > 0);
-  assert.equal(
-    result.cell_matches['inst-1|monday'].candidates.some((candidate) => candidate.time_of_day === '09:00'),
-    false,
-  );
+  assert.ok(result.candidates.length > 0);
+  assert.equal(result.candidates.some((candidate) => candidate.time_of_day === '09:00'), false);
 });
 
 test('clear-space mode rounds off-grid preferred starts up to the next 15 minute slot', () => {
@@ -240,7 +236,7 @@ test('closed and matched entries are excluded', () => {
   });
 
   assert.equal(result.summary.matchable_entries, 0);
-  assert.deepEqual(result.cell_matches, {});
+  assert.deepEqual(result.candidates, []);
 });
 
 test('summary counts unique entries, not every free stretch', () => {
@@ -282,4 +278,15 @@ test('an instructor with a free day does not push the free hours of the others o
     ['inst-3', '08:00', '17:00'],
   ]);
   assert.match(result.candidates[0].match_reason, /בין 08:00 ל-/);
+});
+
+test('a free hour that fits many people lists the first twelve and says how many there are', () => {
+  const context = buildContext({ templates: [], maxStudents: 1 });
+  const entries = Array.from({ length: 30 }, (_, index) => baseEntry({ id: `entry-${index}`, preferred_times: [], priority_flag: index === 29 }));
+  const result = buildLiveWaitingListMatches({ entries, mode: 'clear_space', now: NOW, ...context });
+  const hours = new Set(result.candidates.map((row) => `${row.day_of_week} ${row.time_of_day}`));
+  assert.equal(result.candidates.length, 12 * hours.size);
+  assert.ok(result.candidates.every((row) => row.waiting_count === 30));
+  assert.equal(result.candidates[0].entry_id, 'entry-29', 'the urgent one is first');
+  assert.equal(result.entries.length, 30);
 });

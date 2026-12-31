@@ -473,6 +473,12 @@ export function buildSuggestionsForEntry({
   }).sort(compareWaitingListSuggestions);
 }
 
+/**
+ * Who of the waiting list fits the weekly lessons. `capacity` fills `template_matches` (by template id);
+ * `clear_space` fills `candidates`, the people of each free hour, with `waiting_count` for how many fit it.
+ * Both lists are cut per template and per hour, never as a whole: an instructor with much room does not hide
+ * another one, and the answer does not grow with every person times every hour. `entries` names whoever matched.
+ */
 export function buildLiveWaitingListMatches({
   entries,
   mode,
@@ -483,9 +489,8 @@ export function buildLiveWaitingListMatches({
   now = new Date(),
 }) {
   const templateMatches = {};
-  const cellMatches = {};
-  const allCandidates = [];
-  const matchableEntryIds = new Set();
+  const hourMatches = new Map();
+  const matchedEntries = [];
   const priorityEntryIds = new Set();
   const serviceMap = new Map();
   let oldestWaitDays = 0;
@@ -502,7 +507,7 @@ export function buildLiveWaitingListMatches({
     });
     if (!suggestions.length) continue;
 
-    matchableEntryIds.add(entry.id);
+    matchedEntries.push({ entry_id: entry.id, priority_flag: Boolean(entry.priority_flag), wait_days: getWaitingDays(entry.created_at, now) });
     if (entry.priority_flag) {
       priorityEntryIds.add(entry.id);
     }
@@ -519,7 +524,6 @@ export function buildLiveWaitingListMatches({
     }
 
     for (const candidate of suggestions) {
-      allCandidates.push(candidate);
       if (mode === 'capacity') {
         const templateIds = candidate.source_template_ids?.length
           ? candidate.source_template_ids
@@ -532,33 +536,29 @@ export function buildLiveWaitingListMatches({
           templateMatches[templateId].candidates.push(candidate);
         }
       } else {
-        const cellKey = `${candidate.instructor_id}|${candidate.day_of_week}`;
-        if (!cellMatches[cellKey]) {
-          cellMatches[cellKey] = { count: 0, candidates: [] };
-        }
-        cellMatches[cellKey].count += 1;
-        cellMatches[cellKey].candidates.push(candidate);
+        const hour = [candidate.instructor_id, candidate.day_of_week, candidate.time_of_day, candidate.duration_minutes].join('|');
+        if (!hourMatches.has(hour)) hourMatches.set(hour, []);
+        hourMatches.get(hour).push(candidate);
       }
     }
   }
 
-  for (const bucket of [...Object.values(templateMatches), ...Object.values(cellMatches)]) {
-    bucket.candidates.sort(compareWaitingListSuggestions);
-    bucket.candidates = bucket.candidates.slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES);
-  }
-
-  allCandidates.sort(compareWaitingListSuggestions);
+  const best = (candidates) => candidates.sort(compareWaitingListSuggestions).slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES);
+  for (const bucket of Object.values(templateMatches)) bucket.candidates = best(bucket.candidates);
+  const hourCandidates = [...hourMatches.values()]
+    .flatMap((candidates) => best(candidates).map((candidate) => ({ ...candidate, waiting_count: candidates.length })))
+    .sort(compareWaitingListSuggestions);
 
   return {
     mode,
     summary: {
-      matchable_entries: matchableEntryIds.size,
+      matchable_entries: matchedEntries.length,
       priority_entries: priorityEntryIds.size,
       oldest_wait_days: oldestWaitDays,
       services: Array.from(serviceMap.values()).sort((left, right) => right.count - left.count).slice(0, 6),
     },
     template_matches: templateMatches,
-    cell_matches: cellMatches,
-    candidates: allCandidates,
+    entries: matchedEntries,
+    candidates: hourCandidates,
   };
 }

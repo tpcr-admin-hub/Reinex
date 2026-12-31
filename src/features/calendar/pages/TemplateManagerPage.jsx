@@ -43,7 +43,7 @@ import { localWeekday } from '@/lib/local-time.js';
 const EMPTY_WAITING_MATCHES = {
   summary: { matchable_entries: 0, priority_entries: 0, oldest_wait_days: 0, services: [] },
   template_matches: {},
-  cell_matches: {},
+  entries: [],
   candidates: [],
 };
 
@@ -72,7 +72,7 @@ function normalizeWaitingMatchPayload(payload) {
   return {
     summary: payload?.summary || EMPTY_WAITING_MATCHES.summary,
     template_matches: payload?.template_matches || {},
-    cell_matches: payload?.cell_matches || {},
+    entries: Array.isArray(payload?.entries) ? payload.entries : [],
     candidates: Array.isArray(payload?.candidates) ? payload.candidates : [],
   };
 }
@@ -83,12 +83,11 @@ function buildCombinedWaitingSummary(waitingMatches) {
   let oldestWaitDays = 0;
 
   for (const modePayload of [waitingMatches.capacity, waitingMatches.clear_space]) {
-    for (const candidate of modePayload?.candidates || []) {
-      const entryId = candidate?.waiting_list_entry_id || candidate?.entry_id;
-      if (!entryId || seenEntries.has(entryId)) continue;
-      seenEntries.add(entryId);
-      if (candidate.priority_flag) priorityEntries += 1;
-      oldestWaitDays = Math.max(oldestWaitDays, Number(candidate.wait_days) || 0);
+    for (const entry of modePayload?.entries || []) {
+      if (seenEntries.has(entry.entry_id)) continue;
+      seenEntries.add(entry.entry_id);
+      if (entry.priority_flag) priorityEntries += 1;
+      oldestWaitDays = Math.max(oldestWaitDays, Number(entry.wait_days) || 0);
     }
 
     const summary = modePayload?.summary || {};
