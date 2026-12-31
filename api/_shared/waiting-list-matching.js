@@ -17,7 +17,6 @@ import {
 
 export const WAITING_LIST_MATCH_MODES = new Set(['capacity', 'clear_space']);
 export const GRID_STEP_MINUTES = 15;
-export const MAX_WAITING_LIST_MATCH_CANDIDATES = 12;
 
 const DAY_LABELS = Object.freeze({
   sunday: 'ראשון',
@@ -475,9 +474,8 @@ export function buildSuggestionsForEntry({
 
 /**
  * Who of the waiting list fits the weekly lessons. `capacity` fills `template_matches` (by template id);
- * `clear_space` fills `candidates`, the people of each free hour, with `waiting_count` for how many fit it.
- * Both lists are cut per template and per hour, never as a whole: an instructor with much room does not hide
- * another one, and the answer does not grow with every person times every hour. `entries` names whoever matched.
+ * `clear_space` fills `candidates`, the people of each free hour. Everyone who fits is there, and whoever
+ * waits longest is first. The answer to the browser goes through packWaitingListMatches.
  */
 export function buildLiveWaitingListMatches({
   entries,
@@ -495,7 +493,11 @@ export function buildLiveWaitingListMatches({
   const serviceMap = new Map();
   let oldestWaitDays = 0;
 
-  for (const entry of entries || []) {
+  const longestWaitFirst = [...(entries || [])].sort((left, right) => (
+    new Date(left.created_at || 0) - new Date(right.created_at || 0) || String(left.id).localeCompare(String(right.id))
+  ));
+
+  for (const entry of longestWaitFirst) {
     const suggestions = buildSuggestionsForEntry({
       entry,
       mode,
@@ -543,12 +545,6 @@ export function buildLiveWaitingListMatches({
     }
   }
 
-  const best = (candidates) => candidates.sort(compareWaitingListSuggestions).slice(0, MAX_WAITING_LIST_MATCH_CANDIDATES);
-  for (const bucket of Object.values(templateMatches)) bucket.candidates = best(bucket.candidates);
-  const hourCandidates = [...hourMatches.values()]
-    .flatMap((candidates) => best(candidates).map((candidate) => ({ ...candidate, waiting_count: candidates.length })))
-    .sort(compareWaitingListSuggestions);
-
   return {
     mode,
     summary: {
@@ -559,6 +555,49 @@ export function buildLiveWaitingListMatches({
     },
     template_matches: templateMatches,
     entries: matchedEntries,
-    candidates: hourCandidates,
+    candidates: [...hourMatches.values()].flat(),
+  };
+}
+
+const PERSON_FIELDS = ['entry_id', 'waiting_list_entry_id', 'client_profile_id', 'student_id', 'student_name', 'service_id', 'service_name', 'priority_flag', 'wait_days'];
+const FIT_FIELDS = ['preference_match', 'latest_time_of_day', 'match_reason'];
+
+/**
+ * The matches as they are sent. A person fits hundreds of free hours, so each person (`people`) and each way
+ * of fitting (`fits`) is written once, and a `place` (a template or a free hour) lists pairs of their positions,
+ * in the order of the matches. src/features/waiting-list/lib/unpack-matches.js turns it back.
+ */
+export function packWaitingListMatches({ template_matches: templateMatches, candidates, ...matches }) {
+  const people = [];
+  const fits = [];
+  const positions = new Map();
+  const position = (list, fields, candidate) => {
+    const value = Object.fromEntries(fields.filter((field) => candidate[field] !== undefined).map((field) => [field, candidate[field]]));
+    const key = JSON.stringify(value);
+    if (!positions.has(key)) {
+      positions.set(key, list.length);
+      list.push(value);
+    }
+    return positions.get(key);
+  };
+  // The score only orders the suggestions of one person.
+  const own = new Set([...PERSON_FIELDS, ...FIT_FIELDS, 'score']);
+  const place = (group) => ({
+    ...Object.fromEntries(Object.entries(group[0]).filter(([field]) => !own.has(field))),
+    waiting: group.map((candidate) => [position(people, PERSON_FIELDS, candidate), position(fits, FIT_FIELDS, candidate)]),
+  });
+
+  const hours = new Map();
+  for (const candidate of candidates) {
+    const key = [candidate.instructor_id, candidate.day_of_week, candidate.time_of_day, candidate.duration_minutes, candidate.capacity].join('|');
+    if (!hours.has(key)) hours.set(key, []);
+    hours.get(key).push(candidate);
+  }
+  return {
+    ...matches,
+    people,
+    fits,
+    templates: Object.fromEntries(Object.entries(templateMatches).map(([id, bucket]) => [id, place(bucket.candidates)])),
+    hours: [...hours.values()].map(place),
   };
 }
