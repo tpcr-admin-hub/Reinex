@@ -344,3 +344,21 @@ export function buildCalendarWorkspaceSummary({ currentDate, viewMode, instances
     attentionCount: attentionQueues.reduce((sum, queue) => sum + queue.count, 0),
   };
 }
+
+/**
+ * The name in a narrow week column, by instructor id: the first name, and when two instructors share it
+ * also as many letters of the last name as tell them apart ("דנה ל'").
+ */
+export function buildShortInstructorNames(instructors) {
+  const rows = asArray(instructors).map((instructor) => {
+    const [firstWord = '', ...rest] = String(instructor.full_name || '').split(' ').filter(Boolean);
+    return { id: String(instructor.id), first: instructor.first_name || firstWord, last: instructor.last_name || rest.join(' ') };
+  });
+  return new Map(rows.map(({ id, first, last }) => {
+    const others = rows.filter((row) => row.id !== id && row.first === first);
+    if (others.length === 0 || !last) return [id, first];
+    let length = 1;
+    while (length < last.length && others.some((row) => row.last.startsWith(last.slice(0, length)))) length += 1;
+    return [id, `${first} ${last.slice(0, length).trim()}${length < last.length ? "'" : ''}`];
+  }));
+}

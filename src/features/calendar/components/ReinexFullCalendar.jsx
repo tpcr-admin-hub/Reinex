@@ -46,6 +46,7 @@ import {
   suggestSchedulingOverrideReason,
 } from '../utils/schedulingOverride.js';
 import { getParticipantDisplayName, participantsStillIn, summarizeReminders } from '../utils/participantDisplay.js';
+import { buildShortInstructorNames } from '../utils/calendarWorkspace.js';
 import { readMissingLessonRate, resolveMutationError } from '../utils/lessonDialogModel.js';
 import { buildLessonMoveBody, isVersionConflict } from '../utils/lessonMoveRequest.js';
 import { offerCountLabel, offerKey } from '../utils/oneOffOffers.js';
@@ -484,7 +485,8 @@ function EventContent({ arg }) {
   const densityClass = getEventDensityClass(durationMinutes);
   const isVeryNarrow = contentWidth != null && contentWidth < 130;
   const isStudentOnlySummary = durationMinutes <= 20 || isVeryNarrow;
-  const isInlineSummary = !isStudentOnlySummary && durationMinutes <= 30;
+  // Half an hour has room for two lines: the name with the status, and the service with one badge.
+  const isTwoLineSummary = !isStudentOnlySummary && durationMinutes <= 30;
   // A narrow column: the name gets the full width, and the status and reminders go below it.
   const isStacked = isVeryNarrow && durationMinutes > 20;
   const studentLabel = `${firstStudentName}${additionalCount > 0 ? ` +${additionalCount}` : ''}`;
@@ -533,17 +535,36 @@ function EventContent({ arg }) {
   ) : null;
   const displayStatusIcon = statusInfo.icon;
   const displayStatusLabel = statusInfo.label;
+  const isUndocumented = instance.documentation_status === 'undocumented' && instance.status === 'completed';
+  const statusMark = (
+    <span
+      className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
+      aria-label={displayStatusLabel}
+      title={displayStatusLabel}
+    >
+      {displayStatusIcon}
+    </span>
+  );
+  // On a small card the missing report is a mark; the words are in its tooltip.
+  const undocumentedMark = isUndocumented ? (
+    <span className="reinex-calendar-event__undocumented" role="img" aria-label="לא תועד" title="לא תועד">📝</span>
+  ) : null;
+  const timeText = arg.timeText || formatTimeDisplay(instance.datetime_start);
+  const cardTitle = [
+    timeText, serviceLabel, participants.map((participant) => getParticipantDisplayName(participant, '')).filter(Boolean).join(', ') || firstStudentName,
+    displayStatusLabel, isUndocumented ? 'לא תועד' : '',
+  ].filter(Boolean).join(' • ');
 
   return (
     <TooltipProvider delayDuration={120}>
       <div
         ref={rootRef}
-        className={`reinex-calendar-event ${densityClass} ${isInlineSummary ? 'reinex-calendar-event--inline' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''} ${isStacked ? 'reinex-calendar-event--stacked' : ''}`.trim()}
+        className={`reinex-calendar-event ${densityClass} ${isTwoLineSummary ? 'reinex-calendar-event--two-line' : ''} ${isStudentOnlySummary ? 'reinex-calendar-event--student-only' : ''} ${isStacked ? 'reinex-calendar-event--stacked' : ''}`.trim()}
         style={{
           backgroundColor: workflowStyles.backgroundColor,
           borderColor: workflowStyles.borderColor,
         }}
-        title={`${instance.service?.service_name || 'שיעור'} • ${firstStudentName}`}
+        title={cardTitle}
       >
       <span
         aria-hidden="true"
@@ -552,56 +573,41 @@ function EventContent({ arg }) {
       />
       {isStudentOnlySummary ? (
         <div className="reinex-calendar-event__inline">
-          <span
-            className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-            aria-label={displayStatusLabel}
-            title={displayStatusLabel}
-          >
-            {displayStatusIcon}
-          </span>
+          {statusMark}
           <span className="reinex-calendar-event__inline-main">
             <span className="reinex-calendar-event__student">{studentLabel}</span>
           </span>
+          {undocumentedMark}
           {reminderBadge}
         </div>
-      ) : isInlineSummary ? (
-        <div className="reinex-calendar-event__inline">
-          <span
-            className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-            aria-label={displayStatusLabel}
-            title={displayStatusLabel}
-          >
-            {displayStatusIcon}
-          </span>
-          <span className="reinex-calendar-event__inline-main">
+      ) : isTwoLineSummary ? (
+        <>
+          <div className="reinex-calendar-event__top">
             <span className="reinex-calendar-event__student">{studentLabel}</span>
-            <span className="reinex-calendar-event__separator">•</span>
+            {statusMark}
+          </div>
+          <div className="reinex-calendar-event__meta">
             <span className="reinex-calendar-event__service">{serviceLabel}</span>
-          </span>
-          {reminderBadge}
-        </div>
+            {undocumentedMark}
+            {reminderBadge}
+          </div>
+        </>
       ) : (
         <>
       <div className="reinex-calendar-event__top">
         <span className="reinex-calendar-event__service">
           {serviceLabel}
         </span>
-        <span
-          className={`reinex-calendar-event__status ${workflowStyles.iconClassName}`.trim()}
-          aria-label={displayStatusLabel}
-          title={displayStatusLabel}
-        >
-          {displayStatusIcon}
-        </span>
+        {statusMark}
       </div>
 
       <div className="reinex-calendar-event__student">{studentLabel}</div>
 
       <div className="reinex-calendar-event__meta">
-        <span className="reinex-calendar-event__time">{arg.timeText || formatTimeDisplay(instance.datetime_start)}</span>
+        <span className="reinex-calendar-event__time">{timeText}</span>
         <span className="reinex-calendar-event__badges">
           {reminderBadge}
-          {instance.documentation_status === 'undocumented' && instance.status === 'completed' ? (
+          {isUndocumented ? (
             <span className="reinex-calendar-event__badge">לא תועד</span>
           ) : null}
         </span>
@@ -1236,6 +1242,7 @@ export default function ReinexFullCalendar({
     });
   }, [onExternalServiceDrop]);
 
+  const shortInstructorNames = useMemo(() => buildShortInstructorNames(instructors), [instructors]);
   const handleResourceLabelContent = useCallback((arg) => {
     const instructor = arg.resource?.extendedProps?.instructor;
     if (!instructor) {
@@ -1250,7 +1257,7 @@ export default function ReinexFullCalendar({
     return (
       <div className={cn('reinex-resource-label', isCompact && 'reinex-resource-label--compact')} title={isCompact ? instructor.full_name : undefined}>
         <span className="reinex-resource-label__name">
-          {isCompact ? (instructor.first_name || String(instructor.full_name || '').split(' ')[0]) : instructor.full_name}
+          {isCompact ? shortInstructorNames.get(String(instructor.id)) : instructor.full_name}
         </span>
         <div className="reinex-resource-label__actions">
           <Button
@@ -1290,7 +1297,7 @@ export default function ReinexFullCalendar({
         </div>
       </div>
     );
-  }, [currentDate, isNarrow, offerGroups, onOpenInstructorWhatsApp, onOpenOffers, viewMode]);
+  }, [currentDate, isNarrow, offerGroups, onOpenInstructorWhatsApp, onOpenOffers, shortInstructorNames, viewMode]);
 
   const formatPendingDropPreviewValue = useCallback((field, value) => {
     if (field === 'instructor_employee_id') {
