@@ -45,6 +45,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/birth-date.test.js`](../../api/_shared/birth-date.test.js) | The age on a day, and which birth dates the API takes. |
 | [`api/_shared/audit-content.test.js`](../../api/_shared/audit-content.test.js) | The audit helpers keep ids, codes, amounts and field names, and drop a personal value at any depth. |
 | [`tests/audit-writers.test.js`](../../tests/audit-writers.test.js) | No call in `api/` passes a personal value, a whole row or an error message to the audit log, or writes to it around the helpers. |
+| [`tests/audit-names.test.js`](../../tests/audit-names.test.js) | Every event, record type, detail, field and coded value the audit log can record is shown in Hebrew, ids are told as names, and a change with what it was before. |
 | [`tests/integration/audit-content.test.js`](../../tests/integration/audit-content.test.js) | A refused attempt to open a record is in the audit log, and the entries of the waiting list, the intake form, a lesson, an employee, a document and a form hold ids and field names only. |
 | [`api/_shared/time-grid.test.js`](../../api/_shared/time-grid.test.js) | Clock times round up to the 15-minute grid. |
 | [`tests/round.test.js`](../../tests/round.test.js) | Non-money rounding and the agorot/shekel helpers. |
@@ -221,6 +222,7 @@ One row per test file or scenario: what it proves, and the rules document it bel
 | [`api/_shared/waiting-list-matching.test.js`](../../api/_shared/waiting-list-matching.test.js) | Waiting-list matches with templates and instructors. |
 | [`api/_shared/one-off-matching.test.js`](../../api/_shared/one-off-matching.test.js) | Who fits a free time or an open seat: hours, leave, breaks, suspension, the order, and refusals. |
 | [`src/features/calendar/utils/oneOffOffers.test.js`](../../src/features/calendar/utils/oneOffOffers.test.js) | The badge's number and what a booking is filled with. |
+| [`src/features/calendar/utils/gridTime.test.js`](../../src/features/calendar/utils/gridTime.test.js) | On a computer in New York the calendar shows, edits, moves and saves lessons by the farm's clock. |
 | [`tests/integration/one-off-offers.test.js`](../../tests/integration/one-off-offers.test.js) | Offers are for the office only and of the org only; the calls are saved with who made them; a booked lesson takes the person off the offers. |
 | [`one-off-offers`](../../tests/automatic-tester/scripts/one-off-offers.json) (scenario) | An entry joins the offers, a refusal is recorded, a free hour is booked with the details filled in, and an open seat is filled. |
 | [`tests/submission-subject.test.js`](../../tests/submission-subject.test.js) | Who a form submission may be about. |

@@ -183,7 +183,7 @@ export default async function auditLog(context, req) {
     return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: namesError });
   }
 
-  const { names: subjects, error: subjectsError } = await loadAuditSubjectNames(supabase, orgId, pageRows);
+  const { subjects, names: recordNames, error: subjectsError } = await loadAuditSubjectNames(supabase, orgId, pageRows);
   if (subjectsError) {
     context.log?.error?.('audit-log failed to load whom the entries are about', { message: subjectsError.message, orgId });
     return respondTracked(context, 500, { message: 'failed_to_load_audit_logs' }, undefined, { error: subjectsError });
@@ -206,6 +206,7 @@ export default async function auditLog(context, req) {
 
   return respond(context, 200, {
     logs,
+    names: recordNames,
     pagination: {
       limit,
       has_more: hasMore,

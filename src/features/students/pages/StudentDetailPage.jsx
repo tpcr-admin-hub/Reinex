@@ -214,7 +214,7 @@ export default function StudentDetailPage() {
     { key: 'schedule', label: 'לוח שיעורים', content: <StudentScheduleTab studentId={studentId} /> },
     // The audit log is open to admins and owners only (api/audit-log).
     ...(canViewAuditLog
-      ? [{ key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} student={student} /> }]
+      ? [{ key: 'history', label: 'היסטוריה', content: <StudentHistoryTab studentId={studentId} /> }]
       : []),
     {
       key: 'documents',

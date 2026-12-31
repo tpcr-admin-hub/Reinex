@@ -307,6 +307,7 @@ describe('one row per request, also when two arrive together (local stack)', () 
     const rate = { employee_id: employee.id, pay_basis: 'lesson_hourly', service_id: seed.serviceId, rate: 14000, effective_date: '2026-02-01' };
     assert.equal((await call(ratesHandler, 'POST', rate)).status, 200);
     assert.equal((await call(ratesHandler, 'POST', { ...rate, rate: 14500, replace_existing: true })).status, 200);
+    assert.equal((await call(ratesHandler, 'POST', { ...rate, rate: 15000, effective_date: '2026-03-01' })).status, 200);
 
     const hours = { employee_id: employee.id, attendance_date: '2026-02-03', status: 'present', other_minutes: 480 };
     const tooMany = await call(attendanceHandler, 'POST', { ...hours, other_minutes: 4800 });
@@ -321,7 +322,7 @@ describe('one row per request, also when two arrive together (local stack)', () 
     const money = log.body.logs.filter((entry) => entry.action_type.startsWith('money.')
       && [employee.id, seed.profileId].includes(entry.resource_id)).reverse();
     assert.deepEqual(money.map((entry) => entry.action_type), [
-      'money.payment_recorded', 'money.transaction_cancelled', 'money.rate_saved', 'money.rate_saved',
+      'money.payment_recorded', 'money.transaction_cancelled', 'money.rate_saved', 'money.rate_saved', 'money.rate_saved',
       'money.office_hours_saved', 'money.office_hours_removed',
     ]);
     assert.ok(money.every((entry) => entry.action_category === 'finance'));
@@ -331,7 +332,10 @@ describe('one row per request, also when two arrive together (local stack)', () 
     assert.equal(money[3].details.rate_before, 14000);
     assert.equal(money[3].details.rate_after, 14500);
     assert.equal(money[3].subject_name, 'שירה יומן');
-    assert.equal(money[5].details.other_minutes, 480);
+    assert.equal(money[2].details.rate_before, undefined, 'the first rate has none before it');
+    assert.deepEqual([money[4].details.rate_before, money[4].details.rate_after], [14500, 15000], 'a new version names the rate it follows');
+    assert.ok(log.body.names[seed.serviceId], 'the service in the details has a name');
+    assert.equal(money[6].details.other_minutes, 480);
     assert.ok(!JSON.stringify(money).includes('ביט מאמא'), 'the note stays out of the log');
   });
 
